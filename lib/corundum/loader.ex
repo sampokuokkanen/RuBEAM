@@ -169,17 +169,19 @@ defmodule Corundum.Loader do
     if decls == [] do
       {stmts, seen}
     else
-      autoload_fix(stmts, decls, %{}, file, load_path, seen)
+      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, MapSet.new()))
     end
   end
 
   # decls: [{top_index, const, path}]; ends: %{top_index => where the next file
   # autoloaded by that statement goes}, so files load in the order they're
   # pulled in (a file required by an earlier one stays before it)
-  defp autoload_fix(stmts, decls, ends, file, load_path, seen) do
+  # mentioned: every constant name the statements mention, kept up to date as
+  # files are spliced in (rescanning the program per declaration was quadratic)
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned) do
     pending =
-      for {_idx, const, name} = d <- decls, mentions_const?(stmts, const),
-          path = resolve("require", name, file, load_path), path != nil,
+      for {_idx, const, name} = d <- decls, MapSet.member?(mentioned, const),
+          path = cached_resolve(name, file, load_path), path != nil,
           not MapSet.member?(seen, seen_key(path, name)), do: {d, path}
 
     case pending do
@@ -206,7 +208,7 @@ defmodule Corundum.Loader do
           |> Map.new(fn {k, e} -> {if(k >= at, do: k + n, else: k), if(e > at or (e == at and k != idx), do: e + n, else: e)} end)
           |> Map.put(idx, at + n)
 
-        autoload_fix(before ++ loaded ++ rest, shift.(decls) ++ more, ends, file, load_path, seen)
+        autoload_fix(before ++ loaded ++ rest, shift.(decls) ++ more, ends, file, load_path, seen, mentioned_consts(loaded, mentioned))
     end
   end
 
@@ -314,10 +316,22 @@ defmodule Corundum.Loader do
     |> String.downcase()
   end
 
-  defp mentions_const?(%{"type" => t, "name" => c}, c) when t in ["constant_read_node", "constant_path_node"], do: true
-  defp mentions_const?(%{} = node, c), do: Enum.any?(node, fn {_, v} -> mentions_const?(v, c) end)
-  defp mentions_const?(list, c) when is_list(list), do: Enum.any?(list, &mentions_const?(&1, c))
-  defp mentions_const?(_, _), do: false
+  defp cached_resolve(name, file, load_path) do
+    key = {__MODULE__, :resolve, name, file, load_path}
+
+    case Process.get(key, :none) do
+      :none -> tap(resolve("require", name, file, load_path), &Process.put(key, &1))
+      v -> v
+    end
+  end
+
+  defp mentioned_consts(%{"type" => t, "name" => c} = n, acc) when t in ["constant_read_node", "constant_path_node"],
+    do: n |> Map.delete("name") |> mentioned_consts(MapSet.put(acc, c))
+
+  defp mentioned_consts(%{} = node, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> mentioned_consts(v, acc) end)
+  defp mentioned_consts(list, acc) when is_list(list), do: Enum.reduce(list, acc, &mentioned_consts/2)
+  defp mentioned_consts(_, acc), do: acc
+
 
   # {statement with nested requires replaced by nil, [require nodes]}
   defp take_nested_requires(%{"type" => _} = st) do

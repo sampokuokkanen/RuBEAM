@@ -74,7 +74,7 @@ defmodule Corundum.CLI do
     mode = Map.get(opts, :mode, :auto)
 
     try do
-      ast = parse.()
+      ast = Corundum.Timing.phase("parse + load + lower", parse)
 
       case mode do
         :interp -> Interpreter.run(ast)
@@ -121,7 +121,7 @@ defmodule Corundum.CLI do
   defp compiled(ast, label, opts) do
     case try_compile(ast, label, opts) do
       {:ok, main} ->
-        main.run()
+        Corundum.Timing.phase("run", fn -> main.run() end)
 
       {:fallback, reason} ->
         if Map.get(opts, :mode) == :compile, do: raise(Compiler.Unsupported, message: reason)

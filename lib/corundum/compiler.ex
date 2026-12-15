@@ -90,8 +90,8 @@ defmodule Corundum.Compiler do
   @doc "Returns `{main_module, quoted, diagnostics}`. Raises Unsupported for constructs it can't compile yet."
   def compile!(ast, file \\ "nofile") do
     main = Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
-    stmts = Namespaces.flatten(body_list(ast["statements"])) |> self_mutators()
-    mut = Corundum.Mutation.analyze(stmts)
+    stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
+    mut = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze(stmts) end)
     Corundum.Mutation.put(mut)
     if System.get_env("CORUNDUM_DEBUG_MUT"), do: IO.inspect(Map.take(mut, String.split(System.get_env("CORUNDUM_DEBUG_MUT"), ",")), label: "mut")
     {classes, top} = collect(stmts, main)
@@ -123,8 +123,9 @@ defmodule Corundum.Compiler do
     env = %Env{program: program(classes, top, main, stmts), self: %Obj{class: "Object"}}
 
     mods =
-      Enum.map(Map.values(classes), &class_module(&1, ctx, env)) ++
-        [main_module(stmts, ctx, env)]
+      Corundum.Timing.phase("codegen", fn ->
+        Enum.map(Map.values(classes), &class_module(&1, ctx, env)) ++ [main_module(stmts, ctx, env)]
+      end)
 
     # Generated code is unhygienic by design: rb_self/rb_blk/locals are shared between
     # quote fragments and Macro.var, so drop the quote context from every variable.
@@ -137,7 +138,7 @@ defmodule Corundum.Compiler do
     {res, diags} =
       Code.with_diagnostics(fn ->
         try do
-          Code.compile_quoted(quoted, file)
+          Corundum.Timing.phase("elixir compile", fn -> compile_modules(quoted, file) end)
           :ok
         rescue
           e -> {:error, e}
@@ -152,6 +153,58 @@ defmodule Corundum.Compiler do
     {main, quoted, diags}
   after
     Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
+  end
+
+  # Generated modules only call each other at run time, so they compile
+  # independently: in parallel, without signature inference (nothing type
+  # checks against them), debug info or docs.
+  defp compile_modules({:__block__, _, mods}, file) do
+    if (dump = System.get_env("CORUNDUM_DUMP_QUOTED")), do: File.write!(dump, :erlang.term_to_binary(mods))
+    opts = Code.compiler_options()
+    # no_warn_undefined: siblings compiled in parallel aren't loaded yet, and
+    # each "undefined module" warning scans the whole code path for a hint
+    Code.compiler_options(infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all)
+
+    # the main module (last) holds top-level code that runs once: the Erlang
+    # type optimizer is most of its compile time and buys nothing there.
+    # Biggest first, so it isn't the tail of the parallel compile.
+    {:defmodule, meta, [al, [do: body]]} = List.last(mods)
+    main = {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
+    mods = [main | Enum.drop(mods, -1)]
+
+    try do
+      mods
+      |> Task.async_stream(
+        fn m ->
+          {res, diags} =
+            Code.with_diagnostics(fn ->
+              try do
+                {us, _} = :timer.tc(fn -> Code.compile_quoted(m, file) end)
+                if System.get_env("CORUNDUM_TIME_MODS") && us > 500_000,
+                  do: IO.puts(:stderr, "[time]   #{inspect(elem(m, 2) |> hd())}: #{Float.round(us / 1_000_000, 2)}s")
+                :ok
+              rescue
+                e -> {:error, e, __STACKTRACE__}
+              end
+            end)
+
+          {res, diags}
+        end,
+        timeout: :infinity,
+        ordered: false,
+        max_concurrency: System.schedulers_online()
+      )
+      |> Enum.each(fn
+        {:ok, {:ok, _}} ->
+          :ok
+
+        {:ok, {{:error, e, st}, diags}} ->
+          for d <- diags, d.severity == :error, do: IO.puts(:stderr, "  line #{inspect(d.position)}: #{d.message}")
+          reraise e, st
+      end)
+    after
+      Code.compiler_options(Map.take(opts, [:infer_signatures, :debug_info, :docs, :no_warn_undefined]) |> Map.to_list())
+    end
   end
 
   # does a block body mutate one of its parameters (`c.x = 1`, `c << x`,
