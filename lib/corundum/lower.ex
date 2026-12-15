@@ -49,6 +49,33 @@ defmodule Corundum.Lower do
     %{"type" => kind, "line" => l, "left" => get(owner, v, l), "right" => set(owner, v, walk(n["value"], owner), l)}
   end
 
+  # `begin … rescue … retry end` -> a loop (every `retry` last in its branch)
+  defp walk(%{"type" => "begin_node", "rescue_clause" => r} = b, owner) when r != nil do
+    b = Map.new(b, fn {k, v} -> {k, walk(v, owner)} end)
+
+    b = if has_retry?(b["rescue_clause"]), do: %{b | "rescue_clause" => hoist_retries(b["rescue_clause"])}, else: b
+
+    if has_retry?(b["rescue_clause"]) and retry_tail?(b["rescue_clause"]) do
+      l = b["line"]
+      id = System.unique_integer([:positive])
+      flag = "__retry_#{id}"
+      res = "__res_#{id}"
+      lw = fn name, v -> %{"type" => "local_variable_write_node", "name" => name, "value" => v, "line" => l} end
+      lr = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
+      tru = %{"type" => "true_node", "line" => l}
+      inner = %{b | "rescue_clause" => replace_retry(b["rescue_clause"], lw.(flag, tru))}
+
+      loop = %{"type" => "while_node", "line" => l, "predicate" => lr.(flag),
+               "statements" => %{"type" => "statements_node", "line" => l,
+                                 "body" => [lw.(flag, %{"type" => "false_node", "line" => l}), lw.(res, inner)]}}
+
+      %{"type" => "parentheses_node", "line" => l,
+        "body" => %{"type" => "statements_node", "line" => l, "body" => [lw.(flag, tru), lw.(res, %{"type" => "nil_node", "line" => l}), loop, lr.(res)]}}
+    else
+      b
+    end
+  end
+
   defp walk(%{} = n, owner), do: Map.new(n, fn {k, v} -> {k, walk(v, owner)} end)
   defp walk(list, owner) when is_list(list), do: Enum.map(list, &walk(&1, owner))
   defp walk(other, _owner), do: other
@@ -97,6 +124,16 @@ defmodule Corundum.Lower do
       :error ->
         [walk(c, owner)]
     end
+  end
+
+  # hooks: `def self.append_features(base); super; base.extend(ClassMethods); end`
+  # is an `included` hook; the `super` (Module's own include/extend/inherit
+  # behaviour) is what the compiler does statically anyway
+  defp body_stmt(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => h} = d, owner)
+       when h in ~w(append_features included extended inherited prepended extend_object) do
+    name = if h == "append_features", do: "included", else: h
+    stmts = Enum.reject((d["body"] && d["body"]["body"]) || [], &(&1["type"] in ["super_node", "forwarding_super_node"]))
+    [walk(%{d | "name" => name, "body" => %{"type" => "statements_node", "body" => stmts, "line" => d["line"]}}, owner)]
   end
 
   defp body_stmt(st, owner), do: body_stmt2(st, owner)
@@ -373,6 +410,69 @@ defmodule Corundum.Lower do
       "body" => %{"type" => "statements_node", "line" => l, "body" => body}
     }
   end
+
+  # retry in the rescue clauses (not in nested begin/def/blocks)
+  defp has_retry?(%{"type" => "retry_node"}), do: true
+  defp has_retry?(%{"type" => t}) when t in ~w(begin_node def_node block_node lambda_node), do: false
+  defp has_retry?(%{} = n), do: Enum.any?(Map.values(n), &has_retry?/1)
+  defp has_retry?(l) when is_list(l), do: Enum.any?(l, &has_retry?/1)
+  defp has_retry?(_), do: false
+
+  # every retry is the last statement of its branch
+  defp retry_tail?(nil), do: true
+
+  defp retry_tail?(%{"type" => "rescue_node"} = r),
+    do: stmts_tail?(r["statements"]) and retry_tail?(r["subsequent"])
+
+  defp stmts_tail?(nil), do: true
+
+  defp stmts_tail?(%{"body" => stmts}) do
+    {init, last} = Enum.split(stmts, -1)
+    not Enum.any?(init, &has_retry?/1) and Enum.all?(last, &tail_ok?/1)
+  end
+
+  defp tail_ok?(%{"type" => "retry_node"}), do: true
+  defp tail_ok?(%{"type" => t} = n) when t in ["if_node", "unless_node"],
+    do: not has_retry?(n["predicate"]) and stmts_tail?(n["statements"]) and else_tail?(n["subsequent"] || n["else_clause"])
+  defp tail_ok?(n), do: not has_retry?(n)
+
+  defp else_tail?(nil), do: true
+  defp else_tail?(%{"type" => "else_node"} = e), do: stmts_tail?(e["statements"])
+  defp else_tail?(%{"type" => t} = n) when t in ["if_node", "unless_node"], do: tail_ok?(n)
+  defp else_tail?(%{"body" => _} = s), do: stmts_tail?(s)
+  defp else_tail?(_), do: false
+
+  # `retry if c; rest` -> `if c then retry else rest end`, so retry ends its branch
+  defp hoist_retries(nil), do: nil
+
+  defp hoist_retries(%{"type" => "rescue_node"} = r),
+    do: %{r | "statements" => hoist_stmts(r["statements"]), "subsequent" => hoist_retries(r["subsequent"])}
+
+  defp hoist_stmts(%{"body" => stmts} = s), do: %{s | "body" => hoist_list(stmts)}
+  defp hoist_stmts(other), do: other
+
+  defp hoist_list([%{"type" => t} = cond | rest]) when t in ["if_node", "unless_node"] and rest != [] do
+    branch = cond["statements"]
+    other = cond["subsequent"] || cond["else_clause"]
+
+    if other == nil and branch != nil and stmts_tail?(branch) and has_retry?(branch) do
+      l = cond["line"]
+      rest_s = %{"type" => "statements_node", "line" => l, "body" => hoist_list(rest)}
+      key = if t == "if_node", do: "subsequent", else: "else_clause"
+      [Map.put(cond, key, %{"type" => "else_node", "line" => l, "statements" => rest_s})]
+    else
+      [cond | hoist_list(rest)]
+    end
+  end
+
+  defp hoist_list([st | rest]), do: [st | hoist_list(rest)]
+  defp hoist_list([]), do: []
+
+  defp replace_retry(%{"type" => "retry_node"}, with), do: with
+  defp replace_retry(%{"type" => t} = n, _with) when t in ~w(begin_node def_node block_node lambda_node), do: n
+  defp replace_retry(%{} = n, with), do: Map.new(n, fn {k, v} -> {k, replace_retry(v, with)} end)
+  defp replace_retry(l, with) when is_list(l), do: Enum.map(l, &replace_retry(&1, with))
+  defp replace_retry(x, _), do: x
 
   defp scoped("Object", name), do: name
   defp scoped(owner, name), do: owner <> "::" <> name

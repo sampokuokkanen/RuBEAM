@@ -291,11 +291,24 @@ defmodule Corundum.Interpreter do
   defp node("begin_node", n, env) do
     body = fn env ->
       if n["rescue_clause"] do
+        # the env after each statement: what the rescue clause sees (as in
+        # Ruby, assignments before the raise stay)
+        slot = make_ref()
+
         try do
-          {v, env2} = ev(n["statements"], env)
+          stmts = (n["statements"] && n["statements"]["body"]) || []
+
+          {v, env2} =
+            Enum.reduce(stmts, {nil, env}, fn st, {_, env} ->
+              {v, env} = ev(st, env)
+              Process.put(slot, env)
+              {v, env}
+            end)
+
+          Process.delete(slot)
           if n["else_clause"], do: ev(n["else_clause"], env2), else: {v, env2}
         rescue
-          e -> rescue_with(n["rescue_clause"], e, __STACKTRACE__, env)
+          e -> rescue_with(n["rescue_clause"], e, __STACKTRACE__, Process.delete(slot) || env)
         end
       else
         ev(n["statements"], env)

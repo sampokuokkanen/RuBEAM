@@ -231,3 +231,42 @@ end
 c = Cache.new
 c.put(:a, 1)
 p c.get(:a), Thread::Mutex.new.synchronize { :ok }
+
+class Fetch
+  def initialize = (@tries = 0)
+  def get
+    begin
+      @tries += 1
+      raise ArgumentError, "flaky" if @tries < 3
+      "ok after #{@tries}"
+    rescue ArgumentError
+      retry
+    end
+  end
+end
+p Fetch.new.get
+attempts = 0
+r = begin
+  attempts += 1
+  raise "x" if attempts < 4
+  attempts * 10
+rescue => e
+  retry if attempts < 2
+  -1
+end
+p r, attempts
+class Time
+  class << self
+    def ===(other) = super || other == :fake
+  end
+end
+p Time === Time.now, Time === :fake, Time === 3
+
+a = 0
+begin
+  a += 1
+  raise "x"
+rescue
+  p a
+end
+p a

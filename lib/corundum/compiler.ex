@@ -48,6 +48,9 @@ defmodule Corundum.Compiler do
               self_boxed: false,
               # the enclosing block's box {ref, names}: break/next store it first
               block_box: nil,
+              # enclosing begin/rescue bodies [{slot_var, names, self?}]: their
+              # writes are saved so the rescue clause sees them (see c_begin)
+              rbox: [],
               rev: MapSet.new(),
               vecs: MapSet.new(),
               vec_sets: %{},
@@ -2384,7 +2387,13 @@ defmodule Corundum.Compiler do
       {quote(do: RT.captured_error(unquote(name))), ctx}
     else
       q = if MapSet.member?(ctx.vecs, name), do: quote(do: RT.to_vec(unquote(q))), else: q
-      {quote(do: unquote(v(name)) = unquote(q)), %{ctx | vars: MapSet.put(ctx.vars, name)}}
+      write = quote(do: unquote(v(name)) = unquote(q))
+      ctx = %{ctx | vars: MapSet.put(ctx.vars, name)}
+
+      case rbox_stores(ctx, name) do
+        [] -> {write, ctx}
+        stores -> {block([write | stores] ++ [v(name)]), ctx}
+      end
     end
   end
 
@@ -2402,9 +2411,8 @@ defmodule Corundum.Compiler do
 
       {block([
          quote(do: unquote(t) = unquote(q)),
-         quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(name)), unquote(t))}),
-         t
-       ]), ctx}
+         quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(name)), unquote(t))})
+       ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
     else
       {quote(do: RT.ivar_error(unquote(name))), ctx}
     end
@@ -2799,7 +2807,16 @@ defmodule Corundum.Compiler do
         |> threadable(ctx)
 
       {pre, ctx} = prebind(names, ctx)
-      {body, bctx} = c_seq(n["statements"], ctx, false)
+
+      # locals (and, in a mutating method, self) the body writes before raising
+      # are what the rescue clause sees, as in Ruby: saved at each write
+      body_names = MapSet.intersection(assigned(n["statements"]), MapSet.new(names)) |> MapSet.to_list() |> Enum.sort()
+      self? = ctx.mut? and ctx.kind == :instance and writes_ivar?(n["statements"])
+      slot = if clauses != [] and (body_names != [] or self?), do: Macro.var(:"rslot_#{System.unique_integer([:positive])}", nil)
+      bctx0 = if slot, do: %{ctx | rbox: [{slot, body_names, self?} | ctx.rbox]}, else: ctx
+
+      {body, bctx} = c_seq(n["statements"], bctx0, false)
+      bctx = %{bctx | rbox: ctx.rbox}
 
       body =
         if n["else_clause"] do
@@ -2846,12 +2863,23 @@ defmodule Corundum.Compiler do
 
               fallback = {:->, [], [[true], quote(do: reraise(unquote(err), __STACKTRACE__))]}
 
+              restore =
+                if slot do
+                  tup = rbox_tuple(body_names, self?)
+                  [quote(do: unquote(tup) = case Process.delete(unquote(slot)) do
+                       nil -> unquote(tup)
+                       saved -> saved
+                     end)]
+                else
+                  []
+                end
+
               [
                 rescue: [
                   {:->, [],
                    [
                      [err],
-                     block([
+                     block(restore ++ [
                        quote(do: Process.delete(:corundum_err_line)),
                        quote(do: unquote(exc) = Corundum.Interpreter.to_exception(unquote(err))),
                        {:cond, [], [[do: conds ++ [fallback]]]}
@@ -2862,12 +2890,34 @@ defmodule Corundum.Compiler do
             end
 
           after_part = if ens, do: [after: ens_q], else: []
-          {:try, [], [[do: wrap.(body)] ++ rescue_part ++ after_part]}
+          try = {:try, [], [[do: wrap.(if slot, do: block([body_with_cleanup(body, slot)]), else: body)] ++ rescue_part ++ after_part]}
+          if slot, do: block([quote(do: unquote(slot) = make_ref()), try]), else: try
         end)
 
       {q, ctx}
     end
   end
+
+  defp body_with_cleanup(body, slot) do
+    r = tmp()
+    block([quote(do: unquote(r) = unquote(body)), quote(do: Process.delete(unquote(slot))), r])
+  end
+
+  defp writes_ivar?(%{"type" => t}) when t in ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node instance_variable_and_write_node), do: true
+  defp writes_ivar?(%{"type" => t}) when t in ~w(def_node block_node lambda_node), do: false
+  defp writes_ivar?(%{} = n), do: Enum.any?(Map.values(n), &writes_ivar?/1)
+  defp writes_ivar?(l) when is_list(l), do: Enum.any?(l, &writes_ivar?/1)
+  defp writes_ivar?(_), do: false
+
+  # saves of the enclosing rescue boxes that hold `name` ("__self__": rb_self)
+  defp rbox_stores(ctx, name) do
+    for {slot, names, self?} <- ctx.rbox, name in names or (name == "__self__" and self?) do
+      quote(do: Process.put(unquote(slot), unquote(rbox_tuple(names, self?))))
+    end
+  end
+
+  defp rbox_tuple(names, self?),
+    do: {:{}, [], Enum.map(names, &v/1) ++ if(self?, do: [quote(do: rb_self)], else: [])}
 
   defp rescue_chain(nil), do: []
   defp rescue_chain(r), do: [r | rescue_chain(r["subsequent"])]
@@ -3213,6 +3263,7 @@ defmodule Corundum.Compiler do
         # a boxed self (see with_break): the block may mutate it
         self_boxed: "__self__" in boxed,
         block_box: box,
+        rbox: [],
         mut?: ctx.mut? or "__self__" in boxed
     }
 
@@ -4006,7 +4057,8 @@ defmodule Corundum.Compiler do
             {block([quote(do: {unquote(r), _, _} = unquote(call)), r]), ctx}
 
           {_, owner} -> {dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq]), ctx}
-          nil -> unsupported(n, "super into a builtin class method")
+          # into Class/Module's own method (`def self.===(o) = super || …`)
+          nil -> {quote(do: Corundum.Builtins.call(rb_self, unquote(name), Corundum.Interpreter.with_kw(unquote(aq), unquote(kw)), unquote(bq), env())), ctx}
         end
 
       true ->
