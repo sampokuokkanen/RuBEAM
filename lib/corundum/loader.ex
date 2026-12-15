@@ -50,6 +50,57 @@ defmodule Corundum.Loader do
     Enum.flat_map_reduce(stmts, seen, fn st, seen ->
       note_constants(st)
 
+      case glob_requires(st, file) do
+        nil -> expand_one(st, file, load_path, seen)
+        reqs -> expand_stmts(reqs, file, load_path, seen)
+      end
+    end)
+  end
+
+  # `Dir.glob(File.expand_path("core_ext/*.rb", __dir__)).sort.each { |path| require path }`
+  # (also `Dir[...]`): one `require "<file>"` per match, in sorted order
+  defp glob_requires(%{"type" => "call_node", "name" => "each", "receiver" => recv,
+                       "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => [body]}}} = c, file) do
+    recv =
+      case recv do
+        %{"type" => "call_node", "name" => "sort", "arguments" => nil, "block" => nil, "receiver" => r} -> r
+        r -> r
+      end
+
+    with %{"type" => "call_node", "name" => g, "receiver" => %{"type" => "constant_read_node", "name" => "Dir"},
+           "arguments" => %{"arguments" => [pat]}} when g in ["glob", "[]"] <- recv,
+         {:ok, pattern} <- glob_pattern(pat, file),
+         %{"parameters" => %{"requireds" => [%{"name" => var}]}} <- bp,
+         %{"type" => "call_node", "receiver" => nil, "name" => req, "block" => nil,
+           "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => ^var}]}} when req in ["require", "require_relative"] <- body do
+      l = c["line"]
+
+      for path <- pattern |> Path.wildcard() |> Enum.sort() do
+        %{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "line" => l,
+          "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "string_node", "unescaped" => path, "line" => l}]}}
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp glob_requires(_, _), do: nil
+
+  # (the parser has already made `__dir__` a string)
+  defp glob_pattern(%{"type" => "string_node", "unescaped" => p}, file), do: {:ok, Path.expand(p, Path.dirname(file))}
+
+  defp glob_pattern(%{"type" => "call_node", "name" => "expand_path", "receiver" => %{"type" => "constant_read_node", "name" => "File"},
+                      "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => p}, dir]}}, file) do
+    case dir do
+      %{"type" => "string_node", "unescaped" => d} -> {:ok, Path.expand(p, d)}
+      %{"type" => "call_node", "name" => "__dir__", "receiver" => nil} -> {:ok, Path.expand(p, Path.dirname(file))}
+      _ -> :error
+    end
+  end
+
+  defp glob_pattern(_, _), do: :error
+
+  defp expand_one(st, file, load_path, seen) do
       case required(st) do
         nil ->
           # requires nested in module bodies, conditionals or methods load first
@@ -97,7 +148,6 @@ defmodule Corundum.Loader do
               end
           end
       end
-    end)
   end
 
   # defs in a patch's appended code replace the gem's (see Namespaces.merge_classes)
@@ -575,6 +625,11 @@ defmodule Corundum.Loader do
 
   defp resolve("require_relative", name, file, _lp) do
     path = Path.expand(with_ext(name), Path.dirname(file))
+    if File.regular?(path), do: path
+  end
+
+  defp resolve_path("/" <> _ = name, _file, _load_path) do
+    path = with_ext(name)
     if File.regular?(path), do: path
   end
 

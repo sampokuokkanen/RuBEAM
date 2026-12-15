@@ -23,6 +23,7 @@ defmodule Corundum.Lower do
 
   def run(ast) do
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
+    Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
     ast = update_in(ast, ["statements"], &(&1 && reopen_loops(&1)))
     walk(ast, "Object")
   end
@@ -35,6 +36,40 @@ defmodule Corundum.Lower do
     do: %{b | "body" => Enum.flat_map(stmts, &reopen_loop/1)}
 
   defp reopen_loops(other), do: other
+
+  # names defined with `module` anywhere (last path segment and full path)
+  defp module_names(%{"type" => "module_node"} = n, acc) do
+    acc =
+      case Corundum.Compiler.Namespaces.path_name(n["constant_path"]) do
+        nil -> acc
+        p -> acc |> MapSet.put(p) |> MapSet.put(p |> String.split("::") |> List.last())
+      end
+
+    module_names(n["body"], acc)
+  end
+
+  defp module_names(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> module_names(v, acc) end)
+  defp module_names(l, acc) when is_list(l), do: Enum.reduce(l, acc, &module_names/2)
+  defp module_names(_, acc), do: acc
+
+  # top level `Integer.include M` / `Foo::Bar.prepend M`: a reopening with `include M`
+  defp reopen_loop(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "block" => nil,
+                     "arguments" => %{"arguments" => [_ | _] = mods}} = c)
+       when m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] do
+    name = Corundum.Compiler.Namespaces.path_name(r)
+
+    if name && Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"])) do
+      l = c["line"]
+      mods_set = Process.get({__MODULE__, :module_names}, MapSet.new())
+      type = if MapSet.member?(mods_set, name), do: "module_node", else: "class_node"
+
+      [%{"type" => type, "line" => l, "name" => name |> String.split("::") |> List.last(), "superclass" => nil,
+         "constant_path" => r,
+         "body" => %{"type" => "statements_node", "line" => l, "body" => [%{c | "receiver" => nil}]}}]
+    else
+      [c]
+    end
+  end
 
   defp reopen_loop(%{"type" => "call_node", "name" => each, "receiver" => %{"type" => "array_node", "elements" => els},
                      "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => body}}} = c)
@@ -445,6 +480,31 @@ defmodule Corundum.Lower do
       names when is_list(names) ->
         names
         |> Enum.map(&"def #{&1}=(value)\n  @#{&1} = value\nend")
+        |> Enum.join("\n")
+        |> generated(c["line"], owner)
+
+      _ ->
+        [walk(c, owner)]
+    end
+  end
+
+  # ActiveSupport's `attr_internal :foo`: accessors over `@_foo` (the default
+  # attr_internal_naming_format)
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => args}} = c, owner)
+       when m in ~w(attr_internal attr_internal_accessor attr_internal_reader attr_internal_writer) do
+    case literal_strings(args) do
+      names when is_list(names) ->
+        names
+        |> Enum.flat_map(fn n ->
+          r = "def #{n}\n  @_#{n}\nend"
+          w = "def #{n}=(value)\n  @_#{n} = value\nend"
+
+          case m do
+            "attr_internal_reader" -> [r]
+            "attr_internal_writer" -> [w]
+            _ -> [r, w]
+          end
+        end)
         |> Enum.join("\n")
         |> generated(c["line"], owner)
 

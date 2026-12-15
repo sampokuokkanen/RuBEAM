@@ -497,5 +497,6 @@ defmodule Corundum.Regexp do
   def md({:match, s, idxs, _}, "end", [n], _, _), do: (case Enum.at(idxs, n) do {b, l} when b >= 0 -> char_index(s, b + l); _ -> nil end)
   def md(m, "values_at", ns, _, _), do: Enum.map(ns, &group(m, &1))
   def md(m, "inspect", [], _, _), do: "#<MatchData #{Kernel.inspect(group(m, 0))}>"
-  def md(_, n, _, _, _), do: RubyError.raise!("NoMethodError", "undefined method '#{n}' for an instance of MatchData")
+  # anything else is an Object method (nil?, is_a?, …): see Builtins.call
+  def md(_, _, _, _, _), do: :__not_md__
 end

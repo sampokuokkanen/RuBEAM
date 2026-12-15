@@ -106,6 +106,24 @@ defmodule Corundum.Desugar do
              (t == "constant_read_node" or (t == "constant_path_node" and :erlang.map_get("parent", r) == nil)),
       do: run(%{c | "receiver" => nil})
 
+  # ActiveSupport's `x.try { upcase }`: a block without parameters runs with
+  # self = x (try checks block.arity, which compiled blocks don't keep)
+  def run(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => nil,
+            "block" => %{"type" => "block_node", "parameters" => nil, "body" => body} = blk} = c)
+      when n in ["try", "try!"] and r != nil do
+    l = c["line"]
+    rd = %{"type" => "local_variable_read_node", "name" => "__try_self", "line" => l, "depth" => 0}
+
+    inner = %{"type" => "call_node", "name" => "instance_eval", "receiver" => rd, "arguments" => nil, "line" => l,
+              "block" => %{"type" => "block_node", "parameters" => nil, "body" => body, "line" => l}}
+
+    params = %{"type" => "block_parameters_node", "line" => l,
+               "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => "__try_self", "line" => l}],
+                                 "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil}}
+
+    run(%{c | "block" => %{blk | "parameters" => params, "body" => %{"type" => "statements_node", "line" => l, "body" => [inner]}}})
+  end
+
   # `Proc.new { … }` is `proc { … }`
   def run(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Proc"},
             "arguments" => nil, "block" => %{"type" => "block_node"}} = c),

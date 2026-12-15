@@ -56,7 +56,12 @@ class Time
     __local(ns)
   end
 
-  def self.utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, usec = 0)
+  def self.utc(*args)
+    return utc(*__civil_args(args)) if args.size == 10
+    __utc(*args)
+  end
+
+  def self.__utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, usec = 0)
     s, frac = __split_sec(s)
     __raw(__native__(:Time, :from_civil, y, __month(mo), d, h, mi, s, 0) + frac + (usec * 1000).round, nil)
   end
@@ -70,8 +75,16 @@ class Time
   end
 
   def self.gm(*args) = utc(*args)
-  def self.local(*args) = new(*args)
-  def self.mktime(*args) = new(*args)
+  def self.local(*args) = new(*__civil_args(args))
+  def self.mktime(*args) = local(*args)
+
+  # the 10-argument form of Time.local/utc (Time#to_a order):
+  # sec, min, hour, day, month, year, wday, yday, isdst, zone
+  def self.__civil_args(args)
+    return args unless args.size == 10
+    sec, min, hour, day, month, year = args
+    [year, month, day, hour, min, sec]
+  end
 
   def self.__month(mo)
     raise ArgumentError, "mon out of range" if mo.is_a?(Integer) && (mo < 1 || mo > 12)

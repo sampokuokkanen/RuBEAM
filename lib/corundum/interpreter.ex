@@ -964,9 +964,12 @@ defmodule Corundum.Interpreter do
 
   def user_method({:class, c}, name, program, allow_private) do
     find_in_chain(c, program, fn k -> Map.get(k.smethods, name) end) ||
+      # a class is a Class and a Module: their reopenings (`class Module; def module_parent`)
+      Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && public_method(Map.get(program.classes[k].methods, name), allow_private) end) ||
       (allow_private && find_in_chain("Object", program, fn k -> Map.get(k.methods, name) end)) ||
       nil
   end
+
 
   def user_method(recv, name, program, allow_private) do
     found =
@@ -981,6 +984,10 @@ defmodule Corundum.Interpreter do
       other -> other
     end
   end
+
+  defp public_method(%Method{private: true}, false), do: nil
+  defp public_method({:compiled, _, _, true}, false), do: nil
+  defp public_method(m, _), do: m
 
   def find_in_chain(nil, _program, _f), do: nil
 

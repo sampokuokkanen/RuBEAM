@@ -116,6 +116,39 @@ defmodule Corundum.Builtins do
   end
 
   defp k("Float", [n], _, _) when is_number(n), do: {:ok, n * 1.0}
+
+  # Integer("x", exception: false) / Float(v, exception: false): nil instead of raising
+  defp k(f, [v, {:hash, [{{:sym, "exception"}, ex}]}], blk, env) when f in ["Integer", "Float"] do
+    if Values.truthy(ex) do
+      k(f, [v], blk, env)
+    else
+      try do
+        k(f, [v], blk, env)
+      rescue
+        RubyError -> {:ok, nil}
+      end
+    end
+  end
+
+  defp k("Integer", [s, base], _, _) when is_binary(s) and is_integer(base) do
+    t = s |> String.trim() |> String.replace("_", "")
+    t = if base == 16, do: String.replace_prefix(t, "0x", ""), else: t
+    t = if base == 2, do: String.replace_prefix(t, "0b", ""), else: t
+
+    case Integer.parse(t, base) do
+      {n, ""} -> {:ok, n}
+      _ -> err("ArgumentError", "invalid value for Integer(): #{inspect(s)}")
+    end
+  end
+
+  defp k(f, [nil], _, _) when f in ["Integer", "Float"], do: err("TypeError", "can't convert nil into #{f}")
+
+  defp k("Float", [v], _, env) when not is_binary(v), do: {:ok, I.call(v, "to_f", [], nil, nil, env)}
+
+  defp k("Integer", [v], _, env) when not is_binary(v) do
+    m = if I.call(v, "respond_to?", [{:sym, "to_int"}], nil, nil, env), do: "to_int", else: "to_i"
+    {:ok, I.call(v, m, [], nil, nil, env)}
+  end
   defp k("String", [v], _, env), do: {:ok, str(v, env)}
   defp k("Array", [v], _, _), do: {:ok, Values.to_list(v)}
 
@@ -659,7 +692,12 @@ defmodule Corundum.Builtins do
     do: generic(r, name, args, blk, env)
 
   def call({:regex, _, _} = r, name, args, blk, env), do: Corundum.Regexp.re(r, name, args, blk, env)
-  def call({:match, _, _, _} = r, name, args, blk, env), do: Corundum.Regexp.md(r, name, args, blk, env)
+  def call({:match, _, _, _} = r, name, args, blk, env) do
+    case Corundum.Regexp.md(r, name, args, blk, env) do
+      :__not_md__ -> generic(r, name, args, blk, env)
+      v -> v
+    end
+  end
   def call(r, name, args, blk, env) when is_function(r), do: prc(r, name, args, blk, env)
 
   def call(r, name, args, blk, env) when is_struct(r, Proc) or elem(r, 0) in [:symproc, :compose],
@@ -790,19 +828,28 @@ defmodule Corundum.Builtins do
   defp klass("Encoding", "find", [name], _, _), do: Corundum.Encoding.find(name)
   defp klass("Encoding", "default_external", [], _, _), do: {:encoding, "UTF-8"}
   defp klass("Encoding", "default_internal", [], _, _), do: nil
-  defp klass("Math", "sqrt", [x], _, _), do: :math.sqrt(x)
-  defp klass("Math", "cbrt", [x], _, _), do: if(x < 0, do: -:math.pow(-x, 1 / 3), else: :math.pow(x, 1 / 3))
-  defp klass("Math", "log", [x], _, _), do: :math.log(x)
-  defp klass("Math", "log", [x, b], _, _), do: :math.log(x) / :math.log(b)
-  defp klass("Math", "log2", [x], _, _), do: :math.log2(x)
-  defp klass("Math", "log10", [x], _, _), do: :math.log10(x)
-  defp klass("Math", "hypot", [a, b], _, _), do: :math.sqrt(a * a + b * b)
-
-  defp klass("Math", f, [x], _, _) when f in ~w(sin cos tan atan exp),
-    do: apply(:math, String.to_existing_atom(f), [x])
+  # Math converts its arguments with to_f (BigDecimal, Rational, …)
+  defp klass("Math", f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
 
   defp klass("Integer", "sqrt", [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
   defp klass(c, n, a, b, env), do: generic({:class, c}, n, a, b, env)
+
+  defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity], do: x
+  defp math_float(nil, _env), do: err("TypeError", "can't convert nil into Float")
+  defp math_float(x, _env) when is_binary(x), do: err("TypeError", "can't convert String into Float")
+  defp math_float(x, env), do: I.call(x, "to_f", [], nil, nil, env)
+
+  defp math("sqrt", [x], _, _), do: :math.sqrt(x)
+  defp math("cbrt", [x], _, _), do: if(x < 0, do: -:math.pow(-x, 1 / 3), else: :math.pow(x, 1 / 3))
+  defp math("log", [x], _, _), do: :math.log(x)
+  defp math("log", [x, b], _, _), do: :math.log(x) / :math.log(b)
+  defp math("log2", [x], _, _), do: :math.log2(x)
+  defp math("log10", [x], _, _), do: :math.log10(x)
+  defp math("hypot", [a, b], _, _), do: :math.sqrt(a * a + b * b)
+
+  defp math(f, [x], _, _) when f in ~w(sin cos tan atan exp),
+    do: apply(:math, String.to_existing_atom(f), [x])
+  defp math(f, args, blk, env), do: generic({:class, "Math"}, f, args, blk, env)
 
   # --- Numbers -----------------------------------------------------------
   defp num(a, "+", [b], _, _) when is_number(b), do: a + b
@@ -1856,6 +1903,8 @@ defmodule Corundum.Builtins do
   defp prc(pr, "to_proc", [], _, _), do: pr
   defp prc(%Proc{lambda: l}, "lambda?", [], _, _), do: l
   defp prc(%Proc{params: ps}, "arity", [], _, _), do: length(ps.req)
+  # a compiled block doesn't keep its parameter list: arity unknown, as for |*a|
+  defp prc(f, "arity", [], _, _) when is_function(f), do: -1
   defp prc(%Proc{lambda: true}, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Proc (lambda)>"
   defp prc(_, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Proc>"
 
@@ -1904,6 +1953,9 @@ defmodule Corundum.Builtins do
 
   defp obj(%Obj{ivars: iv}, "instance_variables", [], _, _), do: iv |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
   defp obj(%Obj{ivars: iv}, "instance_variable_get", [{:sym, n}], _, _), do: Map.get(iv, String.to_atom(n))
+
+  # Module.new / Class.new without a constant: anonymous
+  defp obj(%Obj{class: c}, "name", [], _, _) when c in ["Module", "Class"], do: nil
 
   defp obj(%Obj{} = o, "cause", [], _, env) do
     if Values.is_a?(o, "Exception", env.program), do: o.ivars[:__cause], else: generic(o, "cause", [], nil, env)
