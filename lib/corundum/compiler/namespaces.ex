@@ -20,6 +20,9 @@ defmodule Corundum.Compiler.Namespaces do
     stmts = stmts |> Corundum.Compiler.Structs.run() |> Enum.map(&builtin_module/1)
     # every constant the program defines, for compile-time `defined?(X)`
     Process.put({__MODULE__, :known}, known_constants(stmts, [], MapSet.new()))
+    # modules with `extend self` (or a bare module_function) in any reopening:
+    # Ruby makes all their instance methods singleton methods too
+    Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
     stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> mixins()
   end
 
@@ -41,6 +44,28 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   defp builtin_module(n), do: n
+
+  defp function_modules(%{"type" => "module_node"} = n, lex, acc) do
+    name = path_name(n["constant_path"]) || n["name"]
+    full = qualify(name, lex)
+    body = (n["body"] && n["body"]["body"]) || []
+
+    acc =
+      if Enum.any?(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}}, &1)),
+        do: MapSet.put(acc, full),
+        else: acc
+
+    function_modules(body, [full | lex], acc)
+  end
+
+  defp function_modules(%{"type" => "class_node"} = n, lex, acc) do
+    name = path_name(n["constant_path"]) || n["name"]
+    function_modules((n["body"] && n["body"]["body"]) || [], [qualify(name, lex) | lex], acc)
+  end
+
+  defp function_modules(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &function_modules(&1, lex, &2))
+  defp function_modules(%{"type" => "statements_node", "body" => b}, lex, acc), do: function_modules(b, lex, acc)
+  defp function_modules(_, _lex, acc), do: acc
 
   defp known_constants(%{"type" => t} = n, lex, acc) when t in ["class_node", "module_node"] do
     name = path_name(n["constant_path"]) || n["name"]
@@ -599,11 +624,12 @@ defmodule Corundum.Compiler.Namespaces do
     stmts = m["body"] |> body_list() |> static_branches() |> locals_to_consts()
 
     function_mode? =
-      Enum.any?(stmts, fn
-        %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} -> true
-        %{"type" => "call_node", "receiver" => nil, "name" => "module_function"} -> true
-        _ -> false
-      end)
+      MapSet.member?(Process.get({__MODULE__, :function_modules}, MapSet.new()), full) or
+        Enum.any?(stmts, fn
+          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} -> true
+          %{"type" => "call_node", "receiver" => nil, "name" => "module_function"} -> true
+          _ -> false
+        end)
 
     # value constants this body builds (`BUGGY = STANDARD.dup`)
     own_consts = for %{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c
@@ -1009,16 +1035,34 @@ defmodule Corundum.Compiler.Namespaces do
                 src when src in [nil, false] and not final? ->
                   nil
 
-                # alias of an attr_reader etc.: a forwarding method
+                # alias of an attr_reader, a builtin (`alias starts_with? start_with?`)…:
+                # a method forwarding its arguments
                 src when src in [nil, false] ->
+                  l = st["line"]
+                  rd = fn n -> %{"type" => "local_variable_read_node", "name" => n, "line" => l} end
+                  setter? = String.ends_with?(old, "=") and old not in ["==", "!=", "<=", ">=", "==="]
+
+                  {params, args, blk} =
+                    if setter? do
+                      {%{"type" => "parameters_node", "requireds" => [%{"type" => "required_parameter_node", "name" => "__av", "line" => l}], "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil, "line" => l},
+                       %{"type" => "arguments_node", "line" => l, "arguments" => [rd.("__av")]}, nil}
+                    else
+                      {%{"type" => "parameters_node", "requireds" => [], "optionals" => [], "posts" => [], "keywords" => [], "line" => l,
+                         "rest" => %{"type" => "rest_parameter_node", "name" => "__aargs", "line" => l},
+                         "keyword_rest" => nil,
+                         "block" => %{"type" => "block_parameter_node", "name" => "__ablk", "line" => l}},
+                       %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "splat_node", "expression" => rd.("__aargs"), "line" => l}]},
+                       %{"type" => "block_argument_node", "expression" => rd.("__ablk"), "line" => l}}
+                    end
+
                   %{
                     "type" => "def_node",
                     "name" => new,
-                    "line" => st["line"],
+                    "line" => l,
                     "receiver" => if(singleton, do: %{"type" => "self_node"}),
-                    "parameters" => nil,
-                    "body" => %{"type" => "statements_node", "line" => st["line"], "body" => [
-                      %{"type" => "call_node", "receiver" => nil, "name" => old, "arguments" => nil, "block" => nil, "line" => st["line"]}
+                    "parameters" => params,
+                    "body" => %{"type" => "statements_node", "line" => l, "body" => [
+                      %{"type" => "call_node", "receiver" => if(setter?, do: %{"type" => "self_node", "line" => l}), "name" => old, "arguments" => args, "block" => blk, "line" => l}
                     ]}
                   }
 

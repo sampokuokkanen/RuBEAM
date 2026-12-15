@@ -534,8 +534,14 @@ defmodule Corundum.Builtins do
   def call({:dhash, p, _}, name, args, blk, env), do: hsh({:hash, p}, name, args, blk, env)
   def call({:range, _, _, _} = r, name, args, blk, env), do: rng(r, name, args, blk, env)
   def call({:future, _} = r, name, args, blk, env), do: future(r, name, args, blk, env)
-  def call(%Obj{ivars: %{__value__: v}} = r, name, args, blk, env) when name not in @value_obj_methods,
-    do: value_result(r, v, name, call(v, name, args, blk, env))
+  def call(%Obj{ivars: %{__value__: v}} = r, name, args, blk, env) when name not in @value_obj_methods do
+    # a method the value doesn't have goes to the class's method_missing
+    # (StringInquirer#ab?), when it defines one
+    if Corundum.MethodTables.responds?(Values.class_of(v), name) == false and
+         I.user_method(r, "method_missing", env.program, false) != nil,
+       do: I.call(r, "method_missing", [{:sym, name} | args], nil, blk, env),
+       else: value_result(r, v, name, call(v, name, args, blk, env))
+  end
 
   def call(%Obj{} = r, name, args, blk, env), do: obj(r, name, args, blk, env)
 
@@ -877,6 +883,7 @@ defmodule Corundum.Builtins do
   defp string(s, "b", [], _, _), do: s
   defp string(s, "bytesize", [], _, _), do: byte_size(s)
   defp string(s, "valid_encoding?", [], _, _), do: String.valid?(s)
+  defp string(s, "ascii_only?", [], _, _), do: :binary.bin_to_list(s) |> Enum.all?(&(&1 < 128))
   defp string(s, "scrub", [], _, _), do: String.replace_invalid(s, "\uFFFD")
   defp string(s, "scrub", [rep], _, _) when is_binary(rep), do: String.replace_invalid(s, rep)
   defp string(s, "unicode_normalize", [], _, _), do: :unicode.characters_to_nfc_binary(s)
@@ -1009,6 +1016,43 @@ defmodule Corundum.Builtins do
 
   defp string(s, "count", [_ | _] = sets, _, _) when is_binary(hd(sets)),
     do: s |> String.graphemes() |> Enum.count(&in_sets?(&1, sets))
+  # runs of the same character (in the sets, when given) collapse to one
+  defp string(s, "squeeze", sets, _, _) when sets == [] or is_binary(hd(sets)) do
+    s
+    |> String.graphemes()
+    |> Enum.chunk_by(& &1)
+    |> Enum.map_join(fn [c | _] = run -> if sets == [] or in_sets?(c, sets), do: c, else: Enum.join(run) end)
+  end
+
+  defp string(s, "swapcase", [], _, _),
+    do: s |> String.graphemes() |> Enum.map_join(fn c -> if (u = String.upcase(c)) != c, do: u, else: String.downcase(c) end)
+
+  defp string(s, "chr", [], _, _), do: String.first(s) || ""
+  defp string(s, "dedup", [], _, _), do: s
+  defp string(s, "grapheme_clusters", [], _, _), do: String.graphemes(s)
+  defp string(s, "unicode_normalized?", [], _, _), do: :unicode.characters_to_nfc_binary(s) == s
+  defp string(s, "sum", bits, _, _), do: rem(Enum.sum(:binary.bin_to_list(s)), Integer.pow(2, List.first(bits, 16)))
+
+  defp string(s, "each_codepoint", [], nil, _), do: {:enum, String.to_charlist(s), "map"}
+
+  defp string(s, "oct", [], _, _) do
+    t = String.trim_leading(s)
+    {sign, t} = if String.starts_with?(t, "-"), do: {-1, String.slice(t, 1..-1//1)}, else: {1, String.trim_leading(t, "+")}
+
+    {base, digits} =
+      case String.downcase(String.slice(t, 0, 2)) do
+        "0x" -> {16, String.slice(t, 2..-1//1)}
+        "0b" -> {2, String.slice(t, 2..-1//1)}
+        "0o" -> {8, String.slice(t, 2..-1//1)}
+        _ -> {8, t}
+      end
+
+    case Integer.parse(String.replace(digits, "_", ""), base) do
+      {v, _} -> sign * v
+      :error -> 0
+    end
+  end
+
   defp string(s, n, [], _, _) when n in ["succ", "next"], do: Corundum.Str.succ(s)
   defp string(s, "upto", [b | ex], nil, _), do: Corundum.Str.upto(s, b, ex == [true])
   defp string(s, "upto", [b | ex], blk, env), do: (Enum.each(Corundum.Str.upto(s, b, ex == [true]), &yield1(blk, &1, env)); s)
@@ -1123,6 +1167,13 @@ defmodule Corundum.Builtins do
   defp sym({:sym, s}, n, [], _, _) when n in ["length", "size"], do: String.length(s)
   defp sym({:sym, s}, "upcase", [], _, _), do: {:sym, String.upcase(s)}
   defp sym(a, "<=>", [b], _, env), do: I.compare(a, b, env)
+  # String-like queries answer from the name; case changes and succ give a Symbol
+  defp sym({:sym, s}, n, args, blk, env)
+       when n in ~w(start_with? end_with? [] slice empty? =~ match match? encoding casecmp casecmp?),
+       do: string(s, n, Enum.map(args, fn {:sym, x} when n in ~w(casecmp casecmp?) -> x; a -> a end), blk, env)
+
+  defp sym({:sym, s}, n, [], blk, env) when n in ~w(downcase capitalize swapcase succ next),
+    do: {:sym, string(s, n, [], blk, env)}
   defp sym(r, n, args, blk, env), do: generic(r, n, args, blk, env)
 
   # --- Array -------------------------------------------------------------
@@ -1673,6 +1724,8 @@ defmodule Corundum.Builtins do
   defp generic(r, n, [], blk, env) when n in ["then", "yield_self"] and blk != nil, do: yield1(blk, r, env)
   defp generic(r, "tap", [], blk, env) when blk != nil, do: (yield1(blk, r, env); r)
   defp generic(r, n, [], _, _) when n in ["hash", "object_id"], do: :erlang.phash2(r)
+  defp generic(r, "respond_to?", [m | rest], blk, env) when is_binary(m), do: generic(r, "respond_to?", [{:sym, m} | rest], blk, env)
+
   defp generic(%Obj{} = r, "respond_to?", [{:sym, m} | rest], _, env) do
     I.responds?(r, m, env) or
       (I.user_method(r, "respond_to_missing?", env.program, false) != nil and

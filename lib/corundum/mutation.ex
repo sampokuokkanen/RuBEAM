@@ -205,12 +205,25 @@ defmodule Corundum.Mutation do
       call = fn recv, nm, list -> %{"type" => "call_node", "receiver" => recv, "name" => nm, "arguments" => args.(list), "block" => nil, "line" => l} end
       ixs = Enum.map(idx, fn {nm, _} -> rd.(nm) end)
 
+      orig = "__io#{u}"
+
+      # written back only when the element changed: a by-name guess (`to_i`
+      # mutates in some class) mustn't write into a MatchData/frozen value
+      back = %{
+        "type" => "unless_node",
+        "line" => l,
+        "predicate" => call.(rd.(t), "equal?", [rd.(orig)]),
+        "statements" => %{"type" => "statements_node", "line" => l, "body" => [call.(r["receiver"], "[]=", ixs ++ [rd.(t)])]},
+        "else_clause" => nil
+      }
+
       stmts =
         Enum.map(idx, fn {nm, a} -> w.(nm, a) end) ++
           [
             w.(t, call.(r["receiver"], "[]", ixs)),
+            w.(orig, rd.(t)),
             w.(res, %{n | "receiver" => rd.(t)}),
-            call.(r["receiver"], "[]=", ixs ++ [rd.(t)]),
+            back,
             rd.(res)
           ]
 

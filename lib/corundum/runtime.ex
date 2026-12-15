@@ -239,6 +239,12 @@ defmodule Corundum.Runtime do
 
   def set_civar(_main, _self, name, _v), do: ivar_error(Atom.to_string(name))
 
+  @doc "a value-class instance (`class X < String`) built from new's arguments, as the builtin new would"
+  def value_init(_env, obj, _base, [], nil, nil), do: obj
+
+  def value_init(env, %Obj{ivars: iv} = obj, base, args, kw, blk),
+    do: %{obj | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, I.with_kw(args, kw || []), blk, env))}
+
   def kw_or_nil([]), do: nil
   def kw_or_nil(kw), do: kw
 
@@ -367,6 +373,13 @@ defmodule Corundum.Runtime do
 
   # --- objects -----------------------------------------------------------
   def default_init(env, obj, args, kw), do: I.default_init(obj, args, kw, env)
+
+  # `super(str)` from a String/Array/Hash subclass's initialize: the builtin
+  # initialize sets the wrapped value
+  def super_default_init(env, %Obj{ivars: %{__value__: v} = iv} = self, sup, args, kw) when args != [] or kw not in [nil, []] do
+    base = Corundum.Values.value_base(sup, env.program) || Corundum.Values.class_of(v)
+    %{self | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, I.with_kw(args, kw || []), nil, env))}
+  end
 
   def super_default_init(env, %Obj{} = self, sup, args, kw) do
     base = I.default_init(%Obj{class: sup}, args, kw, env)

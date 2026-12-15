@@ -678,6 +678,11 @@ defmodule Corundum.Lower do
     Enum.all?(stmts, fn
       %{"type" => t} when t in ["def_node", "alias_method_node", "alias_node", "undef_node"] -> true
       %{"type" => "call_node", "receiver" => nil, "name" => n} -> n in @defining
+      # `if m.respond_to?(m)` around definitions: decided per value when unrolled
+      %{"type" => t, "predicate" => %{"type" => "call_node", "name" => "respond_to?"}, "statements" => st} = n
+      when t in ["if_node", "unless_node"] ->
+        definitional?(st) and (n["subsequent"] == nil and n["else_clause"] == nil)
+
       _ -> false
     end)
   end
@@ -730,8 +735,24 @@ defmodule Corundum.Lower do
   # "#{m}!" interpolations fold to plain strings
   defp unroll(vals, var, body) do
     stmts = (body && body["body"]) || []
-    Enum.flat_map(vals, fn v -> Enum.map(stmts, &subst(&1, var, v)) end)
+    Enum.flat_map(vals, fn v -> stmts |> Enum.map(&subst(&1, var, v)) |> Enum.flat_map(&fold_respond_to/1) end)
   end
+
+  # `"capitalize".respond_to?("capitalize")` after substitution: a String method?
+  defp fold_respond_to(%{"type" => t, "predicate" => %{"type" => "call_node", "name" => "respond_to?",
+                          "receiver" => %{"type" => "string_node"}, "arguments" => %{"arguments" => [arg]}}} = n)
+       when t in ["if_node", "unless_node"] do
+    case literal_name(arg) do
+      {:ok, m} ->
+        yes = Corundum.MethodTables.responds?("String", m) == true
+        if (t == "if_node") == yes, do: (n["statements"] && n["statements"]["body"]) || [], else: []
+
+      _ ->
+        [n]
+    end
+  end
+
+  defp fold_respond_to(st), do: [st]
 
   defp subst(%{"type" => "local_variable_read_node", "name" => n} = r, n, v),
     do: %{"type" => "string_node", "unescaped" => v, "line" => r["line"]}

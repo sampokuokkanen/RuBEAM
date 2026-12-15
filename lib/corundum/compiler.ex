@@ -154,6 +154,40 @@ defmodule Corundum.Compiler do
     Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
   end
 
+  # does a block body mutate one of its parameters (`c.x = 1`, `c << x`,
+  # `c[k] = v`, a mutating method)? Nested blocks count too.
+  defp mutates_params?(stmts, params, ctx) do
+    ps = MapSet.new(params)
+
+    walk = fn walk, node ->
+      case node do
+        %{"type" => "call_node", "name" => m, "receiver" => r} = c when r != nil ->
+          root = param_root(r)
+
+          hit =
+            root != nil and MapSet.member?(ps, root) and
+              ((String.ends_with?(m, "=") and m not in ["==", "!=", "<=", ">=", "==="]) or
+                 Corundum.Mutation.mutator?(m) or Map.has_key?(ctx.mut, m))
+
+          hit or Enum.any?(Map.values(c), &walk.(walk, &1))
+
+        %{"type" => t, "receiver" => r} when t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node",
+                                                    "call_or_write_node", "call_and_write_node", "call_operator_write_node"] ->
+          (param_root(r) != nil and MapSet.member?(ps, param_root(r))) or Enum.any?(Map.values(node), &walk.(walk, &1))
+
+        %{} = m -> Enum.any?(Map.values(m), &walk.(walk, &1))
+        l when is_list(l) -> Enum.any?(l, &walk.(walk, &1))
+        _ -> false
+      end
+    end
+
+    walk.(walk, stmts)
+  end
+
+  defp param_root(%{"type" => "local_variable_read_node", "name" => n}), do: n
+  defp param_root(%{"type" => "call_node", "receiver" => r}) when r != nil, do: param_root(r)
+  defp param_root(_), do: nil
+
   # does a constant's initializer read a top-level local (outside blocks)?
   defp reads_local?(%{"type" => "local_variable_read_node"}), do: true
   defp reads_local?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node", "class_node", "module_node"], do: false
@@ -638,6 +672,12 @@ defmodule Corundum.Compiler do
       end
 
     base = value_base(ctx, info.name)
+
+    # `class StringInquirer < String` with no initialize: `new("x")` is the value
+    new_body =
+      if base && init_owner == nil,
+        do: quote(do: RT.value_init(env(), obj, unquote(base), args, kw, blk)),
+        else: new_body
 
     new_obj =
       if base,
@@ -2216,6 +2256,68 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # `yield @config` / `yield x`: the block may hand back its mutated
+  # parameters; the variables passed are rebound to them
+  defp node("yield_node", %{"arguments" => %{"arguments" => [_ | _] = args}} = n, ctx)
+       when not is_map_key(n, "__yb") and ctx.method != nil do
+    plain = Enum.all?(args, &(&1["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node", "forwarding_arguments_node"]))
+    assignable = for {%{"type" => t} = a, i} <- Enum.with_index(args), t in ["local_variable_read_node", "instance_variable_read_node"], do: {a, i}
+
+    if plain and assignable != [] do
+      l = n["line"]
+      id = System.unique_integer([:positive])
+      res = "__ybr#{id}"
+
+      writes =
+        for {a, i} <- assignable do
+          pick = %{"type" => "__yb_pick", "id" => id, "i" => i, "cur" => a, "line" => l}
+          type = if a["type"] == "local_variable_read_node", do: "local_variable_write_node", else: "instance_variable_write_node"
+          %{"type" => type, "name" => a["name"], "value" => pick, "line" => l}
+        end
+
+      stmts =
+        [%{"type" => "local_variable_write_node", "name" => res, "line" => l, "value" => %{"type" => "__yb_yield", "id" => id, "yield" => n, "line" => l}}] ++
+          writes ++ [%{"type" => "local_variable_read_node", "name" => res, "line" => l}]
+
+      c(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}}, ctx)
+    else
+      node("yield_node", Map.put(n, "__yb", true), ctx)
+    end
+  end
+
+  defp node("__yb_yield", %{"id" => id, "yield" => y}, ctx) do
+    {aq, _kw, ctx} = c_args(y["arguments"], ctx)
+
+    {quote do
+       rb_yargs = unquote(aq)
+       Process.delete(:corundum_yb)
+
+       rb_yres =
+         case rb_blk do
+           f when is_function(f, 1) -> f.(rb_yargs)
+           b -> RT.yield_block(env(), b, rb_yargs)
+         end
+
+       case Process.delete(:corundum_yb) do
+         {a, vals} when a === rb_yargs -> Process.put({:corundum_ybv, unquote(id)}, vals)
+         _ -> Process.delete({:corundum_ybv, unquote(id)})
+       end
+
+       rb_yres
+     end, ctx}
+  end
+
+  defp node("__yb_pick", %{"id" => id, "i" => i, "cur" => cur}, ctx) do
+    {q, ctx} = c(cur, ctx)
+
+    {quote do
+       case Process.get({:corundum_ybv, unquote(id)}) do
+         nil -> unquote(q)
+         vals -> Enum.at(vals, unquote(i))
+       end
+     end, ctx}
+  end
+
   defp node("yield_node", n, ctx) do
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     args = if kw, do: quote(do: unquote(aq) ++ [{:hash, unquote(kw)}]), else: aq
@@ -3437,6 +3539,21 @@ defmodule Corundum.Compiler do
             quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars)))),
             r
           ])
+      end
+
+    # a block that mutates its parameters (`configure { |c| c.x = 1 }`) hands
+    # their final values back to a `yield` that passed variables (see yield_node)
+    body =
+      if box == nil and ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx) do
+        r = tmp()
+
+        block([
+          quote(do: unquote(r) = unquote(body)),
+          quote(do: Process.put(:corundum_yb, {unquote(Macro.var(:args, nil)), unquote(Enum.map(ps.req, &v/1))})),
+          r
+        ])
+      else
+        body
       end
 
     body =

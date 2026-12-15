@@ -232,8 +232,11 @@ defmodule Corundum.Regexp do
       :nomatch ->
         []
 
+      # an anchored literal matches once per line: once without newlines
       [_] = m when elem(entry, 3) != nil ->
-        [m]
+        if :binary.match(str, "\n") == :nomatch,
+          do: [m],
+          else: elem(:re.run(str, pat, [:global, {:capture, :all, :index}]), 1)
 
       _ ->
         {:match, all} = :re.run(str, pat, [:global, {:capture, :all, :index}])

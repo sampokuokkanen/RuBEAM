@@ -79,6 +79,26 @@ defmodule Corundum.Desugar do
     end
   end
 
+  # `def m(a, *r, x)`: parameters after the splat come off its end
+  def run(%{"type" => "def_node", "parameters" => %{"posts" => [_ | _] = posts} = ps} = d) do
+    l = d["line"]
+    rest = ps["rest"]
+    rname = (rest && rest["name"]) || "__rest_#{System.unique_integer([:positive])}"
+    rd = %{"type" => "local_variable_read_node", "name" => rname, "line" => l}
+
+    pops =
+      posts
+      |> Enum.reverse()
+      |> Enum.map(fn %{"name" => n} ->
+        %{"type" => "local_variable_write_node", "name" => n, "line" => l,
+          "value" => %{"type" => "call_node", "name" => "pop", "receiver" => rd, "arguments" => nil, "block" => nil, "line" => l}}
+      end)
+
+    rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l}
+    body = %{"type" => "statements_node", "line" => l, "body" => pops ++ ((d["body"] && d["body"]["body"]) || [])}
+    run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest}, "body" => body})
+  end
+
   # `Proc.new { … }` is `proc { … }`
   def run(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Proc"},
             "arguments" => nil, "block" => %{"type" => "block_node"}} = c),

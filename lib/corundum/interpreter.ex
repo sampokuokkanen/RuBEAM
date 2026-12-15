@@ -1050,7 +1050,13 @@ defmodule Corundum.Interpreter do
 
         case find_in_chain(c, env.program, fn k -> Map.get(k.methods, "initialize") end) do
           nil ->
-            default_init(obj, args, kw, env)
+            case Values.value_base(c, env.program) do
+              base when base != nil and (args != [] or kw != []) ->
+                %{obj | ivars: Map.put(obj.ivars, :__value__, Builtins.new_builtin(base, with_kw(args, kw), blk, env))}
+
+              _ ->
+                default_init(obj, args, kw, env)
+            end
 
           m ->
             {_, menv} = invoke(m, obj, args, kw, blk, env, true)
