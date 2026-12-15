@@ -2551,6 +2551,11 @@ defmodule Corundum.Compiler do
   defp type_test(f, s) when f in [:is_float, :is_number],
     do: quote(do: unquote({f, [], [s]}) or unquote(s) in [:infinity, :neg_infinity])
 
+  # a Proc is a %Corundum.Proc{} (blocks, lambdas), a function, or a symbol/composed proc
+  defp type_test(:is_proc, s),
+    do: quote(do: is_function(unquote(s)) or is_struct(unquote(s), Corundum.Proc) or
+                  (is_tuple(unquote(s)) and tuple_size(unquote(s)) in [2, 3] and elem(unquote(s), 0) in [:symproc, :compose]))
+
   defp type_test(f, s), do: {f, [], [s]}
 
   @type_tests %{
@@ -2560,7 +2565,7 @@ defmodule Corundum.Compiler do
     "String" => :is_binary,
     "Array" => :is_list,
     "NilClass" => :is_nil,
-    "Proc" => :is_function
+    "Proc" => :is_proc
   }
 
   # `Numeric` is is_number/1 unless a user class (BigDecimal, Duration) extends it
@@ -3506,6 +3511,17 @@ defmodule Corundum.Compiler do
 
     call =
       cond do
+        # in a reopened builtin (Object, Kernel…) self may be a raw value (1, "x"):
+        # an object dispatches through its module, anything else through RT
+        recv == nil and ctx.kind == :instance and Values.builtin?(ctx.class) and m.inout == [] and
+            find_method(ctx, ctx.class, name) != nil ->
+          quote do
+            case rb_self do
+              %Corundum.Obj{mod: mm} when mm != nil -> mm.unquote(fname(name))(rb_self, unquote(aq), unquote(kw), unquote(bq))
+              _ -> {RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)), rb_self, []}
+            end
+          end
+
         recv == nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
           dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), [self_var(), aq, kw, bq])
 

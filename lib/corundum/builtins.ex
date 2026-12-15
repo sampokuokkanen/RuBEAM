@@ -474,6 +474,19 @@ defmodule Corundum.Builtins do
   defp value_result(o, _v, name, ret) when name in ~w(dup clone), do: put_value(o, ret)
   defp value_result(_o, _v, _name, ret), do: ret
 
+  # Kernel#catch / #throw, from any self: an Erlang throw carrying the tag
+  def call(_self, "catch", args, blk, env) when blk != nil do
+    tag = List.first(args) || {:catch_tag, make_ref()}
+
+    try do
+      I.call_block(blk, [tag], env)
+    catch
+      :throw, {:corundum_throw, t, v} when t == tag -> v
+    end
+  end
+
+  def call(_self, "throw", [tag | rest], _blk, _env), do: throw({:corundum_throw, tag, List.first(rest)})
+
   def call({:class, c}, name, args, blk, env), do: klass(c, name, args, blk, env)
   def call({:io, dev} = io, name, args, blk, env), do: io(io, dev, name, args, blk, env)
   def call(r, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name, args, blk, env)
@@ -616,6 +629,9 @@ defmodule Corundum.Builtins do
   end
 
   defp klass(c, name, args, _, _) when c in ["File", "Dir"], do: Corundum.Native.Files.call(c, name, args)
+  # IO.read(path) / IO.readlines / IO.binread: the File class methods
+  defp klass("IO", name, args, _, _) when name in ["read", "binread", "readlines", "write", "binwrite", "foreach"],
+    do: Corundum.Native.Files.call("File", name, args)
 
   # Hash[[[k, v], ...]], Hash[k, v, ...], Hash[hash]
   defp klass("Hash", "[]", [{:hash, _} = h], _, _), do: h

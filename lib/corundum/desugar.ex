@@ -51,6 +51,39 @@ defmodule Corundum.Desugar do
     %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
   end
 
+  # `h[a][b] ||= v` -> `h[a][b] || (h[a][b] = v)` (and &&=, op=) when the
+  # receiver is itself an index: the assignment then goes through the index
+  # chain, which rebinds h (keys must be side-effect free: they're read twice)
+  def run(%{"type" => t, "receiver" => %{"type" => "call_node", "name" => "[]"} = r} = n)
+      when t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node"] do
+    args = (n["arguments"] && n["arguments"]["arguments"]) || []
+
+    if Enum.all?([r | args], &pure?/1) do
+      l = n["line"]
+      read = %{"type" => "call_node", "name" => "[]", "receiver" => r, "block" => nil, "line" => l,
+               "arguments" => %{"type" => "arguments_node", "arguments" => args, "line" => l}}
+      set = fn v -> %{"type" => "call_node", "name" => "[]=", "receiver" => r, "block" => nil, "line" => l,
+                      "arguments" => %{"type" => "arguments_node", "arguments" => args ++ [v], "line" => l}} end
+
+      case t do
+        "index_or_write_node" -> %{"type" => "or_node", "line" => l, "left" => read, "right" => set.(n["value"])}
+        "index_and_write_node" -> %{"type" => "and_node", "line" => l, "left" => read, "right" => set.(n["value"])}
+        _ ->
+          op = n["binary_operator"] || String.trim_trailing(n["operator"] || "", "=")
+          set.(%{"type" => "call_node", "name" => op, "receiver" => read, "block" => nil, "line" => l,
+                 "arguments" => %{"type" => "arguments_node", "arguments" => [n["value"]], "line" => l}})
+      end
+      |> run()
+    else
+      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
+  # `Proc.new { … }` is `proc { … }`
+  def run(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Proc"},
+            "arguments" => nil, "block" => %{"type" => "block_node"}} = c),
+      do: run(%{c | "name" => "proc", "receiver" => nil})
+
   # `s.each_byte { … }` -> `s.bytes.each { … }` (and each_char): the loop form
   # rebinds outer variables the block updates (`r |= v ^ l[i += 1]`)
   def run(%{"type" => "call_node", "name" => n, "receiver" => recv, "arguments" => nil, "block" => %{"type" => "block_node"} = blk} = c)
@@ -102,6 +135,13 @@ defmodule Corundum.Desugar do
 
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
+
+  # reading it twice is the same as once
+  defp pure?(%{"type" => t}) when t in ~w(local_variable_read_node instance_variable_read_node class_variable_read_node
+                                          symbol_node string_node integer_node constant_read_node self_node nil_node true_node false_node), do: true
+  defp pure?(%{"type" => "call_node", "name" => "[]", "receiver" => r} = c),
+    do: pure?(r) and Enum.all?((c["arguments"] && c["arguments"]["arguments"]) || [], &pure?/1)
+  defp pure?(_), do: false
 
   defp has_next?(%{"type" => "next_node"}), do: true
   defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false

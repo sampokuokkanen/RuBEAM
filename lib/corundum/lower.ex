@@ -212,6 +212,33 @@ defmodule Corundum.Lower do
   defp walk(%{"type" => "singleton_class_node"} = n, owner),
     do: Map.put(n, "body", n["body"] && walk_body(n["body"], owner))
 
+  # `@@cache[a][b] ||= v` / `@@list[i] = x` / `@@log << x`: the class variable
+  # is copied to a local, mutated there, and written back
+  defp walk(%{"type" => t} = n, owner)
+       when t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node", "call_node"] and
+              not is_map_key(n, "__cv_local") do
+    case cvar_root(n) do
+      {:ok, cv} ->
+        l = n["line"]
+        u = System.unique_integer([:positive])
+        {tmp, res} = {"__cv#{u}", "__cvr#{u}"}
+        rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
+        wr = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
+        inner = n |> replace_cvar_root(cv, rd.(tmp)) |> Map.put("__cv_local", true)
+
+        walk(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [
+          wr.(tmp, %{"type" => "class_variable_read_node", "name" => cv, "line" => l}),
+          wr.(res, inner),
+          %{"type" => "class_variable_write_node", "name" => cv, "value" => rd.(tmp), "line" => l},
+          rd.(res)
+        ]}}, owner)
+
+      # not a class variable's: the remaining clauses (Thread.current[…], …)
+      :error ->
+        walk(Map.put(n, "__cv_local", true), owner)
+    end
+  end
+
   defp walk(%{"type" => "class_variable_read_node", "name" => v} = n, owner), do: get(owner, v, n["line"])
 
   defp walk(%{"type" => "class_variable_write_node", "name" => v} = n, owner),
@@ -661,6 +688,24 @@ defmodule Corundum.Lower do
   defp replace_const(%{} = m, n, v), do: Map.new(m, fn {k, x} -> {k, replace_const(x, n, v)} end)
   defp replace_const(l, n, v) when is_list(l), do: Enum.map(l, &replace_const(&1, n, v))
   defp replace_const(x, _, _), do: x
+
+  # the class variable at the root of a mutation's receiver chain
+  defp cvar_root(%{"type" => "call_node", "name" => m} = n) do
+    if m in ["[]=", "<<", "push", "concat", "delete", "merge!", "update", "store", "clear", "unshift", "pop", "shift"] or
+         (String.ends_with?(m, "!") and m != "!"),
+       do: cvar_chain(n["receiver"]),
+       else: :error
+  end
+
+  defp cvar_root(%{"receiver" => r}), do: cvar_chain(r)
+
+  defp cvar_chain(%{"type" => "class_variable_read_node", "name" => cv}), do: {:ok, cv}
+  defp cvar_chain(%{"type" => "call_node", "name" => "[]", "receiver" => r}), do: cvar_chain(r)
+  defp cvar_chain(_), do: :error
+
+  defp replace_cvar_root(%{"type" => "class_variable_read_node", "name" => cv}, cv, local), do: local
+  defp replace_cvar_root(%{"receiver" => r} = n, cv, local), do: %{n | "receiver" => replace_cvar_root(r, cv, local)}
+  defp replace_cvar_root(n, _, _), do: n
 
   defp mentions_call?(%{"type" => "call_node", "name" => n}, n), do: true
   defp mentions_call?(%{} = m, n), do: Enum.any?(Map.values(m), &mentions_call?(&1, n))

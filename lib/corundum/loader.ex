@@ -223,8 +223,15 @@ defmodule Corundum.Loader do
     stmts
     |> Enum.with_index()
     |> Enum.map_reduce([], fn {st, i}, acc ->
-      {st, found} = strip_autoloads(st, [])
-      {st, acc ++ Enum.map(Enum.reverse(found), fn {c, p} -> {i, c, p} end)}
+      case autoload_decl(st, {[], nil, nil}) do
+        # a top-level `autoload :I18n, "active_support/i18n"`
+        {c, p} when is_binary(c) ->
+          {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{i, c, p}]}
+
+        _ ->
+          {st, found} = strip_autoloads(st, [])
+          {st, acc ++ Enum.map(Enum.reverse(found), fn {c, p} -> {i, c, p} end)}
+      end
     end)
   end
 
