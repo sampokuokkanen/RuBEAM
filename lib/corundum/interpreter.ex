@@ -8,7 +8,7 @@ defmodule Corundum.Interpreter do
   """
   alias Corundum.{Env, Obj, Proc, Method, RubyError, Builtins, Values}
 
-  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace)
+  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if)
   @not_setters ~w(== != <= >= === =~ !)
   @class_macros ~w(attr_reader attr_accessor attr_writer private public protected include alias_method)
 
@@ -643,7 +643,11 @@ defmodule Corundum.Interpreter do
   defp rebind(%{"type" => t}, _op, _new, env) when t in ~w(hash_node array_node string_node interpolated_string_node),
     do: env
 
-  defp rebind(_, op, _, _) do
+  defp rebind(r, op, new, env) do
+    if Corundum.Mutation.fresh_value?(r), do: env, else: rebind_error(r, op, new, env)
+  end
+
+  defp rebind_error(_, op, _, _) do
     RubyError.raise!(
       "ImmutableError",
       "can't call '#{op}' on a temporary value: there's no variable to rebind. Assign the result instead"
@@ -948,6 +952,8 @@ defmodule Corundum.Interpreter do
       nil ->
         case {recv, name} do
           {{:class, c}, "new"} -> construct(c, args, kw, blk, env)
+          # the original constructor, kept by `alias_method :create, :new`
+          {{:class, c}, "__orig_new"} -> construct(c, args, kw, blk, env)
           _ -> Builtins.call(recv, name, with_kw(args, kw), blk, env)
         end
 
@@ -1466,7 +1472,7 @@ defmodule Corundum.Interpreter do
           target -> assign_target(target, exc, env)
         end
 
-      ev(r["statements"], env)
+      Builtins.rescuing(exc, fn -> ev(r["statements"], env) end)
     else
       rescue_with(r["subsequent"], e, st, env)
     end

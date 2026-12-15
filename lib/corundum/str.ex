@@ -42,8 +42,13 @@ defmodule Corundum.Str do
   defp ascii?(<<c, rest::binary>>, k) when k > 0, do: c < 128 and ascii?(rest, k - 1)
   defp ascii?(_, _), do: true
 
+  # a string that isn't valid UTF-8 is binary (see Corundum.Encoding): bytes
   def length(s) do
-    if ascii_upto?(s, byte_size(s)), do: byte_size(s), else: cp_count(s, 0)
+    cond do
+      ascii_upto?(s, byte_size(s)) -> byte_size(s)
+      String.valid?(s) -> cp_count(s, 0)
+      true -> byte_size(s)
+    end
   end
 
   # codepoints = bytes that aren't UTF-8 continuation bytes (0b10xxxxxx)
@@ -53,11 +58,10 @@ defmodule Corundum.Str do
 
   @doc "`s[i]`"
   def at(s, i) when i >= 0 do
-    if i < byte_size(s) and ascii_upto?(s, i + 1) do
-      binary_part(s, i, 1)
-    else
-      cps = String.to_charlist(s)
-      if i < Kernel.length(cps), do: <<Enum.at(cps, i)::utf8>>
+    cond do
+      i < byte_size(s) and ascii_upto?(s, i + 1) -> binary_part(s, i, 1)
+      not String.valid?(s) -> if i < byte_size(s), do: binary_part(s, i, 1)
+      true -> at_cp(s, i)
     end
   end
 
@@ -66,13 +70,18 @@ defmodule Corundum.Str do
     if i + len < 0, do: nil, else: at(s, i + len)
   end
 
+  defp at_cp(s, i) do
+    cps = String.to_charlist(s)
+    if i < Kernel.length(cps), do: <<Enum.at(cps, i)::utf8>>
+  end
+
   @doc "`s[i, l]`"
   def slice(_s, _i, l) when l < 0, do: nil
 
   def slice(s, i, l) when i >= 0 do
     size = byte_size(s)
 
-    if i <= size and ascii_upto?(s, i + l) do
+    if i <= size and (ascii_upto?(s, i + l) or not String.valid?(s)) do
       binary_part(s, i, min(l, size - i))
     else
       cps = String.to_charlist(s)
@@ -90,7 +99,19 @@ defmodule Corundum.Str do
   noncharacters are escaped, bytes that aren't UTF-8 show as `\\xHH`, and
   `#` is escaped before `{`, `$` and `@`; other characters print as they are.
   """
-  def inspect(s), do: IO.iodata_to_binary([?", insp(s), ?"])
+  def inspect(s) do
+    if String.valid?(s),
+      do: IO.iodata_to_binary([?", insp(s), ?"]),
+      else: IO.iodata_to_binary([?", binsp(s), ?"])
+  end
+
+  # a binary string: bytes outside printable ASCII show as \xHH; the named
+  # escapes and `#{` are as in a UTF-8 string
+  defp binsp(<<>>), do: []
+  defp binsp(<<?#, c, rest::binary>>) when c in [?{, ?$, ?@], do: ["\\#", c | binsp(rest)]
+  defp binsp(<<c, rest::binary>>) when c in [?", ?\\, ?\n, ?\t, ?\r, 27, 7, 8, 11, 12], do: [insp(<<c>>) | binsp(rest)]
+  defp binsp(<<c, rest::binary>>) when c >= 0x20 and c < 0x7F, do: [c | binsp(rest)]
+  defp binsp(<<c, rest::binary>>), do: ["\\x", c |> Integer.to_string(16) |> String.pad_leading(2, "0") | binsp(rest)]
 
   defp insp(<<>>), do: []
   defp insp(<<?#, c, rest::binary>>) when c in [?{, ?$, ?@], do: ["\\#", c | insp(rest)]

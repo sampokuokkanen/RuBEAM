@@ -236,6 +236,18 @@ defmodule Corundum.Mutation do
   defp plain_args?(%{"arguments" => %{"arguments" => [_ | _] = a}}), do: Enum.all?(a, &(&1["type"] not in ["splat_node", "keyword_hash_node"]))
   defp plain_args?(_), do: false
 
+  # methods whose result is a new value no one else holds
+  @fresh ~w(keys values to_a entries map collect flat_map select filter reject sort sort_by min_by max_by uniq compact
+            flatten reverse dup clone split chars bytes lines codepoints grapheme_clusters + - * & | zip each_slice
+            each_cons group_by partition take drop take_while drop_while first last sample shuffle rotate
+            transform_values transform_keys slice except merge invert to_s to_str inspect join downcase upcase
+            capitalize swapcase strip lstrip rstrip gsub sub tr squeeze chomp chop center ljust rjust format sprintf)
+
+  @doc "Does the expression produce a fresh value (a call returning a new array/hash/string)?"
+  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
+  def fresh_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: fresh_value?(e)
+  def fresh_value?(_), do: false
+
   @doc "Variable at the root of an index chain (`@a` in `@a[i][j]`), or nil."
   def root(%{"type" => t} = n) when t in ["local_variable_read_node", "instance_variable_read_node"], do: n
   def root(%{"type" => "call_node", "name" => "[]", "receiver" => r}) when r != nil, do: root(r)

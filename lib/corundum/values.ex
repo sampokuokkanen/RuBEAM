@@ -206,7 +206,8 @@ defmodule Corundum.Values do
              "File::RDONLY" => 0, "File::WRONLY" => 1, "File::RDWR" => 2, "File::APPEND" => 8, "File::CREAT" => 512,
              "File::EXCL" => 2048, "File::TRUNC" => 1024, "File::NONBLOCK" => 4, "File::BINARY" => 0, "File::SHARE_DELETE" => 0,
              "File::SYNC" => 128, "File::NOCTTY" => 131_072, "File::LOCK_SH" => 1, "File::LOCK_EX" => 2, "File::LOCK_NB" => 4,
-             "File::LOCK_UN" => 8,
+             "File::LOCK_UN" => 8, "IO::SEEK_SET" => 0, "IO::SEEK_CUR" => 1, "IO::SEEK_END" => 2,
+             "File::SEEK_SET" => 0, "File::SEEK_CUR" => 1, "File::SEEK_END" => 2,
              # Process.clock_gettime clocks (realtime 0; monotonic and the CPU clocks read the monotonic clock)
              "Process::CLOCK_REALTIME" => 0, "Process::CLOCK_MONOTONIC" => 1, "Process::CLOCK_PROCESS_CPUTIME_ID" => 2,
              "Process::CLOCK_THREAD_CPUTIME_ID" => 3}
@@ -214,6 +215,7 @@ defmodule Corundum.Values do
 
   def class_of({:regex, _, _}), do: "Regexp"
   def class_of({:match, _, _, _}), do: "MatchData"
+  def class_of({:io, dev}) when is_pid(dev), do: "File"
   def class_of({:io, _}), do: "IO"
 
   def class_of(v) when is_integer(v), do: "Integer"

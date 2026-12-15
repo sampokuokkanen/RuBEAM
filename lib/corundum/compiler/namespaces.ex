@@ -150,6 +150,38 @@ defmodule Corundum.Compiler.Namespaces do
     if c && Corundum.Values.builtin?(c), do: Corundum.MethodTables.responds?(c, name) == true, else: false
   end
 
+  defp static_defined(%{"type" => "or_node", "left" => l, "right" => r}) do
+    case static_defined(l) do
+      true -> true
+      false -> static_defined(r)
+      nil -> if static_defined(r) == true, do: true
+    end
+  end
+
+  defp static_defined(%{"type" => "call_node", "name" => "!", "receiver" => r, "arguments" => nil}) when r != nil do
+    case static_defined(r) do
+      v when is_boolean(v) -> not v
+      nil -> nil
+    end
+  end
+
+  # `Object.new.respond_to?(:untaint)` / `"".respond_to?(:unpack1)`: feature
+  # tests on core classes, decided from their method tables
+  defp static_defined(%{"type" => "call_node", "name" => "respond_to?", "receiver" => r,
+                        "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = s]}}) do
+    c =
+      case r do
+        %{"type" => "call_node", "name" => "new", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => k}} -> k
+        %{"type" => "string_node"} -> "String"
+        %{"type" => "integer_node"} -> "Integer"
+        %{"type" => "array_node"} -> "Array"
+        %{"type" => "hash_node"} -> "Hash"
+        _ -> nil
+      end
+
+    if c && Corundum.Values.builtin?(c), do: Corundum.MethodTables.responds?(c, s["unescaped"] || s["value"]) == true
+  end
+
   defp static_defined(_), do: nil
 
   defp defines_tested?(st, %{"type" => "defined_node", "value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = d),
@@ -913,6 +945,7 @@ defmodule Corundum.Compiler.Namespaces do
     {defs, consts} =
       sc["body"]
       |> body_list()
+      |> static_branches()
       |> Enum.reduce({[], []}, fn
         %{"type" => "def_node"} = d, {ds, cs} -> {ds ++ [%{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}], cs}
         %{"type" => "call_node", "receiver" => nil, "name" => "alias_method"} = al, {ds, cs} -> {ds ++ [Map.put(al, "__singleton", true)], cs}
@@ -1037,12 +1070,20 @@ defmodule Corundum.Compiler.Namespaces do
             singleton = st["__singleton"] == true
 
             src =
-              cur[{singleton, old}] || cur[{not singleton, old}] ||
-                (final? && Enum.find(stmts, &(&1["type"] == "def_node" and &1["name"] == old)))
+              cond do
+                # `class << self; alias_method :create, :new; def new(name) …`:
+                # the alias keeps the original constructor (a forwarder to it)
+                singleton and old == "new" and cur[{true, "new"}] == nil -> nil
+                true ->
+                  cur[{singleton, old}] || cur[{not singleton, old}] ||
+                    (final? && Enum.find(stmts, &(&1["type"] == "def_node" and &1["name"] == old)))
+              end
+
+            old = if singleton and old == "new" and src == nil, do: "__orig_new", else: old
 
             d =
               case src do
-                src when src in [nil, false] and not final? ->
+                src when src in [nil, false] and not final? and old != "__orig_new" ->
                   nil
 
                 # alias of an attr_reader, a builtin (`alias starts_with? start_with?`)…:
@@ -1145,10 +1186,14 @@ defmodule Corundum.Compiler.Namespaces do
 
       # `if defined?(Process::CLOCK_MONOTONIC) ... else ... end`: decided now
       %{"type" => t, "predicate" => pred} = n when t in ["if_node", "unless_node"] and is_map(pred) and
-                                                   :erlang.map_get("type", pred) in ["defined_node", "and_node", "parentheses_node"] ->
+                                                   :erlang.map_get("type", pred) in ["defined_node", "and_node", "or_node", "parentheses_node", "call_node"] ->
         case static_defined(pred) do
           nil ->
-            [n]
+            # undecided: a conditional holding only definitions defines both
+            branches = branch_stmts(n)
+            if pred["type"] not in ["defined_node", "and_node", "parentheses_node"] and branches != [] and Enum.all?(branches, &definition?/1),
+              do: branches,
+              else: [n]
 
           v ->
             own = body_list(n["statements"])

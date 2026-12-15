@@ -5,6 +5,32 @@ defmodule Corundum.Native.Files do
   """
   alias Corundum.RubyError
 
+  @doc "An Erlang file device for File.open (binary; Ruby mode string)"
+  def open_device(path, mode) do
+    m = String.replace(mode, ~r/[bt]|:.*/, "")
+
+    modes =
+      case m do
+        "r" -> [:read]
+        "w" -> [:write]
+        "a" -> [:append]
+        "r+" -> [:read, :write]
+        "w+" -> [:read, :write]
+        "a+" -> [:read, :append]
+        _ -> [:read]
+      end
+
+    if m == "w+", do: File.write!(path, "")
+
+    case :file.open(path, [:binary | modes]) do
+      {:ok, dev} -> (Process.put({:corundum_file_path, dev}, path); dev)
+      {:error, :enoent} -> Corundum.RubyError.raise!("Errno::ENOENT", "No such file or directory @ rb_sysopen - #{path}")
+      {:error, :eisdir} -> Corundum.RubyError.raise!("Errno::EISDIR", "Is a directory @ rb_sysopen - #{path}")
+      {:error, :eacces} -> Corundum.RubyError.raise!("Errno::EACCES", "Permission denied @ rb_sysopen - #{path}")
+      {:error, e} -> Corundum.RubyError.raise!("IOError", "#{e}: #{path}")
+    end
+  end
+
   def call("File", "join", parts), do: parts |> List.flatten() |> join()
   def call("File", "basename", [p]), do: basename(p)
   def call("File", "basename", [p, ".*"]), do: p |> basename() |> Path.rootname()

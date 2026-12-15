@@ -23,27 +23,13 @@ defmodule Corundum.Loader do
   # core classes that are shims: loaded when a program uses them without a require
   @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
-              "RbConfig" => "rbconfig", "Fiber" => "fiber"}
+              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational"}
 
   def expand(ast, file, load_path \\ []) do
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
 
-    libs = Enum.uniq(for {const, lib} <- @autoload, not MapSet.member?(seen, "shim:" <> lib), mentions?(stmts, const), do: lib)
-
-    # through the usual require expansion: a shim may require others
-    {auto, _seen} =
-      Enum.reduce(libs, {[], seen}, fn lib, {acc, seen} ->
-        if MapSet.member?(seen, "shim:" <> lib) do
-          {acc, seen}
-        else
-          shim = body(Parser.parse_string!(Corundum.Native.shim(lib), "shim:" <> lib))
-          {sts, seen} = expand_stmts(shim, file, load_path, MapSet.put(seen, "shim:" <> lib))
-          {acc ++ sts, seen}
-        end
-      end)
-
-    stmts = auto ++ stmts
+    stmts = core_autoloads(stmts, stmts, file, load_path, seen)
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
     |> Corundum.Desugar.run()
@@ -51,6 +37,16 @@ defmodule Corundum.Loader do
   end
 
   defp expand_stmts(stmts, file, load_path, seen) do
+    prev = Process.put(:corundum_loader_at, {file, load_path})
+
+    try do
+      do_expand_stmts(stmts, file, load_path, seen)
+    after
+      Process.put(:corundum_loader_at, prev)
+    end
+  end
+
+  defp do_expand_stmts(stmts, file, load_path, seen) do
     Enum.flat_map_reduce(stmts, seen, fn st, seen ->
       note_constants(st)
 
@@ -373,8 +369,8 @@ defmodule Corundum.Loader do
       nil ->
         strip_requires_in(n, acc, false)
 
-      _ ->
-        {%{"type" => "nil_node", "line" => n["line"]}, [n | acc]}
+      {kind, name} ->
+        {%{"type" => "nil_node", "line" => n["line"], "__require" => {kind, name}}, [n | acc]}
     end
   end
 
@@ -386,13 +382,34 @@ defmodule Corundum.Loader do
   defp strip_requires(other, acc), do: {other, acc}
 
   # requires under a condition we can't decide are optional: loaded when found
+  # A file that doesn't exist here leaves `raise LoadError` in its place, so
+  # `begin require "x"; found = true; rescue LoadError; end` takes the
+  # fallback as in Ruby.
   defp strip_requires_in(n, acc, conditional?) do
     Enum.reduce(n, {n, acc}, fn {k, v}, {n, acc} ->
       {v2, acc2} = strip_requires(v, [])
-      acc2 = if conditional?, do: Enum.map(acc2, &Map.put(&1, "__optional", true)), else: acc2
+      {v2, acc2} = if conditional?, do: {missing_raise(v2), Enum.map(acc2, &Map.put(&1, "__optional", true))}, else: {v2, acc2}
       {Map.put(n, k, v2), acc2 ++ acc}
     end)
   end
+
+  defp missing_raise(%{"type" => "nil_node", "__require" => {kind, name}} = n) do
+    {file, load_path} = Process.get(:corundum_loader_at) || {"", []}
+
+    if resolve(kind, name, file, load_path) == nil do
+      l = n["line"]
+      msg = %{"type" => "string_node", "unescaped" => "cannot load such file -- #{name}", "line" => l}
+      err = %{"type" => "constant_read_node", "name" => "LoadError", "line" => l}
+      %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => l,
+        "arguments" => %{"type" => "arguments_node", "arguments" => [err, msg], "line" => l}}
+    else
+      Map.delete(n, "__require")
+    end
+  end
+
+  defp missing_raise(%{} = n), do: Map.new(n, fn {k, v} -> {k, missing_raise(v)} end)
+  defp missing_raise(l) when is_list(l), do: Enum.map(l, &missing_raise/1)
+  defp missing_raise(x), do: x
 
   defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_VERSION"},
                              "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
@@ -507,10 +524,46 @@ defmodule Corundum.Loader do
 
   defp required(_), do: nil
 
-  defp mentions?(%{"type" => "constant_read_node", "name" => c}, c), do: true
-  defp mentions?(%{} = node, c), do: Enum.any?(node, fn {_, v} -> mentions?(v, c) end)
-  defp mentions?(list, c) when is_list(list), do: Enum.any?(list, &mentions?(&1, c))
-  defp mentions?(_, _), do: false
+  # core classes Corundum implements in Ruby (Set, Time, Rational…), loaded
+  # when mentioned as a constant or a conversion call (`Rational(1, 3)`);
+  # repeated, since one core shim can need another. Prepended, so they're
+  # defined before the program and the libraries run.
+  defp core_autoloads(stmts, new, file, load_path, seen) do
+    mentioned = mentioned_names(new, MapSet.new())
+
+    libs =
+      Enum.uniq(for {const, lib} <- @autoload, not MapSet.member?(seen, "shim:" <> lib), MapSet.member?(mentioned, const), do: lib)
+
+    if libs == [] do
+      stmts
+    else
+      # through the usual require expansion: a shim may require others
+      {auto, seen} =
+        Enum.reduce(libs, {[], seen}, fn lib, {acc, seen} ->
+          if MapSet.member?(seen, "shim:" <> lib) do
+            {acc, seen}
+          else
+            shim = body(Parser.parse_string!(Corundum.Native.shim(lib), "shim:" <> lib))
+            {sts, seen} = expand_stmts(shim, file, load_path, MapSet.put(seen, "shim:" <> lib))
+            {acc ++ sts, seen}
+          end
+        end)
+
+      core_autoloads(auto ++ stmts, auto, file, load_path, seen)
+    end
+  end
+
+  # constant names, plus receiver-less calls with a constant-like name
+  defp mentioned_names(%{"type" => "call_node", "receiver" => nil, "name" => <<c, _::binary>> = n} = node, acc) when c in ?A..?Z,
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, n))
+
+  defp mentioned_names(%{"type" => "constant_read_node", "name" => c} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, c))
+
+  defp mentioned_names(%{} = node, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> mentioned_names(v, acc) end)
+  defp mentioned_names(list, acc) when is_list(list), do: Enum.reduce(list, acc, &mentioned_names/2)
+  defp mentioned_names(_, acc), do: acc
+
 
 
   defp resolve("require", name, file, load_path) do

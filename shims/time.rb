@@ -20,11 +20,12 @@ class Time
       y, mo, d, h, mi, s, zone = args
       mo = Time.__month(mo || 1)
       off = zone.nil? ? nil : Time.__zone_offset(zone)
+      s, frac = Time.__split_sec(s || 0)
       if off.nil?
-        guess = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s || 0, 0)
+        guess = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s, 0)
         off = __native__(:Time, :local_offset, guess / 1_000_000_000)
       end
-      @__ns = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s || 0, off)
+      @__ns = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s, off) + frac
       @__off = off
       @__utc = false
     end
@@ -55,8 +56,17 @@ class Time
     __local(ns)
   end
 
-  def self.utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, _usec = 0)
-    __raw(__native__(:Time, :from_civil, y, __month(mo), d, h, mi, s, 0), nil)
+  def self.utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, usec = 0)
+    s, frac = __split_sec(s)
+    __raw(__native__(:Time, :from_civil, y, __month(mo), d, h, mi, s, 0) + frac + (usec * 1000).round, nil)
+  end
+
+  # whole seconds and the nanoseconds past them (Integer, Float or Rational seconds)
+  def self.__split_sec(s)
+    s = s.to_i if s.is_a?(String)
+    return [s, 0] if s.is_a?(Integer)
+    whole = s.floor
+    [whole, ((s - whole) * 1_000_000_000).round]
   end
 
   def self.gm(*args) = utc(*args)
@@ -138,7 +148,8 @@ class Time
   def yday = __civil[7]
   def usec = (@__ns % 1_000_000_000) / 1000
   def nsec = @__ns % 1_000_000_000
-  def subsec = nsec / 1_000_000_000.0
+  def subsec = nsec == 0 ? 0 : Rational(nsec, 1_000_000_000)
+  def to_r = Rational(@__ns, 1_000_000_000)
   def to_i = @__ns.div(1_000_000_000)
   def tv_sec = to_i
   def to_f = @__ns / 1_000_000_000.0
@@ -151,7 +162,18 @@ class Time
   def zone = @__utc ? "UTC" : __native__(:Time, :local_zone)
   def sunday? = wday == 0
   def monday? = wday == 1
+  def tuesday? = wday == 2
+  def wednesday? = wday == 3
+  def thursday? = wday == 4
+  def friday? = wday == 5
   def saturday? = wday == 6
+  def tv_usec = usec
+  def tv_nsec = nsec
+  def to_time = self
+  def dst? = false
+  def isdst = false
+  def ctime = strftime("%a %b %e %H:%M:%S %Y")
+  def asctime = ctime
 
   # --- conversions (utc/localtime rebind the receiver, as Ruby mutates it) ---
 
@@ -197,6 +219,16 @@ class Time
   def round(digits = 0)
     unit = 10**(9 - digits)
     Time.__raw(((@__ns + unit / 2) / unit) * unit, @__utc ? nil : @__off)
+  end
+
+  def floor(digits = 0)
+    unit = 10**(9 - digits)
+    Time.__raw(@__ns.div(unit) * unit, @__utc ? nil : @__off)
+  end
+
+  def ceil(digits = 0)
+    unit = 10**(9 - digits)
+    Time.__raw(-(-@__ns).div(unit) * unit, @__utc ? nil : @__off)
   end
 
   # --- formatting ---

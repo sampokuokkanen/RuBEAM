@@ -66,7 +66,7 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load)
-  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace instance_eval instance_exec)
+  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if instance_eval instance_exec)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
@@ -206,6 +206,17 @@ defmodule Corundum.Compiler do
       Code.compiler_options(Map.take(opts, [:infer_signatures, :debug_info, :docs, :no_warn_undefined]) |> Map.to_list())
     end
   end
+
+  defp caused_raises(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil} = c, exc) when n in ["raise", "fail"] do
+    args = (c["arguments"] && c["arguments"]["arguments"]) || []
+    q = %{"type" => "__q__", "q" => exc}
+    %{c | "name" => "__raise_caused", "arguments" => %{"type" => "arguments_node", "arguments" => [q | caused_raises(args, exc)], "line" => c["line"]}}
+  end
+
+  defp caused_raises(%{"type" => t} = n, _exc) when t in ["def_node", "class_node", "module_node", "lambda_node"], do: n
+  defp caused_raises(%{} = m, exc), do: Map.new(m, fn {k, v} -> {k, caused_raises(v, exc)} end)
+  defp caused_raises(l, exc) when is_list(l), do: Enum.map(l, &caused_raises(&1, exc))
+  defp caused_raises(x, _exc), do: x
 
   # does a block body mutate one of its parameters (`c.x = 1`, `c << x`,
   # `c[k] = v`, a mutating method)? Nested blocks count too.
@@ -3084,7 +3095,9 @@ defmodule Corundum.Compiler do
                       tnode -> assign(target_name(tnode), exc, ctx) |> then(fn {q, c} -> {[q], c} end)
                     end
 
-                  {rb, _} = c_seq(r["statements"], rctx, false)
+                  # `raise` written in the rescue body: the handled exception is its cause
+                  {rb, _} = c_seq(caused_raises(r["statements"], exc), rctx, false)
+
                   {:->, [], [[quote(do: RT.exc_match?(env(), unquote(exc), unquote(classes)))], wrap.(block(ref ++ [rb]))]}
                 end)
 
@@ -3718,8 +3731,16 @@ defmodule Corundum.Compiler do
               do: [quote(do: if(unquote(new) !== unquote(v(l)), do: RT.captured_error(unquote(l))))],
               else: [quote(do: unquote(v(l)) = unquote(revec(l, new, ctx)))]
 
+          # where ivars can't be assigned, only a call that really changed the
+          # value is an error: the by-name guess (`sort_by` mutates in some
+          # class) mustn't reject `@parts.sort_by { … }` on a Hash
           %{"type" => "instance_variable_read_node", "name" => iv} ->
-            [elem(set_ivar(iv, new, ctx), 0)]
+            if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
+              [elem(set_ivar(iv, new, ctx), 0)]
+            else
+              {cur, _} = node("instance_variable_read_node", recv, ctx)
+              [quote(do: if(unquote(new) !== unquote(cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
+            end
 
           r when r == nil or :erlang.map_get("type", r) == "self_node" ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance, do: [quote(do: rb_self = unquote(new))], else: []
@@ -3742,8 +3763,15 @@ defmodule Corundum.Compiler do
             back = if MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(got))), else: quote(do: RT.unvec(unquote(got)))
             if MapSet.member?(ctx.captured, l), do: [], else: [quote(do: unquote(v(l)) = unquote(back))]
 
-          %{"type" => "instance_variable_read_node", "name" => iv} ->
-            [elem(set_ivar(iv, quote(do: RT.unvec(unquote(got))), ctx), 0)]
+          %{"type" => "instance_variable_read_node", "name" => iv} = arg ->
+            if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
+              [elem(set_ivar(iv, quote(do: RT.unvec(unquote(got))), ctx), 0)]
+            else
+              # only an argument that really changed is an error to write back
+              {cur, _} = node("instance_variable_read_node", arg, ctx)
+              val = quote(do: RT.unvec(unquote(got)))
+              [quote(do: if(unquote(val) !== unquote(cur), do: unquote(elem(set_ivar(iv, val, ctx), 0))))]
+            end
 
           _ ->
             []
@@ -3803,7 +3831,7 @@ defmodule Corundum.Compiler do
                   {:case, [], [self_var(), [do: clauses]]}
               end
 
-            ctx.kind == :class and name == "new" ->
+            ctx.kind == :class and name == "new" and find_method(ctx, ctx.class, "new", :smethods) == nil ->
               quote(do: RT.new(env(), rb_self, unquote(aq), unquote(kw), unquote(bq)))
 
             ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil ->
@@ -3822,7 +3850,7 @@ defmodule Corundum.Compiler do
             Map.has_key?(ctx.top, name) ->
               target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
 
-            name in ["raise", "fail"] ->
+            name in ["raise", "fail", "__raise_caused"] ->
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
 
             name in @kernel ->
@@ -4089,7 +4117,8 @@ defmodule Corundum.Compiler do
         n2 when n2 in ["upto", "downto"] -> quote(do: is_integer(unquote(r)) and is_integer(unquote(lim)))
         "each_char" -> quote(do: is_binary(unquote(r)))
         n2 when n2 in ["each_key", "each_value", "each_pair"] -> quote(do: RT.hash?(unquote(r)))
-        n2 when n2 in ["each_index", "reverse_each"] -> quote(do: is_list(unquote(r)) or RT.vec?(unquote(r)))
+        "each_index" -> quote(do: is_list(unquote(r)) or RT.vec?(unquote(r)))
+        "reverse_each" -> quote(do: is_list(unquote(r)) or RT.vec?(unquote(r)) or RT.hash?(unquote(r)))
         _ -> quote(do: RT.iterable?(unquote(r)))
       end
 
@@ -4122,10 +4151,11 @@ defmodule Corundum.Compiler do
   defp class_call(c, "new", aq, kw, bq, ctx) do
     init = Enum.find_value(chain(ctx, c), & &1.methods["initialize"])
 
-    if init && is_list(aq) && kw == nil && simple_def?(init) &&
-         length(aq) == length(Corundum.Interpreter.params(init["parameters"]).req),
-       do: dyn_call(ctx.classes[c].mod, :__newp__, aq ++ [bq]),
-       else: dyn_call(ctx.classes[c].mod, :__new__, [aq, kw, bq])
+    # a class that defines its own `new` (`def self.new(name) = self[name]`)
+    case find_method(ctx, c, "new", :smethods) do
+      {_, owner} -> target_call(owner.mod, sname("new"), owner.smethods["new"], [{:class, c}, aq, kw, bq])
+      nil -> class_new(c, init, aq, kw, bq, ctx)
+    end
   end
 
   defp class_call(c, name, aq, kw, bq, ctx) do
@@ -4133,6 +4163,13 @@ defmodule Corundum.Compiler do
       {_, owner} -> target_call(owner.mod, sname(name), owner.smethods[name], [{:class, c}, aq, kw, bq])
       nil -> quote(do: RT.call(env(), {:class, unquote(c)}, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
     end
+  end
+
+  defp class_new(c, init, aq, kw, bq, ctx) do
+    if init && is_list(aq) && kw == nil && simple_def?(init) &&
+         length(aq) == length(Corundum.Interpreter.params(init["parameters"]).req),
+       do: dyn_call(ctx.classes[c].mod, :__newp__, aq ++ [bq]),
+       else: dyn_call(ctx.classes[c].mod, :__new__, [aq, kw, bq])
   end
 
   # Zero-arg core methods inlined behind a type test; anything else (including
@@ -4306,11 +4343,18 @@ defmodule Corundum.Compiler do
       %{"type" => t} when t in ~w(hash_node array_node string_node interpolated_string_node) ->
         {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
 
-      _ ->
-        _ = n
-        {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.temp_mutation_error(unquote(name))))]), ctx}
+      # `h.keys.sort!`: a value the call just made; nothing else holds it
+      r ->
+        if Corundum.Mutation.fresh_value?(r) do
+          {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
+        else
+          temp_error(head, kind, name, n, ctx)
+        end
     end
   end
+
+  defp temp_error(head, kind, name, _n, ctx),
+    do: {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.temp_mutation_error(unquote(name))))]), ctx}
 
   defp c_index_write(n, ctx, op) do
     if vec_local?(n["receiver"], ctx) and not MapSet.member?(ctx.captured, n["receiver"]["name"]) and plain_args(n, 1),

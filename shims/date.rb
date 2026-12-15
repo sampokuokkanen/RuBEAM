@@ -96,11 +96,53 @@ class Date
     end
   end
 
+  ZONE_OFFSETS = {
+    "utc" => 0, "gmt" => 0, "z" => 0, "ut" => 0,
+    "est" => -5 * 3600, "edt" => -4 * 3600, "cst" => -6 * 3600, "cdt" => -5 * 3600,
+    "mst" => -7 * 3600, "mdt" => -6 * 3600, "pst" => -8 * 3600, "pdt" => -7 * 3600,
+    "jst" => 9 * 3600, "cet" => 3600, "cest" => 2 * 3600, "bst" => 3600, "ist" => 19800
+  }.freeze
+
+  # The fields Date._parse finds in the common formats (ISO 8601, RFC 2822,
+  # "2024-05-05 10:00 PM", …), in CRuby's key order
   def self._parse(str, _comp = true)
-    y, m, d = __parse_ymd(str)
-    { year: y, mon: m, mday: d }
-  rescue Date::Error
-    {}
+    s = str.to_s
+    h = {}
+    if (m = s.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/i))
+      h[:wday] = %w[sun mon tue wed thu fri sat].index(m[1].downcase)
+    end
+    t = s.match(/(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(?:\s*([ap])\.?m\.?(?![a-z]))?(?:\s*(z\b|[+-]\d{1,2}(?::?\d{2})?|[a-z]{2,4}\b))?/i)
+    if t
+      hour = t[1].to_i
+      if t[5]
+        hour %= 12
+        hour += 12 if t[5].downcase == "p"
+      end
+      zone = t[6]
+      zone = nil if zone && ZONE_OFFSETS[zone.downcase].nil? && !zone.match?(/\A[+-]/)
+      h[:zone] = zone if zone
+      h[:hour] = hour
+      h[:min] = t[2].to_i
+      h[:sec] = t[3].to_i if t[3]
+      h[:sec_fraction] = Rational(t[4].to_i, 10**t[4].size) if t[4]
+    end
+    begin
+      y, mo, d = __parse_ymd(s)
+      h[:year] = y
+      h[:mon] = mo
+      h[:mday] = d
+    rescue Date::Error
+    end
+    h[:offset] = __zone_offset(h[:zone]) if h[:zone]
+    h
+  end
+
+  def self.__zone_offset(zone)
+    z = zone.downcase
+    return ZONE_OFFSETS[z] if ZONE_OFFSETS.key?(z)
+    m = z.match(/\A([+-])(\d{1,2}):?(\d{2})?\z/)
+    return nil unless m
+    (m[1] == "-" ? -1 : 1) * (m[2].to_i * 3600 + m[3].to_i * 60)
   end
 
   def __civil = __native__(:Time, :civil_from_jd, @jd)
@@ -117,10 +159,19 @@ class Date
   def ajd = @jd
   def mjd = @jd - 2400001
   def ld = @jd - 2299160
-  def start = @__start || ITALY
+  def start = (@__start || ITALY).to_f
   def leap? = Date.leap?(year)
   def gregorian? = true
   def julian? = false
+  def infinite? = false
+
+  # calendar reform day: dates are always proleptic Gregorian here, so these
+  # only carry the start value along
+  def new_start(s = ITALY) = self.class.jd(@jd, s)
+  def gregorian = new_start(GREGORIAN)
+  def julian = new_start(JULIAN)
+  def italy = new_start(ITALY)
+  def england = new_start(ENGLAND)
 
   def sunday? = wday == 0
   def monday? = wday == 1
@@ -204,12 +255,12 @@ class Date
   def jisx0301 = to_s
   def httpdate = strftime("%a, %d %b %Y %T GMT")
   def rfc2822 = strftime("%a, %-d %b %Y %T +0000")
+  def rfc822 = rfc2822
   def ctime = strftime("%a %b %e %T %Y")
   def asctime = ctime
   def inspect
     st = start
-    st = "-Inf" if st == -Float::INFINITY
-    st = "Inf" if st == Float::INFINITY
+    st = st.infinite? ? (st < 0 ? "-Inf" : "Inf") : st.to_i
     "#<#{self.class}: #{self} ((#{@jd}j,0s,0n),+0s,#{st}j)>"
   end
 

@@ -23,6 +23,27 @@ defmodule Corundum.Builtins do
 
   def kernel(name, args, kw, blk, env), do: k(name, I.with_kw(args, kw), blk, env)
 
+  @doc "An exception raised while another is being rescued gets it as its cause (Ruby's Exception#cause)"
+  def with_cause(%Obj{ivars: iv} = exc) do
+    case Process.get(:corundum_rescuing) do
+      %Obj{} = c when c !== exc and not is_map_key(iv, :__cause) -> %{exc | ivars: Map.put(iv, :__cause, c)}
+      _ -> exc
+    end
+  end
+
+  def with_cause(exc), do: exc
+
+  @doc "Runs a rescue clause's body with `exc` as the exception being handled"
+  def rescuing(exc, fun) do
+    prev = Process.put(:corundum_rescuing, exc)
+
+    try do
+      fun.()
+    after
+      if prev == nil, do: Process.delete(:corundum_rescuing), else: Process.put(:corundum_rescuing, prev)
+    end
+  end
+
   defp k("__native__", args, _, _), do: {:ok, Corundum.Native.call(args)}
   defp k("puts", [], _, _), do: (IO.puts(""); {:ok, nil})
   defp k("puts", args, _, env), do: (Enum.each(args, &puts_one(&1, env)); {:ok, nil})
@@ -40,6 +61,16 @@ defmodule Corundum.Builtins do
      end}
   end
 
+  # `raise` in a compiled rescue body: the handled exception is the cause
+  defp k("__raise_caused", [cause | args], blk, env) do
+    k("raise", args, blk, env)
+  rescue
+    e in RubyError ->
+      %Obj{ivars: iv} = v = e.value
+      v = if v !== cause and not is_map_key(iv, :__cause), do: %{v | ivars: Map.put(iv, :__cause, cause)}, else: v
+      reraise %{e | value: v}, __STACKTRACE__
+  end
+
   defp k(r, args, _, env) when r in ["raise", "fail"] do
     exc =
       case args do
@@ -50,7 +81,7 @@ defmodule Corundum.Builtins do
         _ -> err("TypeError", "exception class/object expected")
       end
 
-    raise RubyError, value: exc
+    raise RubyError, value: with_cause(exc)
   end
 
   defp k("spawn", [], blk, env) when blk != nil,
@@ -153,6 +184,49 @@ defmodule Corundum.Builtins do
   defp io(_io, dev, n, [], _, _) when n in ["inspect", "to_s"], do: "#<IO:<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>>"
   defp io(_io, dev, "gets", [], _, _), do: (case IO.gets(dev, "") do s when is_binary(s) -> s; _ -> nil end)
 
+  # file devices (File.open)
+  defp io(_io, dev, "read", [n | _], _, _) when is_pid(dev) and is_integer(n) do
+    case IO.binread(dev, n) do
+      data when is_binary(data) -> data
+      _ -> nil
+    end
+  end
+
+  defp io(_io, dev, "read", [nil | _], _, _) when is_pid(dev), do: io_rest(dev)
+  defp io(_io, dev, "read", [], _, _) when is_pid(dev), do: io_rest(dev)
+
+  defp io(_io, dev, n, _, _, _) when is_pid(dev) and n in ["readline", "gets"] do
+    case IO.binread(dev, :line) do
+      data when is_binary(data) -> data
+      _ when n == "gets" -> nil
+      _ -> err("EOFError", "end of file reached")
+    end
+  end
+
+  defp io(_io, dev, "seek", [off | rest], _, _) when is_pid(dev) do
+    whence = case rest do [1 | _] -> :cur; [2 | _] -> :eof; [{:sym, "CUR"} | _] -> :cur; [{:sym, "END"} | _] -> :eof; _ -> :bof end
+    {:ok, _} = :file.position(dev, {whence, off})
+    0
+  end
+
+  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["pos", "tell"], do: elem(:file.position(dev, :cur), 1)
+  defp io(io, dev, "rewind", [], _, _) when is_pid(dev), do: (:file.position(dev, :bof); _ = io; 0)
+
+  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["eof?", "eof"] do
+    {:ok, at} = :file.position(dev, :cur)
+
+    case IO.binread(dev, 1) do
+      data when is_binary(data) -> (:file.position(dev, {:bof, at}); false)
+      _ -> true
+    end
+  end
+
+  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: Process.get({:corundum_file_path, dev})
+  defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(Process.get({:corundum_file_path, dev})).size
+  defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); Process.delete({:corundum_file_path, dev}); nil)
+  defp io(_io, dev, "closed?", [], _, _) when is_pid(dev), do: not Process.alive?(dev)
+  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["inspect", "to_s"], do: "#<File:#{inspect(dev)}>"
+
   defp io(_io, dev, "read", [], _, _) do
     case IO.read(dev, :eof) do
       s when is_binary(s) -> s
@@ -169,6 +243,13 @@ defmodule Corundum.Builtins do
   end
 
   defp io(io, _dev, name, args, blk, env), do: generic(io, name, args, blk, env)
+
+  defp io_rest(dev) do
+    case IO.binread(dev, :eof) do
+      data when is_binary(data) -> data
+      _ -> ""
+    end
+  end
 
   defp forever(blk, env) do
     I.call_block(blk, [], env)
@@ -339,6 +420,19 @@ defmodule Corundum.Builtins do
       end
     else
       bang(o, op, [v], nil, env)
+    end
+  end
+
+  # delete_if/keep_if: reject!/select! that always return the receiver
+  def mutate(r, op, [], blk, env) when op in ["delete_if", "keep_if"] and blk != nil and (is_list(r) or is_tuple(r)) do
+    n = I.call(r, if(op == "delete_if", do: "reject", else: "select"), [], nil, blk, env)
+    {n, n}
+  end
+
+  def mutate({:hash, p} = h, "shift", [], _, _) do
+    case Values.to_list(h) do
+      [] -> {nil, h}
+      [[k, v] | _] -> {[k, v], {:hash, Values.h_delete(p, k)}}
     end
   end
 
@@ -634,6 +728,29 @@ defmodule Corundum.Builtins do
     I.user_method({:class, c}, name, env.program, true) != nil or name in ~w(new name to_s inspect class superclass ancestors instance_methods method_defined? const_get === == allocate)
   end
 
+  defp klass("Dir", n, [p | _], blk, env) when n in ["foreach", "each_child"] do
+    names = Corundum.Native.Files.call("Dir", if(n == "foreach", do: "entries", else: "children"), [p])
+    if blk == nil, do: {:enum, names, "each"}, else: (Enum.each(names, &yield1(blk, &1, env)); nil)
+  end
+
+  # File.open/new: an Erlang file device (a process holding the position), so
+  # reads and seeks don't change the Ruby value. With a block it's closed after.
+  defp klass("File", n, [path | rest], blk, env) when n in ["open", "new"] do
+    mode = case rest do [m | _] when is_binary(m) -> m; _ -> "r" end
+    dev = Corundum.Native.Files.open_device(path, mode)
+
+    if blk != nil and n == "open" do
+      try do
+        yield1(blk, {:io, dev}, env)
+      after
+        File.close(dev)
+        Process.delete({:corundum_file_path, dev})
+      end
+    else
+      {:io, dev}
+    end
+  end
+
   defp klass(c, name, args, _, _) when c in ["File", "Dir"], do: Corundum.Native.Files.call(c, name, args)
   # IO.read(path) / IO.readlines / IO.binread: the File class methods
   defp klass("IO", name, args, _, _) when name in ["read", "binread", "readlines", "write", "binwrite", "foreach"],
@@ -755,6 +872,8 @@ defmodule Corundum.Builtins do
   defp num(a, "modulo", [b], _, env), do: num(a, "%", [b], nil, env)
   defp num(a, "divmod", [b], _, env), do: [num(a, "/", [b], nil, env) |> floor(), num(a, "%", [b], nil, env)]
   defp num(a, "gcd", [b], _, _), do: Integer.gcd(a, b)
+  # bits needed in two's complement, sign excluded: (-1).bit_length == 0
+  defp num(a, "bit_length", [], _, _) when is_integer(a), do: if(a < 0, do: bit_len(-a - 1), else: bit_len(a))
   defp num(a, "lcm", [b], _, _), do: div(abs(a * b), Integer.gcd(a, b))
   defp num(a, "digits", [], _, _), do: a |> Integer.digits() |> Enum.reverse()
   defp num(a, "chr", [], _, _), do: <<a::utf8>>
@@ -1413,7 +1532,119 @@ defmodule Corundum.Builtins do
   defp arr(_, "each_with_object", _, _, _),
     do: err("ImmutableError", "each_with_object needs a mutable memo; use reduce / to_h / group_by / tally instead")
 
+  # find-minimum (block gives true/false) or find-any (block gives a number)
+  defp arr(a, n, [], blk, env) when n in ["bsearch", "bsearch_index"] and blk != nil do
+    t = List.to_tuple(a)
+
+    i =
+      bsearch(t, 0, tuple_size(t), nil, fn x ->
+        case yield1(blk, x, env) do
+          true -> :left
+          r when r in [false, nil] -> :right
+          0 -> :found
+          r when is_number(r) and r < 0 -> :left_any
+          r when is_number(r) -> :right
+          r -> err("TypeError", "wrong argument type #{Values.class_of(r)} (must be numeric, true, false or nil)")
+        end
+      end)
+
+    cond do
+      i == nil -> nil
+      n == "bsearch" -> elem(t, i)
+      true -> i
+    end
+  end
+
+  # runs of equal block values: [[value, [items]], …]; nil and :_separator drop
+  # the item, :_alone keeps it in a run of its own
+  defp arr(a, "chunk", [], blk, env) when blk != nil do
+    a
+    |> Enum.map(&{yield1(blk, &1, env), &1})
+    |> Enum.chunk_while(nil, fn {k, x}, acc ->
+      case acc do
+        {^k, xs} when k != {:sym, "_alone"} -> {:cont, {k, [x | xs]}}
+        nil -> {:cont, {k, [x]}}
+        {pk, xs} -> {:cont, [pk, Enum.reverse(xs)], {k, [x]}}
+      end
+    end, fn
+      nil -> {:cont, nil}
+      {k, xs} -> {:cont, [k, Enum.reverse(xs)], nil}
+    end)
+    |> Enum.reject(fn [k, _] -> k in [nil, false, {:sym, "_separator"}] end)
+    |> then(&{:enum, &1, "each"})
+  end
+
+  defp arr(a, "collect_concat", [], blk, env), do: arr(a, "flat_map", [], blk, env)
+
+  defp arr(a, "cycle", [n], blk, env) when is_integer(n) and blk != nil,
+    do: (for(_ <- 1..n//1, x <- a, do: yield1(blk, x, env)); nil)
+
+  defp arr(a, "cycle", [], blk, env) when blk != nil and a != [],
+    do: Stream.cycle(a) |> Enum.each(&yield1(blk, &1, env))
+
+  defp arr(a, "difference", others, _, _), do: Enum.reduce(others, a, fn o, acc -> Enum.reject(acc, &(&1 in o)) end)
+  defp arr(a, "intersection", others, _, _), do: Enum.reduce(others, Enum.uniq(a), fn o, acc -> Enum.filter(acc, &(&1 in o)) end)
+  defp arr(a, "union", others, _, _), do: Enum.uniq(a ++ Enum.concat(others))
+  defp arr(a, "deconstruct", [], _, _), do: a
+
+  defp arr(a, "fetch_values", idx, blk, env) do
+    len = length(a)
+
+    Enum.map(idx, fn i ->
+      j = if i < 0, do: i + len, else: i
+
+      cond do
+        j >= 0 and j < len -> Enum.at(a, j)
+        blk != nil -> yield1(blk, i, env)
+        true -> err("IndexError", "index #{i} outside of array bounds: #{-len}...#{len}")
+      end
+    end)
+  end
+
+  defp arr(a, "minmax_by", [], blk, env) when blk != nil,
+    do: [arr(a, "min_by", [], blk, env), arr(a, "max_by", [], blk, env)]
+
+  defp arr(a, "permutation", args, blk, env) do
+    n = List.first(args, length(a))
+    perms = if n < 0 or n > length(a), do: [], else: permutations(a, n)
+    if blk, do: (Enum.each(perms, &yield1(blk, &1, env)); a), else: {:enum, perms, "each"}
+  end
+
+  defp arr(a, "rindex", [x], nil, _), do: last_index(a, &(&1 == x))
+  defp arr(a, "rindex", [], blk, env) when blk != nil, do: last_index(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, "reverse_each", [], nil, _), do: {:enum, Enum.reverse(a), "each"}
+  defp arr(a, "reverse_each", [], blk, env), do: (a |> Enum.reverse() |> Enum.each(&yield1(blk, &1, env)); a)
+  defp arr(a, "rfind", [], blk, env) when blk != nil, do: a |> Enum.reverse() |> Enum.find(&t?(yield1(blk, &1, env)))
+
   defp arr(a, n, args, blk, env), do: generic(a, n, args, blk, env)
+
+  defp bsearch(_t, lo, hi, best, _f) when lo >= hi, do: best
+
+  defp bsearch(t, lo, hi, best, f) do
+    mid = div(lo + hi, 2)
+
+    case f.(elem(t, mid)) do
+      :found -> mid
+      :left -> bsearch(t, lo, mid, mid, f)
+      :left_any -> bsearch(t, lo, mid, best, f)
+      :right -> bsearch(t, mid + 1, hi, best, f)
+    end
+  end
+
+  defp permutations(_, 0), do: [[]]
+
+  defp permutations(a, n) do
+    a
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {x, i} -> for rest <- permutations(List.delete_at(a, i), n - 1), do: [x | rest] end)
+  end
+
+  defp last_index(a, pred) do
+    case a |> Enum.reverse() |> Enum.find_index(pred) do
+      nil -> nil
+      i -> length(a) - 1 - i
+    end
+  end
 
   defp reduce_list([], _blk, _env), do: nil
   defp reduce_list([h | t], blk, env), do: Enum.reduce(t, h, &I.call_block(blk, [&2, &1], env))
@@ -1424,7 +1655,22 @@ defmodule Corundum.Builtins do
 
   # --- Hash --------------------------------------------------------------
   @hash_enum ~w(map collect flat_map filter_map find detect sort_by min_by max_by sum reduce inject group_by
-                partition each_with_index to_a sort first any? all? none? count find_all zip each_slice uniq take drop)
+                partition each_with_index to_a sort first any? all? none? count find_all zip each_slice uniq take drop
+                find_index max min minmax one? tally take_while drop_while entries reverse_each each_entry minmax_by
+                each_cons chunk_while slice_when cycle chunk collect_concat)
+
+  defp hsh(h, "fetch_values", keys, blk, env) do
+    Enum.map(keys, fn k ->
+      case hsh(h, "key?", [k], nil, env) do
+        true -> hsh(h, "[]", [k], nil, env)
+        _ when blk != nil -> yield1(blk, k, env)
+        _ -> err("KeyError", "key not found: #{I.inspect_value(k, env)}")
+      end
+    end)
+  end
+
+  defp hsh(h, "flatten", [], _, _), do: h |> Values.to_list() |> Enum.concat()
+  defp hsh(h, "to_proc", [], _, env), do: fn [k | _] -> hsh(h, "[]", [k], nil, env) end
 
   defp hsh({:hash, p}, "[]", [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
 
@@ -1624,6 +1870,10 @@ defmodule Corundum.Builtins do
 
   defp obj(%Obj{ivars: iv}, "instance_variables", [], _, _), do: iv |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
   defp obj(%Obj{ivars: iv}, "instance_variable_get", [{:sym, n}], _, _), do: Map.get(iv, String.to_atom(n))
+
+  defp obj(%Obj{} = o, "cause", [], _, env) do
+    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:__cause], else: generic(o, "cause", [], nil, env)
+  end
 
   defp obj(%Obj{} = o, n, [], _, env) when n in ["message", "full_message"] do
     if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, n, [], nil, env)
@@ -1890,4 +2140,6 @@ defmodule Corundum.Builtins do
     if rest == [], do: first, else: first ++ [Enum.join(rest)]
   end
 
+  defp bit_len(0), do: 0
+  defp bit_len(n), do: length(Integer.digits(n, 2))
 end
