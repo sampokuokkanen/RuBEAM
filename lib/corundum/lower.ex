@@ -123,7 +123,48 @@ defmodule Corundum.Lower do
     end
   end
 
-  defp walk(%{} = n, owner), do: Map.new(n, fn {k, v} -> {k, walk(v, owner)} end)
+  # `Thread.current[:k]` / `Thread.current[:k] = v` / `||=`: a thread's locals
+  # are its process's (the process dictionary); there's no object to mutate
+  defp walk(%{"type" => "call_node", "name" => m, "receiver" => r} = c, owner) when m in ["[]", "thread_variable_get", "key?"] do
+    case {thread_current?(r), args_of(c)} do
+      {true, [k]} -> tl(if(m == "key?", do: "__tl_key?", else: "__tl_get"), [walk(k, owner)], c["line"])
+      _ -> walk_map(c, owner)
+    end
+  end
+
+  defp walk(%{"type" => "call_node", "name" => m, "receiver" => r} = c, owner) when m in ["[]=", "thread_variable_set"] do
+    case {thread_current?(r), args_of(c)} do
+      {true, [k, v]} -> tl("__tl_set", [walk(k, owner), walk(v, owner)], c["line"])
+      _ -> walk_map(c, owner)
+    end
+  end
+
+  defp walk(%{"type" => t, "receiver" => r} = n, owner) when t in ["index_or_write_node", "index_and_write_node"] do
+    if thread_current?(r),
+      do: walk(Map.merge(n, %{"type" => "index_operator_write_node", "binary_operator" => if(t == "index_or_write_node", do: "||", else: "&&")}), owner),
+      else: walk_map(n, owner)
+  end
+
+  defp walk(%{"type" => "index_operator_write_node", "receiver" => r} = n, owner) do
+    case {thread_current?(r), args_of(n)} do
+      {true, [k]} ->
+        l = n["line"]
+        k = walk(k, owner)
+        v = walk(n["value"], owner)
+        get = tl("__tl_get", [k], l)
+
+        case n["binary_operator"] do
+          "||" -> %{"type" => "or_node", "line" => l, "left" => get, "right" => tl("__tl_set", [k, v], l)}
+          "&&" -> %{"type" => "and_node", "line" => l, "left" => get, "right" => tl("__tl_set", [k, v], l)}
+          op -> tl("__tl_set", [k, call(get, op, [v], l)], l)
+        end
+
+      _ ->
+        walk_map(n, owner)
+    end
+  end
+
+  defp walk(%{} = n, owner), do: walk_map(n, owner)
   defp walk(list, owner) when is_list(list), do: Enum.map(list, &walk(&1, owner))
   defp walk(other, _owner), do: other
 
@@ -530,6 +571,19 @@ defmodule Corundum.Lower do
   defp replace_retry(%{} = n, with), do: Map.new(n, fn {k, v} -> {k, replace_retry(v, with)} end)
   defp replace_retry(l, with) when is_list(l), do: Enum.map(l, &replace_retry(&1, with))
   defp replace_retry(x, _), do: x
+
+  defp walk_map(n, owner), do: Map.new(n, fn {k, v} -> {k, walk(v, owner)} end)
+
+  defp thread_current?(%{"type" => "call_node", "name" => "current", "arguments" => nil,
+                         "receiver" => %{"type" => t} = r}) when t in ["constant_read_node", "constant_path_node"],
+    do: Corundum.Compiler.Namespaces.path_name(r) in ["Thread", "::Thread", "Fiber", "::Fiber"]
+
+  defp thread_current?(_), do: false
+
+  defp args_of(n), do: (n["arguments"] && n["arguments"]["arguments"]) || []
+
+  defp tl(name, args, l),
+    do: call(%{"type" => "constant_read_node", "name" => "Thread", "line" => l}, name, args, l)
 
   defp scoped("Object", name), do: name
   defp scoped(owner, name), do: owner <> "::" <> name

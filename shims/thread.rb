@@ -66,6 +66,12 @@ class SizedQueue < Queue
 end
 
 class Thread
+  # `Thread.current[:k]` (rewritten at compile time, see Corundum.Lower): the
+  # process dictionary, since a request runs in its own process
+  def self.__tl_get(k) = __native__(:Server, :pget, k)
+  def self.__tl_set(k, v) = __native__(:Server, :pput, k, v)
+  def self.__tl_key?(k) = __native__(:Server, :pkey?, k)
+
   Mutex = ::Mutex
   Queue = ::Queue
   SizedQueue = ::SizedQueue

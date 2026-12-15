@@ -48,6 +48,11 @@ defmodule Corundum.Native.Server do
     nil
   end
 
+  @doc "Thread.current[k] (thread locals are the process's)"
+  def pget(k), do: Process.get({:corundum_tl, k})
+  def pput(k, v), do: (Process.put({:corundum_tl, k}, v); v)
+  def pkey?(k), do: Process.get({:corundum_tl, k}, :__none) != :__none
+
   @doc "Socket.gethostname"
   def hostname, do: (({:ok, h} = :inet.gethostname()); List.to_string(h))
 

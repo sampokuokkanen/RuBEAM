@@ -2030,6 +2030,38 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # `I18n.load_path << x` / `cfg.items << x`: get, mutate, set back through the
+  # `attr=` setter (Swift's computed-property write-back), when there is one
+  defp node("call_node", %{"name" => m, "receiver" => %{"type" => "call_node", "name" => attr} = r} = n, ctx)
+       when not is_map_key(n, "__attr_chained") and attr != "[]" do
+    rr = r["receiver"]
+
+    if Corundum.Mutation.mutator?(m) and r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and
+         Regex.match?(~r/\A[a-z_]\w*\z/, attr) and
+         # class-level state through any setter; an object's only through a plain
+         # attr_accessor (a custom `root=` on a shared Nokogiri node does more)
+         ((rr != nil and rr["type"] in ~w(constant_read_node constant_path_node) and setter_known?(ctx, attr)) or
+            ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr))) do
+      l = n["line"]
+      u = System.unique_integer([:positive])
+      {t, res} = {"__at#{u}", "__ar#{u}"}
+      w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
+      rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
+
+      stmts = [
+        w.(t, r),
+        w.(res, Map.merge(n, %{"receiver" => rd.(t), "__attr_chained" => true})),
+        %{"type" => "call_node", "receiver" => rr, "name" => attr <> "=", "block" => nil, "line" => l,
+          "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(t)], "line" => l}},
+        rd.(res)
+      ]
+
+      c(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}, ctx)
+    else
+      node("call_node", Map.put(n, "__attr_chained", true), ctx)
+    end
+  end
+
   defp node("call_node", %{"receiver" => %{"type" => "call_node", "name" => "[]"}} = n, ctx)
        when not is_map_key(n, "__chained") do
     case Corundum.Mutation.index_chain(n) do
@@ -2908,6 +2940,20 @@ defmodule Corundum.Compiler do
   defp writes_ivar?(%{} = n), do: Enum.any?(Map.values(n), &writes_ivar?/1)
   defp writes_ivar?(l) when is_list(l), do: Enum.any?(l, &writes_ivar?/1)
   defp writes_ivar?(_), do: false
+
+  defp attr_setter?(ctx, attr) do
+    not MapSet.member?(ctx.user_names, attr <> "=") and
+      Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &match?({^attr, kind} when kind in [:accessor, :writer], &1)) end)
+  end
+
+  # a setter some class defines (def x= / def self.x= / attr_accessor/attr_writer)
+  defp setter_known?(ctx, attr) do
+    MapSet.member?(ctx.user_names, attr <> "=") or
+      Enum.any?(ctx.classes, fn {_, k} ->
+        Map.has_key?(k[:smethods] || %{}, attr <> "=") or Map.has_key?(k[:methods] || %{}, attr <> "=") or
+          Enum.any?(k[:attrs] || [], &match?({^attr, kind} when kind in [:accessor, :writer], &1))
+      end)
+  end
 
   # saves of the enclosing rescue boxes that hold `name` ("__self__": rb_self)
   defp rbox_stores(ctx, name) do
