@@ -2534,13 +2534,18 @@ defmodule Corundum.Compiler do
     "Proc" => :is_function
   }
 
+  # `Numeric` is is_number/1 unless a user class (BigDecimal, Duration) extends it
+  defp fast_type(k, ctx) do
+    if k == "Numeric" and Enum.any?(ctx.classes, fn {_, c} -> c.sup == "Numeric" end), do: nil, else: @type_tests[k]
+  end
+
   defp c_test(pat, _s, false, ctx) do
     {q, ctx} = c(pat, ctx)
     {quote(do: Corundum.Values.truthy(unquote(q))), ctx}
   end
 
   defp c_test(%{"type" => "constant_read_node", "name" => c} = pat, s, true, ctx) do
-    case @type_tests[c] do
+    case fast_type(c, ctx) do
       nil ->
         object_test(pat, s, ctx)
 
@@ -2588,8 +2593,9 @@ defmodule Corundum.Compiler do
         lit = (full = const_path(pat, ctx)) && ctx.const_lits[full]
 
         case {lit, pat} do
-          {{:class, k}, _} -> if f = @type_tests[k], do: type_test(f, s)
-          {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) -> type_test(@type_tests[k], s)
+          {{:class, k}, _} -> if f = fast_type(k, ctx), do: type_test(f, s)
+          {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) ->
+            if f = fast_type(k, ctx), do: type_test(f, s), else: user_class_test(pat, s, ctx)
           _ -> user_class_test(pat, s, ctx)
         end
     end

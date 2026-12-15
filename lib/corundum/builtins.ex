@@ -661,6 +661,17 @@ defmodule Corundum.Builtins do
   defp num(a, "<=", [b], _, _) when is_number(b), do: a <= b
   defp num(a, ">=", [b], _, _) when is_number(b), do: a >= b
   defp num(a, "<=>", [b], _, env) when is_number(b), do: I.compare(a, b, env)
+  # `3 == BigDecimal("3")`: Numeric#== asks the other side
+  defp num(a, "==", [%Corundum.Obj{} = b], _, env), do: Values.truthy(I.call(b, "==", [a], nil, nil, env))
+
+  # `1 + BigDecimal("1.5")`: the other operand's #coerce gives the pair to retry with
+  defp num(a, op, [%Corundum.Obj{} = b], _, env) when op in ~w(+ - * / % ** < > <= >= <=> div divmod fdiv quo) do
+    case I.call(b, "coerce", [a], nil, nil, env) do
+      [x, y] -> I.call(x, op, [y], nil, nil, env)
+      _ -> err("TypeError", "#{Values.class_of(b)} can't be coerced into #{Values.class_of(a)}")
+    end
+  end
+
   defp num(_, "<=>", [_], _, _), do: nil
 
   defp num(a, op, [b], _, _) when op in ~w(+ - * / % **),
@@ -1655,6 +1666,9 @@ defmodule Corundum.Builtins do
   defp generic(b, n, [], _, _) when is_boolean(b) and n in ["to_s", "inspect"], do: to_string(b)
   defp generic(b, "&", [o], _, _) when is_boolean(b), do: b and t?(o)
   defp generic(b, "|", [o], _, _) when is_boolean(b), do: b or t?(o)
+  defp generic(b, "^", [o], _, _) when is_boolean(b), do: b != t?(o)
+  defp generic(nil, "&", [_], _, _), do: false
+  defp generic(nil, n, [o], _, _) when n in ["|", "^"], do: t?(o)
   defp generic({:class, c}, n, [], _, _) when n in ["to_s", "inspect"], do: c
 
   # method_missing / respond_to_missing? in a user class

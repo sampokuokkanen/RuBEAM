@@ -289,6 +289,12 @@ defmodule Corundum.Parser do
           {t, st} = mlhs_target(skip1(st))
           {acc, node("splat_node", l, %{"expression" => t}), sets, st}
 
+        [{:const, name, l, _}, {:op, o, _, _} | _] when o in [",", "="] ->
+          tmp = "__mlhs_#{System.unique_integer([:positive])}"
+          set = node("constant_write_node", l, %{"name" => name, "value" => lvar(tmp, l)})
+          st = declare(skip1(st), tmp)
+          {[node("local_variable_target_node", l, %{"name" => tmp}) | acc], rest, sets ++ [set], st}
+
         toks ->
           if setter_start?(toks) do
             l = line(st)
@@ -348,8 +354,12 @@ defmodule Corundum.Parser do
     do: assigns_later?(toks, 0)
 
   # `a, ::Time.zone = …` / `a, Foo::Bar.x = …`
-  defp mlhs?([{t, v, _, _} | _] = toks, n) when n > 0 and (v == "::" or t == :const),
+  defp mlhs?([{t, v, _, _} | _] = toks, n) when n > 0 and (v == "::" or t == :const) and t != :const,
     do: scoped_setter?(toks) and assigns_later?(toks, 0)
+
+  defp mlhs?([{:const, _, _, _} | rest] = toks, n) do
+    if n > 0 and scoped_setter?(toks), do: assigns_later?(toks, 0), else: mlhs_after(rest, n + 1)
+  end
 
   defp mlhs?([{t, _, _, _} | rest], n) when t in [:ident, :ivar, :gvar, :cvar], do: mlhs_after(rest, n + 1)
   defp mlhs?([{:op, "*", _, _}, {t, _, _, _} | rest], n) when t in [:ident, :ivar], do: mlhs_after(rest, n + 1)
@@ -954,6 +964,11 @@ defmodule Corundum.Parser do
     paren = match?({:op, "(", _, false}, peek(st1))
 
     cond do
+      # the source file's directory, known when parsing (like __FILE__)
+      name == "__dir__" and not local?(st, name) and not cmd_start?(st1) ->
+        st1 = if paren, do: skip1(skip1(st1)), else: st1
+        {node("string_node", l, %{"unescaped" => Path.dirname(Path.expand(st.label))}), st1}
+
       # `def t(raise: false) … raise Disabled.new` : a Kernel method name shadowed
       # by a local is still a call when an argument follows
       local?(st, name) and not paren and name in ~w(raise fail warn puts print p format sprintf) and
@@ -1302,6 +1317,12 @@ defmodule Corundum.Parser do
         st = skip1(skip1(st))
         {_, name, st} = def_name(st)
         {node("self_node", l, %{}), name, st}
+
+      # `def XChar.unicode(s)` inside `module XChar`: the idiom for `def self.unicode`
+      {{:const, c, l, _}, {:op, ".", _, _}} ->
+        st = skip1(skip1(st))
+        {_, name, st} = def_name(st)
+        {node("self_node", l, %{"const" => c}), name, st}
 
       {{t, n, _, _}, {:op, "=", _, false}} when t in [:ident, :const] ->
         if match?({:op, "(", _, _}, Enum.at(st.toks, 2)),

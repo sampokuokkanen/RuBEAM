@@ -309,7 +309,29 @@ defmodule Corundum.Compiler.Namespaces do
       # own definitions replace included ones of the same name
       own = MapSet.new(for %{"type" => "def_node", "name" => n} <- defs, do: n)
       {incl, mine} = Enum.split_with(out, &(not Enum.member?(defs, &1)))
-      out = Enum.reject(incl, &(&1["type"] == "def_node" and MapSet.member?(own, &1["name"]))) ++ mine
+
+      # an own method calling `super` reaches the included one, kept as __super_<name>
+      supering = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- mine, calls_super?(d["body"]), do: n)
+
+      incl =
+        Enum.flat_map(incl, fn
+          %{"type" => "def_node", "name" => n} = d ->
+            cond do
+              MapSet.member?(supering, n) -> [%{d | "name" => "__super_" <> n}]
+              MapSet.member?(own, n) -> []
+              true -> [d]
+            end
+
+          d ->
+            [d]
+        end)
+
+      mine = Enum.map(mine, fn
+        %{"type" => "def_node", "name" => n} = d -> if MapSet.member?(supering, n), do: super_to_call(d), else: d
+        d -> d
+      end)
+
+      out = incl ++ mine
       {out, Map.put(table, name, out)}
     end
   end

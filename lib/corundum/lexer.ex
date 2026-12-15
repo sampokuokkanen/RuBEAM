@@ -200,7 +200,10 @@ defmodule Corundum.Lexer do
 
   # --- regex ---
   defp lex("/" <> rest, st) do
-    if literal_ok?(st, rest) do
+    # `c /= 10`: after an identifier, `/= ` is the operator (as Ruby decides for a local)
+    op_assign = match?(<<"= ", _::binary>>, rest) and match?([{:ident, _, _, _} | _], st.toks)
+
+    if not op_assign and literal_ok?(st, rest) do
       {parts, rest, line} = scan(rest, "/", nil, :regex, st.line)
       {flags, rest} = take_while(rest, &(&1 in ~c"imxonesu"))
       lex(rest, %{emit(st, :regex, {parts, flags}) | line: line})

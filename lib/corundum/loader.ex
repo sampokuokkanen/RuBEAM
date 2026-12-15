@@ -22,7 +22,8 @@ defmodule Corundum.Loader do
 
   # core classes that are shims: loaded when a program uses them without a require
   @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
-              "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor"}
+              "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
+              "RbConfig" => "rbconfig"}
 
   def expand(ast, file, load_path \\ []) do
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
@@ -439,9 +440,16 @@ defmodule Corundum.Loader do
   end
 
   defp resolve_path(name, file, load_path) do
-    dir = Path.dirname(Path.expand(file))
+    file = Path.expand(file)
+    dir = Path.dirname(file)
+    lp = Enum.map(load_path, &Path.expand/1)
 
-    ([dir, Path.join(dir, "lib")] ++ Enum.map(load_path, &Path.expand/1))
+    # a script's own directory is searched too (convenience); a library's isn't,
+    # as in Ruby: `require "i18n"` from active_support/i18n.rb is the gem, not itself
+    library? = String.contains?(file, "/gems/") or Enum.any?(lp, &String.starts_with?(file, &1 <> "/"))
+    local = if library?, do: [], else: [dir, Path.join(dir, "lib")]
+
+    (local ++ lp)
     |> Enum.map(&Path.join(&1, with_ext(name)))
     |> Enum.find(&File.regular?/1)
     |> Kernel.||(installed_gem_file(name))
