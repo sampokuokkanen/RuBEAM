@@ -1,0 +1,174 @@
+defmodule Corundum.CLI do
+  @moduledoc """
+  corundum [--interp | --show-elixir] FILE.rb
+  corundum [--interp | --show-elixir] -e 'code'
+  corundum serve [config.ru] [-p PORT] [-o HOST]
+
+  `serve` runs a Rack app (config.ru, default ./config.ru) on Corundum's OTP
+  HTTP server.
+
+  Programs are compiled to BEAM bytecode by default. Programs using constructs the
+  compiler doesn't support yet fall back to the interpreter (with a notice when
+  CORUNDUM_VERBOSE is set).
+  """
+  alias Corundum.{Compiler, Interpreter, Parser, RubyError}
+
+  def main(argv) do
+    {opts, rest} = flags(argv, %{mode: :auto, show: false, load_path: []})
+
+    status =
+      case rest do
+        ["serve" | args] -> serve(args, opts)
+        ["-e", code | _] -> run_source(code, "-e", opts)
+        [path | _] -> run_file(path, opts)
+        _ -> (IO.puts(:stderr, "usage: corundum [--interp|--show-elixir] FILE.rb | -e CODE"); 2)
+      end
+
+    if status != 0, do: System.halt(status)
+  end
+
+  defp flags(["--interp" | rest], o), do: flags(rest, %{o | mode: :interp})
+  defp flags(["--compile" | rest], o), do: flags(rest, %{o | mode: :compile})
+  defp flags(["--show-elixir" | rest], o), do: flags(rest, %{o | show: true})
+  defp flags(["-I", dir | rest], o), do: flags(rest, %{o | load_path: o.load_path ++ [dir]})
+  defp flags(["-I" <> dir | rest], o) when dir != "", do: flags(rest, %{o | load_path: o.load_path ++ [dir]})
+  defp flags(rest, o), do: {o, rest}
+
+  @doc """
+  `corundum serve config.ru`: the rackup file becomes the block of a
+  Rack::Builder, at compile time (no eval), and the app runs on
+  Corundum::Server. Line numbers in config.ru are unchanged.
+  """
+  def serve(args, opts) do
+    {port, host, rest} = serve_flags(args, "9292", "0.0.0.0", [])
+    path = List.first(rest) || "config.ru"
+
+    case File.read(path) do
+      {:ok, src} ->
+        code =
+          ~s(require "rack"; require "corundum/server"; ::Corundum::Server.run\(::Rack::Builder.new do; ) <>
+            src <> ~s(\nend.to_app, Port: #{String.to_integer(port)}, Host: #{inspect(host)}\))
+
+        run_source(code, path, opts)
+
+      {:error, _} ->
+        IO.puts(:stderr, "corundum serve: no #{path}")
+        2
+    end
+  end
+
+  defp serve_flags([f, p | rest], _port, host, acc) when f in ["-p", "--port"], do: serve_flags(rest, p, host, acc)
+  defp serve_flags([f, h | rest], port, _host, acc) when f in ["-o", "--host"], do: serve_flags(rest, port, h, acc)
+  defp serve_flags([x | rest], port, host, acc), do: serve_flags(rest, port, host, acc ++ [x])
+  defp serve_flags([], port, host, acc), do: {port, host, acc}
+
+  def run_file(path, opts \\ %{}),
+    do: run(fn -> path |> Parser.parse_file!() |> Corundum.Loader.expand(path, Map.get(opts, :load_path, [])) end, path, opts)
+
+  def run_source(code, label \\ "-e", opts \\ %{}) do
+    base = Path.expand(label)
+    run(fn -> code |> Parser.parse_string!(label) |> Corundum.Loader.expand(base, Map.get(opts, :load_path, [])) end, label, opts)
+  end
+
+  defp run(parse, label, opts) do
+    mode = Map.get(opts, :mode, :auto)
+
+    try do
+      ast = parse.()
+
+      case mode do
+        :interp -> Interpreter.run(ast)
+        _ -> compiled(ast, label, opts)
+      end
+
+      0
+    rescue
+      e in Parser.SyntaxError ->
+        IO.puts(:stderr, e.message)
+        1
+
+      e in Corundum.Loader.Error ->
+        IO.puts(:stderr, e.message)
+        1
+
+      e in Compiler.Unsupported ->
+        IO.puts(:stderr, "#{label}: cannot compile: #{Corundum.Loader.locate_lines(e.message)}")
+        1
+
+      e ->
+        exc = Interpreter.to_exception(e)
+        line = error_line(__STACKTRACE__, label)
+        IO.puts(:stderr, "#{Corundum.Loader.location(label, line)}: #{exc.ivars[:"@message"]} (#{exc.class})")
+
+        if System.get_env("CORUNDUM_DEBUG") && not is_struct(e, RubyError),
+          do: IO.puts(:stderr, Exception.format(:error, e, __STACKTRACE__))
+
+        1
+    catch
+      :throw, {:corundum_exit, code} ->
+        code
+
+      :throw, {:corundum_break, _, _, _} ->
+        IO.puts(:stderr, "#{label}: break from proc-closure (LocalJumpError)")
+        1
+
+      :throw, {:corundum_next, _, _} ->
+        IO.puts(:stderr, "#{label}: next used outside of a block or loop (SyntaxError)")
+        1
+    end
+  end
+
+  defp compiled(ast, label, opts) do
+    case try_compile(ast, label, opts) do
+      {:ok, main} ->
+        main.run()
+
+      {:fallback, reason} ->
+        if Map.get(opts, :mode) == :compile, do: raise(Compiler.Unsupported, message: reason)
+
+        if System.get_env("CORUNDUM_VERBOSE"),
+          do: IO.puts(:stderr, "corundum: interpreting (compiler: #{reason})")
+
+        Interpreter.run(ast)
+    end
+  end
+
+  defp try_compile(ast, label, opts) do
+    {main, quoted, diags} = Compiler.compile!(ast, label)
+
+    if opts[:show], do: IO.puts(:stderr, show(quoted))
+
+    # Elixir's type checker also flags dead branches of generated code (fallback
+    # paths, fast paths), so these are opt-in; signatures are checked at runtime.
+    for d <- diags,
+        System.get_env("CORUNDUM_TYPE_WARNINGS"),
+        d.severity == :warning,
+        String.contains?(d.message, ["incompatible", "will never", "always"]) do
+      IO.puts(:stderr, "#{label}: type warning: #{String.split(d.message, "\n") |> hd()}")
+    end
+
+    {:ok, main}
+  rescue
+    e in Compiler.Unsupported -> {:fallback, e.message}
+  end
+
+  # Operator methods (`rb_+`) print as invalid source, which the formatter rejects.
+  defp show(quoted) do
+    src = Macro.to_string(quoted)
+
+    try do
+      src |> Code.format_string!() |> IO.iodata_to_binary()
+    rescue
+      _ -> src
+    end
+  end
+
+  # Line of the innermost compiled-program frame, else the interpreter's last line.
+  defp error_line(stack, label) do
+    Process.delete(:corundum_err_line) ||
+      Enum.find_value(stack, fn
+      {_m, _f, _a, info} -> if to_string(info[:file]) == label, do: info[:line]
+      _ -> nil
+    end) || Process.get(:corundum_line, "?")
+  end
+end

@@ -1,0 +1,391 @@
+defmodule Corundum.Lower do
+  @moduledoc """
+  Compile-time lowering of class-level state and the macros built on it, in the
+  spirit of Roundhouse ("no metaprogramming over runtime data"): when a macro's
+  arguments are literals, what it would generate at boot is known, so it's
+  generated here as plain definitions.
+
+    * `@@x` reads/writes become class-level state of the lexically enclosing
+      class or module (`__cvar_get` / `__cvar_set`, kept like class ivars in
+      persistent_term). Subclasses see the owner's variable.
+    * `mattr_reader/writer/accessor` and `cattr_*` (ActiveSupport) with symbol
+      arguments become `def self.x` / `def x` over a `@@x`; `default:` or a
+      block sets the initial value.
+    * `thread_mattr_*` / `thread_cattr_*`: the same, but per process
+      (`__tvar_*`: the process dictionary): a Ruby thread's locals are a
+      process's here.
+  """
+
+  @readers ~w(mattr_reader cattr_reader)
+  @writers ~w(mattr_writer cattr_writer)
+  @accessors ~w(mattr_accessor cattr_accessor)
+  @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
+
+  def run(ast), do: walk(ast, "Object")
+
+  defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
+    inner = scoped(owner, Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    body = n["body"] && walk_body(n["body"], inner)
+    Map.put(n, "body", body)
+  end
+
+  # `class << self`: macros there define singleton methods; same owner for @@x
+  defp walk(%{"type" => "singleton_class_node"} = n, owner),
+    do: Map.put(n, "body", n["body"] && walk_body(n["body"], owner))
+
+  defp walk(%{"type" => "class_variable_read_node", "name" => v} = n, owner), do: get(owner, v, n["line"])
+
+  defp walk(%{"type" => "class_variable_write_node", "name" => v} = n, owner),
+    do: set(owner, v, walk(n["value"], owner), n["line"])
+
+  defp walk(%{"type" => "class_variable_operator_write_node", "name" => v} = n, owner) do
+    l = n["line"]
+    set(owner, v, call(get(owner, v, l), n["binary_operator"], [walk(n["value"], owner)], l), l)
+  end
+
+  defp walk(%{"type" => t, "name" => v} = n, owner) when t in ["class_variable_or_write_node", "class_variable_and_write_node"] do
+    l = n["line"]
+    kind = if t == "class_variable_or_write_node", do: "or_node", else: "and_node"
+    %{"type" => kind, "line" => l, "left" => get(owner, v, l), "right" => set(owner, v, walk(n["value"], owner), l)}
+  end
+
+  defp walk(%{} = n, owner), do: Map.new(n, fn {k, v} -> {k, walk(v, owner)} end)
+  defp walk(list, owner) when is_list(list), do: Enum.map(list, &walk(&1, owner))
+  defp walk(other, _owner), do: other
+
+  defp walk_body(%{"type" => "statements_node", "body" => stmts} = b, owner),
+    do: %{b | "body" => Enum.flat_map(stmts, &body_stmt(&1, owner))}
+
+  defp walk_body(other, owner), do: walk(other, owner)
+
+  # a class/module body statement: macros expand into several
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m} = c, owner)
+       when m in @readers or m in @writers or m in @accessors or m in @thread do
+    case macro_args(c) do
+      {:ok, syms, opts} -> Enum.flat_map(syms, &attr_defs(m, &1, opts, c, owner))
+      :error -> [walk(c, owner)]
+    end
+  end
+
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "delegate"} = c, owner) do
+    case macro_args(c, true) do
+      {:ok, syms, opts} -> delegate_defs(syms, opts, c, owner)
+      :error -> [walk(c, owner)]
+    end
+  end
+
+  # ActiveSupport's own `Delegation.generate(self, [:to_f, …], to: :@value, …)`
+  defp body_stmt(%{"type" => "call_node", "name" => "generate", "receiver" => %{"type" => rt} = r} = c, owner)
+       when rt in ["constant_read_node", "constant_path_node"] do
+    with name when name in ["Delegation", "ActiveSupport::Delegation", "::ActiveSupport::Delegation"] <-
+           Corundum.Compiler.Namespaces.path_name(r),
+         [%{"type" => "self_node"}, %{"type" => "array_node", "elements" => els}, %{"type" => "keyword_hash_node"} = kw] <-
+           (c["arguments"] && c["arguments"]["arguments"]) || [],
+         syms when is_list(syms) <- literal_strings(els) do
+      delegate_defs(syms, kw_opts([kw]), c, owner)
+    else
+      _ -> [walk(c, owner)]
+    end
+  end
+
+  # `undef_method :a, :b` is `undef a, b`
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "undef_method"} = c, owner) do
+    case macro_args(c, true) do
+      {:ok, syms, _} ->
+        [%{"type" => "undef_node", "line" => c["line"], "names" => for(n <- syms, do: %{"type" => "symbol_node", "unescaped" => n, "line" => c["line"]})}]
+
+      :error ->
+        [walk(c, owner)]
+    end
+  end
+
+  defp body_stmt(st, owner), do: body_stmt2(st, owner)
+
+  defp delegate_defs(syms, opts, c, owner) do
+    with {:ok, target} <- literal_name(opts["to"]) do
+      prefix =
+        case opts["prefix"] do
+          %{"type" => "true_node"} -> String.trim_leading(target, "@") <> "_"
+          nil -> ""
+          p -> case literal_name(p) do
+                 {:ok, n} -> n <> "_"
+                 _ -> ""
+               end
+        end
+
+      allow_nil = match?(%{"type" => "true_node"}, opts["allow_nil"])
+      recv = if target == "class", do: "self.class", else: target
+
+      src =
+        Enum.map_join(syms, "\n", fn m ->
+          name = prefix <> m
+
+          cond do
+            String.ends_with?(m, "=") and m not in ["==", "!=", "<=", ">=", "==="] ->
+              "def #{name}(v)\n  (#{recv}).#{String.trim_trailing(m, "=")} = v\nend"
+
+            allow_nil ->
+              "def #{name}(...)\n  __t = #{recv}\n  __t.nil? ? nil : #{send_src("__t", m)}\nend"
+
+            true ->
+              "def #{name}(...)\n  #{send_src(recv, m)}\nend"
+          end
+        end)
+
+      generated(src, c["line"], owner)
+    else
+      _ -> [walk(c, owner)]
+    end
+  end
+
+  defp kw_opts(kw) do
+    for %{"elements" => els} <- kw, %{"key" => %{"type" => "symbol_node"} = k, "value" => v} <- els, into: %{},
+        do: {k["value"] || k["unescaped"], v}
+  end
+
+  defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => "delegate_missing_to"} = c, owner) do
+    case literal_name(hd((c["arguments"] && c["arguments"]["arguments"]) || [nil])) do
+      {:ok, target} ->
+        recv = if target == "class", do: "self.class", else: target
+
+        generated(
+          """
+          def method_missing(name, *args, **kw, &blk)
+            if #{recv}.respond_to?(name)
+              #{recv}.public_send(name, *args, **kw, &blk)
+            else
+              raise NoMethodError.new("undefined method '\#{name}' for an instance of \#{self.class}", name)
+            end
+          end
+          def respond_to_missing?(name, include_private = false) = #{recv}.respond_to?(name, include_private)
+          """,
+          c["line"],
+          owner
+        )
+
+      _ ->
+        [walk(c, owner)]
+    end
+  end
+
+  # CRuby warning suppression around redefinitions: redefinition is ordered
+  # at compile time here (see Namespaces.aliases), nothing to silence
+  defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => m}, _owner)
+       when m in ~w(silence_redefinition_of_method ruby2_keywords),
+       do: []
+
+  # `%w(a b).each do |m| define_method("#{m}!") { … } end`: a loop over a
+  # literal list unrolled, each define_method with the name it computes
+  defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "array_node", "elements" => els},
+                   "block" => %{"type" => "block_node", "parameters" => bp, "body" => body}} = c, owner)
+       when is_list(els) do
+    with [var] <- block_param_names(bp),
+         true <- definitional?(body),
+         vals when is_list(vals) <- literal_strings(els),
+         stmts when is_list(stmts) <- unroll(vals, var, body) do
+      Enum.flat_map(stmts, &body_stmt(&1, owner))
+    else
+      _ -> [walk(c, owner)]
+    end
+  end
+
+  defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => "define_method", "block" => %{"type" => "block_node"} = b} = c, owner) do
+    case (c["arguments"] && c["arguments"]["arguments"]) || [] do
+      [name_node] ->
+        case literal_name(name_node) do
+          {:ok, name} ->
+            [walk(%{"type" => "def_node", "name" => name, "line" => c["line"], "receiver" => nil,
+                    "parameters" => b["parameters"] && b["parameters"]["parameters"], "body" => b["body"]}, owner)]
+
+          _ ->
+            [walk(c, owner)]
+        end
+
+      _ ->
+        [walk(c, owner)]
+    end
+  end
+
+  # `class_eval <<-RUBY … RUBY` whose source is a literal (after unrolling):
+  # parsed here, its definitions spliced into the body
+  defp body_stmt2(%{"type" => "call_node", "receiver" => r, "name" => m} = c, owner)
+       when m in ["class_eval", "module_eval", "class_exec", "module_exec"] and (r == nil or :erlang.map_get("type", r) == "self_node") do
+    case (c["arguments"] && c["arguments"]["arguments"]) || [] do
+      [%{"type" => "string_node", "unescaped" => src} | _] ->
+        src
+        |> Corundum.Parser.parse_string!("(class_eval)")
+        |> Map.fetch!("statements")
+        |> Map.fetch!("body")
+        |> reline(c["line"])
+        |> Enum.flat_map(&body_stmt(&1, owner))
+
+      _ ->
+        [walk(c, owner)]
+    end
+  end
+
+  defp body_stmt2(st, owner), do: [walk(st, owner)]
+
+  # a loop body that only defines methods (anything else runs at load time)
+  @defining ~w(define_method class_eval module_eval alias_method attr_reader attr_writer attr_accessor delegate
+               private public protected undef_method remove_method)
+  defp definitional?(%{"body" => stmts}) when is_list(stmts) and stmts != [] do
+    Enum.all?(stmts, fn
+      %{"type" => t} when t in ["def_node", "alias_method_node", "alias_node", "undef_node"] -> true
+      %{"type" => "call_node", "receiver" => nil, "name" => n} -> n in @defining
+      _ -> false
+    end)
+  end
+
+  defp definitional?(_), do: false
+
+  defp block_param_names(%{"parameters" => %{"requireds" => reqs}}), do: for(%{"name" => n} <- reqs, do: n)
+  defp block_param_names(_), do: []
+
+  defp literal_strings(els) do
+    vals = for e <- els, do: (case literal_name(e) do {:ok, v} -> v; _ -> nil end)
+    if Enum.all?(vals, &is_binary/1), do: vals
+  end
+
+  # one copy of the body per value, the variable replaced by its (string) value;
+  # "#{m}!" interpolations fold to plain strings
+  defp unroll(vals, var, body) do
+    stmts = (body && body["body"]) || []
+    Enum.flat_map(vals, fn v -> Enum.map(stmts, &subst(&1, var, v)) end)
+  end
+
+  defp subst(%{"type" => "local_variable_read_node", "name" => n} = r, n, v),
+    do: %{"type" => "string_node", "unescaped" => v, "line" => r["line"]}
+
+  defp subst(%{"type" => "interpolated_string_node", "parts" => parts} = s, var, v) do
+    parts = Enum.map(parts, &subst(&1, var, v))
+
+    folded =
+      Enum.map(parts, fn
+        %{"type" => "string_node", "unescaped" => t} -> t
+        %{"type" => "embedded_statements_node", "statements" => %{"body" => [%{"type" => "string_node", "unescaped" => t}]}} -> t
+        _ -> nil
+      end)
+
+    if Enum.all?(folded, &is_binary/1),
+      do: %{"type" => "string_node", "unescaped" => Enum.join(folded), "line" => s["line"]},
+      else: %{s | "parts" => parts}
+  end
+
+  defp subst(%{} = n, var, v), do: Map.new(n, fn {k, x} -> {k, subst(x, var, v)} end)
+  defp subst(list, var, v) when is_list(list), do: Enum.map(list, &subst(&1, var, v))
+  defp subst(x, _var, _v), do: x
+
+  defp send_src(recv, m) do
+    if Regex.match?(~r/\A[a-zA-Z_]\w*[?!]?\z/, m),
+      do: "#{recv}.#{m}(...)",
+      else: "#{recv}.public_send(:#{inspect(m)}, ...)"
+  end
+
+  # generated definitions, parsed and placed at the macro's line
+  defp generated(src, line, owner) do
+    src
+    |> Corundum.Parser.parse_string!("(delegate)")
+    |> Map.fetch!("statements")
+    |> Map.fetch!("body")
+    |> reline(line)
+    |> Enum.map(&walk(&1, owner))
+  end
+
+  defp reline(%{} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, reline(v, l)} end)
+  defp reline(list, l) when is_list(list), do: Enum.map(list, &reline(&1, l))
+  defp reline(x, _), do: x
+
+  # :foo / "foo" / :"A::B" / :@ivar
+  defp literal_name(%{"type" => "symbol_node"} = s), do: {:ok, s["value"] || s["unescaped"]}
+  defp literal_name(%{"type" => "string_node"} = s), do: {:ok, s["unescaped"] || s["content"]}
+  defp literal_name(_), do: :error
+
+  defp macro_args(c, strings? \\ false) do
+    args = (c["arguments"] && c["arguments"]["arguments"]) || []
+    {kw, pos} = Enum.split_with(args, &(&1["type"] == "keyword_hash_node"))
+
+    syms =
+      for %{"type" => t} = s <- pos, t == "symbol_node" or (strings? and t == "string_node"),
+          do: s["value"] || s["unescaped"]
+
+    if length(syms) == length(pos) and syms != [] and Enum.all?(syms, &is_binary/1) do
+      opts =
+        for %{"elements" => els} <- kw, %{"key" => %{"type" => "symbol_node"} = k, "value" => v} <- els, into: %{},
+            do: {k["value"] || k["unescaped"], v}
+
+      {:ok, syms, opts}
+    else
+      :error
+    end
+  end
+
+  defp attr_defs(m, sym, opts, c, owner) do
+    l = c["line"]
+    thread? = m in @thread
+    reader? = String.ends_with?(m, "_reader") or String.ends_with?(m, "_accessor")
+    writer? = String.ends_with?(m, "_writer") or String.ends_with?(m, "_accessor")
+    off? = fn k -> match?(%{"type" => "false_node"}, opts[k]) end
+    inst_reader? = not off?.("instance_reader") and not off?.("instance_accessor")
+    inst_writer? = not off?.("instance_writer") and not off?.("instance_accessor")
+    var = "@@" <> sym
+
+    {getq, setq} =
+      if thread?,
+        do: {fn -> tget(owner, sym, l) end, fn val -> tset(owner, sym, val, l) end},
+        else: {fn -> get(owner, var, l) end, fn val -> set(owner, var, val, l) end}
+
+    default =
+      cond do
+        opts["default"] -> walk(opts["default"], owner)
+        c["block"] && c["block"]["body"] -> walk(c["block"]["body"], owner)
+        true -> nil
+      end
+
+    init =
+      cond do
+        thread? and default -> [set(owner, "@@__thread_default_" <> sym, default, l)]
+        default -> [setq.(default)]
+        true -> []
+      end
+
+    val = %{"type" => "local_variable_read_node", "name" => "val", "line" => l}
+
+    reader = fn self? -> defn(sym, self?, [], [getq.()], l) end
+    writer = fn self? -> defn(sym <> "=", self?, ["val"], [setq.(val)], l) end
+
+    init ++
+      if(reader?, do: [reader.(true)] ++ if(inst_reader?, do: [reader.(false)], else: []), else: []) ++
+      if(writer?, do: [writer.(true)] ++ if(inst_writer?, do: [writer.(false)], else: []), else: [])
+  end
+
+  defp defn(name, self?, params, body, l) do
+    %{
+      "type" => "def_node",
+      "name" => name,
+      "line" => l,
+      "receiver" => if(self?, do: %{"type" => "self_node", "line" => l}),
+      "parameters" =>
+        if(params == [],
+          do: nil,
+          else: %{"type" => "parameters_node", "line" => l, "requireds" => for(p <- params, do: %{"type" => "required_parameter_node", "name" => p, "line" => l}),
+                  "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil}),
+      "body" => %{"type" => "statements_node", "line" => l, "body" => body}
+    }
+  end
+
+  defp scoped("Object", name), do: name
+  defp scoped(owner, name), do: owner <> "::" <> name
+
+  defp get(owner, v, l), do: %{"type" => "__cvar_get", "owner" => owner, "name" => v, "line" => l}
+  defp set(owner, v, val, l), do: %{"type" => "__cvar_set", "owner" => owner, "name" => v, "value" => val, "line" => l}
+
+  # per-process (thread) attribute, falling back to its default
+  defp tget(owner, sym, l), do: %{"type" => "__tvar_get", "owner" => owner, "name" => sym, "line" => l}
+  defp tset(owner, sym, val, l), do: %{"type" => "__tvar_set", "owner" => owner, "name" => sym, "value" => val, "line" => l}
+
+  defp call(recv, name, args, l) do
+    %{"type" => "call_node", "receiver" => recv, "name" => name, "line" => l, "block" => nil, "safe_navigation" => false,
+      "arguments" => %{"type" => "arguments_node", "arguments" => args, "line" => l}}
+  end
+end

@@ -1,0 +1,442 @@
+# Corundum
+
+Ruby syntax, immutable semantics, compiled to the BEAM.
+(Ruby is a variety of corundum: same crystal, different character.)
+
+```
+mix escript.build
+./corundum examples/value_semantics.rb
+./corundum -e 'a = [1]; b = a; b << 2; p a'   # => [1]
+./corundum --show-elixir bench/fib_typed.rb   # print the generated Elixir
+./corundum --interp examples/objects.rb       # force the tree-walking interpreter
+```
+
+A hand-written lexer and parser in Elixir reads Ruby syntax (no Ruby needed). The compiler
+turns the AST into Elixir quoted code, which `Code.compile_quoted/2` loads as BEAM modules.
+No dependencies.
+
+The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
+Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
+The parser accepts Ruby constructs Corundum rejects (globals, `@@vars`, `module`, …) so the
+runtime can explain the conversion instead of printing a bare syntax error.
+
+## The rules
+
+| Ruby                                   | Corundum                                                       |
+|----------------------------------------|----------------------------------------------------------------|
+| `b << 3` mutates the object `a` and `b` share | rebinds `b` to a new array; `a` is untouched (value semantics) |
+| `h[:k] = v`, `s.upcase!`, `p.x = 1`    | copy-on-write + rebind the variable                            |
+| `[1].push(2).push(3)`                  | `ImmutableError`: no variable to rebind                        |
+| `a << x << y`                          | same as Ruby: `<<` returns its receiver, so it's `a << x; a << y` |
+| blocks close over variables            | a block passed to a call (`map`, `each_pair_of(s) { h[k] = v }`, `super { }`) may rebind the caller's locals and, in a mutating method, `self`: the writes come back when the call returns. Escaping lambdas/procs close over **values**; reassigning an outer local raises |
+| `n.times { e = x }`, `xs.each { d[j] = e }` | same as Ruby: blocks of `times`/`upto`/`downto`/`each`/`each_with_index`/`each_char`/`reverse_each`/`each_pair`…/`loop` can't escape, so they run as loop bodies and may rebind locals |
+| `@x = ...` in any method               | allowed: the method is *mutating* (like Swift's `mutating func`) and the caller rebinds the receiver: `cb.discard_a(e)` rebinds `cb` |
+| a method mutates an argument (`list << x`, `cb.match(e)`) | the parameter is **inout**: its final value comes back and the caller's variable is rebound |
+| `d = c; d.incr` changes `c` too        | `c` is untouched: no two variables share an object (the one place Ruby code behaves differently) |
+| `h[k] << x`, `@grid[i][j] = v`         | same as Ruby: `t = h[k]; t << x; h[k] = t`, rebinding each container in turn |
+| objects have identity                  | equality is structural; equal values are the same value (a bare `Object.new` sentinel is the exception: each is distinct) |
+| reopen a class                         | adds to it (methods, `include`s); a redefinition replaces the earlier method, in load order, and `alias_method` copies the one current at that point (ActiveSupport's `alias_method :x_without_y, :x` chains). All resolved at compile time |
+| `$globals`                             | don't exist, except read-only `$stdout`/`$stderr`/`$stdin` (and `STDOUT`/`STDERR`/`STDIN`) |
+| `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](#activesupport-and-compile-time-lowering)) |
+| `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
+| `Proc#binding`, `eval`, `instance_variable_set` | don't exist (they would need a reified environment)   |
+| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Mutex`/`Monitor`/`Queue` exist; with nothing shared there's nothing to lock, so `synchronize` just runs its block |
+| `attr_reader` + `initialize`           | `attr_reader` alone gives a Data-style constructor             |
+
+Locals can still be rebound in their own scope, so `while` loops with `i += 1` work.
+
+## The compiler
+
+Value semantics is what makes compilation straightforward. A block can't reassign an outer
+local, there's no `binding`, and classes are closed, so every variable can become a plain
+BEAM variable and every method call target is known at compile time.
+
+- **Locals are SSA.** `if`/`case`/`begin` return a tuple of the locals they rebind. A `while`
+  loop becomes a tail-recursive closure carrying those locals. `break`/`next` are throws with
+  static tags, emitted only when used. A guard clause like `return x if c` becomes an
+  `if/else`, not a throw, also inside a `while` loop that is a statement of the method body: the
+  loop closure returns `{:__rb_ret, value}` and the rest of the method runs in the other branch.
+- **Closed world.** Each class becomes a module. Inherited methods become delegating
+  functions and `super` is a static call. Call sites switch on the receiver's class and call
+  the owning module directly. A plain `attr_reader` is inlined as a map match. Every method
+  without `*rest`/keywords gets a positional entry point per accepted arity
+  (`prb_dot(self, other, blk)`; optional parameters get one clause per arity that fills the
+  defaults), so statically resolved calls build no argument list. An `initialize` that only
+  assigns ivars builds the object in one step.
+- **Static facts.** Constants bound once to a literal (`VALID = %w(+ -).freeze`,
+  `IntClass = 1.class`) are inlined. `x.is_a?(K)` and `when K` against a known class compile
+  to a type test or a match on the class and its subclasses (includes are tracked, so mixins
+  count).
+- **Arrays.** Locals indexed in loops are kept as vecs: a tuple up to 32 elements, then a
+  32-way persistent vector (`lib/corundum/pvec.ex`, 2–3 `elem` calls per read). Vec-ness
+  flows through calls to functions, module functions and methods with optional parameters.
+- **Types.** A per-scope fixpoint infers `:int`/`:float`/`:str`/`:bool` for locals. Known
+  integer arithmetic compiles to raw `:erlang.+`. Unknown operands get an inline
+  `is_integer` fast path, with generic dispatch as the fallback.
+- **Signatures.** rbs-inline comments are checked at runtime, and their types feed
+  inference:
+
+  ```ruby
+  #: (Integer) -> Integer
+  def fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2)
+  ```
+
+  This compiles to `def prb_fib(rb_self, r_n, rb_blk) when is_integer(r_n)`, a `TypeError`
+  clause for anything else, and a check on the return value. Ruby sees an ordinary comment,
+  so the file still runs under `ruby`.
+- **Fallback.** Constructs the compiler doesn't handle yet raise `Compiler.Unsupported`, and
+  the CLI runs the program on the interpreter instead (`CORUNDUM_VERBOSE=1` says why).
+  Every test snippet runs on both backends and the output must match.
+
+## Modules and `require`
+
+- `require "a/b"` / `require_relative "x"` are resolved **at compile time**, like loading an
+  Elixir module. The file is parsed once and its definitions spliced in. `-I dir` adds to the
+  search path. A missing file is a compile-time error.
+- `module` is a static namespace. `extend self` / `module_function` / `def self.x` /
+  `class << Mod` give module functions (`Text::Levenshtein.distance`). Classes and constants nest.
+  Constants resolve lexically, then through the class's ancestors, as in Ruby.
+- `include M` copies M's instance methods into the class at compile time (the class's own methods
+  win). Modules nobody includes keep only their module functions. Copied methods resolve
+  constants where they were written.
+- `extend M` in a class body, and the `def self.included(base) = base.extend(ClassMethods)` hook,
+  make M's methods class methods (`super` in them reaches the superclass's class method).
+- `alias`/`alias_method`, `undef`, `private :name`, `module X; end unless defined?(X)`, and
+  `unless 0.respond_to?(...)` backport guards are resolved statically.
+- Modules are compiler-only: the interpreter still rejects them.
+- A require that isn't on the load path is looked up like RubyGems does: the newest installed gem
+  (`GEM_PATH`, else `ruby -e 'puts Gem.path'`) whose `lib/` has the file. Requires inside class
+  bodies, methods and `begin/rescue` load up front. `require "x" if RUBY_VERSION < "3.5"` and
+  `require_relative "m" unless defined?(Rack::Multipart)` are decided at compile time. Requires
+  under a runtime condition stay unloaded.
+- `Struct.new(:a, :b, keyword_init:)`, `Forwardable` (`def_delegators`), `class X < Hash`/`Array`/`String`,
+  `instance_eval`/`instance_exec` DSL blocks and static `defined?` are expanded at compile time.
+
+## Rack and the HTTP server
+
+Rack 3.2 runs **unmodified** from the installed gem: `Rack::Builder` (`use`/`map`/`run`, via
+`instance_eval`), `URLMap`, `Request` (`params`, `GET`/`POST`, nested query parsing, cookies),
+`Response`, `MockRequest`, `Utils` and middleware such as `ContentLength`
+(`test/fixtures/rack_app.rb`, output identical to CRuby). One file of Rack is patched
+(`shims/patches/rack/response.after.rb`: `Response#write` appended through a bound `Method`).
+
+```
+corundum serve [config.ru] [-p 9292] [-o 0.0.0.0]
+```
+
+`serve` turns `config.ru` into a `Rack::Builder` block at compile time (no `eval`) and runs it on
+`Corundum::Server` (`require "corundum/server"`; also `Rackup::Handler::Corundum`). The server is
+pure OTP (`lib/corundum/native/server.ex`): a `gen_tcp` acceptor per scheduler, a BEAM process per
+connection, HTTP/1.1 keep-alive and chunked request bodies, parsed by the VM's `http_bin` packet
+mode. Because values are immutable, connections share nothing and need no locks. Each request runs
+the app on its own copy, so state an app object keeps in ivars **doesn't carry over between
+requests**. Constants and class-level state do.
+
+`wrk -t4 -c64` on an M1 Pro, against the same `config.ru` (Builder + `map` + `ContentLength` +
+`Rack::Request#params`):
+
+| | req/s | avg latency |
+|---|---|---|
+| Corundum (`corundum serve`) | 61.5k | 1.2 ms |
+| CRuby 4.0 YJIT + Falcon 0.57, 8 processes | 83.3k | 1.5 ms |
+| Corundum, bare lambda app (no Rack) | 86.0k | 0.8 ms |
+
+### A real gem: `text` 1.3.1
+
+`./corundum -I path/to/text/lib script.rb` with `require "text"`. **The whole gem runs unmodified**
+and gives CRuby's output for every algorithm (`gemtest/run_text.rb`, checked in the test suite).
+Times are in-program seconds from `gemtest/bench_text.rb`, median of 7:
+
+| algorithm | YJIT | corundum | |
+|---|---|---|---|
+| levenshtein | 0.009 | 0.011 | 1.2× |
+| soundex | 0.041 | 0.064 | 1.6× |
+| white_similarity | 0.013 | 0.028 | 2.2× |
+| double_metaphone | 0.015 | 0.038 | 2.5× |
+| porter_stemming | 0.009 | 0.024 | 2.8× |
+| metaphone | 0.018 | 0.068 | 3.8× |
+
+The regexp-heavy algorithms are slower mainly because `:re.run` costs ≈265 ns per call on the
+BEAM, against ≈60 ns for Onigmo on short strings. Metaphone runs 25 `gsub!`s per word. Regexps
+that are plain literals (`/th/`, `/^wr/`, `/mb$/`) skip PCRE and use `:binary.match`.
+
+What the gem needed:
+- iterator blocks compiled as loops; small arrays as tuples
+- regexps (below)
+- reopening `module Text` across files; `module_function :name`
+- `BUGGY = STANDARD.dup; BUGGY[0] = …` (constants can be built inside their module body)
+- `@cache[k] ||= …` memoization (a mutating method, see below)
+- `String#chop`; `tr` with ranges and `^`
+
+## Regexps
+
+Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
+- Ruby `^`/`$` are line anchors (PCRE `multiline`), Ruby `/m` is PCRE `dotall`, `\h` is a hex digit
+- named groups turn plain groups non-capturing, as in Ruby
+- `=~` `!~` `match` `match?` `===` (`case/when`), `sub`/`gsub` (string with `\1` `\k<n>`, hash,
+  or block), bangs, `scan`, `split`, `index`, `slice`/`[]`, `Regexp.new/escape/union`, MatchData
+- `\w`, `\d`, `\s` are ASCII as in Ruby, while `\b` and POSIX classes (`[[:alpha:]]`) are
+  Unicode-aware; `\uXXXX`/`\u{…}` escapes work
+- `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
+  restores its caller's last match; methods without regexps pay nothing
+
+## Mutation: Swift-style value semantics
+
+Objects are values, but Ruby code that mutates them keeps working. A whole-program pass
+(`lib/corundum/mutation.ex`, shared by both backends) works out, per method name:
+
+- **mutating methods**: the method assigns ivars (`@hunk << e`, `@n += 1`, `@cache[k] ||= v`) or
+  calls a mutating method on `self`. It returns `{value, new_self}`, and the call site rebinds
+  the receiver variable (`cb.finish`, `@callbacks.match(e)`, or implicit self).
+- **inout parameters**: the method mutates a positional parameter it never reassigns
+  (`enum << x`, `callbacks.discard_a(e)`, or passing it on to another inout position).
+  `p ||= default` doesn't count as reassignment. The final value comes back and the caller's
+  argument variable is rebound.
+
+So `traverse_sequences(a, b, callbacks)` followed by `callbacks.diffs` works as in Ruby. What
+changes is **aliasing**: `d = c; d.incr` leaves `c` alone, because no two variables share an
+object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate it
+(`ImmutableError`). Iterator blocks (`each`, `times`, `loop`…) run as loop bodies, so they can.
+
+`Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
+**without storing it**, because reads never mutate. `h[k] << x` does store.
+
+### A real gem: `diff-lcs` 1.6.2
+
+`require "diff/lcs"`, gem source unmodified: `lcs`, `diff`, `sdiff`, `patch` and string LCS give
+CRuby's output (`gemtest/run_lcs.rb`, in the test suite). The gem's core is mutable callback
+objects passed by reference, which the inout inference above handles.
+
+| call (`gemtest/bench_lcs.rb`) | YJIT | corundum | |
+|---|---|---|---|
+| `lcs` (400 elements) ×20 | 0.0166 | 0.034 | 2.1× |
+| `diff` ×20 | 0.0205 | 0.040 | 2.0× |
+| `patch` ×10 | 0.0104 | 0.023 | 2.2× |
+| `sdiff` on strings ×20 | 0.0203 | 0.043 | 2.1× |
+
+The first working version was 4.4–8× slower. The rest of the gap is mostly `replace_next_larger`'s
+binary search: a persistent-vector read costs a few `elem` calls where YJIT reads a C array.
+
+What it needed: mutation inference, mixins, `class << X`, aliases, `undef`, constants inherited
+from superclasses, `Hash.new` with a default block, `h[k] << x`, enumerator chains
+(`reject.with_index`), `loop do`, `flatten` through `to_ary`, and integer bit operators.
+
+## Strings are UTF-8
+
+Corundum follows [ZRuby](https://github.com/tenderlove/zruby)'s rule: a string is UTF-8 or binary,
+and nothing else. There is no per-string tag; `encoding` is `UTF-8` for valid UTF-8 and
+`BINARY (ASCII-8BIT)` otherwise. Other encodings exist only at the edges, through `encode`:
+
+```ruby
+text  = bytes.encode("UTF-8", "Shift_JIS")   # in: convert before doing anything else
+bytes = text.encode("Windows-31J")           # out: bytes to write somewhere
+```
+
+Supported: UTF-8, US-ASCII, ASCII-8BIT, ISO-8859-1, UTF-16/32 (LE/BE), Shift_JIS, Windows-31J
+(CP932, also `SJIS`) and EUC-JP. The Japanese tables (`priv/encodings`) were dumped from CRuby in
+both directions, so every character converts as CRuby converts it (CP932's NEC/IBM duplicates
+included). `invalid:`/`undef:`/`replace:` work, and failures raise CRuby's
+`Encoding::InvalidByteSequenceError`/`UndefinedConversionError` with CRuby's messages.
+As in ZRuby, one end of a conversion must be UTF-8 (`Shift_JIS` → `EUC-JP` raises
+`ConverterNotFoundError`), binary bytes need a named source (`bytes.encode("UTF-8")` raises),
+`Encoding::US_ASCII` is UTF-8, and `force_encoding("Shift_JIS")` raises `ArgumentError` pointing
+at `encode`. Byte strings that CRuby would tell apart only by tag are equal here
+(`sjis_bytes == raw` is `true` where CRuby says `false`). `test/fixtures/encoding.rb` is checked
+against CRuby and `encoding_zruby.rb` against ZRuby's own tests. The Nokogiri shim's `encoding` argument converts its input the
+same way, and a declared `encoding="Shift_JIS"` in the document is ignored.
+
+## ActiveSupport and compile-time lowering
+
+ActiveSupport's core extensions run unmodified (`test/fixtures/active_support_core.rb`: `blank?`/
+`presence`, `index_by`/`index_with`/`many?`/`pluck`/`pick`/`sole`/`in_order_of`/`compact_blank`/
+`maximum`, `Range#to_fs`, `suppress`, `Digest::UUID.uuid_v5` — same output as CRuby). Rails boots by
+running metaprogramming, so the approach is the one Sam Ruby's [Roundhouse](https://intertwingly.net/blog/2026/04/18/Introducing-Roundhouse.html)
+takes ([lowering](https://github.com/roundhouse-rb/roundhouse/blob/main/docs/pipeline/lower.md)): *no
+metaprogramming over runtime data*. When a macro's arguments are literals, what it would generate at
+boot is known, so `Corundum.Lower` generates it at compile time as plain definitions:
+
+| at boot in Ruby | at compile time in Corundum |
+|---|---|
+| `mattr_accessor :level, default: 3` (and `cattr_*`, `mattr_reader`/`writer`, block defaults, `instance_reader: false`…) | `def self.level` / `def level` (and writers) over `@@level` |
+| `thread_mattr_accessor :current` | the same over the process dictionary: a Ruby thread's state is a process's here |
+| `@@x`, `@@x ||= v`, `@x = …` in a module body | class-level state of the lexical owner (persistent_term: cheap reads) |
+| `delegate :a, :b=, to: :target, prefix:, allow_nil:` / `Delegation.generate(self, […], to: :@value)` / `delegate_missing_to` | `def a(...) = target.a(...)` etc. (generated as source, parsed) |
+| `%w(year month).each { \|m\| define_method("#{m}!") { … } }`, `… { class_eval <<-RUBY … RUBY }` | unrolled; the folded heredoc is parsed as Ruby |
+| `alias_method :at_without_coercion, :at` then `alias_method :at, :at_with_coercion` | resolved in load order: aliases copy the definition current at that point, a later `def` replaces an earlier one |
+| `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super` |
+| `include Other` in a module | Other's methods copied in (own ones win), transitively |
+| `undef_method :x`, `ruby2_keywords`, `silence_redefinition_of_method` | `undef x`; no-ops |
+
+A macro with computed arguments stays a call, and fails as unsupported. A few files lean on CRuby
+details and are patched (`shims/patches/active_support/`, each says why): the `remove_const` +
+`singleton_class.prepend(const_missing)` shuffle in `enumerable.rb`, `$VERBOSE` in
+`kernel/reporting.rb`, `UnboundMethod#bind_call` in `name_error.rb`, `DescendantsTracker` (the
+hierarchy is closed: `Class#subclasses`/`descendants` come from the program), the `module_eval`
+generators in `module/attribute_accessors*.rb` and `delegation.rb` (replaced by the lowering above),
+ERB::Util's prepended modules, and OptionMerger's undef-everything loop. tzinfo's string deduper
+(identity interning) is the identity function.
+
+Stdlib pieces that are C in CRuby are shims: `date` (a Julian Day Number; civil math on OTP's
+`:calendar`, `Date`/`DateTime` parse/strftime/arithmetic/`>>`, `Date` ranges), `yaml`/`psych`
+(a YAML 1.1 subset in Ruby: block and flow collections, Psych's scalar resolution, block scalars,
+anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's emitter layout),
+`json`, `digest`, `openssl` (digests/HMAC/PBKDF2 on `:crypto`), `securerandom`, `socket` (constants
+only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `concurrent-ruby`'s `Map`/atomics.
+`Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
+
+Not there yet: `class_attribute`, `ActiveSupport::Concern`'s `included do`/`class_methods`, TimeWithZone
+(`super` into builtin class methods, `SafeBuffer`'s loops over `String` methods), BigDecimal.
+
+## Native shims: gems with C extensions
+
+A Ruby C extension is written against libruby (mutable objects with identity, Ruby's GC, calls
+back into the VM), so it can't be loaded on the BEAM. Corundum replaces the gem instead
+(`lib/corundum/native.ex`):
+
+- `shims/<gem>.rb` is the gem's public Ruby API written in Corundum. It is compiled into
+  Corundum, and `require "<gem>"` picks it ahead of the load path.
+- It calls Elixir with `__native__(:Mod, :function, args...)`, which reaches only the modules
+  registered in `Corundum.Native` (`Corundum.Native.<Mod>`). Native functions take and return
+  Corundum values plus opaque handles, built on OTP first and a NIF only where nothing on the
+  BEAM fits.
+
+Pure-Ruby stdlib pieces whose CRuby versions are C or rely on identity are shims as well:
+`set` (`Set`, Hash-backed, CRuby 4.0's `inspect`; mentioning `Set` loads it, as in Ruby 3.2+),
+`strscan` (`StringScanner`, matching in place on a sub-binary), and `cgi/escape`.
+
+A gem file that leans on aliasing can be patched without editing the gem:
+`shims/patches/<gem>/<file>.rb` replaces the file whose path ends in `lib/<gem>/<file>.rb`, and
+`<file>.after.rb` is appended to it. Besides the ActiveSupport and tzinfo ones above, three are for Loofah's stack: crass's parser
+(`input.collect { ... input.consume ... }` inlined), Loofah's
+`const_set` of a mutated Set, and Loofah's per-document node decorators.
+
+### Nokogiri
+
+`require "nokogiri"` gives `Nokogiri::XML`/`HTML`/`HTML4`, `Document`, `DocumentFragment`,
+`Node`/`Element`/`Text`/`Comment`/`CDATA`/`DTD`, `NodeSet`, `Attr`, `Namespace` and
+`ParseOptions`, with no libxml2:
+
+- XML is parsed with OTP's `xmerl`. Like Nokogiri's default RECOVER mode, a broken document is
+  repaired and the error goes to `doc.errors`; `{ |config| config.strict }` raises
+  `Nokogiri::XML::SyntaxError`.
+- HTML goes through a tolerant parser (`native/html.ex`): void elements, implied end tags for
+  `p`/`li`/`td`/`tr`/…, raw `script`/`style`, character references, an `html`/`head`/`body`
+  wrapper. It is not the full HTML5 tree-construction algorithm, so badly misnested markup can
+  come out shaped differently.
+- XPath 1.0 (`native/xpath.ex`) and CSS selectors (`native/css.ex`) run on Corundum's own node
+  table: all axes but `namespace`, the core function library, `tag#id.class[attr^=v]`,
+  combinators, and `:nth-child`/`:not`/`:first-child`/….
+- Namespaces work as in libxml2: `xmlns` declarations put elements in a namespace; XPath names
+  are (namespace, local name), with the root's prefixes (`xmlns:` for the default) or a given
+  hash as bindings; CSS `dc|creator`; `namespace`, `namespaces`, `namespace_definitions`,
+  `remove_namespaces!`.
+- Output follows libxml2's formatting: XML indentation, newlines around HTML4 block elements,
+  the HTML4 DOCTYPE and `<meta charset>` that libxml2 adds to HTML documents.
+
+**Documents are shared, editable resources.** Ruby code edits nodes in place
+(`doc.css("a").each { |a| a["rel"] = "nofollow" }`, and Loofah's scrubbers depend on it), so
+a document is the one thing in Corundum with identity: the native side keeps it, a `Node` is a
+handle (document + node id), and edits through any handle are seen through all of them. The rest
+of the program still has value semantics. The editing API is supported: `[]=`, `remove_attribute`, `name=`,
+`content=`, `inner_html=`, `children=`, `add_child`/`<<`, `prepend_child`, `add_next_sibling`/
+`after`, `add_previous_sibling`/`before`, `replace`, `swap`, `wrap`, `unlink`/`remove`,
+`add_class`/`remove_class`, `create_element`/`create_text_node`/…, `fragment`, `dup`, and the
+same on `NodeSet`. Like libxml2, adjacent text nodes merge, and nodes from another document are
+imported.
+
+Six scripts (`test/fixtures/nokogiri_*.rb`: parsing, 76 XPath expressions, encodings, editing,
+namespaces) give output identical to the real gem (1.19.7, libxml2), recorded in the test suite.
+Corundum floats have no NaN/Infinity, so those XPath results come back as `nil`, and nodes have
+no `0x…` address in `inspect`.
+
+**Loofah runs unmodified.** `loofah` 2.25.3 with `crass` 1.0.8 (its CSS parser), straight
+from the installed gems: every built-in scrubber (`:strip`, `:prune`, `:escape`, `:whitewash`,
+`:nofollow`, `:noopener`, `:noreferrer`, `:unprintable`, `:targetblank`,
+`:newline_block_elements`), custom `Loofah::Scrubber`s (block or subclass), `style` attribute
+sanitizing through crass, `text`/`to_text`, fragments and documents. The output is
+byte-identical to CRuby + Nokogiri (`test/fixtures/loofah_sanitize.rb`). Besides the three patches
+above, this took `included`/`extend` hooks, additive class reopening, chained `<<`, and a
+fix to the loop-accumulator optimization when a user class also defines `<<`. Compiling Loofah,
+crass and the shim takes about 6 s. It took 100 s before class modules stopped each carrying a copy of the
+program's class table and a stub per method name.
+
+| 500-row HTML table | Nokogiri | corundum |
+|---|---|---|
+| parse | 2.4 ms | 13.6 ms |
+| `css("tr.r1 td.price")` + text | 1.5 ms | 5.0 ms |
+| `css("#t a")` + `["href"]` | 1.3 ms | 1.2 ms |
+| `xpath("//tr[@class='r2']/td/a")` | 0.3 ms | 4.7 ms |
+
+## Benchmarks vs Ruby 4.0 YJIT
+
+`bench/run.sh` (needs `hyperfine`). Apple M1 Pro, OTP 28 with JIT, Ruby 4.0.10. Every benchmark
+is valid Ruby, and its output is checked to be identical to CRuby's before timing.
+
+In-program time in seconds (median of 5; excludes VM boot and compilation):
+
+| benchmark       | ruby --yjit | ruby  | corundum | corundum --interp |
+|-----------------|------------:|------:|---------:|------------------:|
+| fib(32)         | 0.030       | 0.185 | **0.031** | 21.9 |
+| fib(32), typed  | 0.029       | 0.185 | **0.023** | 22.0 |
+| integer loop    | 0.428       | 1.084 | **0.275** | – |
+| value objects   | **0.188**   | 0.557 | 0.374    | 50.5 |
+| collections     | **0.299**   | 0.332 | 0.693    | – |
+| strings / tally | 0.215       | **0.190** | 0.418 | 2.3 |
+| `<<` in a loop  | **0.001**   | 0.001 | 0.795    | 1.0 |
+
+- **Compiled code is at YJIT's level or faster on calls and integer work.** A typed `fib`
+  beats YJIT, and so does the integer loop. Loop benchmarks put the hot loop in a method
+  called 100 times: YJIT has no on-stack replacement, so a single top-level loop would never
+  be JIT-compiled and the comparison would be unfair to it.
+- **Objects are ~2× slower.** Every `Vec.new` allocates a struct plus an ivars map.
+- **Collections and strings are 2–2.5× slower.** The core library still goes through the
+  interpreter's generic dispatch, which looks up method names as strings.
+- **Arrays in loops.** Arrays are immutable linked lists, which is good for pipelines and
+  bad for `a[i]` (O(n)) and `a << x` (O(n) copy). The compiler handles the two loop patterns
+  ported Ruby code uses:
+  - **append-only accumulators:** prepend in the loop, reverse once on exit.
+  - **locals indexed inside a loop (`a[i]`, `a[i] = v`, `a.pop`):** kept as an OTP `:array`
+    for that scope. This gives O(log n) get/set/push. Any other read converts back to a list,
+    so a vec never leaves its variable.
+
+  `bench/weakness_push.rb` (20k appends + 20k `a[i]`) went 0.80 s → 0.004 s (YJIT: 0.001 s).
+  The table above predates this. Parameters take part too, through a whole-program fixpoint.
+  A parameter indexed or forwarded *in a loop* is converted once on entry. One indexed or
+  forwarded elsewhere is "tolerant": it accepts a vec as-is and still works on lists. At
+  implicit-self call sites (top-level helpers, `self` methods), where every target is known
+  statically, vec locals are passed to accepting parameters without conversion. A loop calling
+  `step(a, i)` → `get(a, i) = a[i]` over 20k elements went 3.7 s → 0.9 ms (YJIT: 2.8 ms). Calls
+  on other receivers (`obj.m(a)`) still convert, since they may reach builtins.
+- **Startup.** `./corundum` takes ~290 ms for an empty program: ~190 ms of BEAM boot, the rest
+  mostly loading the Elixir compiler. Ruby takes ~110 ms. Wall-clock results are in
+  `bench/results/`. On short programs startup dominates, which matters for scripts and not
+  for servers.
+
+## Layout
+
+- `lib/corundum/lexer.ex`: Ruby lexer (heredocs, `%w`, interpolation, regex/division disambiguation)
+- `lib/corundum/parser.ex`: recursive descent + Pratt parser; tracks locals like Ruby does; collects `#:` signatures
+- `lib/corundum/compiler.ex`: AST → Elixir quoted modules
+- `lib/corundum/compiler/types.ex`: signature parsing, guards, local type inference
+- `lib/corundum/runtime.ex`: helpers called by compiled code (slow paths, binding, errors)
+- `lib/corundum/interpreter.ex`: `ev(node, env) :: {value, env}`; also the slow-path dispatcher
+- `lib/corundum/builtins.ex`: core library + the copy-on-write `mutate/5` table
+- `lib/corundum/values.ex`: value representation (symbols are `{:sym, s}`, ivars are atoms)
+- `lib/corundum/pvec.ex`: persistent vector, the large form of vec-mode arrays
+- `lib/corundum/encoding.ex`, `priv/encodings/`: `String#encode` (UTF-8 only inside)
+- `lib/corundum/mutation.ex`: mutating-method and inout-parameter inference
+- `lib/corundum/native.ex`, `lib/corundum/native/`, `shims/`: native shims (Nokogiri, Set,
+  StringScanner, CGI, Time, StringIO, URI, the HTTP server) and `shims/patches/` (gem file patches)
+- `lib/corundum/compiler/structs.ex`: `Struct.new` and `Forwardable` expansion
+- `lib/corundum/lower.ex`: compile-time lowering of class-level state and ActiveSupport macros
+- `lib/corundum/pack.ex`: `Array#pack` / `String#unpack`
+- `lib/corundum/native/files.ex`: `File`/`Dir` class methods; `lib/corundum/method_tables.ex`: builtin `respond_to?`
+
+## Not yet
+
+Persistent vectors for every `Array` (only vec-mode locals have them) and a map-backed `Hash`, static type errors at compile
+time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
+inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
+an app server that keeps app-object state across requests,
+ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s), NaN floats, more native shims,
+and `Nokogiri::HTML5` (gumbo's spec parser).

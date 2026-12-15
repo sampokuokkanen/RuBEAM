@@ -1,0 +1,36 @@
+"a b"
+"hel"
+"h"
+"a b"
+true
+true
+true
+false
+"x"
+nil
+true
+2
+106
+4096
+{"b" => 2}
+{x: 1}
+true
+false
+true
+"y"
+["a", "b"]
+6
+{10 => 1, 20 => 2, 30 => 3}
+false
+true
+true
+true
+true
+"BETWEEN 1 AND 3"
+"1..3"
+"BETWEEN 1 AND 2"
+"HI A!"
+"Q B!"
+"ABC"
+3
+true

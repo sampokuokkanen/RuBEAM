@@ -1,0 +1,42 @@
+"hello from Person"
+"hi"
+42
+"wrapped(base:1)"
+"scrubbed 1"
+true
+[1, 2, 3]
+[1, 2, 3]
+"xyz"
+[:a, :b]
+[[1, 2, 3], [1, 2, 3]]
+{a: 1, b: 2}
+[1, 2]
+"ab"
+"h\xC3"
+"é"
+nil
+""
+"lo"
+"\xA9"
+nil
+"él"
+"é"
+"éllo"
+"llo"
+"héll"
+"é"
+"A"
+false
+false
+true
+true
+1
+1
+0
+308
+2.220446049250313e-16
+1.7976931348623157e+308
+15
+0
+0.0
+{}

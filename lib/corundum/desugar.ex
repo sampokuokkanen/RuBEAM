@@ -1,0 +1,133 @@
+defmodule Corundum.Desugar do
+  @moduledoc """
+  Source-level rewrites applied before either backend sees the program.
+
+    * `loop do ... end` -> `while true ... end` (so `break`/`next` and
+      rebinding outer locals work exactly like a while loop)
+    * `each_with_object(memo) { |x, acc| }` -> `reduce(memo) { |acc, x| ...; acc }`
+  """
+
+  def run(%{"type" => "call_node", "receiver" => nil, "name" => "loop", "arguments" => nil,
+            "block" => %{"type" => "block_node", "parameters" => nil, "body" => body}} = n) do
+    %{"type" => "while_node", "line" => n["line"], "predicate" => %{"type" => "true_node", "line" => n["line"]},
+      "statements" => run(body) || %{"type" => "statements_node", "body" => [], "line" => n["line"]}}
+  end
+
+  # `xs.each_with_object(memo) { |x, acc| body }` -> `xs.reduce(memo) { |acc, x| body; acc }`:
+  # with value semantics the memo is threaded through the block instead of shared.
+  # A bare `next` in the body skips the element, so it becomes `next acc`.
+  def run(%{"type" => "call_node", "name" => "each_with_object", "receiver" => recv,
+            "arguments" => %{"arguments" => [_memo]} = args,
+            "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [x, %{"type" => "required_parameter_node", "name" => acc} = accp]} = pn} = bp} = blk} = n)
+      when recv != nil do
+    if pn["optionals"] in [nil, []] and pn["rest"] == nil and pn["posts"] in [nil, []] do
+      l = n["line"]
+      acc_read = %{"type" => "local_variable_read_node", "name" => acc, "line" => l}
+      body = next_with(blk["body"], acc_read)
+      body_stmts = case body do
+        nil -> []
+        %{"type" => "statements_node", "body" => b} -> b
+        other -> [other]
+      end
+
+      blk = %{blk | "parameters" => %{bp | "parameters" => %{pn | "requireds" => [accp, x]}},
+                    "body" => %{"type" => "statements_node", "line" => l, "body" => body_stmts ++ [acc_read]}}
+
+      run(%{n | "name" => "reduce", "arguments" => args, "block" => blk})
+    else
+      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
+  # `xs.each_slice(2) { |a, b| ... }` -> `xs.each_slice(2).to_a.each { |a, b| ... }`
+  # (and each_cons, each_entry): `each` compiles to a loop that can rebind outer
+  # variables the block mutates. (The value is the slices, where Ruby returns the
+  # receiver; the result of each_slice with a block is rarely used.)
+  def run(%{"type" => "call_node", "name" => n, "receiver" => recv, "block" => %{"type" => "block_node"} = blk} = c)
+      when n in ["each_slice", "each_cons", "each_entry"] and recv != nil do
+    line = c["line"]
+    enum = %{c | "block" => nil, "receiver" => run(recv)}
+    arr = %{"type" => "call_node", "name" => "to_a", "receiver" => enum, "arguments" => nil, "block" => nil, "line" => line}
+    %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
+  end
+
+  # `@x &&= v` -> `@x = (@x && v)` (rewriting a falsy value with itself is
+  # invisible with value semantics); the same for locals
+  def run(%{"type" => t, "name" => name, "value" => v} = n) when t in ["instance_variable_and_write_node", "local_variable_and_write_node"] do
+    {read, write} =
+      if t == "instance_variable_and_write_node",
+        do: {"instance_variable_read_node", "instance_variable_write_node"},
+        else: {"local_variable_read_node", "local_variable_write_node"}
+
+    line = n["line"]
+    value = %{"type" => "and_node", "left" => %{"type" => read, "name" => name, "line" => line}, "right" => run(v), "line" => line}
+    %{"type" => write, "name" => name, "value" => value, "line" => line}
+  end
+
+  # `status, headers, body = response = app.call(env)`: in Ruby the locals and
+  # the array's elements are the same objects, so `headers[k] = v` shows up in
+  # `response`. With values, later reads of `response` become
+  # `[status, headers, body]` and `response[i] = x` assigns the i-th local.
+  def run(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
+    do: %{n | "body" => body |> Enum.map(&run/1) |> alias_destructured()}
+
+  def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
+  def run(list) when is_list(list), do: Enum.map(list, &run/1)
+  def run(other), do: other
+
+  defp alias_destructured([]), do: []
+
+  defp alias_destructured([%{"type" => "multi_write_node", "rest" => nil, "lefts" => lefts,
+                              "value" => %{"type" => "local_variable_write_node", "name" => r}} = st | rest] = all) do
+    targets = for %{"type" => "local_variable_target_node", "name" => t} <- lefts, do: t
+
+    if length(targets) == length(lefts) and targets != [] and aliasable?(rest, r) do
+      [st | Enum.map(rest, &alias_reads(&1, r, targets))]
+    else
+      [hd(all) | alias_destructured(rest)]
+    end
+  end
+
+  defp alias_destructured([st | rest]), do: [st | alias_destructured(rest)]
+
+  # every later use of r is a read or `r[literal] = x`
+  defp aliasable?(stmts, r), do: not Enum.any?(List.wrap(stmts), &other_use?(&1, r))
+
+  defp other_use?(%{"type" => t}, _r) when t in ~w(def_node class_node module_node), do: false
+  defp other_use?(%{"type" => t, "name" => r}, r) when t != "local_variable_read_node" and t != "call_node", do: true
+
+  defp other_use?(%{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => r}, "name" => m} = c, r) do
+    cond do
+      m == "[]=" and match?(%{"arguments" => [%{"type" => "integer_node"}, _]}, c["arguments"]) -> other_use?(c["arguments"]["arguments"], r)
+      Corundum.Mutation.mutator?(m) -> true
+      true -> other_use?(Map.delete(c, "receiver"), r)
+    end
+  end
+
+  defp other_use?(%{"type" => _} = n, r), do: Enum.any?(Map.values(n), &other_use?(&1, r))
+  defp other_use?(list, r) when is_list(list), do: Enum.any?(list, &other_use?(&1, r))
+  defp other_use?(_, _r), do: false
+
+  defp alias_reads(%{"type" => t} = n, _r, _ts) when t in ~w(def_node class_node module_node), do: n
+
+  defp alias_reads(%{"type" => "local_variable_read_node", "name" => r} = n, r, ts),
+    do: %{"type" => "array_node", "line" => n["line"], "elements" => Enum.map(ts, &%{"type" => "local_variable_read_node", "name" => &1, "line" => n["line"]})}
+
+  defp alias_reads(%{"type" => "call_node", "name" => "[]=", "receiver" => %{"type" => "local_variable_read_node", "name" => r},
+                     "arguments" => %{"arguments" => [%{"type" => "integer_node", "value" => i}, v]}} = n, r, ts)
+       when is_integer(i) and i >= 0 and i < length(ts),
+       do: %{"type" => "local_variable_write_node", "name" => Enum.at(ts, i), "value" => alias_reads(v, r, ts), "line" => n["line"]}
+
+  defp alias_reads(%{"type" => _} = n, r, ts), do: Map.new(n, fn {k, v} -> {k, alias_reads(v, r, ts)} end)
+  defp alias_reads(list, r, ts) when is_list(list), do: Enum.map(list, &alias_reads(&1, r, ts))
+  defp alias_reads(other, _r, _ts), do: other
+
+  # `next` belonging to this block (not to a nested block or loop) -> `next acc`
+  defp next_with(%{"type" => "next_node"} = n, acc),
+    do: %{n | "arguments" => %{"type" => "arguments_node", "line" => n["line"], "arguments" => [acc]}} |> Map.put_new("line", acc["line"])
+
+  defp next_with(%{"type" => t} = n, _acc) when t in ~w(block_node lambda_node while_node until_node for_node def_node), do: n
+  defp next_with(%{"type" => _} = n, acc), do: Map.new(n, fn {k, v} -> {k, next_with(v, acc)} end)
+  defp next_with(list, acc) when is_list(list), do: Enum.map(list, &next_with(&1, acc))
+  defp next_with(other, _acc), do: other
+end

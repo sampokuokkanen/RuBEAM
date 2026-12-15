@@ -1,0 +1,10 @@
+/ -> 200 {"content-length" => "11", "content-type" => "text/plain"} hello world
+/?name=rack -> 200 {"content-length" => "10", "content-type" => "text/plain"} hello rack
+/loud/?name=x -> 200 {"content-length" => "7", "content-type" => "text/plain", "x-shout" => "yes"} HELLO X
+/json?a=1&b[]=2&b[]=3 -> 200 {"content-length" => "64", "content-type" => "application/json", "set-cookie" => "seen=1; path=/"} {"method":"GET","q":"[[\"a\", \"1\"], [\"b\", [\"2\", \"3\"]]]"}
+/missing -> 404 {"content-length" => "19", "content-type" => "text/plain"} not found: /missing
+/form -> 200 x=1&y=hello there&z=✓ 23
+{"a" => {"b" => {"c" => "1"}, "d" => ["2", "3"]}, "e" => nil}
+"x=1+2&y=a&y=b"
+"&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;"
+404

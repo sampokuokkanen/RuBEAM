@@ -1,0 +1,111 @@
+defmodule Corundum.Native.Files do
+  @moduledoc """
+  `File` and `Dir` class methods: path manipulation (pure) and whole-file
+  reads and writes. There are no IO handles: `File.open` isn't supported yet.
+  """
+  alias Corundum.RubyError
+
+  def call("File", "join", parts), do: parts |> List.flatten() |> join()
+  def call("File", "basename", [p]), do: basename(p)
+  def call("File", "basename", [p, ".*"]), do: p |> basename() |> Path.rootname()
+  def call("File", "basename", [p, suffix]), do: p |> basename() |> String.replace_suffix(suffix, "")
+  def call("File", "dirname", [p]), do: dirname(p)
+  def call("File", "extname", [p]), do: extname(p)
+  def call("File", "split", [p]), do: [dirname(p), basename(p)]
+  def call("File", n, [p]) when n in ["expand_path", "absolute_path", "realpath"], do: expand(p, File.cwd!())
+  def call("File", n, [p, dir]) when n in ["expand_path", "absolute_path", "realpath"], do: expand(p, expand(dir || ".", File.cwd!()))
+  def call("File", "absolute_path?", [p]), do: String.starts_with?(p, "/")
+  def call("File", n, [p]) when n in ["exist?", "exists?"], do: File.exists?(p)
+  def call("File", "file?", [p]), do: File.regular?(p)
+  def call("File", "directory?", [p]), do: File.dir?(p)
+  def call("File", "readable?", [p]), do: match?({:ok, %{access: a}} when a in [:read, :read_write], File.stat(p))
+  def call("File", "writable?", [p]), do: match?({:ok, %{access: a}} when a in [:write, :read_write], File.stat(p))
+  def call("File", "size", [p]), do: stat!(p).size
+  def call("File", "size?", [p]), do: (case File.stat(p) do {:ok, %{size: s}} when s > 0 -> s; _ -> nil end)
+  def call("File", n, [p]) when n in ["zero?", "empty?"], do: match?({:ok, %{size: 0}}, File.stat(p))
+  def call("File", "mtime", [p]), do: stat!(p).mtime |> NaiveDateTime.from_erl!() |> NaiveDateTime.diff(~N[1970-01-01 00:00:00])
+  def call("File", n, [p | _]) when n in ["read", "binread"], do: read!(p)
+  def call("File", "readlines", [p | _]), do: p |> read!() |> lines()
+  def call("File", n, [p, data | _]) when n in ["write", "binwrite"], do: (write!(p, data); byte_size(data))
+  def call("File", "delete", paths), do: (Enum.each(paths, &File.rm!/1); length(paths))
+  def call("File", "unlink", paths), do: call("File", "delete", paths)
+  def call("Dir", "pwd", []), do: File.cwd!()
+  def call("Dir", "getwd", []), do: File.cwd!()
+  def call("Dir", n, [p]) when n in ["exist?", "exists?"], do: File.dir?(p)
+  def call("Dir", "entries", [p]), do: [".", ".." | Enum.sort(File.ls!(p))]
+  def call("Dir", "children", [p]), do: Enum.sort(File.ls!(p))
+  def call("Dir", n, [pat | _]) when n in ["glob", "[]"], do: pat |> List.wrap() |> Enum.flat_map(&Path.wildcard/1) |> Enum.sort()
+  def call("Dir", "tmpdir", []), do: System.tmp_dir!()
+
+  def call(c, name, _args), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for class #{c}")
+
+  defp join([]), do: ""
+
+  defp join(parts) do
+    parts
+    |> Enum.with_index()
+    |> Enum.map_join("/", fn
+      {p, 0} -> String.trim_trailing(p, "/") |> then(&if(&1 == "" and p != "", do: "", else: &1))
+      {p, _} -> String.trim(p, "/")
+    end)
+    |> then(&if(&1 == "" and hd(parts) == "/", do: "/", else: &1))
+  end
+
+  # Ruby's basename: trailing slashes ignored, "/" stays "/"
+  defp basename(p) do
+    case String.trim_trailing(p, "/") do
+      "" -> if p == "", do: "", else: "/"
+      t -> t |> String.split("/") |> List.last()
+    end
+  end
+
+  defp dirname(p) do
+    case p |> String.trim_trailing("/") |> String.split("/") do
+      [_] -> if String.starts_with?(p, "/"), do: "/", else: "."
+      ["" | _] = parts when length(parts) == 2 -> "/"
+      parts -> parts |> Enum.drop(-1) |> Enum.join("/") |> then(&if(&1 == "", do: "/", else: &1))
+    end
+  end
+
+  # ".bashrc" has no extension; "a.tar.gz" -> ".gz"
+  defp extname(p) do
+    b = basename(p)
+
+    case String.split(String.trim_leading(b, "."), ".") do
+      [_] -> ""
+      parts -> if List.last(parts) == "", do: "", else: "." <> List.last(parts)
+    end
+  end
+
+  defp expand("~" <> rest, _dir), do: Path.expand(System.user_home!() <> rest)
+  defp expand(p, dir), do: Path.expand(p, dir)
+
+  defp stat!(p) do
+    case File.stat(p) do
+      {:ok, s} -> s
+      {:error, reason} -> errno(reason, p)
+    end
+  end
+
+  defp read!(p) do
+    case File.read(p) do
+      {:ok, b} -> b
+      {:error, reason} -> errno(reason, p)
+    end
+  end
+
+  defp write!(p, data) do
+    case File.write(p, data) do
+      :ok -> :ok
+      {:error, reason} -> errno(reason, p)
+    end
+  end
+
+  defp lines(s), do: s |> String.split(~r/(?<=\n)/) |> Enum.reject(&(&1 == ""))
+
+  defp errno(reason, p) do
+    cls = "Errno::" <> (reason |> Atom.to_string() |> String.upcase())
+    text = %{enoent: "No such file or directory", eacces: "Permission denied", eisdir: "Is a directory", enotdir: "Not a directory"}[reason] || "#{reason}"
+    RubyError.raise!(cls, "#{text} @ rb_sysopen - #{p}")
+  end
+end

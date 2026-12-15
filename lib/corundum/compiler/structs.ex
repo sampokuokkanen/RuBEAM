@@ -1,0 +1,186 @@
+defmodule Corundum.Compiler.Structs do
+  @moduledoc """
+  `Struct.new(:a, :b)` in a closed program is a class definition, so it's
+  expanded before compilation:
+
+      Point = Struct.new(:x, :y) do ... end     class Point; <generated>; ... end
+      class P < Struct.new(:x, :y); ...; end    class P; <generated>; ...; end
+
+  The generated members (accessors, `initialize`, `members`, `to_a`/`to_h`,
+  `[]`/`[]=`, `==`, `each`, `inspect`) are written as Ruby and parsed; methods
+  the class body defines itself win. `keyword_init: true` gives a keyword
+  `initialize`.
+  """
+  alias Corundum.Parser
+
+  def run(%{"type" => "constant_write_node", "value" => value} = cw) do
+    case struct_call(value) do
+      nil ->
+        walk(cw)
+
+      {fields, kw?, block_body} ->
+        line = cw["line"]
+        own = run(body_list(block_body))
+        %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => nil,
+          "body" => %{"type" => "statements_node", "line" => line, "body" => generated(cw["name"], fields, kw?, own, line) ++ own}}
+    end
+  end
+
+  def run(%{"type" => "class_node", "superclass" => sup} = c) when sup != nil do
+    case struct_call(sup) do
+      nil ->
+        walk(c)
+
+      {fields, kw?, _} ->
+        line = c["line"]
+        own = run(body_list(c["body"]))
+        name = c["name"] || last_name(c["constant_path"])
+        %{c | "superclass" => nil, "body" => %{"type" => "statements_node", "line" => line, "body" => generated(name, fields, kw?, own, line) ++ own}}
+    end
+  end
+
+  def run(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
+    do: %{n | "body" => body |> Enum.flat_map_reduce(%{}, &forwardable/2) |> elem(0)}
+
+  def run(%{"type" => _} = n), do: walk(n)
+  def run(list) when is_list(list), do: Enum.map(list, &run/1)
+  def run(other), do: other
+
+  # Forwardable, expanded to plain methods:
+  #   def_delegators :@io, :read, :write     def read(*a, **k, &b) = @io.read(*a, **k, &b) ...
+  #   def_delegator :@io, :read, :get        def get(...) = @io.read(...)
+  #   delegate [:size, :each] => :@items
+  # literal constants of the body (`METHODS = [:read, :write]`) for `*METHODS`
+  defp forwardable(%{"type" => "constant_write_node", "name" => name, "value" => v} = cw, consts) do
+    consts = if (lit = literal(unfreeze(v))) != nil, do: Map.put(consts, name, lit), else: consts
+    {[run(cw)], consts}
+  end
+
+  defp forwardable(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args}, "block" => nil} = c, consts)
+       when n in ~w(def_delegators def_instance_delegators def_delegator def_instance_delegator delegate instance_delegate) do
+    values =
+      Enum.flat_map(args, fn
+        %{"type" => "splat_node", "expression" => %{"type" => "constant_read_node", "name" => k}} -> List.wrap(consts[k] || [nil])
+        a -> [literal(a)]
+      end)
+
+    {expand_delegators(c, n, values), consts}
+  end
+
+  # `attr :name` is the old spelling of attr_reader
+  defp forwardable(%{"type" => "call_node", "receiver" => nil, "name" => "attr", "arguments" => %{"arguments" => args}} = c, consts) do
+    if Enum.all?(args, &(&1["type"] in ["symbol_node", "string_node"])),
+      do: {[%{c | "name" => "attr_reader"}], consts},
+      else: {[run(c)], consts}
+  end
+
+  defp forwardable(st, consts), do: {[run(st)], consts}
+
+  defp unfreeze(%{"type" => "call_node", "name" => "freeze", "receiver" => r}), do: r
+  defp unfreeze(v), do: v
+
+  defp expand_delegators(c, n, values) do
+    pairs =
+      case {n, values} do
+        {d, [to | methods]} when d in ~w(def_delegators def_instance_delegators) -> for m <- methods, do: {to, m, m}
+        {d, [to, m]} when d in ~w(def_delegator def_instance_delegator) -> [{to, m, m}]
+        {d, [to, m, as]} when d in ~w(def_delegator def_instance_delegator) -> [{to, m, as}]
+        {d, [%{} = map]} when d in ~w(delegate instance_delegate) -> for {ms, to} <- map, m <- List.wrap(ms), do: {to, m, m}
+        _ -> :dynamic
+      end
+
+    if pairs == :dynamic or Enum.any?(pairs, fn {to, m, as} -> not (is_binary(to) and is_binary(m) and is_binary(as)) end) do
+      [run(c)]
+    else
+      src =
+        Enum.map_join(pairs, "\n", fn {to, m, as} ->
+          "def #{as}(*args, &block)\n  #{to}.#{m}(*args, &block)\nend"
+        end)
+
+      %{"statements" => %{"body" => defs}} = Parser.parse_string!(src, "forwardable")
+      Enum.map(defs, &relines(&1, c["line"]))
+    end
+  end
+
+  defp literal(%{"type" => t, "unescaped" => s}) when t in ["symbol_node", "string_node"], do: s
+  defp literal(%{"type" => "array_node", "elements" => es}), do: Enum.map(es, &literal/1)
+
+  defp literal(%{"type" => t, "elements" => es}) when t in ["keyword_hash_node", "hash_node"],
+    do: Map.new(es, fn e -> {literal(e["key"]), literal(e["value"])} end)
+
+  defp literal(_), do: nil
+
+  defp walk(n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
+
+  # Struct.new(:a, :b[, keyword_init: true]) [do ... end] -> {fields, kw?, block body}
+  defp struct_call(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Struct"}} = c) do
+    args = (c["arguments"] && c["arguments"]["arguments"]) || []
+    {syms, opts} = Enum.split_with(args, &(&1["type"] == "symbol_node"))
+
+    if syms != [] and Enum.all?(opts, &(&1["type"] == "keyword_hash_node")) do
+      kw? =
+        Enum.any?(opts, fn kh ->
+          Enum.any?(kh["elements"], &match?(%{"key" => %{"unescaped" => "keyword_init"}, "value" => %{"type" => "true_node"}}, &1))
+        end)
+
+      body = c["block"] && c["block"]["body"]
+      {Enum.map(syms, & &1["unescaped"]), kw?, body}
+    end
+  end
+
+  defp struct_call(_), do: nil
+
+  defp body_list(nil), do: []
+  defp body_list(%{"type" => "statements_node", "body" => b}), do: b
+  defp body_list(other), do: [other]
+
+  defp last_name(%{"name" => n}), do: n
+  defp last_name(_), do: "Struct"
+
+  defp generated(name, fields, kw?, own, line) do
+    defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
+    syms = Enum.map_join(fields, ", ", &":#{&1}")
+    ivars = Enum.map_join(fields, ", ", &"@#{&1}")
+    params = if kw?, do: Enum.map_join(fields, ", ", &"#{&1}: nil"), else: Enum.map_join(fields, ", ", &"#{&1} = nil")
+    assigns = Enum.map_join(fields, "\n", &"    @#{&1} = #{&1}")
+    index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then @#{f}" end)
+    set_index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then @#{f} = value" end)
+    inspect = Enum.map_join(fields, ", ", &"#{&1}=\#{@#{&1}.inspect}")
+    to_h = Enum.map_join(fields, ", ", &"#{&1}: @#{&1}")
+    short = name |> String.split("::") |> List.last()
+
+    methods = [
+      {"initialize", "  def initialize(#{params})\n#{assigns}\n  end"},
+      # (the generated methods use __struct_values, never a user-overridable to_a)
+      {"__struct_values", "  def __struct_values = [#{ivars}]"},
+      {"to_a", "  def to_a = [#{ivars}]"},
+      {"deconstruct", "  def deconstruct = to_a"},
+      {"values", "  def values = to_a"},
+      {"to_h", "  def to_h = {#{to_h}}"},
+      {"members", "  def members = [#{syms}]"},
+      {"size", "  def size = #{length(fields)}"},
+      {"length", "  def length = #{length(fields)}"},
+      {"each", "  def each(&block) = __struct_values.each(&block)"},
+      {"[]", "  def [](key)\n    case key\n#{index}\n    else raise NameError, \"no member '\#{key}' in struct\"\n    end\n  end"},
+      {"[]=", "  def []=(key, value)\n    case key\n#{set_index}\n    else raise NameError, \"no member '\#{key}' in struct\"\n    end\n  end"},
+      {"==", "  def ==(other) = other.class == self.class && other.__struct_values == __struct_values"},
+      {"eql?", "  def eql?(other) = self == other"},
+      {"hash", "  def hash = __struct_values.hash"},
+      {"inspect", "  def inspect = \"#<struct #{short} #{inspect}>\""},
+      {"to_s", "  def to_s = inspect"}
+    ]
+
+    accessors = for f <- fields, not MapSet.member?(defined, f), do: "  def #{f} = @#{f}\n  def #{f}=(value)\n    @#{f} = value\n  end"
+
+    src =
+      ["class Generated", "  def self.members = [#{syms}]"] ++
+        accessors ++ for({n, code} <- methods, not MapSet.member?(defined, n), do: code) ++ ["end"]
+
+    %{"statements" => %{"body" => [%{"body" => %{"body" => body}}]}} = Parser.parse_string!(Enum.join(src, "\n"), "struct")
+    Enum.map(body, &relines(&1, line))
+  end
+
+  defp relines(%{"type" => _} = n, line), do: n |> Map.new(fn {k, v} -> {k, relines(v, line)} end) |> Map.put("line", line)
+  defp relines(list, line) when is_list(list), do: Enum.map(list, &relines(&1, line))
+  defp relines(other, _line), do: other
+end

@@ -1,0 +1,528 @@
+defmodule Corundum.Loader do
+  @moduledoc """
+  `require` / `require_relative` work like Elixir's compile-time module loading:
+  the required file is parsed once and its top-level statements are spliced in
+  where the `require` was, before compilation. Nothing is loaded at runtime, so a
+  missing file is a compile-time error, not a `LoadError` halfway through a run.
+
+    * `require_relative "x"`: relative to the requiring file
+    * `require "a/b"`: searched in the requiring file's directory, its `lib/`,
+      and every `-I` directory (like `$LOAD_PATH`)
+    * requiring the same file twice is a no-op, as in Ruby
+    * stdlib libraries whose features are built into Corundum are no-ops
+    * gems with a native shim (`shims/*.rb`, see Corundum.Native) load the shim
+      instead of the gem: the gem's C extension can't run on the BEAM
+  """
+  alias Corundum.Parser
+
+  defmodule Error do
+    defexception [:message]
+  end
+
+
+  # core classes that are shims: loaded when a program uses them without a require
+  @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
+              "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor"}
+
+  def expand(ast, file, load_path \\ []) do
+    {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
+    {stmts, seen} = autoloads(stmts, file, load_path, seen)
+
+    libs = Enum.uniq(for {const, lib} <- @autoload, not MapSet.member?(seen, "shim:" <> lib), mentions?(stmts, const), do: lib)
+
+    # through the usual require expansion: a shim may require others
+    {auto, _seen} =
+      Enum.reduce(libs, {[], seen}, fn lib, {acc, seen} ->
+        if MapSet.member?(seen, "shim:" <> lib) do
+          {acc, seen}
+        else
+          shim = body(Parser.parse_string!(Corundum.Native.shim(lib), "shim:" <> lib))
+          {sts, seen} = expand_stmts(shim, file, load_path, MapSet.put(seen, "shim:" <> lib))
+          {acc ++ sts, seen}
+        end
+      end)
+
+    stmts = auto ++ stmts
+    ast
+    |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
+    |> Corundum.Desugar.run()
+    |> Corundum.Lower.run()
+  end
+
+  defp expand_stmts(stmts, file, load_path, seen) do
+    Enum.flat_map_reduce(stmts, seen, fn st, seen ->
+      note_constants(st)
+
+      case required(st) do
+        nil ->
+          # requires nested in module bodies, conditionals or methods load first
+          case take_nested_requires(st) do
+            {st, []} ->
+              {[st], seen}
+
+            {st, reqs} ->
+              {loaded, seen} = expand_stmts(reqs, file, load_path, seen)
+              {loaded ++ [st], seen}
+          end
+
+        {kind, name} ->
+          case resolve(kind, name, file, load_path) do
+            :builtin ->
+              {[], seen}
+
+            {:shim, src} ->
+              key = "shim:" <> name
+
+              if MapSet.member?(seen, key),
+                do: {[], seen},
+                else: expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, key))
+
+            nil when is_map_key(st, "__optional") ->
+              # a conditional require of a file that doesn't exist here: skipped
+              {[], seen}
+
+            nil ->
+              raise Error, message: "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)"
+
+            path ->
+              if MapSet.member?(seen, path) do
+                {[], seen}
+              else
+                {replacement, appended} = Corundum.Native.patch(path)
+                ast = if replacement, do: Parser.parse_string!(replacement, path), else: Parser.parse_file!(path)
+
+                ast =
+                  if appended,
+                    do: update_in(ast, ["statements", "body"], &(&1 ++ (Parser.parse_string!(appended, path <> " (corundum patch)") |> body() |> mark_patch()))),
+                    else: ast
+
+                expand_stmts(body(relines(ast, path)), path, load_path, MapSet.put(seen, path))
+              end
+          end
+      end
+    end)
+  end
+
+  # defs in a patch's appended code replace the gem's (see Namespaces.merge_classes)
+  defp mark_patch(%{"type" => "def_node"} = d), do: Map.put(d, "__patch", true)
+  defp mark_patch(%{} = n), do: Map.new(n, fn {k, v} -> {k, mark_patch(v)} end)
+  defp mark_patch(list) when is_list(list), do: Enum.map(list, &mark_patch/1)
+  defp mark_patch(other), do: other
+
+  # Lines of required files are tagged with the file: line + index * 1_000_000
+  # (the main file is index 0). Everything downstream (stack frames, statement
+  # markers, compile errors) carries the tag for free; error reports decode it.
+  @line_unit 1_000_000
+
+  defp relines(ast, path) do
+    files = :persistent_term.get(:corundum_files, %{})
+
+    {idx, files} =
+      case Map.fetch(files, path) do
+        {:ok, i} -> {i, files}
+        :error -> (i = div(map_size(files), 2) + 1; {i, files |> Map.put(path, i) |> Map.put(i, path)})
+      end
+
+    :persistent_term.put(:corundum_files, files)
+    add_offset(ast, idx * @line_unit)
+  end
+
+  defp add_offset(%{"line" => l} = n, off) when is_integer(l), do: n |> Map.new(fn {k, v} -> {k, add_offset(v, off)} end) |> Map.put("line", l + off)
+  defp add_offset(%{} = n, off), do: Map.new(n, fn {k, v} -> {k, add_offset(v, off)} end)
+  defp add_offset(list, off) when is_list(list), do: Enum.map(list, &add_offset(&1, off))
+  defp add_offset(other, _off), do: other
+
+  @doc "A tagged line -> {file or nil for the main file, line}"
+  def decode_line(l) when is_integer(l) and l >= @line_unit do
+    {Map.get(:persistent_term.get(:corundum_files, %{}), div(l, @line_unit)), rem(l, @line_unit)}
+  end
+
+  def decode_line(l), do: {nil, l}
+
+  @doc "\"label:line\" for a (possibly tagged) line"
+  def location(label, l) do
+    case decode_line(l) do
+      {nil, line} -> "#{label}:#{line}"
+      {file, line} -> "#{file}:#{line}"
+    end
+  end
+
+  @doc "Rewrites `(line N)` mentions in a message to file:line"
+  def locate_lines(msg) do
+    Regex.replace(~r/\(line (\d+)\)/, msg, fn whole, n ->
+      case decode_line(String.to_integer(n)) do
+        {nil, _} -> whole
+        {file, line} -> "(#{file}:#{line})"
+      end
+    end)
+  end
+
+  # `autoload :Const, "path"` (Rack declares most of itself this way) in a closed
+  # world: the file is loaded at compile time when the program mentions Const
+  # anywhere, repeated until nothing new is needed. It's spliced in after the
+  # top-level statement that declared it, which is where Ruby's lazy load would
+  # find its enclosing module already defined. Unused autoloads cost nothing.
+  defp autoloads(stmts, file, load_path, seen) do
+    {stmts, decls} = take_autoloads(stmts)
+
+    if decls == [] do
+      {stmts, seen}
+    else
+      autoload_fix(stmts, decls, %{}, file, load_path, seen)
+    end
+  end
+
+  # decls: [{top_index, const, path}]; ends: %{top_index => where the next file
+  # autoloaded by that statement goes}, so files load in the order they're
+  # pulled in (a file required by an earlier one stays before it)
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen) do
+    pending =
+      for {_idx, const, name} = d <- decls, mentions_const?(stmts, const),
+          path = resolve("require", name, file, load_path), path != nil,
+          not MapSet.member?(seen, seen_key(path, name)), do: {d, path}
+
+    case pending do
+      [] ->
+        {stmts, seen}
+
+      [{{idx, _const, name}, path} | _] ->
+        {loaded, seen} =
+          case path do
+            {:shim, src} -> expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, "shim:" <> name))
+            path -> expand_stmts([require_node(path)], file, load_path, seen)
+          end
+
+        {loaded, more} = take_autoloads(loaded)
+        at = Map.get(ends, idx, idx + 1)
+        {before, rest} = Enum.split(stmts, at)
+        n = length(loaded)
+        # everything after the insertion point moves down by n
+        shift = fn decls -> Enum.map(decls, fn {i, c, p} -> {if(i >= at, do: i + n, else: i), c, p} end) end
+        more = Enum.map(more, fn {i, c, p} -> {at + i, c, p} end)
+
+        ends =
+          ends
+          |> Map.new(fn {k, e} -> {if(k >= at, do: k + n, else: k), if(e > at or (e == at and k != idx), do: e + n, else: e)} end)
+          |> Map.put(idx, at + n)
+
+        autoload_fix(before ++ loaded ++ rest, shift.(decls) ++ more, ends, file, load_path, seen)
+    end
+  end
+
+  defp seen_key({:shim, _}, name), do: "shim:" <> name
+  defp seen_key(path, _), do: path
+
+  defp require_node(path) do
+    %{"type" => "call_node", "receiver" => nil, "name" => "require_relative", "block" => nil, "line" => 1,
+      "arguments" => %{"type" => "arguments_node", "arguments" => [%{"type" => "string_node", "unescaped" => path}]}}
+  end
+
+  # removes autoload declarations (at any depth) -> {stmts, [{top_index, const, path}]}
+  defp take_autoloads(stmts) do
+    stmts
+    |> Enum.with_index()
+    |> Enum.map_reduce([], fn {st, i}, acc ->
+      {st, found} = strip_autoloads(st, [])
+      {st, acc ++ Enum.map(Enum.reverse(found), fn {c, p} -> {i, c, p} end)}
+    end)
+  end
+
+  defp strip_autoloads(%{"type" => "statements_node", "body" => b} = n, acc) do
+    {b, acc} =
+      Enum.flat_map_reduce(b, acc, fn st, acc ->
+        case autoload_decl(st) do
+          {c, p} -> {[], [{c, p} | acc]}
+          nil -> (fn {st, acc} -> {[st], acc} end).(strip_autoloads(st, acc))
+        end
+      end)
+
+    {%{n | "body" => b}, acc}
+  end
+
+  defp strip_autoloads(%{"type" => t} = n, acc) when t in ["module_node", "class_node", "singleton_class_node"] do
+    case n["body"] do
+      nil -> {n, acc}
+      b -> (fn {b, acc} -> {%{n | "body" => b}, acc} end).(strip_autoloads(b, acc))
+    end
+  end
+
+  defp strip_autoloads(n, acc), do: {n, acc}
+
+  defp autoload_decl(%{"type" => "call_node", "name" => "autoload", "receiver" => r, "block" => nil,
+                       "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => c}, %{"type" => "string_node", "unescaped" => p}]}})
+       when r == nil or :erlang.map_get("type", r) == "self_node",
+       do: {c, p}
+
+  defp autoload_decl(_), do: nil
+
+  defp mentions_const?(%{"type" => t, "name" => c}, c) when t in ["constant_read_node", "constant_path_node"], do: true
+  defp mentions_const?(%{} = node, c), do: Enum.any?(node, fn {_, v} -> mentions_const?(v, c) end)
+  defp mentions_const?(list, c) when is_list(list), do: Enum.any?(list, &mentions_const?(&1, c))
+  defp mentions_const?(_, _), do: false
+
+  # {statement with nested requires replaced by nil, [require nodes]}
+  defp take_nested_requires(%{"type" => _} = st) do
+    {st, acc} = strip_requires(st, [])
+    {st, Enum.reverse(acc)}
+  end
+
+  defp take_nested_requires(st), do: {st, []}
+
+  # `require "x" if RUBY_VERSION < "3.5"`: decided now (Corundum is Ruby 4.0)
+  defp strip_requires(%{"type" => t, "predicate" => pred} = n, acc) when t in ["if_node", "unless_node"] do
+    case static_version_test(pred) || static_defined_test(pred) do
+      # a condition decided at run time (`if Loofah.html5_support?`): its
+      # requires stay where they are, unloaded (a no-op at run time), as before
+      nil ->
+        {n, acc}
+
+      # decided here: the taken branch's requires load; the `if` itself stays
+      # (Namespaces decides it again with every constant known)
+      v ->
+        other = if Map.has_key?(n, "subsequent"), do: "subsequent", else: "else_clause"
+        {key, skip} = if (t == "if_node") == v, do: {"statements", other}, else: {other, "statements"}
+        {taken, acc} = strip_requires(n[key], acc)
+        # the untaken branch's requires never run
+        {untaken, _} = strip_requires(n[skip], [])
+        {n |> Map.put(key, taken) |> Map.put(skip, untaken), acc}
+    end
+  end
+
+  defp strip_requires(%{"type" => t} = n, acc) when t in ~w(case_node while_node until_node), do: {n, acc}
+
+  # requires inside methods (loaded lazily in Ruby) and begin/rescue blocks
+  # (`begin; require "x"; rescue LoadError; end`): loaded when found
+  defp strip_requires(%{"type" => t} = n, acc) when t in ~w(def_node rescue_node begin_node),
+    do: strip_requires_in(n, acc, true)
+
+  defp strip_requires(%{"type" => _} = n, acc) do
+    case required(n) do
+      nil ->
+        strip_requires_in(n, acc, false)
+
+      _ ->
+        {%{"type" => "nil_node", "line" => n["line"]}, [n | acc]}
+    end
+  end
+
+  defp strip_requires(list, acc) when is_list(list) do
+    {l, acc} = Enum.map_reduce(list, acc, &strip_requires/2)
+    {l, acc}
+  end
+
+  defp strip_requires(other, acc), do: {other, acc}
+
+  # requires under a condition we can't decide are optional: loaded when found
+  defp strip_requires_in(n, acc, conditional?) do
+    Enum.reduce(n, {n, acc}, fn {k, v}, {n, acc} ->
+      {v2, acc2} = strip_requires(v, [])
+      acc2 = if conditional?, do: Enum.map(acc2, &Map.put(&1, "__optional", true)), else: acc2
+      {Map.put(n, k, v2), acc2 ++ acc}
+    end)
+  end
+
+  defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_VERSION"},
+                             "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
+       when op in ~w(< <= > >= == !=) do
+    ours = Corundum.Values.globals()["RUBY_VERSION"]
+    c = Version.compare(pad_version(ours), pad_version(v))
+    case op do
+      "<" -> c == :lt
+      "<=" -> c != :gt
+      ">" -> c == :gt
+      ">=" -> c != :lt
+      "==" -> c == :eq
+      "!=" -> c != :eq
+    end
+  end
+
+  defp static_version_test(_), do: nil
+
+  # `defined?(ERB::Escape) && …`: constants are known once their files load
+  # (everything loaded so far, plus builtins); nil when it depends on more
+  defp static_defined_test(%{"type" => "and_node", "left" => l}) do
+    if static_defined_test(l) == false, do: false
+  end
+
+  defp static_defined_test(%{"type" => "defined_node", "value" => v}) do
+    v = case v do
+      %{"type" => "parentheses_node", "body" => %{"body" => [inner]}} -> inner
+      other -> other
+    end
+
+    case const_name(v) do
+      nil ->
+        nil
+
+      name ->
+        known = Process.get(:corundum_loaded_consts, MapSet.new())
+        Corundum.Values.builtin?(name) or Map.has_key?(Corundum.Values.globals(), name) or MapSet.member?(known, name)
+    end
+  end
+
+  defp static_defined_test(_), do: nil
+
+  defp const_name(%{"type" => "constant_read_node", "name" => n}), do: n
+  defp const_name(%{"type" => "constant_path_node", "parent" => nil, "name" => n}), do: n
+
+  defp const_name(%{"type" => "constant_path_node", "parent" => p, "name" => n}) do
+    case const_name(p) do
+      nil -> nil
+      pn -> pn <> "::" <> n
+    end
+  end
+
+  defp const_name(_), do: nil
+
+  # the constants a parsed file defines (full names), for static_defined_test
+  defp note_constants(stmts) do
+    known = Process.get(:corundum_loaded_consts, MapSet.new())
+    Process.put(:corundum_loaded_consts, collect_consts(stmts, [], known))
+  end
+
+  defp collect_consts(%{"type" => t} = n, lex, acc) when t in ["class_node", "module_node"] do
+    name = const_name(n["constant_path"]) || n["name"]
+
+    if name do
+      full = Enum.join(Enum.reverse([name | lex]), "::")
+      collect_consts(n["body"], [name | lex], MapSet.put(acc, full))
+    else
+      acc
+    end
+  end
+
+  defp collect_consts(%{"type" => "constant_write_node", "name" => name}, lex, acc),
+    do: MapSet.put(acc, Enum.join(Enum.reverse([name | lex]), "::"))
+
+  defp collect_consts(%{"type" => "def_node"}, _lex, acc), do: acc
+  defp collect_consts(%{"type" => _} = n, lex, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> collect_consts(v, lex, acc) end)
+  defp collect_consts(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_consts(&1, lex, &2))
+  defp collect_consts(_, _lex, acc), do: acc
+
+  defp pad_version(v) do
+    parts = v |> String.split(".") |> Enum.take(3)
+    Enum.join(parts ++ List.duplicate("0", 3 - length(parts)), ".")
+  end
+
+
+  defp required(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil,
+                  "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}})
+       when n in ["require", "require_relative"],
+       do: {n, name}
+
+  defp required(_), do: nil
+
+  defp mentions?(%{"type" => "constant_read_node", "name" => c}, c), do: true
+  defp mentions?(%{} = node, c), do: Enum.any?(node, fn {_, v} -> mentions?(v, c) end)
+  defp mentions?(list, c) when is_list(list), do: Enum.any?(list, &mentions?(&1, c))
+  defp mentions?(_, _), do: false
+
+
+  defp resolve("require", name, file, load_path) do
+    case Corundum.Native.shim(name) do
+      nil -> resolve_path(name, file, load_path)
+      src -> {:shim, src}
+    end
+  end
+
+  defp resolve("require_relative", name, file, _lp) do
+    path = Path.expand(with_ext(name), Path.dirname(file))
+    if File.regular?(path), do: path
+  end
+
+  defp resolve_path(name, file, load_path) do
+    dir = Path.dirname(Path.expand(file))
+
+    ([dir, Path.join(dir, "lib")] ++ Enum.map(load_path, &Path.expand/1))
+    |> Enum.map(&Path.join(&1, with_ext(name)))
+    |> Enum.find(&File.regular?/1)
+    |> Kernel.||(installed_gem_file(name))
+    |> Kernel.||(stdlib_file(name))
+  end
+
+  # Ruby's own lib dir (ipaddr, monitor, …), last
+  defp stdlib_file(name) do
+    with dir when dir != nil <- ruby_lib_dir(),
+         path = Path.join(dir, with_ext(name)),
+         true <- File.regular?(path) do
+      path
+    else
+      _ -> nil
+    end
+  end
+
+  defp ruby_lib_dir do
+    case :persistent_term.get(:corundum_ruby_lib, :unset) do
+      :unset ->
+        dir =
+          with ruby when ruby != nil <- System.find_executable("ruby"),
+               {out, 0} <- System.cmd(ruby, ["-e", "print RbConfig::CONFIG['rubylibdir']"], stderr_to_stdout: true) do
+            out
+          else
+            _ -> nil
+          end
+
+        :persistent_term.put(:corundum_ruby_lib, dir)
+        dir
+
+      dir ->
+        dir
+    end
+  rescue
+    _ -> nil
+  end
+
+  # like RubyGems' require: the newest installed gem whose lib/ has the file
+  defp installed_gem_file(name) do
+    if String.starts_with?(name, ".") or Path.type(name) == :absolute do
+      nil
+    else
+      gem_dirs()
+      |> Enum.flat_map(&Path.wildcard(Path.join([&1, "gems", "*", "lib", with_ext(name)])))
+      |> Enum.max_by(&gem_version/1, &>=/2, fn -> nil end)
+    end
+  end
+
+  defp gem_version(path) do
+    dir = path |> String.split("/lib/") |> hd() |> Path.basename()
+
+    case Regex.run(~r/-(\d+(?:\.\d+)*)(?:-[^-]+)?$/, dir) do
+      [_, v] -> v |> String.split(".") |> Enum.map(&String.to_integer/1)
+      nil -> []
+    end
+  end
+
+  # GEM_PATH, else what the installed ruby reports (asked once per run)
+  def gem_dirs do
+    case :persistent_term.get(:corundum_gem_dirs, nil) do
+      nil ->
+        dirs =
+          case System.get_env("GEM_PATH") do
+            p when p not in [nil, ""] -> String.split(p, ":")
+            _ -> ruby_gem_path()
+          end
+
+        :persistent_term.put(:corundum_gem_dirs, dirs)
+        dirs
+
+      dirs ->
+        dirs
+    end
+  end
+
+  defp ruby_gem_path do
+    with ruby when ruby != nil <- System.find_executable("ruby"),
+         {out, 0} <- System.cmd(ruby, ["-e", "puts Gem.path"], stderr_to_stdout: true) do
+      String.split(out, "\n", trim: true)
+    else
+      _ -> []
+    end
+  rescue
+    _ -> []
+  end
+
+  defp with_ext(name), do: if(String.ends_with?(name, ".rb"), do: name, else: name <> ".rb")
+
+  defp body(%{"statements" => %{"type" => "statements_node", "body" => b}}), do: b
+  defp body(_), do: []
+end

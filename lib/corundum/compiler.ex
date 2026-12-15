@@ -1,0 +1,4041 @@
+defmodule Corundum.Compiler do
+  @moduledoc """
+  Compiles a Corundum AST to Elixir quoted code and loads it with `Code.compile_quoted/2`.
+
+    * each class      -> a module (`rb_<name>/4` per method, `rs_<name>/4` per class method)
+    * top-level code  -> `Main.run/0`, top-level defs -> functions in Main
+    * rebinding       -> SSA: branches/loops return tuples of the locals they rebind
+    * while loops     -> tail-recursive closures carrying the rebound locals
+    * blocks          -> `fn args_list -> ... end`
+    * known types     -> raw BEAM arithmetic; unknown -> inline integer fast path + generic dispatch
+
+  Classes are closed, so the whole hierarchy is known at compile time: inherited
+  methods become delegating functions and `super` is a static call.
+  Values are exactly the interpreter's, and the slow path reuses its core library.
+  """
+  alias Corundum.{Env, Klass, Obj, Values}
+  alias Corundum.Compiler.Types
+  alias Corundum.Compiler.Namespaces
+  alias Corundum.Runtime, as: RT
+
+  defmodule Unsupported do
+    defexception [:message, :line]
+  end
+
+  defmodule Ctx do
+    @moduledoc false
+    defstruct main: nil,
+              classes: %{},
+              top: %{},
+              rets: %{},
+              user_names: MapSet.new(),
+              # methods added to builtin classes (`class String; def squish`):
+              # call sites with these names skip the builtin fast paths
+              ext_names: MapSet.new(),
+              module: nil,
+              class: nil,
+              kind: :main,
+              init?: false,
+              method: nil,
+              ret_tag: nil,
+              vars: MapSet.new(),
+              captured: MapSet.new(),
+              types: %{},
+              loop: nil,
+              block_tag: nil,
+              in_block: false,
+              box: nil,
+              self_boxed: false,
+              # the enclosing block's box {ref, names}: break/next store it first
+              block_box: nil,
+              rev: MapSet.new(),
+              vecs: MapSet.new(),
+              vec_sets: %{},
+              vec_entry: %{},
+              lex: [],
+              consts: MapSet.new(),
+              const_lits: %{},
+              # Swift-style mutation (see Corundum.Mutation)
+              mut: %{},
+              mut?: false,
+              mconv: nil
+  end
+
+  @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
+             require require_relative load)
+  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace instance_eval instance_exec)
+  @not_setters ~w(== != <= >= === =~ !)
+  # Kernel methods: bare calls to these never resolve to a user method
+  @kernel_names ~w(puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
+                   sleep rand srand Integer Float String Array Hash Rational catch throw block_given? exit abort at_exit
+                   spawn gets freeze frozen? send public_send __send__ respond_to? is_a? kind_of? instance_of? tap then
+                   itself object_id class dup clone inspect to_s hash nil? __method__ __native__ binding caller
+                   instance_variable_get instance_variable_set instance_variables method methods attr_accessor
+                   attr_reader attr_writer private public protected include extend define_method instance_eval
+                   instance_exec yield_self with ==)
+  @int_ops %{"+" => :+, "-" => :-, "*" => :*, ">>" => :bsr, "<<" => :bsl, "&" => :band, "|" => :bor, "^" => :bxor}
+  # methods that need the full dispatcher (kernel-level / reflective)
+  @no_direct Map.new(~w(send public_send __send__ respond_to? method instance_variable_get is_a? kind_of? instance_of? class), &{&1, true})
+  @cmp_ops %{"<" => :<, ">" => :>, "<=" => :"=<", ">=" => :>=, "==" => :==, "!=" => :"/="}
+  @exc_builtins ~w(Exception StandardError RuntimeError ArgumentError TypeError NameError NoMethodError
+                   ZeroDivisionError KeyError IndexError LocalJumpError NotImplementedError FrozenError ImmutableError)
+
+  # ===================================================================
+  # Entry
+  # ===================================================================
+
+  @doc "Returns `{main_module, quoted, diagnostics}`. Raises Unsupported for constructs it can't compile yet."
+  def compile!(ast, file \\ "nofile") do
+    main = Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
+    stmts = Namespaces.flatten(body_list(ast["statements"])) |> self_mutators()
+    mut = Corundum.Mutation.analyze(stmts)
+    Corundum.Mutation.put(mut)
+    if System.get_env("CORUNDUM_DEBUG_MUT"), do: IO.inspect(Map.take(mut, String.split(System.get_env("CORUNDUM_DEBUG_MUT"), ",")), label: "mut")
+    {classes, top} = collect(stmts, main)
+
+    rets =
+      for {name, d} <- top, sig = Types.parse_sig(d["signature"]), into: %{}, do: {name, elem(sig, 1)}
+
+    ctx = %Ctx{
+      main: main,
+      classes: classes,
+      top: top,
+      rets: rets,
+      user_names: user_names(classes),
+      ext_names: ext_names(classes),
+      mut: mut,
+      consts: for(%{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c),
+      const_lits: const_lits(stmts)
+    }
+
+    main_stmts = Enum.reject(stmts, &(&1["type"] in ["def_node", "class_node"]))
+    analysis = vec_analysis(ctx, main_stmts)
+
+    ctx = %{
+      ctx
+      | vec_sets: Map.new(analysis, fn {k, {all, _}} -> {k, all} end),
+        vec_entry: Map.new(analysis, fn {k, {_, entry}} -> {k, entry} end)
+    }
+
+    env = %Env{program: program(classes, top, main, stmts), self: %Obj{class: "Object"}}
+
+    mods =
+      Enum.map(Map.values(classes), &class_module(&1, ctx, env)) ++
+        [main_module(stmts, ctx, env)]
+
+    # Generated code is unhygienic by design: rb_self/rb_blk/locals are shared between
+    # quote fragments and Macro.var, so drop the quote context from every variable.
+    quoted =
+      Macro.prewalk({:__block__, [], mods}, fn
+        {name, meta, ctx} when is_atom(name) and is_atom(ctx) and ctx != nil -> {name, meta, nil}
+        other -> other
+      end)
+
+    {res, diags} =
+      Code.with_diagnostics(fn ->
+        try do
+          Code.compile_quoted(quoted, file)
+          :ok
+        rescue
+          e -> {:error, e}
+        end
+      end)
+
+    with {:error, e} <- res do
+      errs = for d <- diags, d.severity == :error, do: "  line #{inspect(d.position)}: #{d.message}"
+      raise CompileError, description: "internal compiler error: #{Exception.message(e)}\n" <> Enum.join(errs, "\n")
+    end
+
+    {main, quoted, diags}
+  after
+    Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
+  end
+
+  defp body_list(nil), do: []
+  defp body_list(%{"type" => "statements_node", "body" => b}), do: b
+  defp body_list(other), do: [other]
+
+  defp unsupported(node, what),
+    do: raise(Unsupported, message: "#{what} (line #{node["line"]})", line: node["line"])
+
+  # ===================================================================
+  # Program structure
+  # ===================================================================
+
+  # In a reopened builtin (`class Hash; def except!(*ks) = ks.each { |k| delete(k) }`)
+  # a bare builtin mutator acts on self: made explicit (`self.delete(k)`) so the
+  # call rebinds self, also from inside loop bodies
+  defp self_mutators(stmts) do
+    tops = for %{"type" => "def_node", "receiver" => nil, "name" => m} <- stmts, into: MapSet.new(), do: m
+
+    own =
+      for %{"type" => "class_node", "name" => c} = n <- stmts, Values.builtin?(c), reduce: %{} do
+        acc -> Map.update(acc, c, def_names(n), &MapSet.union(&1, def_names(n)))
+      end
+
+    Enum.map(stmts, fn
+      %{"type" => "class_node", "name" => c} = n when is_map_key(own, c) ->
+        skip = MapSet.union(own[c], tops)
+        update_in(n, ["body"], &self_recv(&1, skip))
+
+      st ->
+        st
+    end)
+  end
+
+  defp def_names(n), do: for(%{"type" => "def_node", "receiver" => nil, "name" => m} <- body_list(n["body"]), into: MapSet.new(), do: m)
+
+  defp self_recv(%{"type" => t} = n, _skip) when t in ["class_node", "module_node", "lambda_node"], do: n
+
+  defp self_recv(%{"type" => "call_node", "receiver" => nil, "name" => m} = n, skip) do
+    n = Map.new(n, fn {k, v} -> {k, self_recv(v, skip)} end)
+
+    if mutator?(m) and m not in ["instance_eval", "instance_exec"] and not MapSet.member?(skip, m),
+       do: Map.put(n, "receiver", %{"type" => "self_node", "line" => n["line"]}),
+       else: n
+  end
+
+  defp self_recv(%{"type" => _} = n, skip), do: Map.new(n, fn {k, v} -> {k, self_recv(v, skip)} end)
+  defp self_recv(list, skip) when is_list(list), do: Enum.map(list, &self_recv(&1, skip))
+  defp self_recv(other, _skip), do: other
+
+  defp collect(stmts, main) do
+    Enum.reduce(stmts, {%{}, %{}}, fn
+      %{"type" => "class_node", "name" => name} = n, {classes, top} ->
+        if Map.has_key?(classes, name), do: {classes, top}, else: {Map.put(classes, name, class_info(n, classes, main)), top}
+
+      %{"type" => "def_node", "receiver" => nil, "name" => name} = d, {classes, top} ->
+        {classes, Map.put(top, name, d)}
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp class_info(n, classes, main) do
+    name = n["name"]
+    lex = n["__lex"] || [name]
+
+    sup =
+      cond do
+        n["__module"] ->
+          nil
+
+        # a reopened builtin keeps its real superclass (Object < BasicObject)
+        n["superclass"] == nil and Corundum.Values.builtin?(name) ->
+          Corundum.Values.builtin_superclass(name)
+
+        n["superclass"] == nil ->
+          "Object"
+
+        sname = Namespaces.path_name(n["superclass"]) ->
+          # resolved in the enclosing lexical scope, like Ruby
+          Enum.find_value(tl(lex) ++ [nil], fn
+            nil -> sname
+            cref -> if Map.has_key?(classes, cref <> "::" <> sname), do: cref <> "::" <> sname
+          end)
+
+        true ->
+          unsupported(n["superclass"], "dynamic superclass")
+      end
+
+    cond do
+      sup == nil or Map.has_key?(classes, sup) or sup in ["Object", "Hash", "Array", "String"] or sup in @exc_builtins or
+          (Corundum.Values.builtin?(name) and n["superclass"] == nil) or
+          Corundum.Values.builtin_exception?(sup) or
+          # `class Duration < Numeric`, `class BasicSocket < IO`: an object class
+          # under a builtin one (whose methods it doesn't get as values would)
+          Corundum.Values.builtin?(sup) or sup in ["Numeric", "IO", "Comparable"] -> :ok
+      true -> unsupported(n, "superclass #{sup}")
+    end
+
+    mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || []}
+
+    Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
+  end
+
+  defp class_stmt(%{"type" => "def_node", "receiver" => nil, "name" => m} = d, info),
+    do: %{info | methods: Map.put(info.methods, m, d)}
+
+  defp class_stmt(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => m} = d, info),
+    do: %{info | smethods: Map.put(info.smethods, m, d)}
+
+  defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args} = n, info)
+       when m in ["attr_reader", "attr_accessor"] do
+    names =
+      for a <- (args && args["arguments"]) || [] do
+        case a do
+          %{"type" => "symbol_node", "unescaped" => s} -> s
+          %{"type" => "string_node", "unescaped" => s} -> s
+          _ -> unsupported(n, "dynamic attr name")
+        end
+      end
+
+    kind = if m == "attr_reader", do: :reader, else: :accessor
+    %{info | attrs: info.attrs ++ Enum.map(names, &{&1, kind})}
+  end
+
+  defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)
+       when m in ["private", "public", "protected", "private_class_method", "public_class_method"] do
+    Enum.reduce((args && args["arguments"]) || [], info, &class_stmt/2)
+  end
+
+  defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => [%{"name" => m}]}}, info)
+       when m in ["Comparable", "Enumerable"],
+       do: info
+
+  # `private :name` etc.: visibility isn't enforced by the compiler
+  defp class_stmt(%{"type" => t}, info) when t in ["symbol_node", "string_node"], do: info
+
+  defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m}, info)
+       when m in ~w(private_constant private_class_method public_class_method module_function ruby2_keywords),
+       do: info
+
+  defp class_stmt(n, info), do: unsupported(n, "class body statement #{n["type"]} #{n["name"]} in #{info.name}")
+
+  # builtin class -> method name -> {module, plain fun, mutating fun}: the
+  # methods reopened builtins (and their ancestors: Object, Comparable…) add
+  defp ext_table(classes) do
+    for {b, _} <- Values.base_classes(), into: %{} do
+      own =
+        b
+        |> Values.ancestors(%{classes: classes})
+        |> Enum.reverse()
+        |> Enum.flat_map(fn c ->
+          case classes[c] do
+            %Klass{methods: ms} -> for {m, {:compiled, mod, f, false}} <- ms, Values.builtin?(c), do: {m, {mod, f, fname(m)}}
+            _ -> []
+          end
+        end)
+        |> Map.new()
+
+      {b, own}
+    end
+    |> Map.reject(fn {_, m} -> m == %{} end)
+  end
+
+  defp ext_names(classes) do
+    for {name, c} <- classes, Corundum.Values.builtin?(name), {m, _} <- c.methods, into: MapSet.new(), do: m
+  end
+
+  defp user_names(classes) do
+    classes
+    |> Map.values()
+    |> Enum.flat_map(fn c -> Map.keys(c.methods) ++ Enum.map(c.attrs, &elem(&1, 0)) end)
+    |> Enum.reject(&(&1 == "initialize"))
+    |> MapSet.new()
+  end
+
+  # Interpreter-compatible program table so the core library (is_a?, ===,
+  # inspect, <=>, ...) can call back into compiled methods.
+  defp program(classes, top, main, stmts) do
+    base = Values.base_classes()
+
+    base =
+      Enum.reduce(classes, base, fn {name, c}, acc ->
+        Map.put(acc, name, %Klass{
+          name: name,
+          superclass: c.sup,
+          mod: c.mod,
+          methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
+          smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
+          attrs: c.attrs,
+          # a reopened builtin keeps its core includes (String: Comparable)
+          includes: Enum.uniq(((acc[name] && acc[name].includes) || []) ++ c.includes)
+        })
+      end)
+
+    object = base["Object"]
+    top_methods = Map.new(top, fn {m, _} -> {m, {:compiled, main, plain_if_mut(m, fname(m)), true}} end)
+    # Module#constants: constant and class names by their enclosing module
+    names =
+      for(%{"type" => "constant_write_node", "name" => c} <- stmts, do: c) ++ Map.keys(classes)
+
+    const_names =
+      Enum.group_by(names, &parent_name/1, &(&1 |> String.split("::") |> List.last()))
+
+    classes = Map.put(base, "Object", %{object | methods: Map.merge(object.methods, top_methods)})
+    %{classes: classes, consts: %{}, main: main, const_names: const_names, ext: ext_table(classes)}
+  end
+
+  defp parent_name(full) do
+    case String.split(full, "::") do
+      [_] -> "Object"
+      parts -> parts |> Enum.drop(-1) |> Enum.join("::")
+    end
+  end
+
+  defp fname(m), do: String.to_atom("rb_" <> m)
+  defp plain_if_mut(m, fun), do: if(Map.has_key?(Corundum.Mutation.get(), m), do: plain(fun), else: fun)
+  defp plain(fun), do: String.to_atom(Atom.to_string(fun) <> "__plain")
+  defp pos(fun), do: String.to_atom("p" <> Atom.to_string(fun))
+
+  defp vec_key(%{kind: :class, class: c}, name) when c != nil, do: {c, "self." <> name}
+  defp vec_key(ctx, name), do: {ctx.class || :top, name}
+
+  defp positional(ps), do: ps.req ++ Enum.map(ps.opt, &elem(&1, 0))
+
+  defp simple_def?(%{"parameters" => ps}) do
+    ps = Corundum.Interpreter.params(ps)
+    ps.opt == [] and ps.rest == nil and (ps.kw == [] and ps.kwrest == nil)
+  end
+
+  defp simple_def?(_), do: false
+
+  # Call `fun` on `mod` — positionally if the target is simple, args are a plain
+  # list of the right length and no keywords are passed.
+  defp target_call(mod, fun, d, [recv, aq, kw, bq]) do
+    if is_list(aq) and kw == nil and positional_arity?(d, length(aq)) do
+      dyn_call(mod, pos(fun), [recv | aq] ++ [bq])
+    else
+      dyn_call(mod, fun, [recv, aq, kw, bq])
+    end
+  end
+
+  # Does the def have a positional entry point taking n arguments? Simple defs have
+  # one for exactly their arity; unsigned defs with optional params (optional_def)
+  # have one per accepted arity.
+  defp positional_arity?(%{"parameters" => _} = d, n) do
+    ps = Corundum.Interpreter.params(d["parameters"])
+    nreq = length(ps.req)
+
+    cond do
+      ps.rest != nil or (ps.kw != [] or ps.kwrest != nil) -> false
+      ps.opt == [] -> n == nreq
+      true -> Types.parse_sig(d["signature"]) == nil and n >= nreq and n <= nreq + length(ps.opt)
+    end
+  end
+
+  defp positional_arity?(_, n), do: n == 0
+  defp sname(m), do: String.to_atom("rs_" <> m)
+
+  # Walk the user class chain: [info, parent_info, ...]
+  defp chain(ctx, name) do
+    case ctx.classes[name] do
+      nil -> []
+      info -> [info | chain(ctx, info.sup)]
+    end
+  end
+
+  defp find_method(ctx, cname, m, kind \\ :methods) do
+    Enum.find_value(chain(ctx, cname), fn info ->
+      cond do
+        Map.has_key?(Map.fetch!(info, kind), m) -> {:method, info}
+        kind == :methods and List.keymember?(info.attrs, m, 0) -> {:attr, info}
+        true -> nil
+      end
+    end)
+  end
+
+  # Classes where `name` resolves to a plain attr_reader (closed world: nothing can
+  # override it later), so a read can be inlined as an ivar fetch.
+  defp attr_classes(ctx, name) do
+    for {c, _} <- ctx.classes, match?({:attr, _}, find_method(ctx, c, name)), do: c
+  end
+
+  # Closed world: every class that responds to `name`, with the module that owns
+  # the implementation. Call sites switch on the class and make *static* calls
+  # (a dynamic `mod.fun()` costs an export-table lookup per call).
+  @max_static 12
+  defp static_clauses(ctx, name, among, call_args) do
+    targets =
+      for c <- among, r = find_method(ctx, c, name), do: {c, r}
+
+    if length(targets) <= @max_static do
+      targets
+      |> Enum.group_by(fn {_, r} -> r end, fn {c, _} -> c end)
+      |> Enum.flat_map(fn {{kind, owner}, cs} ->
+        call =
+          if kind == :method,
+            do: target_call(owner.mod, fname(name), owner.methods[name], call_args),
+            else: dyn_call(owner.mod, fname(name), call_args)
+
+        quote(do: (%Corundum.Obj{class: c} when c in unquote(Enum.sort(cs)) -> unquote(call)))
+      end)
+    end
+  end
+
+  defp subclasses(ctx, c) do
+    for {name, _} <- ctx.classes, Enum.any?(chain(ctx, name), &(&1.name == c)), do: name
+  end
+
+  # ===================================================================
+  # Modules
+  # ===================================================================
+
+  # The program's env (its class table) is one literal, in the main module; class
+  # modules call it there rather than each carrying a copy.
+  defp env_def(env) do
+    quote do
+      @compile {:inline, env: 0}
+      defp env, do: unquote(Macro.escape(env))
+      def __env__, do: env()
+    end
+  end
+
+  defp env_ref(main) do
+    quote do
+      @compile {:inline, env: 0}
+      defp env, do: unquote(main).__env__()
+    end
+  end
+
+  # Called often enough (generic Object methods) to keep a direct stub; any other
+  # method a class neither defines nor inherits goes through the module's
+  # $handle_undefined_function, which does the same thing (RT.obj_builtin).
+  @hot_fallbacks ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
+                    then tap itself)
+
+  defp missing_handler(main) do
+    quote do
+      def unquote(:"$handle_undefined_function")(fun, args),
+        do: RT.missing_method(env(), __MODULE__, fun, args, unquote(main).__mut__())
+
+      # names using the mutating calling convention ({value, self, inout})
+      def __mut__, do: unquote(main).__mut__()
+    end
+  end
+
+  # `def initialize(x, y) = (@x = x; @y = y)` and friends: when initialize only
+  # assigns ivars from expressions that never touch self, compute the values into
+  # locals and build the ivars map in one go instead of growing it per assignment.
+  @self_touching ~w(self_node instance_variable_read_node instance_variable_write_node instance_variable_operator_write_node
+                    instance_variable_or_write_node super_node forwarding_super_node yield_node)
+  defp pure_init(%{"body" => body} = d) do
+    stmts = body_list(body)
+
+    pure? =
+      stmts != [] and
+        Enum.all?(stmts, fn
+          %{"type" => "instance_variable_write_node", "value" => v} -> not touches_self?(v)
+          _ -> false
+        end)
+
+    if pure? do
+      keys = stmts |> Enum.map(& &1["name"]) |> Enum.uniq()
+      local = &("__iv" <> &1)
+
+      writes =
+        Enum.map(stmts, fn st ->
+          %{"type" => "local_variable_write_node", "name" => local.(st["name"]), "value" => st["value"], "line" => st["line"]}
+        end)
+
+      pairs = Enum.map(keys, &{String.to_atom(&1), v(local.(&1))})
+
+      build = %{
+        "type" => "__q__",
+        "q" =>
+          quote do
+            rb_self = %{
+              rb_self
+              | ivars:
+                  case :erlang.map_get(:ivars, rb_self) do
+                    m when map_size(m) == 0 -> unquote({:%{}, [], pairs})
+                    m -> Map.merge(m, unquote({:%{}, [], pairs}))
+                  end
+            }
+          end
+      }
+
+      %{d | "body" => %{"type" => "statements_node", "body" => writes ++ [build]}}
+    else
+      d
+    end
+  end
+
+  defp touches_self?(%{"type" => t}) when t in @self_touching, do: true
+  defp touches_self?(%{"type" => "call_node", "receiver" => nil, "name" => n} = node),
+    do: n not in @kernel or Enum.any?(Types.children(node), &touches_self?/1)
+
+  defp touches_self?(%{"type" => t}) when t in ~w(block_node lambda_node), do: true
+  defp touches_self?(%{} = node), do: Enum.any?(Types.children(node), &touches_self?/1)
+
+  defp class_module(info, ctx, _env) do
+    ctx = %{ctx | class: info.name, module: info.mod, lex: info.lex}
+    own = info.methods
+
+    methods =
+      Enum.flat_map(own, fn
+        {"initialize", d} -> method_defs(pure_init(d), :rb_initialize, %{ctx | kind: :instance, init?: true})
+        {m, d} -> method_defs(d, fname(m), %{ctx | kind: :instance})
+      end)
+
+    readers =
+      for {a, _} <- info.attrs, not Map.has_key?(own, a) do
+        if m = ctx.mut[a] do
+          quote do
+            def unquote(fname(a))(rb_self, [], nil, _),
+              do: {unquote(ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> a))), rb_self, unquote(Enum.map(m.inout, fn _ -> nil end))}
+          end
+        else
+        quote do
+          def unquote(fname(a))(rb_self, [], nil, _), do: unquote(ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> a)))
+          def unquote(fname(a))(_, args, _, _), do: RT.arity_error(unquote(a), length(args), "0")
+        end
+        end
+      end
+
+    defined = MapSet.new(Map.keys(own) ++ Enum.map(info.attrs, &elem(&1, 0)))
+
+    inherited =
+      for n <- ctx.user_names, not MapSet.member?(defined, n),
+          (found = find_method(ctx, info.sup, n)) != nil or n in @hot_fallbacks do
+        case found do
+          {_, owner} ->
+            quote do
+              def unquote(fname(n))(s, a, k, b), do: unquote(owner.mod).unquote(fname(n))(s, a, k, b)
+            end
+
+          nil ->
+            case ctx.mut[n] do
+              nil ->
+                quote do
+                  def unquote(fname(n))(s, a, k, b), do: RT.obj_builtin(env(), s, unquote(n), a, k, b)
+                end
+
+              m ->
+                quote do
+                  def unquote(fname(n))(s, a, k, b),
+                    do: {RT.obj_builtin(env(), s, unquote(n), a, k, b), s, Enum.map(unquote(m.inout), &Enum.at(a, &1))}
+                end
+            end
+        end
+      end
+
+    # builtins calling back into a mutating method (sort -> <=>) get the plain value
+    plain =
+      for n <- ctx.user_names, Map.has_key?(ctx.mut, n),
+          MapSet.member?(defined, n) or n in @hot_fallbacks or find_method(ctx, info.sup, n) != nil do
+        quote do
+          def unquote(plain(fname(n)))(s, a, k, b), do: elem(unquote(fname(n))(s, a, k, b), 0)
+        end
+      end ++
+        for {n, _} <- info.smethods, Map.has_key?(ctx.mut, n) do
+          quote do
+            def unquote(plain(sname(n)))(s, a, k, b), do: elem(unquote(sname(n))(s, a, k, b), 0)
+          end
+        end
+
+    smethods = Enum.flat_map(info.smethods, fn {m, d} -> method_defs(d, sname(m), %{ctx | kind: :class}) end)
+
+    init_owner = Enum.find(chain(ctx, info.name), &Map.has_key?(&1.methods, "initialize"))
+
+    new_body =
+      case init_owner do
+        nil -> quote(do: RT.default_init(env(), obj, args, kw))
+        o -> quote(do: unquote(o.mod).rb_initialize(obj, args, kw, blk))
+      end
+
+    base = value_base(ctx, info.name)
+
+    new_obj =
+      if base,
+        do: quote(do: RT.value_obj(%Corundum.Obj{class: unquote(info.name), mod: __MODULE__}, unquote(base))),
+        else: quote(do: %Corundum.Obj{class: unquote(info.name), mod: __MODULE__})
+
+    newf =
+      quote do
+        def __new__(args, kw, blk) do
+          _ = blk
+          obj = unquote(new_obj)
+          unquote(new_body)
+        end
+      end
+
+    newp =
+      case init_owner do
+        %{methods: %{"initialize" => d}} = o ->
+          if simple_def?(d) do
+            ps = Enum.map(Corundum.Interpreter.params(d["parameters"]).req, &v/1)
+
+            quote do
+              def __newp__(unquote_splicing(ps), blk) do
+                obj = unquote(new_obj)
+                unquote(o.mod).prb_initialize(obj, unquote_splicing(ps), blk)
+              end
+            end
+          end
+
+        _ ->
+          nil
+      end
+
+    quote do
+      defmodule unquote(info.mod) do
+        @moduledoc false
+        unquote(env_ref(ctx.main))
+        unquote(missing_handler(ctx.main))
+        unquote(newf)
+        unquote(newp)
+        unquote_splicing(methods ++ readers ++ inherited ++ smethods ++ plain)
+      end
+    end
+  end
+
+  defp main_module(stmts, ctx, env) do
+    ctx = %{ctx | module: ctx.main, kind: :main}
+    top_defs = Enum.flat_map(ctx.top, fn {m, d} -> method_defs(d, fname(m), ctx) end)
+
+    run_stmts = Enum.reject(stmts, &(&1["type"] == "def_node" and &1["receiver"] == nil))
+    run_stmts = drop_first_class_defs(run_stmts, MapSet.new())
+    types = Types.infer(run_stmts, %{}, ctx.rets)
+
+    # Tail calls drop stack frames, so record the line of each top-level statement
+    # (once per statement — never inside loops or methods) for error reports.
+    run_stmts =
+      Enum.flat_map(run_stmts, fn st ->
+        [%{"type" => "__q__", "q" => quote(do: Process.put(:corundum_line, unquote(st["line"])))}, st]
+      end)
+
+    {body, _} = c_list(run_stmts, %{ctx | types: types, vecs: Map.get(ctx.vec_sets, :main, MapSet.new())}, false)
+
+    quote do
+      defmodule unquote(ctx.main) do
+        @moduledoc false
+        unquote(env_def(env))
+        # mutating methods: name -> positions of their inout args
+        def __mut__, do: unquote(Macro.escape(Map.new(ctx.mut, fn {n, m} -> {n, m.inout} end)))
+
+        def run do
+          rb_self = unquote(Macro.escape(%Obj{class: "Object"}))
+          rb_blk = nil
+          _ = {rb_self, rb_blk}
+          unquote(body)
+        end
+
+        unquote_splicing(top_defs)
+
+        unquote_splicing(
+          for {m, _} <- ctx.top, Map.has_key?(ctx.mut, m) do
+            quote do
+              def unquote(plain(fname(m)))(s, a, k, b), do: elem(unquote(fname(m))(s, a, k, b), 0)
+            end
+          end
+        )
+      end
+    end
+  end
+
+  # First definition of each class is compiled into a module; later ones are reopen errors.
+  defp drop_first_class_defs([], _), do: []
+
+  defp drop_first_class_defs([%{"type" => "class_node", "name" => n} = c | rest], seen) do
+    if MapSet.member?(seen, n),
+      do: [c | drop_first_class_defs(rest, seen)],
+      else: drop_first_class_defs(rest, MapSet.put(seen, n))
+  end
+
+  defp drop_first_class_defs([s | rest], seen), do: [s | drop_first_class_defs(rest, seen)]
+
+  # ===================================================================
+  # Methods
+  # ===================================================================
+
+  defp method_defs(d, fun, ctx) do
+    # a method copied from a module (include/extend) resolves constants where it was written
+    ctx = if d["__lex"], do: %{ctx | lex: d["__lex"]}, else: ctx
+    name = d["name"]
+    ps = Corundum.Interpreter.params(d["parameters"])
+    sig = Types.parse_sig(d["signature"])
+    {arg_types, ret_type, raw} = sig || {[], :any, nil}
+
+    param_types =
+      ps.req
+      |> Enum.zip(arg_types ++ List.duplicate(:any, length(ps.req)))
+      |> Map.new(fn {p, t} -> {p, Types.scalar(t)} end)
+
+    body_stmts = body_list(d["body"])
+    types = Types.infer(body_stmts, param_types, ctx.rets)
+    all_params = ps.req ++ Enum.map(ps.opt, &elem(&1, 0)) ++ List.wrap(ps.rest) ++ Enum.map(ps.kw, &elem(&1, 0)) ++ List.wrap(ps.kwrest) ++ List.wrap(ps.block)
+
+    tag = :"ret_#{System.unique_integer([:positive])}"
+    minfo = if ctx.init?, do: nil, else: Map.get(ctx.mut, name)
+
+    # mutating convention: return {value, self, [inout params]}
+    mconv =
+      if minfo do
+        positional = ps.req ++ Enum.map(ps.opt, &elem(&1, 0))
+        outs = Enum.map(minfo.inout, fn i -> (p = Enum.at(positional, i)) && v(p) end)
+        outs
+      end
+
+    mctx = %{
+      ctx
+      | method: name,
+        mut?: minfo != nil and minfo.self and ctx.kind == :instance,
+        mconv: mconv,
+        ret_tag: tag,
+        vars: MapSet.new(all_params),
+        captured: MapSet.new(),
+        types: Map.merge(Map.new(all_params, &{&1, :any}), types),
+        loop: nil,
+        in_block: false,
+        vecs: Map.get(ctx.vec_sets, vec_key(ctx, name)) || vec_candidates(body_stmts)
+    }
+
+    {body, _} =
+      case d["body"] do
+        # initialize returns the object: end the body with `self`, so a trailing
+        # `if` is a statement whose ivar writes reach it (not a tail expression)
+        %{"type" => "statements_node"} when ctx.init? ->
+          c_list(body_stmts ++ [%{"type" => "self_node", "line" => d["line"]}], mctx, :method)
+
+        # mutating methods: each tail leaf builds {value, self, outs} itself (:mut)
+        %{"type" => "statements_node"} -> c_list(body_stmts, mctx, if(mconv, do: :mut, else: :method))
+        nil -> {if(mconv, do: quote(do: {nil, rb_self, unquote(mconv)}), else: nil), mctx}
+        other -> if(mconv, do: c_tail(other, mctx, :mut), else: c(other, mctx))
+      end
+
+    # Array parameters indexed in a loop: convert once on entry (one O(n) pass,
+    # which the loop pays anyway) so every a[i] in the loop is O(log n).
+    entry = Map.get(ctx.vec_entry, vec_key(ctx, name)) || mctx.vecs
+    vec_params = Enum.filter(all_params, &MapSet.member?(entry, &1))
+    body = block(Enum.map(vec_params, &quote(do: unquote(v(&1)) = RT.to_vec(unquote(v(&1))))) ++ [body])
+
+    body = if ctx.init?, do: block([body, self_var()]), else: body
+
+    # $~ / $1 are frame-local in Ruby: a method that can match restores its
+    # caller's last match on exit. Methods without regexp code pay nothing.
+    body =
+      if may_match?(d["body"]) do
+        saved = tmp()
+
+        quote do
+          unquote(saved) = Corundum.Regexp.last()
+
+          try do
+            unquote(body)
+          after
+            Corundum.Regexp.restore(unquote(saved))
+          end
+        end
+      else
+        body
+      end
+
+    body =
+      if flag?(tag) do
+        quote do
+          try do
+            unquote(body)
+          catch
+            :throw, {:rb_ret, unquote(tag), v} -> v
+          end
+        end
+      else
+        body
+      end
+
+    subs = &subclasses(ctx, &1)
+
+    body =
+      if ret_type != :any and not ctx.init? and mconv == nil do
+        r = tmp()
+
+        quote do
+          unquote(r) = unquote(body)
+
+          if unquote(Types.guard(ret_type, r, subs)),
+            do: unquote(r),
+            else: RT.return_type_error(unquote(name), unquote(raw), unquote(r))
+        end
+      else
+        body
+      end
+
+    blk_bind = if ps.block, do: [quote(do: unquote(v(ps.block)) = rb_blk)], else: []
+    prelude = [quote(do: _ = {rb_self, rb_blk})] ++ blk_bind
+
+    simple = ps.opt == [] and ps.rest == nil and (ps.kw == [] and ps.kwrest == nil)
+
+    if simple do
+      args_pat = Enum.map(ps.req, &v/1)
+      n = length(ps.req)
+
+      guard =
+        if sig do
+          arg_types
+          |> Enum.zip(args_pat)
+          |> Enum.map(fn {t, q} -> Types.guard(t, q, subs) end)
+          |> Enum.reject(&(&1 == true))
+          |> Enum.reduce(nil, fn g, acc -> if acc, do: quote(do: unquote(acc) and unquote(g)), else: g end)
+        end
+
+      # Positional entry point: static call sites with a matching argument count
+      # call pfun(self, a1..an, blk) directly — no argument list to build and match.
+      pfun = pos(fun)
+
+      pos_clause =
+        mk_def(pfun, [self_var()] ++ args_pat ++ [blk_var()], guard,
+          block(prelude ++ [quote(do: rb_kw = nil), quote(do: rb_args = unquote(args_pat)), quote(do: _ = {rb_args, rb_kw}), body]))
+
+      under = Enum.map(1..max(n, 1)//1, &Macro.var(:"a#{&1}", nil)) |> Enum.take(n)
+
+      pos_type_clause =
+        if guard do
+          [
+            quote do
+              def unquote(pfun)(_, unquote_splicing(under), _), do: RT.type_error(unquote(name), unquote(raw), unquote(under))
+            end
+          ]
+        else
+          []
+        end
+
+      main_clause =
+        quote do
+          def unquote(fun)(s, unquote(under), nil, b), do: unquote(pfun)(s, unquote_splicing(under), b)
+        end
+
+      kw_clause =
+        quote do
+          def unquote(fun)(s, a, kw, b) when kw != nil, do: unquote(fun)(s, a ++ [{:hash, kw}], nil, b)
+        end
+
+      arity_clause =
+        quote do
+          def unquote(fun)(_, args, _, _), do: RT.arity_error(unquote(name), length(args), unquote("#{n}"))
+        end
+
+      [pos_clause] ++ pos_type_clause ++ [main_clause, kw_clause, arity_clause]
+    else
+      if ps.rest == nil and (ps.kw == [] and ps.kwrest == nil) and sig == nil,
+        do: optional_def(d, fun, ps, mctx, prelude, body),
+        else: general_def(d, fun, ps, sig, mctx, prelude, body, subs)
+    end
+  end
+
+  # Optional positional params (`def f(a, b = nil)`): one clause per arity fills in
+  # the missing defaults (in order; they may use earlier params) and calls a single
+  # all-positional function — no runtime argument binding.
+  defp optional_def(d, fun, ps, mctx, prelude, body) do
+    name = d["name"]
+    nreq = length(ps.req)
+    opt_names = Enum.map(ps.opt, &elem(&1, 0))
+    all = ps.req ++ opt_names
+    ofun = String.to_atom("o" <> Atom.to_string(fun))
+
+    core =
+      mk_def(ofun, [self_var()] ++ Enum.map(all, &v/1) ++ [blk_var()], nil,
+        block(prelude ++ [quote(do: rb_kw = nil), quote(do: rb_args = unquote(Enum.map(all, &v/1))), quote(do: _ = {rb_args, rb_kw}), body]))
+
+    arity_clauses =
+      for k <- 0..length(ps.opt) do
+        given = Enum.take(all, nreq + k)
+
+        {defaults, _} =
+          ps.opt
+          |> Enum.drop(k)
+          |> Enum.map_reduce(mctx, fn {pn, default}, ctx ->
+            {dq, ctx} = c(default, ctx)
+            {quote(do: unquote(v(pn)) = unquote(dq)), ctx}
+          end)
+
+        gv = Enum.map(given, &v/1)
+
+        # positional entry point per arity (static call sites use it directly)
+        quote do
+          def unquote(pos(fun))(rb_self, unquote_splicing(gv), rb_blk) do
+            _ = {rb_self, rb_blk}
+            unquote_splicing(defaults)
+            unquote(ofun)(rb_self, unquote_splicing(Enum.map(all, &v/1)), rb_blk)
+          end
+
+          def unquote(fun)(s, unquote(gv), nil, b), do: unquote(pos(fun))(s, unquote_splicing(gv), b)
+        end
+      end
+
+    kw_clause =
+      quote do
+        def unquote(fun)(s, a, kw, b) when kw != nil, do: unquote(fun)(s, a ++ [{:hash, kw}], nil, b)
+      end
+
+    arity_clause =
+      quote do
+        def unquote(fun)(_, args, _, _), do: RT.arity_error(unquote(name), length(args), unquote("#{nreq}..#{length(all)}"))
+      end
+
+    [core] ++ arity_clauses ++ [kw_clause, arity_clause]
+  end
+
+  defp general_def(d, fun, ps, sig, mctx, prelude, body, subs) do
+    name = d["name"]
+    nreq = length(ps.req)
+    nopt = length(ps.opt)
+    opt_tmps = Enum.map(ps.opt, fn _ -> tmp() end)
+
+    bind = [
+      quote do
+        {fixed, rest, kwp} =
+          RT.bind(unquote(name), rb_args, rb_kw, unquote(nreq), unquote(nopt), unquote(ps.rest != nil), unquote((ps.kw != [] or ps.kwrest != nil)))
+
+        _ = {rest, kwp}
+        unquote(Enum.map(ps.req, &v/1) ++ opt_tmps) = fixed
+      end
+    ]
+
+    # defaults are evaluated in order and may refer to earlier params
+    {opts, _} =
+      Enum.zip(ps.opt, opt_tmps)
+      |> Enum.map_reduce(mctx, fn {{pn, default}, t}, ctx ->
+        {dq, ctx} = c(default, ctx)
+
+        {quote do
+           unquote(v(pn)) =
+             case unquote(t) do
+               :__corundum_undef__ -> unquote(dq)
+               x -> x
+             end
+         end, ctx}
+      end)
+
+    rest = if ps.rest, do: [quote(do: unquote(v(ps.rest)) = rest)], else: []
+    kw_known = Enum.map(ps.kw, &elem(&1, 0))
+    kw_check =
+      cond do
+        ps.kwrest != nil -> [quote(do: unquote(v(ps.kwrest)) = RT.kw_rest(kwp, unquote(kw_known)))]
+        ps.kw != [] -> [quote(do: RT.check_kw(kwp, unquote(kw_known)))]
+        true -> []
+      end
+
+    kws =
+      Enum.map(ps.kw, fn {k, default} ->
+        missing =
+          if default == :required,
+            do: quote(do: RT.missing_kw(unquote(k))),
+            else: elem(c(default, mctx), 0)
+
+        quote do
+          unquote(v(k)) =
+            case RT.kwget(kwp, unquote(k)) do
+              {:ok, x} -> x
+              :error -> unquote(missing)
+            end
+        end
+      end)
+
+    checks =
+      case sig do
+        {arg_types, _, raw} ->
+          arg_types
+          |> Enum.zip(ps.req)
+          |> Enum.map(fn {t, p} ->
+            quote do
+              unless unquote(Types.guard(t, v(p), subs)),
+                do: RT.type_error(unquote(name), unquote(raw), [unquote(v(p))])
+            end
+          end)
+
+        nil ->
+          []
+      end
+
+    [mk_def(fun, [self_var(), quote(do: rb_args), quote(do: rb_kw), blk_var()], nil,
+       block(prelude ++ bind ++ opts ++ rest ++ kw_check ++ kws ++ checks ++ [body]))]
+  end
+
+  @match_calls ~w(=~ !~ match match? gsub gsub! sub sub! scan)
+  @match_nodes ~w(regular_expression_node interpolated_regular_expression_node numbered_reference_read_node back_reference_read_node)
+  defp may_match?(%{"type" => t}) when t in @match_nodes, do: true
+  defp may_match?(%{"type" => "global_variable_read_node", "name" => "$~"}), do: true
+  defp may_match?(%{"type" => "call_node", "name" => n}) when n in @match_calls, do: true
+  defp may_match?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
+  defp may_match?(%{} = node), do: node |> Types.children() |> Enum.any?(&may_match?/1)
+  defp may_match?(_), do: false
+
+  defp mk_def(name, args, guard, body) do
+    head = {name, [], args}
+    head = if guard, do: {:when, [], [head, guard]}, else: head
+    {:def, [], [head, [do: body]]}
+  end
+
+  # ===================================================================
+  # Helpers
+  # ===================================================================
+
+  defp v("__self__"), do: self_var()
+  defp v(name), do: Macro.var(String.to_atom("r_" <> name), nil)
+  defp self_var, do: Macro.var(:rb_self, nil)
+  defp blk_var, do: Macro.var(:rb_blk, nil)
+  defp tmp, do: Macro.var(:"t#{System.unique_integer([:positive])}", nil)
+
+  defp tup([a, b]), do: {a, b}
+  defp tup(list), do: {:{}, [], list}
+
+  defp block([]), do: nil
+  defp block([x]), do: x
+  defp block(list), do: {:__block__, [], list}
+
+  defp flag(tag), do: Process.put({:corundum_flag, tag}, true)
+  defp flag?(tag), do: Process.get({:corundum_flag, tag}, false)
+
+  # Give every not-yet-annotated node the statement's line. Subtrees produced by
+  # nested c/2 calls already carry their own (more precise) line, so stop there.
+  defp annotate(q, line) when is_integer(line), do: ann(q, line)
+  defp annotate(q, _), do: q
+
+  # Error sites pin their exact line (cold path only): tail calls drop stack frames.
+  @raising ~w(ivar_error block_ivar_error captured_error temp_mutation_error raise_error)a
+  defp ann({{:., _, [{:__aliases__, _, [:RT]}, f]}, meta, args} = q, line)
+       when f in @raising or (f == :kernel and is_list(args)) do
+    raising? = f in @raising or match?([_, n | _] when n in ["raise", "fail"], args)
+
+    cond do
+      Keyword.has_key?(meta, :line) -> q
+      raising? -> {:__block__, [], [quote(do: Process.put(:corundum_err_line, unquote(line))), {elem(q, 0), [line: line] ++ meta, ann(args, line)}]}
+      true -> {elem(q, 0), [line: line] ++ meta, ann(args, line)}
+    end
+  end
+
+  defp ann({a, meta, args} = q, line) when is_list(meta) do
+    if Keyword.has_key?(meta, :line) do
+      q
+    else
+      a = if is_tuple(a), do: ann(a, line), else: a
+      args = if is_list(args), do: Enum.map(args, &ann(&1, line)), else: args
+      {a, [line: line] ++ meta, args}
+    end
+  end
+
+  defp ann({l, r}, line), do: {ann(l, line), ann(r, line)}
+  defp ann(list, line) when is_list(list), do: Enum.map(list, &ann(&1, line))
+  defp ann(q, _), do: q
+
+  defp mutator?(name) do
+    name in @mutators or
+      (String.ends_with?(name, "!") and name not in @not_setters) or
+      (String.ends_with?(name, "=") and name not in @not_setters)
+  end
+
+  defp ty(node, ctx) do
+    case node do
+      %{"type" => "local_variable_read_node", "name" => n} ->
+        if MapSet.member?(ctx.vars, n), do: Map.get(ctx.types, n, :any), else: :any
+
+      _ ->
+        Types.ty(node, ctx.types, ctx.rets)
+    end
+  end
+
+  # Locals assigned inside a node (not descending into nested scopes).
+  defp assigned(nil), do: MapSet.new()
+
+  # Iterator blocks may compile to loops that rebind outer locals (see c_iter).
+  defp assigned(%{"type" => "call_node", "name" => n, "block" => %{"type" => "block_node", "body" => body}} = node)
+       when n in ["times", "upto", "downto", "each", "each_with_index", "each_char", "each_index", "reverse_each", "each_key", "each_value", "each_pair"],
+       do: MapSet.union(assigned_children(Map.delete(node, "block")), assigned(body))
+  # a block's writes to outer variables come back after the call (boxed; see with_break)
+  defp assigned(%{"type" => "block_node"} = b) do
+    ps = Corundum.Interpreter.params(b["parameters"])
+    own = MapSet.new(ps.req ++ List.wrap(ps.rest) ++ destructured_names(b["parameters"]))
+    MapSet.difference(assigned(b["body"]), own)
+  end
+
+  defp assigned(%{"type" => t}) when t in ~w(def_node class_node module_node lambda_node), do: MapSet.new()
+
+  defp assigned(%{"type" => t, "name" => n} = node)
+       when t in ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
+                    local_variable_and_write_node local_variable_target_node),
+       do: MapSet.put(assigned_children(node), n)
+
+  defp assigned(%{"type" => t} = node)
+       when t in ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
+                    instance_variable_target_node super_node forwarding_super_node),
+       do: MapSet.put(assigned_children(node), "__self__")
+
+  # calls of mutating methods rebind their receiver and inout argument variables
+  defp assigned(%{"type" => "call_node", "name" => name} = node) do
+    case Process.get(:corundum_mut, %{}) do
+      %{^name => m} -> assigned_mut(node, m)
+      _ -> assigned_call(node)
+    end
+  end
+
+  defp assigned(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => n}} = node)
+       when t in ~w(index_operator_write_node index_or_write_node index_and_write_node call_operator_write_node call_or_write_node),
+       do: MapSet.put(assigned_children(node), n)
+
+  defp assigned(%{"type" => _} = node), do: assigned_children(node)
+  defp assigned(list) when is_list(list), do: Enum.reduce(list, MapSet.new(), &MapSet.union(assigned(&1), &2))
+  defp assigned(_), do: MapSet.new()
+
+  defp assigned_mut(node, m) do
+    s = assigned_children(node)
+
+    s =
+      if m.self do
+        case node["receiver"] do
+          nil -> MapSet.put(s, "__self__")
+          %{"type" => "self_node"} -> MapSet.put(s, "__self__")
+          %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+          %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
+          %{"type" => "call_node", "name" => "[]"} = r ->
+            case Corundum.Mutation.root(r) do
+              %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
+              %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+              _ -> s
+            end
+          _ -> s
+        end
+      else
+        s
+      end
+
+    Enum.reduce(m.inout, s, fn i, s ->
+      case Corundum.Mutation.arg_at(node, i) do
+        %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
+        %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+        _ -> s
+      end
+    end)
+  end
+
+  # `x << 1`, `h[k] = v`, `o.a = 1` rebind their receiver variable
+  defp assigned_call(%{"receiver" => %{"type" => rt} = r, "name" => name} = node)
+       when rt in ["local_variable_read_node", "instance_variable_read_node"] do
+    s = assigned_children(node)
+    if mutator?(name), do: MapSet.put(s, if(rt == "local_variable_read_node", do: r["name"], else: "__self__")), else: s
+  end
+
+  defp assigned_call(%{"receiver" => nil, "name" => name} = node) when name in ["instance_eval", "instance_exec"],
+    do: MapSet.put(assigned_children(node), "__self__")
+
+  defp assigned_call(%{"receiver" => %{"type" => "self_node"}, "name" => name} = node) do
+    s = assigned_children(node)
+    if mutator?(name), do: MapSet.put(s, "__self__"), else: s
+  end
+
+  defp assigned_call(%{"receiver" => %{"type" => "call_node", "name" => "[]"} = r, "name" => name} = node) do
+    s = assigned_children(node)
+
+    case mutator?(name) && Corundum.Mutation.root(r) do
+      %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
+      %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+      _ -> s
+    end
+  end
+
+  defp assigned_call(node), do: assigned_children(node)
+
+  defp assigned_children(node), do: node |> Types.children() |> assigned()
+
+  defp threadable(names, ctx) do
+    names
+    |> MapSet.difference(ctx.captured)
+    |> then(fn s -> if ctx.init? or ctx.mut?, do: s, else: MapSet.delete(s, "__self__") end)
+    |> Enum.sort()
+  end
+
+  defp prebind(names, ctx) do
+    pre = for n <- names, not MapSet.member?(ctx.vars, n), n != "__self__", do: quote(do: unquote(v(n)) = nil)
+    {pre, %{ctx | vars: MapSet.union(ctx.vars, MapSet.new(names))}}
+  end
+
+  # Run `build.(wrap)` where `wrap.(branch)` makes each branch return {value, vars...}.
+  defp thread(pre, names, build) do
+    if names == [] do
+      block(pre ++ [build.(& &1)])
+    else
+      t = tmp()
+      vars = Enum.map(names, &v/1)
+      wrap = fn b -> block([{:=, [], [t, b]}, tup([t | vars])]) end
+      block(pre ++ [{:=, [], [tup([t | vars]), build.(wrap)]}, t])
+    end
+  end
+
+  # ===================================================================
+  # Statement sequences (tail = false | :method | :mut | :block). :mut is :method
+  # for mutating methods: every value leaving the method is {value, self, outs}.
+  # ===================================================================
+
+  defp c_seq(nil, ctx, :mut), do: {quote(do: {nil, rb_self, unquote(ctx.mconv)}), ctx}
+  defp c_seq(nil, ctx, _tail), do: {nil, ctx}
+  defp c_seq(%{"type" => "statements_node", "body" => body}, ctx, tail), do: c_list(body, ctx, tail)
+  defp c_seq(%{"type" => "else_node", "statements" => s}, ctx, tail), do: c_seq(s, ctx, tail)
+  defp c_seq(node, ctx, :discard), do: c_stmt(node, ctx)
+  defp c_seq(node, ctx, tail), do: if(tail, do: c_tail(node, ctx, tail), else: c(node, ctx))
+
+  defp c_list([], ctx, :mut), do: c_seq(nil, ctx, :mut)
+  defp c_list([], ctx, _), do: {nil, ctx}
+
+  # Value unused (loop bodies): every statement is compiled as a statement.
+  defp c_list(stmts, ctx, :discard) do
+    {qs, ctx} = Enum.map_reduce(stmts, ctx, &c_stmt/2)
+    {block(qs ++ [nil]), ctx}
+  end
+  defp c_list([s], ctx, false), do: c(s, ctx)
+  defp c_list([s], ctx, mode) when mode in [:method, :mut] and not ctx.in_block do
+    if early_loop?(s), do: c_while(s, ctx, s["type"] == "until_node", {mode, []}), else: c_tail(s, ctx, mode)
+  end
+
+  defp c_list([s], ctx, tail), do: c_tail(s, ctx, tail)
+
+  defp c_list([s | rest], ctx, mode) when mode in [:method, :mut] and not ctx.in_block do
+    cond do
+      early_loop?(s) -> c_while(s, ctx, s["type"] == "until_node", {mode, rest})
+      true -> c_list_guard([s | rest], ctx, mode)
+    end
+  end
+
+  defp c_list([s | rest], ctx, tail), do: seq(s, rest, ctx, tail)
+
+  defp c_list_guard([s | rest], ctx, mode) do
+    if guard_return?(s) do
+      {pq, ctx} = c(s["predicate"], ctx)
+      {b1, _} = c_list(body_list(s["statements"]), ctx, mode)
+      {b2, _} = c_list(rest, ctx, mode)
+
+      q =
+        if s["type"] == "if_node",
+          do: quote(do: if(unquote(pq), do: unquote(b1), else: unquote(b2))),
+          else: quote(do: if(unquote(pq), do: unquote(b2), else: unquote(b1)))
+
+      {q, ctx}
+    else
+      seq(s, rest, ctx, mode)
+    end
+  end
+
+  defp seq(s, rest, ctx, tail) do
+    {q, ctx} = c_stmt(s, ctx)
+    {rq, ctx} = c_list(rest, ctx, tail)
+
+    rest_list =
+      case rq do
+        {:__block__, [], l} -> l
+        x -> [x]
+      end
+
+    {block([q | rest_list]), ctx}
+  end
+
+  defp guard_return?(%{"type" => t, "statements" => %{"body" => body}} = s) when t in ["if_node", "unless_node"] do
+    other = if t == "if_node", do: s["subsequent"], else: s["else_clause"]
+    other == nil and body != [] and List.last(body)["type"] == "return_node"
+  end
+
+  defp guard_return?(_), do: false
+
+  # A statement whose value is unused. Lets vec-mode mutations skip the
+  # vec -> list conversion their value would otherwise need.
+  defp c_stmt(%{"type" => "call_node"} = n, ctx) do
+    if vec_mut?(n, ctx), do: c_vec_mut(n, ctx, :discard), else: c(n, ctx)
+  end
+
+  defp c_stmt(%{"type" => "if_node"} = n, ctx), do: c_if(n["predicate"], n["statements"], n["subsequent"], ctx, :discard)
+  defp c_stmt(%{"type" => "unless_node"} = n, ctx), do: c_if(n["predicate"], n["else_clause"], n["statements"], ctx, :discard)
+  defp c_stmt(%{"type" => "case_node"} = n, ctx), do: c_case(n, ctx, :discard)
+  defp c_stmt(n, ctx), do: c(n, ctx)
+
+  # --- vec-mode locals (spike) ---------------------------------------------
+  # A local indexed inside a loop (`a[i]`, `a[i] = v`, `a[i] += 1`, `a.pop`) is
+  # kept as a vec (tuple / persistent vector) within its scope. Assignments convert to a vec, every
+  # other read converts back (RT.unvec), so vecs never escape the variable.
+  defp vec_candidates(stmts) do
+    stmts |> Enum.flat_map(&loops_in/1) |> Enum.flat_map(&indexed_names/1) |> MapSet.new()
+  end
+
+  @no_descend ~w(def_node class_node module_node block_node lambda_node)
+  defp loops_in(%{"type" => "call_node", "name" => n, "block" => %{"type" => "block_node", "body" => b}} = node)
+       when n in ["times", "upto", "downto", "each", "each_with_index", "each_char", "each_index", "reverse_each", "each_key", "each_value", "each_pair"] do
+    rest = node |> Map.delete("block") |> Types.children() |> Enum.flat_map(&loops_in/1)
+    if b, do: [b | loops_in(b)] ++ rest, else: rest
+  end
+
+  defp loops_in(%{"type" => t}) when t in @no_descend, do: []
+
+  defp loops_in(%{"type" => t} = n) when t in ["while_node", "until_node"],
+    do: [n | Enum.flat_map(Types.children(n), &loops_in/1)]
+
+  defp loops_in(%{} = n), do: Enum.flat_map(Types.children(n), &loops_in/1)
+  defp loops_in(_), do: []
+
+  defp indexed_names(%{"type" => t}) when t in @no_descend, do: []
+
+  defp indexed_names(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => r}} = n)
+       when t in ["index_operator_write_node", "index_or_write_node"],
+       do: [r | Enum.flat_map(Types.children(n), &indexed_names/1)]
+
+  defp indexed_names(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "local_variable_read_node", "name" => r}} = n)
+       when m in ["[]", "[]=", "pop"],
+       do: [r | Enum.flat_map(Types.children(n), &indexed_names/1)]
+
+  defp indexed_names(%{} = n), do: Enum.flat_map(Types.children(n), &indexed_names/1)
+  defp indexed_names(_), do: []
+
+  # Whole-program: a local is also vec-mode if a loop passes it to a parameter
+  # that is vec-mode in every method the (implicit-self) call can reach. Iterate
+  # to a fixpoint so arrays forwarded through helper chains stay vecs.
+  # Returns %{scope_key => MapSet(local names)}; keys are {class | :top, method} and :main.
+  defp vec_analysis(ctx, main_stmts) do
+    params = fn d -> d["parameters"] |> Corundum.Interpreter.params() |> then(&MapSet.new(positional(&1))) end
+
+    scopes =
+      [{:main, :top, main_stmts, MapSet.new()}] ++
+        for({m, d} <- ctx.top, do: {{:top, m}, :top, body_list(d["body"]), params.(d)}) ++
+        for({c, info} <- ctx.classes, {m, d} <- info.methods, do: {{c, m}, c, body_list(d["body"]), params.(d)}) ++
+        for {c, info} <- ctx.classes, {m, d} <- info.smethods, do: {{c, "self." <> m}, {:s, c}, body_list(d["body"]), params.(d)}
+
+    init = Map.new(scopes, fn {k, _, _, _} -> {k, {MapSet.new(), MapSet.new()}} end)
+    vec_fix(scopes, init, ctx, 0)
+  end
+
+  # Per scope: {all vec-mode names, params to convert on entry}.
+  #   * loop-based: indexed in a loop, or passed in a loop to an accepting param
+  #     -> vec-mode; params among them are converted on entry
+  #   * tolerant params: indexed or forwarded anywhere else -> vec-mode codegen
+  #     (accept a vec as-is, still work on lists) but no entry conversion
+  defp vec_fix(scopes, sets, ctx, n) do
+    full = Map.new(sets, fn {k, {all, _}} -> {k, all} end)
+
+    new =
+      Map.new(scopes, fn {k, scope, body, params} ->
+        loops = Enum.flat_map(body, &loops_in/1)
+        in_loops = MapSet.new(Enum.flat_map(loops, &(indexed_names(&1) ++ passed_names(&1, scope, full, ctx))))
+
+        anywhere =
+          MapSet.new(Enum.flat_map(body, &(indexed_names(&1) ++ passed_names(&1, scope, full, ctx))))
+
+        tolerant = MapSet.intersection(anywhere, params)
+        {k, {MapSet.union(in_loops, tolerant), MapSet.intersection(in_loops, params)}}
+      end)
+
+    if new == sets or n > 20, do: new, else: vec_fix(scopes, new, ctx, n + 1)
+  end
+
+  # Locals passed (inside this loop) to a vec-accepting parameter.
+  defp passed_names(%{"type" => t}, _, _, _) when t in @no_descend, do: []
+
+  defp passed_names(%{"type" => "call_node", "receiver" => nil, "block" => nil, "arguments" => %{"arguments" => args}} = n, scope, sets, ctx) do
+    targets = call_targets(n["name"], scope, ctx)
+
+    own =
+      for {%{"type" => "local_variable_read_node", "name" => x}, k} <- Enum.with_index(args),
+          accepts?(targets, k, sets),
+          do: x
+
+    own ++ Enum.flat_map(Types.children(n), &passed_names(&1, scope, sets, ctx))
+  end
+
+  defp passed_names(%{} = n, scope, sets, ctx), do: Enum.flat_map(Types.children(n), &passed_names(&1, scope, sets, ctx))
+  defp passed_names(_, _, _, _), do: []
+
+  # Every method an implicit-self call `name(...)` from `scope` can reach, as
+  # [{scope_key, def}], or [] when it can't be resolved statically.
+  # class methods / module functions: implicit self is the class
+  defp call_targets(name, {:s, class}, ctx) do
+    case find_method(ctx, class, name, :smethods) do
+      {_, owner} -> [{{owner.name, "self." <> name}, owner.smethods[name]}]
+      nil -> call_targets(name, :top, ctx)
+    end
+  end
+
+  defp call_targets(name, :top, ctx) do
+    case ctx.top[name] do
+      nil -> []
+      d -> [{{:top, name}, d}]
+    end
+  end
+
+  defp call_targets(name, class, ctx) do
+    found = for c <- subclasses(ctx, class), do: find_method(ctx, c, name)
+
+    cond do
+      Enum.all?(found, &match?({:method, _}, &1)) and found != [] ->
+        Enum.map(found, fn {:method, o} -> {{o.name, name}, o.methods[name]} end) |> Enum.uniq()
+
+      Enum.all?(found, &is_nil/1) ->
+        call_targets(name, :top, ctx)
+
+      true ->
+        []
+    end
+  end
+
+  defp accepts?([], _, _), do: false
+
+  defp accepts?(targets, k, sets) do
+    Enum.all?(targets, fn {key, d} ->
+      ps = Corundum.Interpreter.params(d["parameters"])
+
+      ps.rest == nil and (ps.kw == [] and ps.kwrest == nil) and
+        case Enum.at(positional(ps), k) do
+          nil -> false
+          p -> MapSet.member?(Map.get(sets, key, MapSet.new()), p)
+        end
+    end)
+  end
+
+  # At a call site: hand vec locals to vec-accepting params as-is (no unvec).
+  defp pass_vecs(%{"arguments" => %{"arguments" => args} = a} = n, ctx) when ctx.vecs != %MapSet{} do
+    scope =
+      case ctx.kind do
+        :instance -> ctx.class
+        :class -> {:s, ctx.class}
+        _ -> :top
+      end
+
+    targets = call_targets(n["name"], scope, ctx)
+
+    args =
+      args
+      |> Enum.with_index()
+      |> Enum.map(fn
+        {%{"type" => "local_variable_read_node", "name" => x} = arg, k} ->
+          if vec_local?(arg, ctx) and accepts?(targets, k, ctx.vec_sets),
+            do: %{"type" => "__q__", "q" => v(x)},
+            else: arg
+
+        {arg, _} ->
+          arg
+      end)
+
+    %{a | "arguments" => args}
+  end
+
+  defp pass_vecs(n, _ctx), do: n["arguments"]
+
+  # Inline fast paths for small vecs ({:vt, tuple}, in-range index); everything
+  # else (negative index, out of range, non-vec value) goes through the runtime.
+  defp vget_q(var, iq) do
+    i = tmp()
+    t = tmp()
+
+    quote do
+      unquote(i) = unquote(iq)
+
+      case unquote(var) do
+        {:vt, unquote(t)} when is_integer(unquote(i)) and unquote(i) >= 0 and unquote(i) < tuple_size(unquote(t)) ->
+          elem(unquote(t), unquote(i))
+
+        {:pv, n, _, _} = unquote(t) when is_integer(unquote(i)) and unquote(i) >= 0 and unquote(i) < n ->
+          Corundum.PVec.get(unquote(t), unquote(i))
+
+        _ ->
+          RT.vget(env(), unquote(var), unquote(i))
+      end
+    end
+  end
+
+  # -> quoted {value, new_var}
+  defp vset_q(var, iq, xq) do
+    {i, x, t} = {tmp(), tmp(), tmp()}
+
+    quote do
+      unquote(i) = unquote(iq)
+      unquote(x) = unquote(xq)
+
+      case unquote(var) do
+        {:vt, unquote(t)} when is_integer(unquote(i)) and unquote(i) >= 0 and unquote(i) < tuple_size(unquote(t)) ->
+          {unquote(x), {:vt, put_elem(unquote(t), unquote(i), unquote(x))}}
+
+        {:pv, n, _, _} = unquote(t) when is_integer(unquote(i)) and unquote(i) >= 0 and unquote(i) < n ->
+          {unquote(x), Corundum.PVec.set(unquote(t), unquote(i), unquote(x))}
+
+        _ ->
+          RT.vset(env(), unquote(var), unquote(i), unquote(x))
+      end
+    end
+  end
+
+  defp vec_local?(%{"type" => "local_variable_read_node", "name" => r}, ctx),
+    do: MapSet.member?(ctx.vecs, r) and MapSet.member?(ctx.vars, r)
+
+  defp vec_local?(_, _), do: false
+
+  defp plain_args(n, k) do
+    case n["arguments"] do
+      nil -> k == 0
+      %{"arguments" => as} -> length(as) == k and Enum.all?(as, &(&1["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"]))
+    end
+  end
+
+  defp vec_mut?(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => r} = n, ctx) do
+    vec_local?(r, ctx) and not MapSet.member?(ctx.captured, r["name"]) and
+      ((m in ["<<", "push"] and plain_args(n, 1)) or (m == "[]=" and plain_args(n, 2)) or (m == "pop" and plain_args(n, 0)))
+  end
+
+  defp vec_mut?(_, _), do: false
+
+  defp c_vec_mut(n, ctx, mode) do
+    var = v(n["receiver"]["name"])
+    {aq, _, ctx} = c_args(n["arguments"], ctx)
+    t = tmp()
+
+    q =
+      case {n["name"], aq} do
+        {m, [x]} when m in ["<<", "push"] ->
+          set = quote(do: unquote(var) = RT.vpush(env(), unquote(var), unquote(x)))
+          if mode == :discard, do: block([set, nil]), else: block([set, quote(do: RT.unvec(unquote(var)))])
+
+        {"[]=", [i, x]} ->
+          block([quote(do: {unquote(t), unquote(var)} = unquote(vset_q(var, i, x))), t])
+
+        {"pop", []} ->
+          block([quote(do: {unquote(t), unquote(var)} = RT.vpop(env(), unquote(var))), t])
+      end
+
+    {q, ctx}
+  end
+
+  # Tail position: no var threading needed; return/next become plain values.
+  defp c_tail(%{"type" => "return_node", "arguments" => a}, ctx, :method) when not ctx.in_block and ctx.mconv == nil,
+    do: c_args_value(a, ctx)
+  defp c_tail(%{"type" => "return_node", "arguments" => a}, ctx, :mut) when not ctx.in_block do
+    {q, ctx} = c_args_value(a, ctx)
+    # bound first: the value may itself rebind rb_self (`return bump`)
+    {quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self, unquote(ctx.mconv)})), ctx}
+  end
+
+  defp c_tail(%{"type" => "next_node", "arguments" => a}, ctx, :block), do: c_args_value(a, ctx)
+
+  defp c_tail(%{"type" => "if_node"} = n, ctx, tail) do
+    {pq, ctx} = c(n["predicate"], ctx)
+    {b1, _} = c_seq(n["statements"], ctx, tail)
+    {b2, _} = c_seq(n["subsequent"], ctx, tail)
+    {annotate(quote(do: if(unquote(pq), do: unquote(b1), else: unquote(b2))), n["line"]), ctx}
+  end
+
+  defp c_tail(%{"type" => "unless_node"} = n, ctx, tail) do
+    {pq, ctx} = c(n["predicate"], ctx)
+    {b1, _} = c_seq(n["statements"], ctx, tail)
+    {b2, _} = c_seq(n["else_clause"], ctx, tail)
+    {quote(do: if(unquote(pq), do: unquote(b2), else: unquote(b1))), ctx}
+  end
+
+  defp c_tail(%{"type" => "case_node"} = n, ctx, tail), do: c_case(n, ctx, tail)
+
+  defp c_tail(n, ctx, :mut) do
+    # bindings made by the value (e.g. a mutating call on self) flow into the tuple
+    {q, ctx} = c(n, ctx)
+    r = tmp()
+    {block([quote(do: unquote(r) = unquote(q)), quote(do: {unquote(r), rb_self, unquote(ctx.mconv)})]), ctx}
+  end
+
+  defp c_tail(n, ctx, _), do: c(n, ctx)
+
+  defp c_args_value(nil, ctx), do: {nil, ctx}
+
+  defp c_args_value(%{"arguments" => [a]}, ctx), do: c(a, ctx)
+
+  defp c_args_value(args, ctx) do
+    {aq, kw, ctx} = c_args(args, ctx)
+    {if(kw, do: quote(do: unquote(aq) ++ [{:hash, unquote(kw)}]), else: aq), ctx}
+  end
+
+  # ===================================================================
+  # Expressions
+  # ===================================================================
+
+  defp c(nil, ctx), do: {nil, ctx}
+
+  defp c(%{"type" => t, "line" => line} = n, ctx) do
+    {q, ctx} = node(t, n, ctx)
+    {annotate(q, line), ctx}
+  end
+
+  defp c(%{"type" => t} = n, ctx), do: node(t, n, ctx)
+
+  defp node("__q__", n, ctx), do: {n["q"], ctx}
+  defp node("statements_node", n, ctx), do: c_list(n["body"], ctx, false)
+  defp node("parentheses_node", n, ctx), do: c_seq(n["body"], ctx, false)
+  defp node("integer_node", n, ctx), do: {n["value"], ctx}
+  defp node("float_node", n, ctx), do: {n["value"], ctx}
+  defp node("string_node", n, ctx), do: {n["unescaped"], ctx}
+  defp node("symbol_node", n, ctx), do: {{:sym, n["unescaped"]}, ctx}
+  defp node("true_node", _, ctx), do: {true, ctx}
+  defp node("false_node", _, ctx), do: {false, ctx}
+  defp node("nil_node", _, ctx), do: {nil, ctx}
+  defp node("self_node", _, ctx), do: {self_var(), ctx}
+  defp node("implicit_node", n, ctx), do: c(n["value"], ctx)
+  defp node("embedded_statements_node", n, ctx), do: c_seq(n["statements"], ctx, false)
+  defp node("else_node", n, ctx), do: c_seq(n["statements"], ctx, false)
+
+  defp node(t, n, ctx) when t in ["interpolated_string_node", "interpolated_symbol_node"] do
+    {parts, ctx} =
+      Enum.map_reduce(n["parts"], ctx, fn
+        %{"type" => "string_node", "unescaped" => s}, ctx ->
+          {s, ctx}
+
+        p, ctx ->
+          {q, ctx} = c(p, ctx)
+          {quote(do: RT.to_s(env(), unquote(q))), ctx}
+      end)
+
+    s = quote(do: :erlang.iolist_to_binary(unquote(parts)))
+    {if(t == "interpolated_symbol_node", do: {:sym, s}, else: s), ctx}
+  end
+
+  defp node("array_node", n, ctx) do
+    {elems, ctx} = Enum.map_reduce(n["elements"], ctx, &c_elem/2)
+
+    if Enum.any?(elems, &match?({:splat, _}, &1)) do
+      chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.to_list(unquote(q))); q -> [q] end)
+      {quote(do: Enum.concat(unquote(chunks))), ctx}
+    else
+      {elems, ctx}
+    end
+  end
+
+  defp node(t, n, ctx) when t in ["hash_node", "keyword_hash_node"] do
+    {q, ctx} = c_pairs(n["elements"], ctx)
+    {quote(do: RT.hash(unquote(q))), ctx}
+  end
+
+  defp node("range_node", n, ctx) do
+    {l, ctx} = c(n["left"], ctx)
+    {r, ctx} = c(n["right"], ctx)
+    {{:{}, [], [:range, l, r, n["exclude_end"] == true]}, ctx}
+  end
+
+  # --- variables ---------------------------------------------------------
+  defp node("local_variable_read_node", %{"name" => name}, ctx) do
+    cond do
+      not MapSet.member?(ctx.vars, name) -> {nil, ctx}
+      MapSet.member?(ctx.vecs, name) -> {quote(do: RT.unvec(unquote(v(name)))), ctx}
+      true -> {v(name), ctx}
+    end
+  end
+
+  defp node("it_local_variable_read_node", _, ctx), do: {v("it"), ctx}
+
+  defp node("local_variable_write_node", %{"name" => name, "value" => val}, ctx) do
+    {q, ctx} = c(val, ctx)
+    assign(name, q, ctx)
+  end
+
+  defp node("local_variable_operator_write_node", n, ctx) do
+    cur = %{"type" => "local_variable_read_node", "name" => n["name"], "line" => n["line"]}
+    {q, ctx} = c_binop(n["binary_operator"], cur, n["value"], ctx)
+    assign(n["name"], q, ctx)
+  end
+
+  defp node("local_variable_or_write_node", n, ctx) do
+    {cur, _} = node("local_variable_read_node", n, ctx)
+    {q, ctx} = c(n["value"], ctx)
+    assign(n["name"], quote(do: unquote(cur) || unquote(q)), ctx)
+  end
+
+  defp node("local_variable_and_write_node", n, ctx) do
+    {cur, _} = node("local_variable_read_node", n, ctx)
+    {q, ctx} = c(n["value"], ctx)
+    assign(n["name"], quote(do: unquote(cur) && unquote(q)), ctx)
+  end
+
+  defp node("multi_write_node", n, ctx) do
+    # `@a, @b = *args`: destructure into hidden locals, then assign the ivars
+    {lefts, ivs} =
+      Enum.map_reduce(n["lefts"], [], fn
+        %{"type" => "instance_variable_target_node", "name" => iv} = t, acc ->
+          h = "__mw#{System.unique_integer([:positive])}"
+          {%{t | "type" => "local_variable_target_node", "name" => h}, acc ++ [{iv, h}]}
+
+        t, acc ->
+          {t, acc}
+      end)
+
+    if ivs != [] do
+      {q, ctx} = node("multi_write_node", %{n | "lefts" => lefts}, ctx)
+      {sets, ctx} = Enum.map_reduce(ivs, ctx, fn {iv, h}, ctx -> set_ivar(iv, v(h), ctx) end)
+      r = tmp()
+      {block([quote(do: unquote(r) = unquote(q))] ++ sets ++ [r]), ctx}
+    else
+      c_multi_write(n, ctx)
+    end
+  end
+
+  defp node("instance_variable_read_node", %{"name" => name}, ctx) do
+    if ctx.kind == :instance,
+      do: {ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom(name)), ctx},
+      else: {quote(do: RT.civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)))), ctx}
+  end
+
+  defp node("instance_variable_write_node", n, ctx) do
+    {q, ctx} = c(n["value"], ctx)
+    set_ivar(n["name"], q, ctx)
+  end
+
+  defp node("instance_variable_operator_write_node", n, ctx) do
+    cur = %{"type" => "instance_variable_read_node", "name" => n["name"], "line" => n["line"]}
+    {q, ctx} = c_binop(n["binary_operator"], cur, n["value"], ctx)
+    set_ivar(n["name"], q, ctx)
+  end
+
+  # Memoization outside initialize (`@x ||= e`, `@cache[k] ||= e`) reads through
+  # without storing: objects are values, and for a pure `e` the result is the same.
+  # class-level memoization stores (class state is shared, see RT.civar)
+  defp node("instance_variable_or_write_node", n, %{kind: kind} = ctx) when kind != :instance do
+    {cur, ctx} = node("instance_variable_read_node", n, ctx)
+    {q, ctx} = c(n["value"], ctx)
+    {set, ctx} = set_ivar(n["name"], q, ctx)
+    {quote(do: unquote(cur) || unquote(set)), ctx}
+  end
+
+  defp node("instance_variable_or_write_node", n, %{init?: false, mut?: false} = ctx) do
+    {cur, ctx} = node("instance_variable_read_node", n, ctx)
+    {q, ctx} = c(n["value"], ctx)
+    {quote(do: unquote(cur) || unquote(q)), ctx}
+  end
+
+  defp node("instance_variable_or_write_node", n, ctx) do
+    {cur, ctx} = node("instance_variable_read_node", n, ctx)
+    {q, ctx} = c(n["value"], ctx)
+    set_ivar(n["name"], quote(do: unquote(cur) || unquote(q)), ctx)
+  end
+
+  defp node("__const_mutate", n, ctx) do
+    {aq, _, _} = c_args(n["arguments"], %{ctx | lex: n["__lex"] || ctx.lex})
+    {quote(do: RT.const_mutate(env(), unquote(ctx.main), unquote(n["const"]), unquote(n["name"]), unquote(aq))), ctx}
+  end
+
+  # --- regexps (Elixir Regex underneath, see Corundum.Regexp) ---------------
+  defp node("regular_expression_node", n, ctx),
+    do: {{:{}, [], [:regex, n["unescaped"], String.replace(n["flags_str"] || "", "o", "")]}, ctx}
+
+  defp node("interpolated_regular_expression_node", n, ctx) do
+    {src, ctx} = node("interpolated_string_node", n, ctx)
+    {{:{}, [], [:regex, src, String.replace(n["flags_str"] || "", "o", "")]}, ctx}
+  end
+
+  defp node("numbered_reference_read_node", %{"number" => k}, ctx), do: {quote(do: Corundum.Regexp.last_group(unquote(k))), ctx}
+  defp node("back_reference_read_node", %{"name" => name}, ctx), do: {quote(do: Corundum.Regexp.last_ref(unquote(name))), ctx}
+  defp node("global_variable_read_node", %{"name" => "$~"}, ctx), do: {quote(do: Corundum.Regexp.last()), ctx}
+
+  # the few globals that are constants in practice (read-only here)
+  defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$stdout", "$stderr", "$stdin", "$,", "$/", "$;"],
+    do: {Macro.escape(Corundum.Values.special_global(g)), ctx}
+
+  defp node(t, _n, ctx) when t in ~w(global_variable_read_node global_variable_write_node global_variable_operator_write_node),
+    do: {quote(do: RT.raise_error("NameError", "global variables don't exist in Corundum; pass values explicitly")), ctx}
+
+  # class-level state (`@@x`, mattr_accessor: see Corundum.Lower)
+  defp node("__cvar_get", %{"owner" => o, "name" => v}, ctx),
+    do: {quote(do: RT.civar(unquote(ctx.main), {:class, unquote(o)}, unquote(String.to_atom(v)))), ctx}
+
+  defp node("__cvar_set", %{"owner" => o, "name" => v, "value" => val}, ctx) do
+    {q, ctx} = c(val, ctx)
+    {quote(do: RT.set_civar(unquote(ctx.main), {:class, unquote(o)}, unquote(String.to_atom(v)), unquote(q))), ctx}
+  end
+
+  defp node("__tvar_get", %{"owner" => o, "name" => v}, ctx),
+    do: {quote(do: RT.tvar(unquote(ctx.main), unquote(o), unquote(v))), ctx}
+
+  defp node("__tvar_set", %{"owner" => o, "name" => v, "value" => val}, ctx) do
+    {q, ctx} = c(val, ctx)
+    {quote(do: RT.set_tvar(unquote(o), unquote(v), unquote(q))), ctx}
+  end
+
+  defp node(t, _n, ctx) when t in ~w(class_variable_read_node class_variable_write_node class_variable_operator_write_node),
+    do: {quote(do: RT.raise_error("NameError", "class variables don't exist in Corundum (they're shared mutable state)")), ctx}
+
+  # --- constants ---------------------------------------------------------
+  defp node("constant_read_node", %{"name" => name}, ctx), do: {const_value(resolve_const(name, ctx), ctx), ctx}
+
+  # a statement from a module body, run at load time in its lexical scope
+  # a statement of a class/module body runs at load time with self = the class
+  defp node("__module_stmt", %{"stmt" => st} = n, ctx) do
+    lex = n["__lex"] || ctx.lex
+
+    case lex do
+      [owner | _] when is_map_key(ctx.classes, owner) ->
+        {q, _} = c(st, %{ctx | lex: lex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
+        {quote(do: (fn rb_self -> _ = rb_self; unquote(q) end).({:class, unquote(owner)})), ctx}
+
+      _ ->
+        {q, _} = c(st, %{ctx | lex: lex})
+        {q, ctx}
+    end
+  end
+
+  defp node("constant_write_node", %{"name" => name, "value" => val} = n, ctx) do
+    if ctx.method, do: unsupported(n, "constant assignment in a method")
+    {q, _} = c(val, %{ctx | lex: n["__lex"] || ctx.lex})
+    {quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q))), ctx}
+  end
+
+  defp node("constant_path_node", n, ctx) do
+    case {n["parent"], n["name"]} do
+      {%{"name" => "Math"}, "PI"} -> {:math.pi(), ctx}
+      {%{"name" => "Math"}, "E"} -> {:math.exp(1), ctx}
+      {%{"name" => "Process"}, "CLOCK_MONOTONIC"} -> {{:sym, "CLOCK_MONOTONIC"}, ctx}
+      # an encoding is its canonical name: Encoding::SJIS -> :"Shift_JIS" (prints as Shift_JIS)
+      {%{"name" => "Encoding"}, enc} -> {Macro.escape(Corundum.Encoding.constant(enc)), ctx}
+      _ -> {const_value(const_path(n, ctx) || unsupported(n, "dynamic constant path"), ctx), ctx}
+    end
+  end
+
+  # --- control flow -------------------------------------------------------
+  defp node("if_node", n, ctx), do: c_if(n["predicate"], n["statements"], n["subsequent"], ctx, false)
+  defp node("unless_node", n, ctx), do: c_if(n["predicate"], n["else_clause"], n["statements"], ctx, false)
+  defp node("case_node", n, ctx), do: c_case(n, ctx, false)
+  defp node("while_node", n, ctx), do: c_while(n, ctx, false)
+  defp node("until_node", n, ctx), do: c_while(n, ctx, true)
+  defp node("for_node", n, ctx), do: c_for(n, ctx)
+
+  # `a && (x = …)` / `a || b.mutate!`: the right side rebinds variables, so it
+  # compiles as the equivalent `if`, which threads them through both branches
+  defp node(t, n, ctx) when t in ["and_node", "or_node"] and is_map_key(n, "right") and not is_map_key(n, "__plain") do
+    if MapSet.size(assigned(n["right"])) > 0 do
+      line = n["line"]
+      tmpv = "__#{t}_#{System.unique_integer([:positive])}"
+      read = %{"type" => "local_variable_read_node", "name" => tmpv, "line" => line}
+      stmts = fn x -> %{"type" => "statements_node", "body" => [x], "line" => line} end
+      pred = %{"type" => "local_variable_write_node", "name" => tmpv, "value" => n["left"], "line" => line}
+
+      {yes, no} = if t == "and_node", do: {n["right"], read}, else: {read, n["right"]}
+      c_if(pred, stmts.(yes), %{"type" => "else_node", "statements" => stmts.(no), "line" => line}, ctx, false)
+    else
+      node(t, Map.put(n, "__plain", true), ctx)
+    end
+  end
+
+  defp node("and_node", n, ctx) do
+    {l, ctx} = c(n["left"], ctx)
+    {r, _} = c(n["right"], ctx)
+    {quote(do: unquote(l) && unquote(r)), ctx}
+  end
+
+  defp node("or_node", n, ctx) do
+    {l, ctx} = c(n["left"], ctx)
+    {r, _} = c(n["right"], ctx)
+    {quote(do: unquote(l) || unquote(r)), ctx}
+  end
+
+  defp node("return_node", n, ctx) do
+    if ctx.method == nil, do: unsupported(n, "top-level return")
+    {q, ctx} = c_args_value(n["arguments"], ctx)
+    flag(ctx.ret_tag)
+    q = if ctx.mconv, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self, unquote(ctx.mconv)})), else: q
+    {quote(do: throw({:rb_ret, unquote(ctx.ret_tag), unquote(q)})), ctx}
+  end
+
+  defp node("next_node", n, ctx) do
+    {q, ctx} = c_args_value(n["arguments"], ctx)
+
+    cond do
+      ctx.in_block and ctx.loop == nil ->
+        flag({:next, ctx.block_tag})
+        {block(store_box(ctx) ++ [quote(do: throw({:corundum_next, unquote(q), nil}))]), ctx}
+
+      ctx.loop ->
+        flag({:wnext, ctx.loop.tag})
+        {quote(do: throw({:rb_wnext, unquote(ctx.loop.tag), unquote(tup_vars(ctx.loop.names))})), ctx}
+
+      true ->
+        unsupported(n, "next outside a block or loop")
+    end
+  end
+
+  defp node("break_node", n, ctx) do
+    {q, ctx} = c_args_value(n["arguments"], ctx)
+
+    cond do
+      ctx.loop ->
+        flag({:wbreak, ctx.loop.tag})
+        {quote(do: throw({:rb_wbreak, unquote(ctx.loop.tag), unquote(q), unquote(tup_vars(ctx.loop.names))})), ctx}
+
+      ctx.in_block ->
+        flag({:break, ctx.block_tag})
+        {block(store_box(ctx) ++ [quote(do: throw({:corundum_break, unquote(ctx.block_tag), unquote(q), nil}))]), ctx}
+
+      true ->
+        unsupported(n, "break outside a block or loop")
+    end
+  end
+
+  defp node("begin_node", n, ctx), do: c_begin(n, ctx)
+
+  defp node("rescue_modifier_node", n, ctx) do
+    {e, ctx} = c(n["expression"], ctx)
+    {r, ctx} = c(n["rescue_expression"], ctx)
+
+    {quote do
+       try do
+         unquote(e)
+       rescue
+         err ->
+           Process.delete(:corundum_err_line)
+
+           if RT.exc_match?(env(), Corundum.Interpreter.to_exception(err), ["StandardError"]),
+             do: unquote(r),
+             else: reraise(err, __STACKTRACE__)
+       end
+     end, ctx}
+  end
+
+  # --- definitions in expression position -----------------------------------
+  defp node("def_node", n, ctx) do
+    if ctx.method == nil and ctx.kind == :main and Map.has_key?(ctx.top, n["name"]),
+      do: {{:sym, n["name"]}, ctx},
+      else: unsupported(n, "nested def")
+  end
+
+  defp node("class_node", n, ctx) do
+    if Map.has_key?(ctx.classes, n["name"]) do
+      msg = "class #{n["name"]} is already defined: classes are closed in Corundum (no reopening, no monkey patching)"
+      {quote(do: RT.raise_error("ImmutableError", unquote(msg))), ctx}
+    else
+      unsupported(n, "class definition outside the top level")
+    end
+  end
+
+  defp node("module_node", _n, ctx),
+    do: {quote(do: RT.raise_error("NotImplementedError", "modules aren't supported; use classes or top-level methods")), ctx}
+
+  defp node("lambda_node", n, ctx), do: c_block(n, ctx, true)
+
+  # --- calls -------------------------------------------------------------
+  # native shims (Corundum.Native): `__native__(:Mod, :fun, args...)`
+  defp node("call_node", %{"receiver" => nil, "name" => "__native__", "block" => nil} = n, ctx) do
+    {aq, nil, ctx} = c_args(n["arguments"], ctx)
+    {quote(do: Corundum.Native.call(unquote(aq))), ctx}
+  end
+
+  # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
+  # temporaries in order: Elixir doesn't share bindings between sibling args.
+  defp node("call_node", %{"arguments" => %{"arguments" => [_, _ | _] = args}} = n, ctx)
+       when not is_map_key(n, "__hoisted") do
+    if Enum.any?(Enum.drop(args, -1), &(MapSet.size(assigned(&1)) > 0)) and
+         not Enum.any?(args, &(&1["type"] in ["splat_node", "keyword_hash_node", "block_argument_node"])) do
+      {writes, reads} =
+        args
+        |> Enum.map(fn a ->
+          t = "__arg#{System.unique_integer([:positive])}"
+          {%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => a["line"]},
+           %{"type" => "local_variable_read_node", "name" => t, "line" => a["line"]}}
+        end)
+        |> Enum.unzip()
+
+      call = n |> put_in(["arguments", "arguments"], reads) |> Map.put("__hoisted", true)
+      c_list(writes ++ [call], ctx, false)
+    else
+      node("call_node", Map.put(n, "__hoisted", true), ctx)
+    end
+  end
+
+  # bare instance_eval/instance_exec act on self (and may rebind it)
+  defp node("call_node", %{"receiver" => nil, "name" => n} = call, ctx) when n in ["instance_eval", "instance_exec"],
+    do: node("call_node", %{call | "receiver" => %{"type" => "self_node", "line" => call["line"]}}, ctx)
+
+  # `a << x << y` -> `a << x; a << y; a` (see Mutation.append_chain)
+  defp node("call_node", %{"name" => "<<", "receiver" => %{"type" => "call_node", "name" => "<<"}} = n, ctx)
+       when not is_map_key(n, "__plain_chain") do
+    case Corundum.Mutation.append_chain(n) do
+      nil -> node("call_node", Map.put(n, "__plain_chain", true), ctx)
+      rewritten -> c(rewritten, ctx)
+    end
+  end
+
+  defp node("call_node", %{"receiver" => %{"type" => "call_node", "name" => "[]"}} = n, ctx)
+       when not is_map_key(n, "__chained") do
+    case Corundum.Mutation.index_chain(n) do
+      nil -> node("call_node", Map.put(n, "__chained", true), ctx)
+      rewritten -> c(rewritten, ctx)
+    end
+  end
+
+  # `acc << x` on a loop's reversed accumulator (see c_while), when a user class
+  # also defines a mutating `<<`: prepend for lists, the user method otherwise
+  # a method name some class defines as mutating, called on a value that is
+  # statically a builtin (literal or inferred type): compiled as the builtin call
+  # (so `%w(a b).each { … }` still becomes a loop that threads outer variables)
+  # a bare call to a name some class defines as mutating (`puts`, when a StringIO
+  # class defines puts), where no user method is in scope: Kernel's
+  defp node("call_node", %{"name" => name, "receiver" => nil} = n, ctx)
+       when is_map_key(ctx.mut, name) and not is_map_key(n, "__builtin_recv") do
+    user? =
+      Map.has_key?(ctx.top, name) or
+        (ctx.class != nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil) or
+        (ctx.class != nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil) or
+        (ctx.class != nil and ctx.kind == :instance and ctx.classes[ctx.class] != nil and ctx.classes[ctx.class].module?)
+
+    node("call_node", Map.put(n, "__builtin_recv", not user? and name in @kernel_names), ctx)
+  end
+
+  defp node("call_node", %{"name" => name, "receiver" => r} = n, ctx)
+       when is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__builtin_recv") and
+              not is_map_key(n, "__plain_chain") and not is_map_key(n, "__chained") do
+    # (an iterator block that rebinds outer variables compiles to a loop either way)
+    if (ty(r, ctx) in [:array, :hash, :str, :int, :float, :sym] or iter_loop?(n, ctx)) and not rev_append?(n, ctx.rev) and
+         not MapSet.member?(ctx.ext_names, name),
+      do: node("call_node", Map.put(n, "__builtin_recv", true), ctx),
+      else: node("call_node", Map.put(n, "__builtin_recv", false), ctx)
+  end
+
+  defp node("call_node", %{"name" => name} = n, ctx)
+       when is_map_key(ctx.mut, name) and (not is_map_key(n, "__builtin_recv") or :erlang.map_get("__builtin_recv", n) != true) do
+    if rev_append?(n, ctx.rev) do
+      var = v(n["receiver"]["name"])
+      # the argument is evaluated first, outside the branch: it may rebind variables
+      {[aq], _, ctx} = c_args(n["arguments"], ctx)
+      {arg, new} = {tmp(), tmp()}
+
+      {quote do
+         unquote(arg) = unquote(aq)
+
+         unquote(var) =
+           if is_list(unquote(var)) do
+             [unquote(arg) | unquote(var)]
+           else
+             {_, unquote(new), _} = RT.mcall(env(), unquote(var), unquote(name), [unquote(arg)], nil, nil, [])
+             unquote(new)
+           end
+       end, ctx}
+    else
+      c_mut_call(n, ctx)
+    end
+  end
+  defp node("call_node", %{"receiver" => nil} = n, ctx), do: c_self_call(n, ctx)
+
+  defp node("call_node", n, ctx) do
+    if mutator?(n["name"]), do: c_mutating(n, ctx), else: c_send(n, ctx)
+  end
+
+  # defined?(...): decided at compile time where the program is closed, at run
+  # time for instance variables, blocks and methods on a receiver
+  defp node("defined_node", %{"value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = n, ctx),
+    do: node("defined_node", %{n | "value" => inner}, ctx)
+
+  defp node("defined_node", %{"value" => v}, ctx) do
+    case v["type"] do
+      "instance_variable_read_node" ->
+        key = String.to_atom(v["name"])
+
+        if ctx.kind == :instance,
+          do: {quote(do: if(is_map_key(:erlang.map_get(:ivars, rb_self), unquote(key)), do: "instance-variable")), ctx},
+          else: {quote(do: if(RT.civar(unquote(ctx.main), rb_self, unquote(key)) != nil, do: "instance-variable")), ctx}
+
+      "local_variable_read_node" ->
+        {if(MapSet.member?(ctx.vars, v["name"]), do: "local-variable"), ctx}
+
+      t when t in ["constant_read_node", "constant_path_node"] ->
+        name = if t == "constant_read_node", do: resolve_const(v["name"], ctx), else: const_path(v, ctx)
+
+        known =
+          name != nil and
+            (Map.has_key?(ctx.classes, name) or MapSet.member?(ctx.consts, name) or Corundum.Values.builtin?(name) or
+               Map.has_key?(Corundum.Values.globals(), name))
+
+        {if(known, do: "constant"), ctx}
+
+      "yield_node" ->
+        {quote(do: if(rb_blk != nil, do: "yield")), ctx}
+
+      t when t in ["super_node", "forwarding_super_node"] ->
+        info = ctx.classes[ctx.class]
+        found = info && ctx.method && find_method(ctx, info.sup, ctx.method)
+        {if(found, do: "super"), ctx}
+
+      t when t in ["global_variable_read_node", "instance_variable_write_node", "local_variable_write_node"] ->
+        # Corundum has no global variables
+        {if(t == "global_variable_read_node", do: nil, else: "assignment"), ctx}
+
+      "self_node" -> {"self", ctx}
+      "nil_node" -> {"expression", ctx}
+      t when t in ["true_node", "false_node"] -> {"expression", ctx}
+
+      "call_node" ->
+        name = v["name"]
+
+        case v["receiver"] do
+          nil ->
+            {quote(do: if(RT.respond_to?(env(), rb_self, unquote(name), true), do: "method")), ctx}
+
+          r ->
+            {rq, ctx} = c(r, ctx)
+            {quote(do: if(RT.respond_to?(env(), unquote(rq), unquote(name), false), do: "method")), ctx}
+        end
+
+      _ ->
+        {"expression", ctx}
+    end
+  end
+
+  defp node("yield_node", n, ctx) do
+    {aq, kw, ctx} = c_args(n["arguments"], ctx)
+    args = if kw, do: quote(do: unquote(aq) ++ [{:hash, unquote(kw)}]), else: aq
+
+    {quote do
+       case rb_blk do
+         f when is_function(f, 1) -> f.(unquote(args))
+         b -> RT.yield_block(env(), b, unquote(args))
+       end
+     end, ctx}
+  end
+
+  defp node("super_node", n, ctx) do
+    {aq, kw, ctx} = c_args(n["arguments"], ctx)
+    {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+    {q, ctx} = c_super(aq, kw || nil, bq || blk_var(), n, ctx)
+    {with_break(q, tag), ctx}
+  end
+
+  defp node("forwarding_super_node", n, ctx) do
+    {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+    {q, ctx} = c_super(quote(do: rb_args), quote(do: rb_kw), bq || blk_var(), n, ctx)
+    {with_break(q, tag), ctx}
+  end
+
+  defp node("index_operator_write_node", n, ctx), do: c_index_write(n, ctx, n["binary_operator"])
+  defp node("index_or_write_node", %{"receiver" => %{"type" => "instance_variable_read_node"}} = n, %{init?: false, mut?: false} = ctx) do
+    {r, ctx} = c(n["receiver"], ctx)
+    {aq, _, ctx} = c_args(n["arguments"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    {quote(do: RT.call(env(), unquote(r), "[]", unquote(aq), nil, nil) || unquote(rhs)), ctx}
+  end
+
+  defp node("index_or_write_node", n, ctx), do: c_index_write(n, ctx, :or)
+
+  defp node("call_operator_write_node", n, ctx) do
+    {r, ctx} = c(n["receiver"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    cur = tmp()
+    val = tmp()
+
+    {upd, ctx} =
+      rebind_receiver(n["receiver"], n["write_name"], quote(do: RT.mutating(env(), unquote(r), unquote(n["write_name"]), [unquote(val)], nil, nil)), n, ctx)
+
+    {block([
+       quote(do: unquote(cur) = RT.call(env(), unquote(r), unquote(n["read_name"]), [], nil, nil)),
+       quote(do: unquote(val) = RT.op(env(), unquote(n["binary_operator"]), unquote(cur), unquote(rhs))),
+       upd,
+       val
+     ]), ctx}
+  end
+
+  defp node(t, n, _ctx), do: unsupported(n, "#{t}")
+
+  # --- constants -------------------------------------------------------------
+  # Ruby's lexical lookup: innermost namespace first, then outwards, then top level.
+  # Ruby: lexical scopes first, then the ancestors of the innermost class.
+  defp resolve_const(name, ctx) do
+    known = &(Map.has_key?(ctx.classes, &1) or MapSet.member?(ctx.consts, &1))
+
+    Enum.find_value(ctx.lex, fn cref -> if known.(cref <> "::" <> name), do: cref <> "::" <> name end) ||
+      ancestor_const(ctx.lex |> List.first() |> then(&(&1 && ctx.classes[&1])), name, known, ctx) ||
+      name
+  end
+
+  defp ancestor_const(nil, _name, _known, _ctx), do: nil
+
+  defp ancestor_const(info, name, known, ctx) do
+    # included modules first (`include Rack::Utils` brings its constants), then the superclass
+    Enum.find_value(info.includes, fn m -> if known.(m <> "::" <> name), do: m <> "::" <> name end) ||
+      case info.sup && ctx.classes[info.sup] do
+        nil -> nil
+        sup -> if known.(sup.name <> "::" <> name), do: sup.name <> "::" <> name, else: ancestor_const(sup, name, known, ctx)
+      end
+  end
+
+  defp const_path(%{"type" => "constant_read_node", "name" => n}, ctx), do: resolve_const(n, ctx)
+  defp const_path(%{"type" => "constant_path_node", "parent" => nil, "name" => n}, _ctx), do: n
+
+  defp const_path(%{"type" => "constant_path_node", "parent" => p, "name" => n}, ctx) do
+    case const_path(p, ctx) do
+      nil -> nil
+      pn -> pn <> "::" <> n
+    end
+  end
+
+  defp const_path(_, _), do: nil
+
+  # Constants assigned once to a literal (`VALID = %w(+ - =).freeze`) and never
+  # mutated are compiled as that literal: no runtime lookup.
+  defp const_lits(stmts) do
+    writes = for %{"type" => "constant_write_node", "name" => c, "value" => v} <- stmts, do: {c, v}
+    mutated = for %{"type" => "__const_mutate", "const" => c} <- stmts, into: MapSet.new(), do: c
+    counts = Enum.frequencies_by(writes, &elem(&1, 0))
+
+    for {c, v} <- writes,
+        counts[c] == 1 and not MapSet.member?(mutated, c),
+        {:ok, lit} <- [literal(v)],
+        into: %{},
+        do: {c, lit}
+  end
+
+  defp literal(%{"type" => "call_node", "name" => "freeze", "receiver" => r, "arguments" => nil, "block" => nil}), do: literal(r)
+
+  # `IntClass = 1.class`
+  defp literal(%{"type" => "call_node", "name" => "class", "receiver" => %{"type" => t}, "arguments" => nil, "block" => nil})
+       when t in ["integer_node", "float_node", "string_node", "symbol_node", "array_node"] do
+    {:ok, {:class, %{"integer_node" => "Integer", "float_node" => "Float", "string_node" => "String", "symbol_node" => "Symbol", "array_node" => "Array"}[t]}}
+  end
+  defp literal(%{"type" => t, "value" => v}) when t in ["integer_node", "float_node"], do: {:ok, v}
+  defp literal(%{"type" => "string_node", "unescaped" => s}), do: {:ok, s}
+  defp literal(%{"type" => "symbol_node", "unescaped" => s}), do: {:ok, {:sym, s}}
+  defp literal(%{"type" => "true_node"}), do: {:ok, true}
+  defp literal(%{"type" => "false_node"}), do: {:ok, false}
+  defp literal(%{"type" => "nil_node"}), do: {:ok, nil}
+
+  defp literal(%{"type" => "array_node", "elements" => els}) do
+    Enum.reduce_while(els, {:ok, []}, fn e, {:ok, acc} ->
+      case literal(e) do
+        {:ok, x} -> {:cont, {:ok, [x | acc]}}
+        _ -> {:halt, :error}
+      end
+    end)
+    |> case do
+      {:ok, l} -> {:ok, Enum.reverse(l)}
+      e -> e
+    end
+  end
+
+  defp literal(_), do: :error
+
+  defp const_value(full, ctx) do
+    cond do
+      Map.has_key?(ctx.const_lits, full) -> Macro.escape(ctx.const_lits[full])
+      # the process environment, read when used (a Hash snapshot; ENV is read-only)
+      full == "ENV" and not MapSet.member?(ctx.consts, full) -> quote(do: RT.os_env())
+      Map.has_key?(Values.globals(), full) and not MapSet.member?(ctx.consts, full) -> Values.globals()[full]
+      Map.has_key?(ctx.classes, full) or Values.builtin?(full) or full == "Comparable" -> {:class, full}
+      true -> quote(do: RT.const_get(unquote(ctx.main), unquote(full)))
+    end
+  end
+
+  # `rescue Foo` / `rescue A::B::Error`: user classes resolve lexically to their
+  # full name; anything else (builtins) keeps its written name.
+  defp rescue_class(%{"type" => t} = node, ctx) when t in ["constant_read_node", "constant_path_node"] do
+    case class_receiver(node, ctx) do
+      nil when t == "constant_read_node" -> node["name"]
+      nil -> const_path(node, ctx) || unsupported(node, "dynamic rescue class")
+      full -> full
+    end
+  end
+
+  defp rescue_class(node, _ctx), do: unsupported(node, "dynamic rescue class")
+
+  # `Err = Other::Error` then `rescue Err`: a constant holding a class
+  defp const_alias?(node, ctx) do
+    class_receiver(node, ctx) == nil and
+      case (node["type"] == "constant_read_node" && node["name"]) || const_path(node, ctx) do
+        name when is_binary(name) ->
+          Enum.any?(ctx.consts, &(&1 == name or String.ends_with?(&1, "::" <> name)))
+
+        _ ->
+          false
+      end
+  end
+
+  defp dyn_rescue(%{"type" => t} = node, ctx) when t in ["constant_read_node", "constant_path_node"] do
+    if const_alias?(node, ctx), do: elem(c(node, ctx), 0), else: dyn_rescue_name(node, ctx)
+  end
+
+  defp dyn_rescue(%{"type" => "splat_node", "expression" => e}, ctx), do: {:splat, elem(c(e, ctx), 0)}
+  defp dyn_rescue(node, ctx), do: elem(c(node, ctx), 0)
+
+  defp dyn_rescue_name(%{"type" => t} = node, ctx) do
+    case class_receiver(node, ctx) || (t == "constant_read_node" && node["name"]) || const_path(node, ctx) do
+      name when is_binary(name) -> name
+      _ -> elem(c(node, ctx), 0)
+    end
+  end
+
+  # Receiver of `X.m` / `A::B.m` if it names a user class or module.
+  defp class_receiver(node, ctx) do
+    case const_path(node, ctx) do
+      nil -> nil
+      full -> if Map.has_key?(ctx.classes, full), do: full
+    end
+  end
+
+  defp tup_vars(names), do: tup(Enum.map(names, &v/1) |> then(&if(length(&1) == 2, do: &1, else: &1)))
+
+  defp c_multi_write(n, ctx) do
+    {val, ctx} = c(n["value"], ctx)
+    t = tmp()
+    names = Enum.map(n["lefts"], &target_name/1)
+    rest = n["rest"] && target_name(n["rest"]["expression"])
+
+    {pat_names, call} =
+      if rest,
+        do: {names ++ [rest], quote(do: RT.mlhs_rest(unquote(t), unquote(length(names))))},
+        else: {names, quote(do: RT.mlhs(unquote(t), unquote(length(names))))}
+
+    # like a single assignment to a captured variable: an error if it runs (it
+    # may sit in the closure fallback of a loop that normally threads it)
+    case Enum.find(pat_names, &MapSet.member?(ctx.captured, &1)) do
+      nil ->
+        c_multi_bind(val, t, pat_names, call, ctx)
+
+      nm ->
+        {quote(do: RT.captured_error(unquote(nm))), ctx}
+    end
+  end
+
+  defp c_multi_bind(val, t, pat_names, call, ctx) do
+    ctx = %{ctx | vars: MapSet.union(ctx.vars, MapSet.new(pat_names))}
+    revec = for nm <- pat_names, MapSet.member?(ctx.vecs, nm), do: quote(do: unquote(v(nm)) = RT.to_vec(unquote(v(nm))))
+    # `a, _, _ = …`: a repeated target takes the last value; earlier ones are ignored
+    pats =
+      pat_names
+      |> Enum.with_index()
+      |> Enum.map(fn {nm, i} -> if nm in Enum.drop(pat_names, i + 1), do: Macro.var(:_, nil), else: v(nm) end)
+
+    {block([quote(do: unquote(t) = unquote(val)), quote(do: unquote(pats) = unquote(call))] ++ revec ++ [t]), ctx}
+  end
+
+  defp target_name(%{"type" => "local_variable_target_node", "name" => n}), do: n
+  defp target_name(n), do: unsupported(n, "destructuring into #{n["type"]}")
+
+  defp assign(name, q, ctx) do
+    if MapSet.member?(ctx.captured, name) do
+      {quote(do: RT.captured_error(unquote(name))), ctx}
+    else
+      q = if MapSet.member?(ctx.vecs, name), do: quote(do: RT.to_vec(unquote(q))), else: q
+      {quote(do: unquote(v(name)) = unquote(q)), %{ctx | vars: MapSet.put(ctx.vars, name)}}
+    end
+  end
+
+  # an escaping block holds a copy of self: there's no variable to rebind
+  # A class's (or module's) instance variables: shared state, like Ruby's
+  defp set_ivar(name, q, %{kind: kind} = ctx) when kind != :instance,
+    do: {quote(do: RT.set_civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)), unquote(q))), ctx}
+
+  defp set_ivar(name, q, %{in_block: true, self_boxed: false} = ctx),
+    do: {quote(do: (_ = unquote(q); RT.block_ivar_error(unquote(name)))), ctx}
+
+  defp set_ivar(name, q, ctx) do
+    if (ctx.init? or ctx.mut?) and ctx.kind == :instance do
+      t = tmp()
+
+      {block([
+         quote(do: unquote(t) = unquote(q)),
+         quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(name)), unquote(t))}),
+         t
+       ]), ctx}
+    else
+      {quote(do: RT.ivar_error(unquote(name))), ctx}
+    end
+  end
+
+  defp c_elem(%{"type" => "splat_node", "expression" => e}, ctx) do
+    {q, ctx} = c(e, ctx)
+    {{:splat, q}, ctx}
+  end
+
+  defp c_elem(%{"type" => "keyword_hash_node"} = kh, ctx), do: c(kh, ctx)
+  defp c_elem(e, ctx), do: c(e, ctx)
+
+  # quoted list of {k, v} pairs (possibly with merged splats)
+  defp c_pairs(elems, ctx) do
+    Enum.reduce(elems, {[], ctx}, fn
+      %{"type" => "assoc_node", "key" => k, "value" => val}, {acc, ctx} ->
+        {kq, ctx} = c(k, ctx)
+        {vq, ctx} = c(val, ctx)
+        {quote(do: unquote(acc) ++ [{unquote(kq), unquote(vq)}]), ctx}
+
+      %{"type" => "assoc_splat_node", "value" => val}, {acc, ctx} ->
+        {q, ctx} = c(val, ctx)
+        {quote(do: RT.hash_merge(unquote(acc), unquote(q))), ctx}
+    end)
+  end
+
+  # --- if / case ------------------------------------------------------------
+  defp c_if(pred, then_n, else_n, ctx, mode) do
+    mode = if mode == :discard, do: :discard, else: false
+    {pq, ctx} = c(pred, ctx)
+    names = threadable(MapSet.union(assigned(then_n), assigned(else_n)), ctx)
+    {pre, ctx} = prebind(names, ctx)
+    {b1, _} = c_seq(then_n, ctx, mode)
+    {b2, _} = c_seq(else_n, ctx, mode)
+
+    q =
+      thread(pre, names, fn wrap ->
+        quote(do: if(unquote(pq), do: unquote(wrap.(b1)), else: unquote(wrap.(b2))))
+      end)
+
+    {q, ctx}
+  end
+
+  defp c_case(n, ctx, tail) do
+    {sq, ctx} = c(n["predicate"], ctx)
+    s = tmp()
+
+    {chain, ctx} =
+      List.foldr(n["conditions"], {n["else_clause"], ctx}, fn w, {rest, ctx} ->
+        {tests, ctx} = Enum.map_reduce(w["conditions"], ctx, &c_test(&1, s, n["predicate"] != nil, &2))
+        test = Enum.reduce(tests, fn t, acc -> quote(do: unquote(acc) or unquote(t)) end)
+
+        node = %{
+          "type" => "if_node",
+          "line" => w["line"],
+          "predicate" => %{"type" => "__q__", "q" => test},
+          "statements" => w["statements"],
+          "subsequent" => rest
+        }
+
+        {node, ctx}
+      end)
+
+    {body, ctx} =
+      cond do
+        tail == :discard -> c_stmt(chain, ctx)
+        tail -> c_tail(chain, ctx, tail)
+        true -> c(chain, ctx)
+      end
+    {block([quote(do: unquote(s) = unquote(sq)), body]), ctx}
+  end
+
+  # infinities are atoms, but Floats
+  defp type_test(f, s) when f in [:is_float, :is_number],
+    do: quote(do: unquote({f, [], [s]}) or unquote(s) in [:infinity, :neg_infinity])
+
+  defp type_test(f, s), do: {f, [], [s]}
+
+  @type_tests %{
+    "Integer" => :is_integer,
+    "Float" => :is_float,
+    "Numeric" => :is_number,
+    "String" => :is_binary,
+    "Array" => :is_list,
+    "NilClass" => :is_nil,
+    "Proc" => :is_function
+  }
+
+  defp c_test(pat, _s, false, ctx) do
+    {q, ctx} = c(pat, ctx)
+    {quote(do: Corundum.Values.truthy(unquote(q))), ctx}
+  end
+
+  defp c_test(%{"type" => "constant_read_node", "name" => c} = pat, s, true, ctx) do
+    case @type_tests[c] do
+      nil ->
+        object_test(pat, s, ctx)
+
+      f ->
+        {type_test(f, s), ctx}
+    end
+  end
+
+
+  defp c_test(%{"type" => t} = pat, s, true, ctx) when t in ~w(integer_node float_node string_node symbol_node nil_node true_node false_node) do
+    {q, ctx} = c(pat, ctx)
+    {quote(do: unquote(s) == unquote(q)), ctx}
+  end
+
+  defp c_test(%{"type" => "range_node", "left" => %{"type" => "integer_node", "value" => a}, "right" => %{"type" => "integer_node", "value" => b}} = r, s, true, ctx) do
+    hi = if r["exclude_end"], do: quote(do: unquote(s) < unquote(b)), else: quote(do: unquote(s) <= unquote(b))
+    {quote(do: is_number(unquote(s)) and unquote(s) >= unquote(a) and unquote(hi)), ctx}
+  end
+
+  defp c_test(%{"type" => "splat_node", "expression" => e}, s, true, ctx) do
+    {q, ctx} = c(e, ctx)
+    {quote(do: Enum.any?(RT.to_list(unquote(q)), &RT.case_eq(env(), &1, unquote(s)))), ctx}
+  end
+
+  defp c_test(pat, s, true, ctx), do: object_test(pat, s, ctx)
+
+  defp object_test(pat, s, ctx) do
+    case user_class_test(pat, s, ctx) do
+      nil ->
+        {q, ctx} = c(pat, ctx)
+        {quote(do: RT.case_eq(env(), unquote(q), unquote(s))), ctx}
+
+      test ->
+        {test, ctx}
+    end
+  end
+
+  # `x.is_a?(K)` / `kind_of?` with K a statically known class: a type test.
+  defp static_is_a(pat, s, ctx) do
+    cond do
+      MapSet.member?(ctx.user_names, "is_a?") or MapSet.member?(ctx.user_names, "kind_of?") ->
+        nil
+
+      true ->
+        lit = (full = const_path(pat, ctx)) && ctx.const_lits[full]
+
+        case {lit, pat} do
+          {{:class, k}, _} -> if f = @type_tests[k], do: type_test(f, s)
+          {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) -> type_test(@type_tests[k], s)
+          _ -> user_class_test(pat, s, ctx)
+        end
+    end
+  end
+
+  # `when SomeUserClass`: the class hierarchy is closed, so unless someone defines
+  # `self.===`, the test is a match on the class and its known subclasses.
+  defp user_class_test(%{"type" => t} = pat, s, ctx) when t in ["constant_read_node", "constant_path_node"] do
+    with c when is_binary(c) <- class_receiver(pat, ctx),
+         # a reopened builtin (`class Hash; def to_json…`): its values aren't Objs
+         false <- Values.builtin?(c),
+         false <- ctx.classes[c][:module?] == true,
+         nil <- find_method(ctx, c, "===", :smethods) do
+      subs = for {k, _} <- ctx.classes, Enum.any?(chain(ctx, k), &(&1.name == c)), do: k
+      quote(do: match?(%Corundum.Obj{class: k} when k in unquote(Enum.sort(subs)), unquote(s)))
+    else
+      _ -> nil
+    end
+  end
+
+  defp user_class_test(_, _, _), do: nil
+
+  # --- loops ---------------------------------------------------------------
+  # early: nil, or {mode, rest} when the loop is a statement of a method body
+  # (mode :method | :mut) followed by `rest`. Then statement-level guard returns
+  # in the loop body (`return x if c`) exit through the loop function's result
+  # ({:__rb_ret, value}) instead of a throw, and `rest` runs in the other branch.
+  defp c_while(n, ctx, negate, early \\ nil) do
+    names = threadable(MapSet.union(assigned(n["predicate"]), assigned(n["statements"])), ctx)
+    {pre, ctx} = prebind(names, ctx)
+    tag = :"loop_#{System.unique_integer([:positive])}"
+    # Append-only accumulators (`a << x` and nothing else touches `a` in the loop)
+    # are built by prepending and reversed once on exit: O(1) per append.
+    rev = Enum.filter(names, &(MapSet.member?(ctx.vars, &1) and not MapSet.member?(ctx.vecs, &1) and append_only?(n, &1)))
+    rev_q = fn x -> quote(do: unquote(x) = if(is_list(unquote(x)), do: :lists.reverse(unquote(x)), else: unquote(x))) end
+    pre = pre ++ Enum.map(rev, &rev_q.(v(&1)))
+    lctx = %{ctx | loop: %{tag: tag, names: names}, rev: MapSet.new(rev)}
+
+    {pq, _} = c(n["predicate"], lctx)
+    vars = Enum.map(names, &v/1)
+    tv = tup_vars(names)
+    lv = tmp()
+    recur = quote(do: unquote(lv).(unquote_splicing([lv | vars])))
+
+    requested = early
+
+    {bq, early} =
+      case early do
+        {mode, _rest} ->
+          # the body ends in the recursive call; bail out (old shape) if it uses `next`
+          q = early_body(body_list(n["statements"]), %{lctx | mconv: ctx.mconv}, mode, recur)
+          if flag?({:wnext, tag}), do: {elem(c_seq(n["statements"], lctx, :discard), 0), nil}, else: {q, early}
+
+        nil ->
+          {elem(c_seq(n["statements"], lctx, :discard), 0), nil}
+      end
+
+    pq = if negate, do: quote(do: !unquote(pq)), else: pq
+
+    step =
+      if flag?({:wnext, tag}) do
+        quote do
+          unquote(tv) =
+            try do
+              unquote(bq)
+              unquote(tv)
+            catch
+              :throw, {:rb_wnext, unquote(tag), vals} -> vals
+            end
+        end
+      else
+        bq
+      end
+
+    loop_step = if early, do: step, else: block([step, recur])
+
+    loopfn =
+      quote do
+        unquote(lv) = fn unquote_splicing([lv | vars]) ->
+          if unquote(pq) do
+            unquote(loop_step)
+          else
+            unquote(tup([nil | vars]))
+          end
+        end
+      end
+
+    call = quote(do: unquote(lv).(unquote_splicing([lv | vars])))
+
+    call =
+      if flag?({:wbreak, tag}) do
+        quote do
+          try do
+            unquote(call)
+          catch
+            :throw, {:rb_wbreak, unquote(tag), val, unquote(tv)} -> unquote(tup([quote(do: val) | vars]))
+          end
+        end
+      else
+        call
+      end
+
+    t = tmp()
+    post = Enum.map(rev, &rev_q.(v(&1)))
+
+    case {early, requested} do
+      {nil, nil} ->
+        {block(pre ++ [loopfn, {:=, [], [tup([t | vars]), call]}] ++ post ++ [t]), ctx}
+
+      {nil, {mode, rest}} ->
+        # fell back (the loop uses `next`): the loop is a plain statement before `rest`
+        {rest_q, ctx} = c_list(rest, ctx, mode)
+        {block(pre ++ [loopfn, {:=, [], [tup([t | vars]), call]}] ++ post ++ [rest_q]), ctx}
+
+      {{mode, rest}, _} ->
+        {rest_q, ctx} = c_list(rest, ctx, mode)
+        r = tmp()
+
+        q =
+          quote do
+            case unquote(call) do
+              {:__rb_ret, unquote(r)} ->
+                unquote(r)
+
+              unquote(tup([t | vars])) ->
+                _ = unquote(t)
+                unquote(block(post ++ [rest_q]))
+            end
+          end
+
+        {block(pre ++ [loopfn, q]), ctx}
+    end
+  end
+
+  # Loop body in continuation style: statements run in order and the body ends
+  # in `recur`; a statement-level guard return exits with {:__rb_ret, value}.
+  defp early_body([], _ctx, _mode, recur), do: recur
+
+  defp early_body([s | rest], ctx, mode, recur) do
+    if guard_return?(s) do
+      {pq, ctx} = c(s["predicate"], ctx)
+      {init, [ret]} = Enum.split(body_list(s["statements"]), -1)
+      {iq, _} = c_list(init, ctx, :discard)
+      {rq, _} = c_args_value(ret["arguments"], ctx)
+      val = if mode == :mut, do: quote(do: {unquote(rq), rb_self, unquote(ctx.mconv)}), else: rq
+      yes = block([iq, quote(do: {:__rb_ret, unquote(val)})])
+      no = early_body(rest, ctx, mode, recur)
+
+      if s["type"] == "if_node",
+        do: quote(do: if(unquote(pq), do: unquote(yes), else: unquote(no))),
+        else: quote(do: if(unquote(pq), do: unquote(no), else: unquote(yes)))
+    else
+      {q, ctx} = c_stmt(s, ctx)
+      block([q, early_body(rest, ctx, mode, recur)])
+    end
+  end
+
+  # A loop whose body has a statement-level guard return (see c_while/4).
+  defp early_loop?(%{"type" => t, "statements" => st}) when t in ["while_node", "until_node"],
+    do: Enum.any?(body_list(st), &guard_return?/1)
+
+  defp early_loop?(_), do: false
+
+  # True if every read of `name` in the loop is the receiver of a statement-level
+  # `name << x` / `name.push(x)` (whose argument doesn't mention `name`), and
+  # nothing else assigns it. Then nobody can observe the reversed order mid-loop.
+  defp append_only?(loop, name) do
+    nodes = [loop["predicate"], loop["statements"]]
+    reads = Enum.sum(Enum.map(nodes, &count_reads(&1, name)))
+    appends = stmt_appends(loop["statements"], name)
+    appends > 0 and reads == appends and not Enum.any?(nodes, &writes?(&1, name))
+  end
+
+  defp count_reads(%{"type" => "local_variable_read_node", "name" => n}, name) when n == name, do: 1
+  defp count_reads(%{} = node, name), do: node |> Types.children() |> Enum.map(&count_reads(&1, name)) |> Enum.sum()
+  defp count_reads(_, _), do: 0
+
+  defp writes?(%{"type" => t, "name" => n}, name)
+       when n == name and
+              t in ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
+                      local_variable_and_write_node local_variable_target_node),
+       do: true
+
+  defp writes?(%{} = node, name), do: node |> Types.children() |> Enum.any?(&writes?(&1, name))
+  defp writes?(_, _), do: false
+
+  defp stmt_appends(nil, _), do: 0
+  defp stmt_appends(%{"type" => "statements_node", "body" => b}, name), do: Enum.sum(Enum.map(b, &stmt_appends(&1, name)))
+  defp stmt_appends(%{"type" => "else_node"} = n, name), do: stmt_appends(n["statements"], name)
+  defp stmt_appends(%{"type" => "if_node"} = n, name), do: stmt_appends(n["statements"], name) + stmt_appends(n["subsequent"], name)
+  defp stmt_appends(%{"type" => "unless_node"} = n, name), do: stmt_appends(n["statements"], name) + stmt_appends(n["else_clause"], name)
+
+  defp stmt_appends(%{"type" => "case_node"} = n, name),
+    do: Enum.sum(Enum.map(n["conditions"], &stmt_appends(&1["statements"], name))) + stmt_appends(n["else_clause"], name)
+
+  defp stmt_appends(n, name) do
+    if rev_append?(n, MapSet.new([name])), do: 1, else: 0
+  end
+
+  defp rev_append?(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => %{"type" => "local_variable_read_node", "name" => r}} = n, rev)
+       when m in ["<<", "push"] do
+    case n["arguments"] do
+      %{"arguments" => [arg]} -> MapSet.member?(rev, r) and count_reads(arg, r) == 0 and arg["type"] not in ["splat_node", "keyword_hash_node"]
+      _ -> false
+    end
+  end
+
+  defp rev_append?(_, _), do: false
+
+  defp c_for(n, ctx) do
+    idx = target_name(n["index"])
+    names = threadable(MapSet.put(assigned(n["statements"]), idx), ctx)
+    {pre, ctx} = prebind(names, ctx)
+    {coll, ctx} = c(n["collection"], ctx)
+    {bq, _} = c_seq(n["statements"], %{ctx | loop: nil}, :discard)
+    tv = tup_vars(names)
+    x = tmp()
+    c = tmp()
+
+    {block(pre ++ [
+       quote(do: unquote(c) = unquote(coll)),
+       quote do
+         unquote(tv) =
+           Enum.reduce(RT.to_list(unquote(c)), unquote(tv), fn unquote(x), unquote(tv) ->
+             unquote(v(idx)) = unquote(x)
+             unquote(bq)
+             unquote(tv)
+           end)
+       end,
+       c
+     ]), ctx}
+  end
+
+  # --- begin / rescue / ensure ------------------------------------------------
+  defp c_begin(n, ctx) do
+    resc = n["rescue_clause"]
+    ens = n["ensure_clause"]
+
+    if resc == nil and ens == nil do
+      c_seq(n["statements"], ctx, false)
+    else
+      clauses = rescue_chain(resc)
+
+      names =
+        [n["statements"], n["else_clause"] | Enum.flat_map(clauses, &[&1["statements"], &1["reference"]])]
+        |> Enum.reduce(MapSet.new(), &MapSet.union(assigned(&1), &2))
+        |> threadable(ctx)
+
+      {pre, ctx} = prebind(names, ctx)
+      {body, bctx} = c_seq(n["statements"], ctx, false)
+
+      body =
+        if n["else_clause"] do
+          {eq, _} = c_seq(n["else_clause"], bctx, false)
+          block([body, eq])
+        else
+          body
+        end
+
+      {ens_q, _} = c_seq(ens && ens["statements"], ctx, false)
+
+      q =
+        thread(pre, names, fn wrap ->
+          rescue_part =
+            if clauses == [] do
+              []
+            else
+              err = Macro.var(:err, nil)
+              exc = Macro.var(:exc, nil)
+
+              conds =
+                Enum.map(clauses, fn r ->
+                  classes =
+                    case r["exceptions"] do
+                      [] ->
+                        ["StandardError"]
+
+                      list ->
+                        if Enum.all?(list, &(&1["type"] in ["constant_read_node", "constant_path_node"] and not const_alias?(&1, ctx))),
+                          do: Enum.map(list, &rescue_class(&1, ctx)),
+                          # `rescue *exception_classes`, `rescue klass`: resolved when raised
+                          else: quote(do: RT.rescue_names(unquote(Enum.map(list, &dyn_rescue(&1, ctx)))))
+                    end
+
+                  {ref, rctx} =
+                    case r["reference"] do
+                      nil -> {[], ctx}
+                      tnode -> assign(target_name(tnode), exc, ctx) |> then(fn {q, c} -> {[q], c} end)
+                    end
+
+                  {rb, _} = c_seq(r["statements"], rctx, false)
+                  {:->, [], [[quote(do: RT.exc_match?(env(), unquote(exc), unquote(classes)))], wrap.(block(ref ++ [rb]))]}
+                end)
+
+              fallback = {:->, [], [[true], quote(do: reraise(unquote(err), __STACKTRACE__))]}
+
+              [
+                rescue: [
+                  {:->, [],
+                   [
+                     [err],
+                     block([
+                       quote(do: Process.delete(:corundum_err_line)),
+                       quote(do: unquote(exc) = Corundum.Interpreter.to_exception(unquote(err))),
+                       {:cond, [], [[do: conds ++ [fallback]]]}
+                     ])
+                   ]}
+                ]
+              ]
+            end
+
+          after_part = if ens, do: [after: ens_q], else: []
+          {:try, [], [[do: wrap.(body)] ++ rescue_part ++ after_part]}
+        end)
+
+      {q, ctx}
+    end
+  end
+
+  defp rescue_chain(nil), do: []
+  defp rescue_chain(r), do: [r | rescue_chain(r["subsequent"])]
+
+  # --- operators -----------------------------------------------------------
+  defp c_binop(op, l, r, ctx) do
+    {lq, ctx} = c(l, ctx)
+    {rq, ctx} = c(r, ctx)
+    lt = ty(l, ctx)
+    rt = ty(r, ctx)
+    num = [:int, :float]
+
+    q =
+      cond do
+        lt == :int and rt == :int and Map.has_key?(@int_ops, op) ->
+          erl(@int_ops[op], lq, rq)
+
+        lt == :int and rt == :int and op == "/" ->
+          quote(do: Integer.floor_div(unquote(lq), unquote(rq)))
+
+        lt == :int and rt == :int and op == "%" ->
+          quote(do: Integer.mod(unquote(lq), unquote(rq)))
+
+        lt in num and rt in num and (lt == :float or rt == :float) and op in ["+", "-", "*"] ->
+          erl(@int_ops[op], lq, rq)
+
+        lt in num and rt in num and (lt == :float or rt == :float) and op == "/" ->
+          quote(do: unquote(lq) / unquote(rq))
+
+        lt in num and rt in num and Map.has_key?(@cmp_ops, op) ->
+          erl(@cmp_ops[op], lq, rq)
+
+        lt == :str and rt == :str and op == "+" ->
+          quote(do: unquote(lq) <> unquote(rq))
+
+        lt == rt and lt in [:str, :bool] and op in ["==", "!="] ->
+          erl(@cmp_ops[op], lq, rq)
+
+        lt in [:int, :float, :any] and rt in [:int, :float, :any] and
+            (Map.has_key?(@int_ops, op) or Map.has_key?(@cmp_ops, op) or op in ["/", "%"]) ->
+          a = tmp()
+          b = tmp()
+
+          fast =
+            case op do
+              "/" -> quote(do: Integer.floor_div(unquote(a), unquote(b)))
+              "%" -> quote(do: Integer.mod(unquote(a), unquote(b)))
+              o -> erl(@int_ops[o] || @cmp_ops[o], a, b)
+            end
+
+          slow = user_op(op, a, b, ctx)
+
+          quote do
+            unquote(a) = unquote(lq)
+            unquote(b) = unquote(rq)
+
+            if is_integer(unquote(a)) and is_integer(unquote(b)),
+              do: unquote(fast),
+              else: unquote(slow)
+          end
+
+        true ->
+          a = tmp()
+          b = tmp()
+          slow = user_op(op, a, b, ctx)
+
+          # untyped String/Symbol-ish operands: plain Elixir ops (Ruby compares
+          # strings bytewise, as Erlang does); everything else dispatches
+          body =
+            case op do
+              o when o in ["==", "!="] ->
+                quote do
+                  if is_binary(unquote(a)) or is_atom(unquote(a)) or is_integer(unquote(a)),
+                    do: unquote(erl(@cmp_ops[o], a, b)),
+                    else: unquote(slow)
+                end
+
+              "+" ->
+                quote do
+                  if is_binary(unquote(a)) and is_binary(unquote(b)), do: unquote(a) <> unquote(b), else: unquote(slow)
+                end
+
+              o when o in ["<", ">", "<=", ">="] ->
+                quote do
+                  if is_binary(unquote(a)) and is_binary(unquote(b)), do: unquote(erl(@cmp_ops[o], a, b)), else: unquote(slow)
+                end
+
+              _ ->
+                slow
+            end
+
+          quote do
+            unquote(a) = unquote(lq)
+            unquote(b) = unquote(rq)
+            unquote(body)
+          end
+      end
+
+    {q, ctx}
+  end
+
+  # Operators some user class defines (Vec#+) dispatch straight to the compiled method.
+  defp user_op(op, a, b, ctx) do
+    generic = quote(do: RT.op(env(), unquote(op), unquote(a), unquote(b)))
+
+    if MapSet.member?(ctx.user_names, op) do
+      clauses =
+        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil]) ||
+           quote do
+             %Corundum.Obj{mod: m} when m != nil -> m.unquote(fname(op))(unquote(a), [unquote(b)], nil, nil)
+           end) ++ quote(do: (_ -> unquote(generic)))
+
+      {:case, [], [a, [do: clauses]]}
+    else
+      generic
+    end
+  end
+
+  defp erl(fun, a, b), do: {{:., [], [:erlang, fun]}, [], [a, b]}
+
+  # --- arguments & blocks ----------------------------------------------------
+  defp c_args(nil, ctx), do: {[], nil, ctx}
+
+  defp c_args(%{"arguments" => list}, ctx) do
+    {pos, kw, ctx} =
+      Enum.reduce(list, {[], nil, ctx}, fn
+        %{"type" => "keyword_hash_node", "elements" => els}, {pos, _, ctx} ->
+          {q, ctx} = c_pairs(els, ctx)
+          # only `**splats`: when they're empty, no keywords are passed at all
+          q = if Enum.all?(els, &(&1["type"] == "assoc_splat_node")), do: quote(do: RT.kw_or_nil(unquote(q))), else: q
+          {pos, q, ctx}
+
+        a, {pos, kw, ctx} ->
+          {q, ctx} = c_elem(a, ctx)
+          {[q | pos], kw, ctx}
+      end)
+
+    pos = Enum.reverse(pos)
+
+    args =
+      if Enum.any?(pos, &match?({:splat, _}, &1)) do
+        chunks = Enum.map(pos, fn {:splat, q} -> quote(do: RT.to_list(unquote(q))); q -> [q] end)
+        quote(do: Enum.concat(unquote(chunks)))
+      else
+        pos
+      end
+
+    {args, kw, ctx}
+  end
+
+  # Returns {block_quoted | nil, break_tag | nil, ctx}
+  defp c_block_arg(nil, ctx), do: {nil, nil, ctx}
+
+  defp c_block_arg(%{"type" => "block_node"} = b, ctx) do
+    tag = :"blk_#{System.unique_integer([:positive])}"
+
+    # outer variables (and self) the block rebinds: boxed for the call (see with_break)
+    names = boxed_names(b, ctx)
+    box = if names != [], do: {Macro.var(:"box_#{System.unique_integer([:positive])}", nil), names}
+
+    if box, do: Process.put({:corundum_box, tag}, box)
+    {q, _} = c_block(b, %{ctx | block_tag: tag, box: box}, false)
+    {q, tag, ctx}
+  end
+
+
+  defp c_block_arg(%{"type" => "block_argument_node", "expression" => nil}, ctx), do: {blk_var(), nil, ctx}
+
+  defp c_block_arg(%{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => s}}, ctx),
+    do: {{:symproc, s}, nil, ctx}
+
+  defp c_block_arg(%{"type" => "block_argument_node", "expression" => e}, ctx) do
+    {q, ctx} = c(e, ctx)
+
+    {quote do
+       case unquote(q) do
+         {:sym, s} -> {:symproc, s}
+         other -> other
+       end
+     end, nil, ctx}
+  end
+
+  defp boxed_names(b, ctx) do
+    params = MapSet.new(Corundum.Interpreter.params(b["parameters"]) |> then(&(&1.req ++ List.wrap(&1.rest))))
+    params = MapSet.union(params, MapSet.new(destructured_names(b["parameters"])))
+    written = MapSet.difference(assigned(b["body"]), params)
+
+    locals = written |> MapSet.intersection(ctx.vars) |> MapSet.difference(ctx.captured) |> MapSet.delete("__self__")
+    self? = MapSet.member?(written, "__self__") and ctx.kind == :instance and (ctx.mut? or ctx.init?)
+    Enum.sort(locals) ++ if(self?, do: ["__self__"], else: [])
+  end
+
+  # leaving a boxed block early: its variables go back to the caller first
+  defp store_box(%{block_box: {ref, names}}) do
+    vars = tup(Enum.map(names, &v/1))
+    [quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars))))]
+  end
+
+  defp store_box(_ctx), do: []
+
+  defp with_break(call, nil), do: call
+
+  # A block that rebinds outer variables (`each_pair { |k, v| h[k] = v }` given to
+  # a user method that yields): the variables live in a process-dictionary slot
+  # for the duration of the call (the block loads them on entry and stores them on
+  # exit), and are read back after it. Blocks run in the caller's process, so this
+  # is Ruby's semantics; a block that escapes and runs later finds no slot and
+  # works on its own copies.
+  defp with_break(call, tag) do
+    case Process.get({:corundum_box, tag}) do
+      nil ->
+        with_break_only(call, tag)
+
+      {ref, names} ->
+        vars = Enum.map(names, &v/1)
+        r = tmp()
+
+        block([
+          quote(do: unquote(ref) = make_ref()),
+          quote(do: Process.put(unquote(ref), unquote(tup(vars)))),
+          quote(do: unquote(r) = unquote(with_break_only(call, tag))),
+          quote(do: unquote(tup(vars)) = Process.delete(unquote(ref))),
+          r
+        ])
+    end
+  end
+
+  defp with_break_only(call, tag) do
+    if flag?({:break, tag}) do
+      quote do
+        try do
+          unquote(call)
+        catch
+          :throw, {:corundum_break, unquote(tag), val, _} -> val
+        end
+      end
+    else
+      call
+    end
+  end
+
+  # Blocks & lambdas -> fn args_list -> body end
+  # --- instance_eval / instance_exec blocks --------------------------------
+  # `Rack::Builder.new do use X; run app end`, `routes.draw do get "/" end`: a
+  # block whose bare calls don't resolve where it's written is meant to run with
+  # another self. It's compiled twice: as a normal block, and as
+  # fn(self, args) -> {value, self}, where those calls go to self (rebinding it
+  # when they mutate). instance_eval/instance_exec use the second form.
+
+  defp self_block?(body, ctx), do: unresolved_calls(body, ctx) != []
+
+  defp unresolved_calls(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: []
+
+  defp unresolved_calls(%{"type" => "call_node", "receiver" => nil, "name" => name} = n, ctx) do
+    rest = n |> Map.delete("block") |> Types.children() |> Enum.flat_map(&unresolved_calls(&1, ctx))
+    if resolvable?(name, ctx), do: rest, else: [name | rest]
+  end
+
+  # nested blocks are self-blocks of their own (or plain closures): not ours
+  defp unresolved_calls(%{"type" => "block_node"}, _ctx), do: []
+  defp unresolved_calls(%{} = n, ctx), do: n |> Types.children() |> Enum.flat_map(&unresolved_calls(&1, ctx))
+  defp unresolved_calls(list, ctx) when is_list(list), do: Enum.flat_map(list, &unresolved_calls(&1, ctx))
+  defp unresolved_calls(_, _ctx), do: []
+
+  defp resolvable?(name, ctx) do
+    name in @kernel_names or Map.has_key?(ctx.top, name) or
+      (ctx.class != nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil) or
+      (ctx.class != nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil) or
+      String.ends_with?(name, "=")
+  end
+
+  defp self_block_fun(b, bind, args, bctx) do
+    names = MapSet.new(unresolved_calls(b["body"], bctx))
+    body = to_self_calls(b["body"], names)
+
+    sctx = %{bctx | kind: :instance, mut?: true, in_block: false, mconv: nil, loop: nil, class: nil,
+                    block_tag: :"sblk_#{System.unique_integer([:positive])}"}
+
+    {sq, _} =
+      case body do
+        %{"type" => "begin_node"} = bb -> c(bb, sctx)
+        _ -> c_list(body_list(body), sctx, :block)
+      end
+
+    r = tmp()
+
+    quote do
+      fn rb_self, unquote(args) ->
+        unquote_splicing(bind)
+        unquote(r) = unquote(sq)
+        {unquote(r), rb_self}
+      end
+    end
+  end
+
+  # the unresolved bare calls of a self-block -> calls on self
+  defp to_self_calls(%{"type" => t} = n, _names) when t in ~w(def_node class_node module_node singleton_class_node block_node lambda_node), do: n
+
+  defp to_self_calls(%{"type" => "call_node", "receiver" => nil, "name" => name} = n, names) do
+    n = Map.new(n, fn {k, v} -> {k, if(k == "block", do: v, else: to_self_calls(v, names))} end)
+    if MapSet.member?(names, name), do: %{n | "receiver" => %{"type" => "self_node", "line" => n["line"]}}, else: n
+  end
+
+  defp to_self_calls(%{} = n, names), do: Map.new(n, fn {k, v} -> {k, to_self_calls(v, names)} end)
+  defp to_self_calls(list, names) when is_list(list), do: Enum.map(list, &to_self_calls(&1, names))
+  defp to_self_calls(other, _names), do: other
+
+  defp destructured_names(%{"parameters" => %{"__destructure" => writes}}), do: target_names(writes)
+  defp destructured_names(_), do: []
+
+  defp target_names(%{"type" => t, "name" => n}) when t in ["local_variable_target_node", "required_parameter_node"], do: [n]
+  defp target_names(%{"type" => "multi_write_node"} = w), do: target_names(w["lefts"]) ++ target_names(w["rest"] && w["rest"]["expression"])
+  defp target_names(%{"type" => "multi_target_node"} = w), do: target_names(w["lefts"]) ++ target_names(w["rest"] && w["rest"]["expression"])
+  defp target_names(list) when is_list(list), do: Enum.flat_map(list, &target_names/1)
+  defp target_names(_), do: []
+
+  defp c_block(b, ctx, lambda?) do
+    ps = Corundum.Interpreter.params(b["parameters"])
+
+    if ps.opt != [] or (ps.kw != [] or ps.kwrest != nil) or ps.block != nil,
+      do: unsupported(b, "block parameters with defaults/keywords/&block")
+
+    names = ps.req ++ List.wrap(ps.rest)
+    # |(a, _), b|: the destructured names are parameters too (they shadow outer ones)
+    own = names ++ destructured_names(b["parameters"])
+    tag = ctx.block_tag || :"blk_#{System.unique_integer([:positive])}"
+    stmts = body_list(b["body"])
+    btypes = Types.infer(stmts, Map.merge(Map.take(ctx.types, MapSet.to_list(ctx.vars)), Map.new(names, &{&1, :any})), ctx.rets)
+
+    {box, ctx} = {ctx.box, %{ctx | box: nil}}
+    boxed = if box, do: elem(box, 1), else: []
+
+    bctx = %{
+      ctx
+      | captured: MapSet.difference(MapSet.union(ctx.captured, ctx.vars), MapSet.new(own ++ boxed)),
+        vecs: MapSet.difference(ctx.vecs, MapSet.new(names)),
+        vars: MapSet.union(ctx.vars, MapSet.new(names)),
+        types: btypes,
+        loop: nil,
+        block_tag: tag,
+        in_block: true,
+        init?: false,
+        # a boxed self (see with_break): the block may mutate it
+        self_boxed: "__self__" in boxed,
+        block_box: box,
+        mut?: ctx.mut? or "__self__" in boxed
+    }
+
+    {body, _} =
+      case b["body"] do
+        %{"type" => "begin_node"} = bb -> c(bb, bctx)
+        _ -> c_list(stmts, bctx, :block)
+      end
+
+    body =
+      case box do
+        nil ->
+          body
+
+        {ref, names} ->
+          vars = tup(Enum.map(names, &v/1))
+          r = tmp()
+
+          block([
+            quote(do: unquote(vars) = Process.get(unquote(ref)) || unquote(vars)),
+            quote(do: unquote(r) = unquote(body)),
+            quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars)))),
+            r
+          ])
+      end
+
+    body =
+      if flag?({:next, tag}) do
+        quote do
+          try do
+            unquote(body)
+          catch
+            :throw, {:corundum_next, val, _} -> val
+          end
+        end
+      else
+        body
+      end
+
+    args = Macro.var(:args, nil)
+
+    bind =
+      cond do
+        ps.rest != nil ->
+          nreq = length(ps.req)
+          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.mlhs_rest(unquote(args), unquote(nreq)))]
+
+        names == [] ->
+          [quote(do: _ = unquote(args))]
+
+        lambda? ->
+          [quote(do: unquote(Enum.map(names, &v/1)) = RT.lambda_args(unquote(args), unquote(length(names))))]
+
+        length(names) == 1 ->
+          [quote do
+             unquote(v(hd(names))) =
+               case unquote(args) do
+                 [x] -> x
+                 other -> RT.arg1(other)
+               end
+           end]
+
+        true ->
+          [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names))))]
+      end
+
+    f = quote(do: fn unquote(args) -> unquote(block(bind ++ [body])) end)
+    params = Macro.escape(%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil})
+
+    cond do
+      # instance_eval / instance_exec target: also compiled with self as a parameter
+      self_block?(b["body"], ctx) ->
+        sf = self_block_fun(b, bind, args, bctx)
+        {quote(do: %Corundum.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(sf)}}), ctx}
+
+      lambda? ->
+        {quote(do: %Corundum.Proc{lambda: true, params: unquote(params), body: {:compiled, unquote(f)}}), ctx}
+
+      true ->
+        {f, ctx}
+    end
+  end
+
+  # --- sends ---------------------------------------------------------------
+  # Call of a mutating method (Swift-style): the callee returns
+  # {value, new_receiver, [inout args]}; rebind the receiver and argument variables.
+  defp c_mut_call(n, ctx) do
+    name = n["name"]
+    m = ctx.mut[name]
+    {aq, kw, ctx} = c_args(if(n["receiver"] == nil, do: pass_vecs(n, ctx), else: n["arguments"]), ctx)
+    {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+    bq = bq || nil
+    kw = kw || nil
+    recv = n["receiver"]
+    {rq, ctx} = if recv == nil, do: {self_var(), ctx}, else: c(recv, ctx)
+
+    call =
+      cond do
+        recv == nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
+          dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), [self_var(), aq, kw, bq])
+
+        recv == nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil ->
+          {_, owner} = find_method(ctx, ctx.class, name, :smethods)
+          target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
+
+        recv == nil and Map.has_key?(ctx.top, name) ->
+          target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
+
+        true ->
+          quote(do: RT.mcall(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+      end
+
+    {ret, new} = {tmp(), tmp()}
+    out_vars = Enum.map(m.inout, fn _ -> tmp() end)
+    head = quote(do: {unquote(ret), unquote(new), unquote(out_vars)} = unquote(with_break(call, tag)))
+
+    self_upd =
+      if m.self do
+        case recv do
+          %{"type" => "local_variable_read_node", "name" => l} ->
+            if MapSet.member?(ctx.captured, l),
+              do: [quote(do: if(unquote(new) !== unquote(v(l)), do: RT.captured_error(unquote(l))))],
+              else: [quote(do: unquote(v(l)) = unquote(revec(l, new, ctx)))]
+
+          %{"type" => "instance_variable_read_node", "name" => iv} ->
+            [elem(set_ivar(iv, new, ctx), 0)]
+
+          r when r == nil or :erlang.map_get("type", r) == "self_node" ->
+            if (ctx.init? or ctx.mut?) and ctx.kind == :instance, do: [quote(do: rb_self = unquote(new))], else: []
+
+          _ ->
+            []
+        end
+      else
+        []
+      end
+
+    out_upd =
+      m.inout
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {pos, k} ->
+        got = Enum.at(out_vars, k)
+
+        case Corundum.Mutation.arg_at(n, pos) do
+          %{"type" => "local_variable_read_node", "name" => l} ->
+            back = if MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(got))), else: quote(do: RT.unvec(unquote(got)))
+            if MapSet.member?(ctx.captured, l), do: [], else: [quote(do: unquote(v(l)) = unquote(back))]
+
+          %{"type" => "instance_variable_read_node", "name" => iv} ->
+            [elem(set_ivar(iv, quote(do: RT.unvec(unquote(got))), ctx), 0)]
+
+          _ ->
+            []
+        end
+      end)
+
+    {block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret]), ctx}
+  end
+
+  defp revec(l, q, ctx), do: if(MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(q))), else: q)
+
+  defp c_self_call(n, ctx) do
+    name = n["name"]
+
+    cond do
+      name == "block_given?" ->
+        {quote(do: rb_blk != nil), ctx}
+
+      name in ["lambda", "proc"] and match?(%{"type" => "block_node"}, n["block"]) ->
+        c_block(n["block"], ctx, name == "lambda")
+
+      name in ["attr_reader", "attr_accessor", "attr_writer", "private", "include"] ->
+        unsupported(n, "#{name} outside a class body")
+
+      true ->
+        {aq, kw, ctx} = c_args(pass_vecs(n, ctx), ctx)
+        {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+        bq = bq || nil
+        kw = kw || nil
+
+        call =
+          cond do
+            ctx.kind == :instance and aq == [] and kw == nil and bq == nil and
+                Enum.all?(subclasses(ctx, ctx.class), &(&1 in attr_classes(ctx, name))) ->
+              ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> name))
+
+            # in a reopened builtin self may be a raw value ("x", nil, [1]): dispatch
+            # through the extension table
+            ctx.kind == :instance and Values.builtin?(ctx.class) and find_method(ctx, ctx.class, name) != nil ->
+              quote do
+                case rb_self do
+                  %Corundum.Obj{mod: m} when m != nil -> m.unquote(fname(name))(rb_self, unquote(aq), unquote(kw), unquote(bq))
+                  _ -> RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))
+                end
+              end
+
+            ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
+              case static_clauses(ctx, name, subclasses(ctx, ctx.class), [self_var(), aq, kw, bq]) do
+                [_ | _] = clauses when length(clauses) == 1 ->
+                  [{:->, _, [_, call]}] = clauses
+                  call
+
+                nil ->
+                  dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), [self_var(), aq, kw, bq])
+
+                clauses ->
+                  {:case, [], [self_var(), [do: clauses]]}
+              end
+
+            ctx.kind == :class and name == "new" ->
+              quote(do: RT.new(env(), rb_self, unquote(aq), unquote(kw), unquote(bq)))
+
+            ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil ->
+              {_, owner} = find_method(ctx, ctx.class, name, :smethods)
+
+              # a subclass overriding it (`def self.algo` per digest class): self's own
+              overridden? =
+                Enum.any?(subclasses(ctx, ctx.class), fn c ->
+                  match?({_, o} when o.name != owner.name, find_method(ctx, c, name, :smethods))
+                end)
+
+              if overridden?,
+                do: quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))),
+                else: dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
+
+            Map.has_key?(ctx.top, name) ->
+              target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
+
+            name in ["raise", "fail"] ->
+              quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+
+            name in @kernel ->
+              quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+
+            true ->
+              quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+          end
+
+        {with_break(call, tag), ctx}
+    end
+  end
+
+  # Inline ivar read: a map pattern match instead of a remote Map.get call.
+  defp ivar_read(ivars_q, key) when is_atom(key) do
+    val = tmp()
+
+    quote do
+      case unquote(ivars_q) do
+        %{unquote(key) => unquote(val)} -> unquote(val)
+        _ -> nil
+      end
+    end
+  end
+
+  defp dyn_call(mod, fun, args), do: {{:., [], [mod, fun]}, [], args}
+
+  defp c_send(n, ctx) do
+    name = n["name"]
+    recv = n["receiver"]
+    arg_nodes = (n["arguments"] && n["arguments"]["arguments"]) || []
+    simple = n["block"] == nil and n["safe_navigation"] != true
+
+    cond do
+      iter_loop?(n, ctx) ->
+        c_iter(n, ctx)
+
+      simple and vec_local?(recv, ctx) and name == "[]" and plain_args(n, 1) ->
+        {iq, ctx} = c(hd(arg_nodes), ctx)
+        {vget_q(v(recv["name"]), iq), ctx}
+
+      simple and recv != nil and name in ["is_a?", "kind_of?"] and plain_args(n, 1) and
+          static_is_a(hd(arg_nodes), quote(do: x), ctx) != nil ->
+        {rq, ctx} = c(recv, ctx)
+        t = tmp()
+        {block([quote(do: unquote(t) = unquote(rq)), static_is_a(hd(arg_nodes), t, ctx)]), ctx}
+
+      simple and vec_local?(recv, ctx) and name in ~w(size length empty?) and arg_nodes == [] ->
+        var = v(recv["name"])
+        t = tmp()
+
+        {small, large} =
+          if name == "empty?",
+            do: {quote(do: tuple_size(unquote(t)) == 0), quote(do: elem(unquote(t), 1) == 0)},
+            else: {quote(do: tuple_size(unquote(t))), quote(do: elem(unquote(t), 1))}
+
+        q =
+          quote do
+            case unquote(var) do
+              {:vt, unquote(t)} -> unquote(small)
+              {:pv, _, _, _} = unquote(t) -> unquote(large)
+              _ -> RT.vcall(env(), unquote(var), unquote(name))
+            end
+          end
+
+        {q, ctx}
+
+      simple and vec_local?(recv, ctx) and name in ~w(first last) and arg_nodes == [] ->
+        {quote(do: RT.vcall(env(), unquote(v(recv["name"])), unquote(name))), ctx}
+
+      simple and length(arg_nodes) == 1 and
+          (Map.has_key?(@int_ops, name) or Map.has_key?(@cmp_ops, name) or name in ["/", "%"]) and
+          not match?(%{"type" => "keyword_hash_node"}, hd(arg_nodes)) ->
+        c_binop(name, recv, hd(arg_nodes), ctx)
+
+      simple and arg_nodes == [] and name == "!" ->
+        {q, ctx} = c(recv, ctx)
+        {quote(do: !unquote(q)), ctx}
+
+      simple and arg_nodes == [] and name == "-@" and ty(recv, ctx) in [:int, :float] ->
+        {q, ctx} = c(recv, ctx)
+        {quote(do: -unquote(q)), ctx}
+
+      true ->
+        {rq, ctx} = c(recv, ctx)
+        {aq, kw, ctx} = c_args(n["arguments"], ctx)
+        {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+        r = tmp()
+
+        call =
+          case class_receiver(recv, ctx) do
+            c when is_binary(c) ->
+              class_call(c, name, aq, kw, bq, ctx)
+
+            nil ->
+              send_q(r, name, aq, kw, bq, ctx)
+          end
+
+        call =
+          if n["safe_navigation"],
+            do: quote(do: if(unquote(r) == nil, do: nil, else: unquote(call))),
+            else: call
+
+        {block([quote(do: unquote(r) = unquote(rq)), with_break(call, tag)]), ctx}
+    end
+  end
+
+  # --- builtin iterators as loops ------------------------------------------
+  # `n.times`, `a.upto(b)`, `a.downto(b)`, `xs.each`, `xs.each_with_index` with a
+  # literal block run synchronously and the block can't escape, so when the block
+  # rebinds outer locals (`e = x`, `d[j] = e`) it is compiled as a loop that
+  # threads them, exactly like `while`. Escaping blocks keep capturing values.
+  @iter_arity %{"times" => 0, "upto" => 1, "downto" => 1, "each" => 0, "each_with_index" => 0, "each_char" => 0,
+                "each_index" => 0, "reverse_each" => 0, "each_key" => 0, "each_value" => 0, "each_pair" => 0}
+
+  @doc false
+  # Shared with the interpreter: outer locals (of `outer`) a loop-compatible
+  # iterator block rebinds, or nil if the block isn't loop-compatible.
+  def iter_rebinds(%{"name" => name, "block" => %{"type" => "block_node"} = b} = n, outer) do
+    with k when k != nil <- @iter_arity[name],
+         true <- plain_args(n, k) and n["safe_navigation"] != true,
+         ps = Corundum.Interpreter.params(b["parameters"]),
+         true <- ps.opt == [] and (ps.kw == [] and ps.kwrest == nil) and ps.block == nil and Enum.all?(ps.req, &is_binary/1) do
+      outer_set = MapSet.difference(assigned(b["body"]), MapSet.new(ps.req ++ List.wrap(ps.rest)))
+      MapSet.intersection(outer_set, outer)
+    else
+      _ -> nil
+    end
+  end
+
+  def iter_rebinds(_, _), do: nil
+
+  defp iter_loop?(%{"name" => name, "block" => %{"type" => "block_node"} = b} = n, ctx) do
+    with k when k != nil <- @iter_arity[name],
+         true <- plain_args(n, k) and n["safe_navigation"] != true and n["__noloop"] != true,
+         ps = Corundum.Interpreter.params(b["parameters"]),
+         true <- ps.opt == [] and (ps.kw == [] and ps.kwrest == nil) and ps.block == nil and Enum.all?(ps.req, &is_binary/1) do
+      outer = MapSet.difference(assigned(b["body"]), MapSet.new(ps.req ++ List.wrap(ps.rest)))
+      threadable(MapSet.intersection(outer, MapSet.put(ctx.vars, "__self__")), ctx) != []
+    else
+      _ -> false
+    end
+  end
+
+  defp iter_loop?(_, _), do: false
+
+  defp c_iter(n, ctx) do
+    name = n["name"]
+    b = n["block"]
+    ps = Corundum.Interpreter.params(b["parameters"])
+    pnames = ps.req ++ List.wrap(ps.rest)
+    names = threadable(MapSet.intersection(MapSet.difference(assigned(b["body"]), MapSet.new(pnames)), MapSet.put(ctx.vars, "__self__")), ctx)
+
+    {rq, ctx} = c(n["receiver"], ctx)
+    {aq, _, ctx} = c_args(n["arguments"], ctx)
+    r = tmp()
+    lim = tmp()
+    tag = :"loop_#{System.unique_integer([:positive])}"
+
+    counter? = name in ["times", "upto", "downto"]
+    ptypes = Map.new(pnames, &{&1, :any}) |> then(&if(counter? and ps.req != [], do: Map.put(&1, hd(ps.req), :int), else: &1))
+    stmts = body_list(b["body"])
+    btypes = Types.infer(stmts, Map.merge(Map.take(ctx.types, MapSet.to_list(ctx.vars)), ptypes), ctx.rets)
+
+    lctx = %{
+      ctx
+      | loop: %{tag: tag, names: names},
+        vars: MapSet.union(ctx.vars, MapSet.new(pnames)),
+        types: Map.merge(ctx.types, btypes),
+        vecs: MapSet.difference(ctx.vecs, MapSet.new(pnames)),
+        rev: MapSet.new()
+    }
+
+    {bq, _} = c_seq(b["body"], lctx, :discard)
+
+    vars = Enum.map(names, &v/1)
+    tv = tup_vars(names)
+    x = tmp()
+    i = tmp()
+
+    bind = fn args_q ->
+      cond do
+        pnames == [] -> []
+        ps.rest != nil -> [quote(do: unquote(Enum.map(pnames, &v/1)) = RT.mlhs_rest(unquote(args_q), unquote(length(ps.req))))]
+        length(ps.req) == 1 -> [quote(do: unquote(v(hd(ps.req))) = hd(unquote(args_q)))]
+        true -> [quote(do: unquote(Enum.map(ps.req, &v/1)) = RT.block_args(unquote(args_q), unquote(length(ps.req))))]
+      end
+    end
+
+    step = fn args_q ->
+      body = block(bind.(args_q) ++ [bq])
+
+      if flag?({:wnext, tag}) do
+        quote do
+          try do
+            unquote(body)
+            unquote(tv)
+          catch
+            :throw, {:rb_wnext, unquote(tag), vals} -> vals
+          end
+        end
+      else
+        block([body, tv])
+      end
+    end
+
+    loop_q =
+      if counter? do
+        {start, cond_q, next_q} =
+          case name do
+            "times" -> {0, quote(do: unquote(i) < unquote(r)), quote(do: unquote(i) + 1)}
+            "upto" -> {r, quote(do: unquote(i) <= unquote(lim)), quote(do: unquote(i) + 1)}
+            "downto" -> {r, quote(do: unquote(i) >= unquote(lim)), quote(do: unquote(i) - 1)}
+          end
+
+        lv = tmp()
+
+        quote do
+          unquote(lv) = fn unquote_splicing([lv, i | vars]) ->
+            if unquote(cond_q) do
+              unquote(tv) = unquote(step.(quote(do: [unquote(i)])))
+              unquote(lv).(unquote_splicing([lv, next_q | vars]))
+            else
+              unquote(tup([r | vars]))
+            end
+          end
+
+          unquote(lv).(unquote_splicing([lv, start | vars]))
+        end
+      else
+        {items, args_q} =
+          case name do
+            "each_with_index" -> {quote(do: Enum.with_index(RT.to_list(unquote(r)))), quote(do: [elem(unquote(x), 0), elem(unquote(x), 1)])}
+            "each_char" -> {quote(do: String.graphemes(unquote(r))), quote(do: [unquote(x)])}
+            "each_index" -> {quote(do: Enum.to_list(0..(length(RT.to_list(unquote(r))) - 1)//1)), quote(do: [unquote(x)])}
+            "reverse_each" -> {quote(do: Enum.reverse(RT.to_list(unquote(r)))), quote(do: [unquote(x)])}
+            "each_key" -> {quote(do: Enum.map(RT.to_list(unquote(r)), &hd/1)), quote(do: [unquote(x)])}
+            "each_value" -> {quote(do: Enum.map(RT.to_list(unquote(r)), &List.last/1)), quote(do: [unquote(x)])}
+            _ -> {quote(do: RT.to_list(unquote(r))), quote(do: [unquote(x)])}
+          end
+
+        quote do
+          unquote(tv) = Enum.reduce(unquote(items), unquote(tv), fn unquote(x), unquote(tv) -> unquote(step.(args_q)) end)
+          unquote(tup([r | vars]))
+        end
+      end
+
+    loop_q =
+      if flag?({:wbreak, tag}) do
+        quote do
+          try do
+            unquote(loop_q)
+          catch
+            :throw, {:rb_wbreak, unquote(tag), val, unquote(tv)} -> unquote(tup([quote(do: val) | vars]))
+          end
+        end
+      else
+        loop_q
+      end
+
+    guard =
+      case name do
+        "times" -> quote(do: is_integer(unquote(r)))
+        n2 when n2 in ["upto", "downto"] -> quote(do: is_integer(unquote(r)) and is_integer(unquote(lim)))
+        "each_char" -> quote(do: is_binary(unquote(r)))
+        n2 when n2 in ["each_key", "each_value", "each_pair"] -> quote(do: RT.hash?(unquote(r)))
+        n2 when n2 in ["each_index", "reverse_each"] -> quote(do: is_list(unquote(r)) or RT.vec?(unquote(r)))
+        _ -> quote(do: RT.iterable?(unquote(r)))
+      end
+
+    # Anything else (a user object's #each, a Float#upto, ...) takes the normal
+    # block path, where rebinding a captured local raises ImmutableError.
+    fallback_node = %{
+      n
+      | "receiver" => %{"type" => "__q__", "q" => r},
+        "arguments" => if(n["arguments"], do: %{n["arguments"] | "arguments" => [%{"type" => "__q__", "q" => lim}]})
+    }
+
+    {fb, _} = c_send(Map.put(fallback_node, "__noloop", true), ctx)
+    t = tmp()
+
+    pre = [quote(do: unquote(r) = unquote(rq))] ++ if(aq != [], do: [quote(do: unquote(lim) = unquote(hd(aq)))], else: [])
+
+    {block(pre ++ [
+       quote do
+         unquote(tup([t | vars])) =
+           if unquote(guard), do: unquote(loop_q), else: unquote(tup([fb | vars]))
+       end,
+       t
+     ]), ctx}
+  end
+
+  defp class_call(c, "new", aq, kw, bq, ctx) do
+    init = Enum.find_value(chain(ctx, c), & &1.methods["initialize"])
+
+    if init && is_list(aq) && kw == nil && simple_def?(init) &&
+         length(aq) == length(Corundum.Interpreter.params(init["parameters"]).req),
+       do: dyn_call(ctx.classes[c].mod, :__newp__, aq ++ [bq]),
+       else: dyn_call(ctx.classes[c].mod, :__new__, [aq, kw, bq])
+  end
+
+  defp class_call(c, name, aq, kw, bq, ctx) do
+    case find_method(ctx, c, name, :smethods) do
+      {_, owner} -> target_call(owner.mod, sname(name), owner.smethods[name], [{:class, c}, aq, kw, bq])
+      nil -> quote(do: RT.call(env(), {:class, unquote(c)}, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+    end
+  end
+
+  # Zero-arg core methods inlined behind a type test; anything else (including
+  # user classes, which can't reopen Integer) goes through generic dispatch.
+  defp inline_core(name, r) do
+    int = quote(do: is_integer(unquote(r)))
+    num = quote(do: is_number(unquote(r)))
+    list = quote(do: is_list(unquote(r)))
+    str = quote(do: is_binary(unquote(r)))
+
+    case name do
+      "odd?" -> {quote(do: :erlang.band(unquote(r), 1) == 1), int}
+      "even?" -> {quote(do: :erlang.band(unquote(r), 1) == 0), int}
+      "zero?" -> {quote(do: unquote(r) == 0), num}
+      "positive?" -> {quote(do: unquote(r) > 0), num}
+      "negative?" -> {quote(do: unquote(r) < 0), num}
+      "abs" -> {quote(do: abs(unquote(r))), num}
+      "succ" -> {quote(do: unquote(r) + 1), int}
+      "pred" -> {quote(do: unquote(r) - 1), int}
+      "to_i" -> {r, int}
+      "to_f" -> {quote(do: unquote(r) * 1.0), int}
+      "to_s" -> {r, str}
+      "size" -> {quote(do: length(unquote(r))), list}
+      "length" -> {quote(do: length(unquote(r))), list}
+      "empty?" -> {quote(do: unquote(r) == []), list}
+      "first" -> {quote(do: List.first(unquote(r))), list}
+      "nil?" -> {quote(do: unquote(r) == nil), true}
+      _ -> nil
+    end
+  end
+
+  defp send_q(r, name, aq, kw, bq, ctx) do
+    cond do
+      MapSet.member?(ctx.user_names, name) ->
+        inline =
+          case {aq, kw, bq, attr_classes(ctx, name)} do
+            {[], nil, nil, [_ | _] = cs} ->
+              quote do
+                %Corundum.Obj{class: c, ivars: iv} when c in unquote(cs) -> unquote(ivar_read(quote(do: iv), String.to_atom("@" <> name)))
+              end
+
+            _ ->
+              []
+          end
+
+        dispatch =
+          (static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq]) ||
+             quote do
+               %Corundum.Obj{mod: m} when m != nil -> m.unquote(fname(name))(unquote(r), unquote(aq), unquote(kw), unquote(bq))
+             end) ++
+            quote do
+              _ -> RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))
+            end
+
+        {:case, [], [r, [do: inline ++ dispatch]]}
+
+      aq == [] and kw == nil and bq == nil and inline_core(name, r) != nil ->
+        case inline_core(name, r) do
+          {fast, true} ->
+            fast
+
+          {fast, guard} ->
+            quote do
+              if unquote(guard),
+                do: unquote(fast),
+                else: RT.call(env(), unquote(r), unquote(name), [], nil, nil)
+            end
+        end
+
+      name == "call" and kw == nil and bq == nil ->
+        quote do
+          case unquote(r) do
+            f when is_function(f, 1) -> f.(unquote(aq))
+            %Corundum.Proc{body: {:compiled, f}} -> f.(unquote(aq))
+            _ -> RT.call(env(), unquote(r), "call", unquote(aq), nil, nil)
+          end
+        end
+
+      # builtin-only method on a String/Array: skip the generic dispatch layers
+      kw == nil and not Map.has_key?(@no_direct, name) ->
+        x = tmp()
+
+        quote do
+          case unquote(r) do
+            unquote(x) when is_binary(unquote(x)) -> Corundum.Builtins.str_call(unquote(x), unquote(name), unquote(aq), unquote(bq), env())
+            unquote(x) when is_list(unquote(x)) -> Corundum.Builtins.arr_call(unquote(x), unquote(name), unquote(aq), unquote(bq), env())
+            unquote(x) -> RT.call(env(), unquote(x), unquote(name), unquote(aq), nil, unquote(bq))
+          end
+        end
+
+      true ->
+        quote(do: RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+    end
+  end
+
+  # `x << y`, `h[k] = v`, `o.a = 1`, `s.upcase!` — copy-on-write + rebind the receiver variable
+  defp c_mutating(n, ctx) do
+    cond do
+      vec_mut?(n, ctx) -> c_vec_mut(n, ctx, :value)
+      rev_append?(n, ctx.rev) -> c_rev_append(n, ctx)
+      true -> c_mutating_cow(n, ctx)
+    end
+  end
+
+  # Inside a loop that owns an append-only accumulator: prepend (see c_while).
+  # Strings etc. keep the normal path, so the list test happens at runtime.
+  defp c_rev_append(n, ctx) do
+    var = v(n["receiver"]["name"])
+    {[aq], _, ctx} = c_args(n["arguments"], ctx)
+    {ret, new, kind, arg} = {tmp(), tmp(), tmp(), tmp()}
+
+    # the argument is evaluated first, outside the branch: it may rebind variables
+    {quote do
+       unquote(arg) = unquote(aq)
+
+       unquote(var) =
+         if is_list(unquote(var)) do
+           [unquote(arg) | unquote(var)]
+         else
+           {unquote(ret), unquote(new), unquote(kind)} = RT.mutating(env(), unquote(var), unquote(n["name"]), [unquote(arg)], nil, nil)
+           _ = {unquote(ret), unquote(kind)}
+           unquote(new)
+         end
+     end, ctx}
+  end
+
+  defp c_mutating_cow(n, ctx) do
+    {rq, ctx} = c(n["receiver"], ctx)
+    {aq, kw, ctx} = c_args(n["arguments"], ctx)
+    {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+    mut = with_break(quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq))), tag)
+    ret = tmp()
+    {upd, ctx} = rebind_receiver(n["receiver"], n["name"], mut, n, ctx, ret)
+    {block([upd, ret]), ctx}
+  end
+
+  defp rebind_receiver(recv, name, mut, n, ctx, ret \\ Macro.var(:_, nil)) do
+    new = tmp()
+    kind = tmp()
+    head = quote(do: {unquote(ret), unquote(new), unquote(kind)} = unquote(mut))
+
+    case recv do
+      %{"type" => "local_variable_read_node", "name" => var} ->
+        if MapSet.member?(ctx.captured, var) do
+          {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.captured_error(unquote(var))))]), ctx}
+        else
+          new = if MapSet.member?(ctx.vecs, var), do: quote(do: RT.to_vec(unquote(new))), else: new
+          {block([head, quote(do: unquote(v(var)) = unquote(new))]), ctx}
+        end
+
+      %{"type" => "instance_variable_read_node", "name" => iv} ->
+        if (ctx.init? or ctx.mut?) and ctx.kind == :instance do
+          {block([head, quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(iv)), unquote(new))})]), ctx}
+        else
+          {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.ivar_error(unquote(iv))))]), ctx}
+        end
+
+      r when r == nil or (is_map(r) and :erlang.map_get("type", r) == "self_node") ->
+        if (ctx.init? or ctx.mut?) and ctx.kind == :instance,
+          do: {block([head, quote(do: rb_self = unquote(new))]), ctx},
+          else: {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
+
+      # a literal receiver (`{a: 1}.merge!(h)`): nothing else can see it, so the
+      # mutation is just its result
+      %{"type" => t} when t in ~w(hash_node array_node string_node interpolated_string_node) ->
+        {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
+
+      _ ->
+        _ = n
+        {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.temp_mutation_error(unquote(name))))]), ctx}
+    end
+  end
+
+  defp c_index_write(n, ctx, op) do
+    if vec_local?(n["receiver"], ctx) and not MapSet.member?(ctx.captured, n["receiver"]["name"]) and plain_args(n, 1),
+      do: c_vec_index_write(n, ctx, op),
+      else: c_index_write_cow(n, ctx, op)
+  end
+
+  defp c_vec_index_write(n, ctx, op) do
+    var = v(n["receiver"]["name"])
+    {[iq], _, ctx} = c_args(n["arguments"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    {idx, cur, val} = {tmp(), tmp(), tmp()}
+
+    value =
+      case op do
+        :or -> quote(do: unquote(cur) || unquote(rhs))
+        o -> elem(c_binop(o, %{"type" => "__q__", "q" => cur}, %{"type" => "__q__", "q" => rhs}, ctx), 0)
+      end
+
+    {block([
+       quote(do: unquote(idx) = unquote(iq)),
+       quote(do: unquote(cur) = unquote(vget_q(var, idx))),
+       quote(do: unquote(val) = unquote(value)),
+       quote(do: {_, unquote(var)} = unquote(vset_q(var, idx, val))),
+       val
+     ]), ctx}
+  end
+
+  defp c_index_write_cow(n, ctx, op) do
+    {r, ctx} = c(n["receiver"], ctx)
+    {aq, _, ctx} = c_args(n["arguments"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    cur = tmp()
+    val = tmp()
+    idx = tmp()
+
+    value =
+      case op do
+        :or -> quote(do: unquote(cur) || unquote(rhs))
+        o -> quote(do: RT.op(env(), unquote(o), unquote(cur), unquote(rhs)))
+      end
+
+    mut = quote(do: RT.mutating(env(), unquote(r), "[]=", unquote(idx) ++ [unquote(val)], nil, nil))
+    {upd, ctx} = rebind_receiver(n["receiver"], "[]=", mut, n, ctx)
+
+    {block([
+       quote(do: unquote(idx) = unquote(aq)),
+       quote(do: unquote(cur) = RT.call(env(), unquote(r), "[]", unquote(idx), nil, nil)),
+       quote(do: unquote(val) = unquote(value)),
+       upd,
+       val
+     ]), ctx}
+  end
+
+  # "Hash"/"Array"/"String" when the class extends one of them
+  defp value_base(ctx, name) do
+    Enum.find_value(Stream.iterate(name, &(ctx.classes[&1] && ctx.classes[&1].sup)) |> Enum.take(50), fn
+      c when c in ["Hash", "Array", "String"] -> c
+      _ -> nil
+    end)
+  end
+
+  defp c_super(aq, kw, bq, n, ctx) do
+    info = ctx.classes[ctx.class] || unsupported(n, "super outside a class")
+    name = ctx.method
+
+    cond do
+      ctx.init? ->
+        case Enum.find(chain(ctx, info.sup), &Map.has_key?(&1.methods, "initialize")) do
+          nil ->
+            {quote(do: rb_self = RT.super_default_init(env(), rb_self, unquote(info.sup), unquote(aq), unquote(kw))), ctx}
+
+          owner ->
+            {quote(do: rb_self = unquote(owner.mod).rb_initialize(rb_self, unquote(aq), unquote(kw), unquote(bq))), ctx}
+        end
+        |> then(fn {q, ctx} -> {block([q, nil]), ctx} end)
+
+      ctx.kind == :class ->
+        case find_method(ctx, info.sup, name, :smethods) do
+          # a mutating-convention method returns {value, self, outs}: take the value
+          {_, owner} when ctx.mconv != nil ->
+            r = tmp()
+            call = dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
+            {block([quote(do: {unquote(r), _, _} = unquote(call)), r]), ctx}
+
+          {_, owner} -> {dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq]), ctx}
+          nil -> unsupported(n, "super into a builtin class method")
+        end
+
+      true ->
+        case find_method(ctx, info.sup, name) do
+          {_, owner} when ctx.mconv != nil ->
+            {r, s2} = {tmp(), tmp()}
+            call = dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq])
+            upd = if ctx.mut?, do: quote(do: rb_self = unquote(s2)), else: quote(do: _ = unquote(s2))
+            {block([quote(do: {unquote(r), unquote(s2), _} = unquote(call)), upd, r]), ctx}
+
+          {_, owner} -> {dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq]), ctx}
+
+          # into the builtin class of `class X < Hash`: may mutate the value
+          nil when ctx.mconv != nil ->
+            if value_base(ctx, info.name) do
+              {r, s2} = {tmp(), tmp()}
+              upd = if ctx.mut?, do: quote(do: rb_self = unquote(s2)), else: quote(do: _ = unquote(s2))
+
+              {block([
+                 quote(do: {unquote(r), unquote(s2)} = RT.value_super(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))),
+                 upd,
+                 r
+               ]), ctx}
+            else
+              {quote(do: RT.obj_builtin(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}
+            end
+
+          nil -> {quote(do: RT.obj_builtin(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}
+        end
+    end
+  end
+end

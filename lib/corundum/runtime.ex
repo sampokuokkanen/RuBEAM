@@ -1,0 +1,528 @@
+defmodule Corundum.Runtime do
+  @moduledoc """
+  Support functions for compiled Corundum code. Fast paths live in the generated
+  code itself; everything here is the slow/generic path, and it reuses the
+  interpreter's core library so compiled and interpreted programs behave the same.
+  """
+  alias Corundum.{Builtins, Obj, RubyError, Values}
+  alias Corundum.Interpreter, as: I
+
+  # --- dispatch ----------------------------------------------------------
+  def call(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
+  def call(env, {:class, _} = r, name, args, kw, blk), do: I.call(r, name, args, kw, blk, env)
+  def call(env, r, name, args, kw, blk) do
+    case ext(env, r, name) do
+      nil -> Builtins.call(r, name, I.with_kw(args, kw), blk, env)
+      {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
+    end
+  end
+
+  @doc "A method a reopened builtin class adds (`class String; def squish`), or nil"
+  def ext(%{program: %{ext: ext}}, r, name) when map_size(ext) > 0 do
+    case Map.get(ext, Corundum.Values.class_of(r)) do
+      %{^name => m} -> m
+      _ -> nil
+    end
+  end
+
+  def ext(_env, _r, _name), do: nil
+
+  def op(env, op, a, b), do: call(env, a, op, [b], nil, nil)
+
+  # Call of a mutating method name (see Corundum.Mutation): returns
+  # {value, new_receiver, [inout args]}. Receivers without such a user method
+  # (builtins, classes lacking it) come back unchanged.
+  def mcall(_env, %Obj{mod: m} = r, name, args, kw, blk, _pos) when m != nil,
+    do: apply(m, String.to_atom("rb_" <> name), [r, args, kw, blk])
+
+  def mcall(env, {:class, _} = r, name, args, kw, blk, pos) do
+    case I.user_method(r, name, env.program, true) do
+      {:compiled, mod, _, _} -> apply(mod, String.to_atom("rs_" <> name), [r, args, kw, blk])
+      _ -> {call(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+    end
+  end
+
+  # a user method's name (e.g. `delete`) called on a builtin value: the builtin
+  # mutation (`@hash.delete(k)` inside a class that defines its own delete)
+  def mcall(env, r, name, args, kw, blk, pos) when not is_struct(r, Obj) do
+    outs = Enum.map(pos, &Enum.at(args, &1))
+
+    case ext(env, r, name) do
+      nil -> builtin_mcall(env, r, name, args, kw, blk, outs)
+      {mod, plain, mut} -> ext_mcall(env, mod, plain, mut, r, name, args, kw, blk, outs)
+    end
+  end
+
+  def mcall(env, r, name, args, kw, blk, pos),
+    do: {call(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+
+  # a reopened builtin's method under the mutating convention (`String#squish!`)
+  defp ext_mcall(env, mod, plain, mut, r, name, args, kw, blk, outs) do
+    if Map.has_key?(env.program.main.__mut__(), name) and function_exported?(mod, mut, 4),
+      do: apply(mod, mut, [r, args, kw, blk]),
+      else: {apply(mod, plain, [r, args, kw, blk]), r, outs}
+  end
+
+  defp builtin_mcall(env, r, name, args, kw, blk, outs) do
+    case Builtins.mutate(r, name, I.with_kw(args, kw), blk, env) do
+      {ret, new} -> {ret, new, outs}
+      :none -> {call(env, r, name, args, kw, blk), r, outs}
+    end
+  end
+
+  # Fallback for a user-defined method name called on an object whose class lacks it.
+  @doc "ENV: the OS environment as a Hash of strings"
+  def os_env, do: {:hash, System.get_env() |> Enum.sort() |> Enum.map(fn {k, v} -> {k, v} end)}
+
+  @doc "defined?(recv.name) / defined?(name): does the method exist"
+  def respond_to?(env, r, name, _private?) do
+    I.user_method(r, name, env.program, false) != nil or Builtins.call(r, "respond_to?", [{:sym, name}], nil, env) == true
+  rescue
+    _ -> false
+  end
+
+  def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, I.with_kw(args, kw), blk, env)
+
+  @doc """
+  `super` (or an inherited method) into the builtin class of a value subclass
+  (`class Headers < Hash; def []=(k, v) = super(k.downcase, v)`): returns
+  `{value, self}`, self updated when the builtin method mutates the value.
+  """
+  def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk) do
+    case Builtins.mutate(s, name, I.with_kw(args, kw), blk, env) do
+      :none -> {obj_builtin(env, s, name, args, kw, blk), s}
+      {ret, new} -> {ret, new}
+    end
+  end
+
+  def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
+
+  def value_obj(obj, base), do: %{obj | ivars: Map.put(obj.ivars, :__value__, Corundum.Values.empty_value(base))}
+
+  @doc """
+  A class module's `$handle_undefined_function`: `rb_<name>` (or `rb_<name>__plain`)
+  for a method the class neither defines nor inherits is the builtin Object
+  method, as the compiler's stubs would have done (a mutating method's form
+  returns `{value, self, inout args}`).
+  """
+  def missing_method(env, mod, fun, [s, a, k, b] = args, mut) do
+    case Atom.to_string(fun) do
+      "rb_" <> rest ->
+        {name, plain?} =
+          if String.ends_with?(rest, "__plain"),
+            do: {binary_part(rest, 0, byte_size(rest) - 7), true},
+            else: {rest, false}
+
+        case not plain? and Map.get(mut, name) do
+          inout when is_list(inout) ->
+            {v, s} = value_super(env, s, name, a, k, b)
+            {v, s, Enum.map(inout, &Enum.at(a, &1))}
+
+          _ ->
+            obj_builtin(env, s, name, a, k, b)
+        end
+
+      _ ->
+        :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+    end
+  end
+
+  def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+
+  def kernel(env, name, args, kw, blk) do
+    case Builtins.kernel(name, args, kw, blk, env) do
+      {:ok, v} -> v
+      :none -> RubyError.raise!("NoMethodError", "undefined method '#{name}' for main:Object")
+    end
+  end
+
+  def new(env, {:class, c}, args, kw, blk), do: I.construct(c, args, kw, blk, env)
+
+  def yield_block(_env, blk, args) when is_function(blk, 1), do: blk.(args)
+  def yield_block(env, blk, args), do: I.call_block(blk, args, env)
+
+  # Mutator sugar: returns {return_value, new_receiver, :mutated | :called}
+  # Builtin values can't have user methods (classes are closed): skip the lookup.
+  def mutating(env, recv, name, args, kw, blk)
+      when not is_struct(recv, Obj) and not (is_tuple(recv) and tuple_size(recv) == 2 and elem(recv, 0) == :class) do
+    case ext(env, recv, name) do
+      nil ->
+        builtin_mutating(env, recv, name, args, kw, blk)
+
+      {mod, plain, mut} ->
+        case ext_mcall(env, mod, plain, mut, recv, name, args, kw, blk, []) do
+          {v, new, _} when new !== recv -> {v, new, :mutated}
+          {v, _, _} -> {v, recv, :called}
+        end
+    end
+  end
+
+  # a compiled class's own mutating method (`Headers#[]=`): keep the new self
+  def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil do
+    if I.user_method(recv, name, env.program, false) do
+      case Map.get(m.__mut__(), name) do
+        nil ->
+          {call(env, recv, name, args, kw, blk), recv, :called}
+
+        _ ->
+          {v, new, _} = apply(m, String.to_atom("rb_" <> name), [recv, args, kw, blk])
+          {v, new, :mutated}
+      end
+    else
+      case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+        :none -> {call(env, recv, name, args, kw, blk), recv, :called}
+        {ret, new} -> {ret, new, :mutated}
+      end
+    end
+  end
+
+  def mutating(env, recv, name, args, kw, blk) do
+    if I.user_method(recv, name, env.program, false) do
+      {call(env, recv, name, args, kw, blk), recv, :called}
+    else
+      case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+        :none -> {call(env, recv, name, args, kw, blk), recv, :called}
+        {ret, new} -> {ret, new, :mutated}
+      end
+    end
+  end
+
+  defp builtin_mutating(env, recv, name, args, kw, blk) do
+    case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+      :none -> {call(env, recv, name, args, kw, blk), recv, :called}
+      {ret, new} -> {ret, new, :mutated}
+    end
+  end
+
+  def temp_mutation_error(name),
+    do: RubyError.raise!("ImmutableError", "can't call '#{name}' on a temporary value: there's no variable to rebind. Assign the result instead")
+
+  def captured_error(name) do
+    RubyError.raise!(
+      "ImmutableError",
+      "can't reassign '#{name}' inside a block: blocks capture values, not variables. " <>
+        "Return a value instead (map / reduce / sum / tally / group_by)"
+    )
+  end
+
+  def block_ivar_error(name) do
+    RubyError.raise!(
+      "ImmutableError",
+      "can't assign #{name} here: a block holds a copy of self, so there's no variable to rebind. " <>
+        "Mutate in a method body, or return a copy with `with(#{String.trim_leading(name, "@")}: ...)`"
+    )
+  end
+
+  def ivar_error(name) do
+    attr = String.trim_leading(name, "@")
+
+    RubyError.raise!(
+      "ImmutableError",
+      "can't assign #{name} outside initialize: objects are immutable. Return a copy with `with(#{attr}: ...)`"
+    )
+  end
+
+  # Class-level instance variables (`@x` in class methods and class/module bodies,
+  # `class << self; attr_accessor`) are the program's shared mutable state, as in
+  # Ruby: kept in persistent_term so every process (e.g. every request) sees them.
+  # Writes are expensive on the BEAM (a global scan), which suits configuration
+  # and memoization: written rarely, read often.
+  def civar(main, {:class, c}, name), do: :persistent_term.get({:corundum_civar, main, c, name}, nil)
+  def civar(_main, %Obj{ivars: iv}, name), do: Map.get(iv, name)
+  def civar(_main, _, _), do: nil
+
+  def set_civar(main, {:class, c}, name, v) do
+    key = {:corundum_civar, main, c, name}
+    if :persistent_term.get(key, :__unset) !== v, do: :persistent_term.put(key, v)
+    v
+  end
+
+  def set_civar(_main, _self, name, _v), do: ivar_error(Atom.to_string(name))
+
+  def kw_or_nil([]), do: nil
+  def kw_or_nil(kw), do: kw
+
+  def set_tvar(owner, name, v) do
+    Process.put({:corundum_tvar, owner, name}, {:set, v})
+    v
+  end
+
+  @doc "thread_mattr_accessor: per process, defaulting to the class-level default"
+  def tvar(main, owner, name) do
+    case Process.get({:corundum_tvar, owner, name}) do
+      {:set, v} -> v
+      nil -> civar(main, {:class, owner}, String.to_atom("@@__thread_default_" <> name))
+    end
+  end
+
+  def ivar(%Obj{ivars: iv}, name), do: Map.get(iv, name)
+  # name is an atom (:"@x"), resolved at compile time
+  def ivar(_, _), do: nil
+
+  def raise_error(class, msg), do: RubyError.raise!(class, msg)
+
+  # --- values --------------------------------------------------------------
+  def to_s(_env, s) when is_binary(s), do: s
+  def to_s(_env, i) when is_integer(i), do: Integer.to_string(i)
+  def to_s(env, v), do: I.to_s(v, env)
+
+  def to_list(v), do: Values.to_list(v)
+
+  def hash(pairs), do: {:hash, Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)}
+
+  def hash_merge(pairs, {:hash, other}), do: Enum.reduce(other, pairs, fn {k, v}, acc -> Values.h_put(acc, k, v) end)
+
+  # Block argument normalisation (procs are lenient; auto-splat a single array).
+  def arg1([x | _]), do: x
+  def arg1([]), do: nil
+
+  def block_args(args, n) do
+    args =
+      case args do
+        [l] when is_list(l) and n > 1 -> l
+        _ -> args
+      end
+
+    pad(args, n)
+  end
+
+  def lambda_args(args, n) do
+    if length(args) != n,
+      do: RubyError.raise!("ArgumentError", "wrong number of arguments (given #{length(args)}, expected #{n})"),
+      else: args
+  end
+
+  defp pad(args, n) do
+    len = length(args)
+
+    cond do
+      len == n -> args
+      len > n -> Enum.take(args, n)
+      true -> args ++ List.duplicate(nil, n - len)
+    end
+  end
+
+  def mlhs(v, n) when is_list(v), do: pad(v, n)
+  def mlhs(v, n), do: pad([v], n)
+
+  def mlhs_rest(v, n) do
+    l = if is_list(v), do: v, else: [v]
+    {heads, rest} = Enum.split(l, n)
+    pad(heads, n) ++ [rest]
+  end
+
+  # --- method binding (general shape) ----------------------------------------
+  @undef :__corundum_undef__
+  def undef, do: @undef
+
+  def bind(name, args, kw, nreq, nopt, rest?, kw?) do
+    {args, kw} = if not kw? and kw != nil, do: {args ++ [{:hash, kw}], nil}, else: {args, kw}
+    n = length(args)
+
+    if n < nreq or (not rest? and n > nreq + nopt) do
+      expected =
+        cond do
+          rest? -> "#{nreq}+"
+          nopt > 0 -> "#{nreq}..#{nreq + nopt}"
+          true -> "#{nreq}"
+        end
+
+      RubyError.raise!("ArgumentError", "wrong number of arguments (given #{n}, expected #{expected}) in '#{name}'")
+    end
+
+    {fixed, rest} = Enum.split(args, nreq + nopt)
+    fixed = fixed ++ List.duplicate(@undef, nreq + nopt - length(fixed))
+    {fixed, rest, kw || []}
+  end
+
+  def check_kw(pairs, known) do
+    case for({{:sym, k}, _} <- pairs, k not in known, do: k) do
+      [] -> :ok
+      [u | _] -> RubyError.raise!("ArgumentError", "unknown keyword: :#{u}")
+    end
+  end
+
+  @doc "`**opts`: the keyword arguments not named by the method, as a Hash"
+  def kw_rest(pairs, known), do: {:hash, for({{:sym, k}, _} = kv <- pairs, k not in known, do: kv) ++ for({k, _} = kv <- pairs, not match?({:sym, _}, k), do: kv)}
+
+  def kwget(pairs, name) do
+    case List.keyfind(pairs, {:sym, name}, 0) do
+      {_, v} -> {:ok, v}
+      nil -> :error
+    end
+  end
+
+  def missing_kw(name), do: RubyError.raise!("ArgumentError", "missing keyword: :#{name}")
+
+  def arity_error(name, given, expected),
+    do: RubyError.raise!("ArgumentError", "wrong number of arguments (given #{given}, expected #{expected}) in '#{name}'")
+
+  def type_error(name, sig, args) do
+    got = Enum.map_join(args, ", ", &Values.class_of/1)
+    RubyError.raise!("TypeError", "#{name} expects #{sig}, got (#{got})")
+  end
+
+  def return_type_error(name, sig, v),
+    do: RubyError.raise!("TypeError", "#{name} must return #{sig}, returned #{Values.class_of(v)}")
+
+  # --- objects -----------------------------------------------------------
+  def default_init(env, obj, args, kw), do: I.default_init(obj, args, kw, env)
+
+  def super_default_init(env, %Obj{} = self, sup, args, kw) do
+    base = I.default_init(%Obj{class: sup}, args, kw, env)
+    %{self | ivars: Map.merge(self.ivars, base.ivars)}
+  end
+
+  # --- constants ---------------------------------------------------------
+  def const_set(main, name, v) do
+    key = {main, name}
+
+    if :persistent_term.get(key, @undef) != @undef,
+      do: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
+
+    :persistent_term.put(key, v)
+    v
+  end
+
+  # Module-body constant building (see Namespaces): rebinding is allowed only
+  # for these hoisted statements, which run before anything can read the value.
+  def const_mutate(env, main, name, op, args) do
+    {ret, new, _} = mutating(env, const_get(main, name), op, args, nil, nil)
+    :persistent_term.put({main, name}, new)
+    ret
+  end
+
+  def const_get(main, name) do
+    case :persistent_term.get({main, name}, @undef) do
+      @undef -> RubyError.raise!("NameError", "uninitialized constant #{name}")
+      v -> v
+    end
+  end
+
+  # --- case / rescue -------------------------------------------------------
+  def case_eq(env, pat, v), do: Values.truthy(call(env, pat, "===", [v], nil, nil))
+
+  def exc_match?(env, exc, classes), do: Enum.any?(classes, &Values.is_a?(exc, &1, env.program))
+
+  @doc "A rescue list with splats or class values -> class names"
+  def rescue_names(items) do
+    Enum.flat_map(items, fn
+      {:splat, xs} -> Enum.map(Values.to_list(xs), &rescue_name/1)
+      x -> [rescue_name(x)]
+    end)
+  end
+
+  defp rescue_name(n) when is_binary(n), do: n
+  defp rescue_name({:class, n}), do: n
+  defp rescue_name(other), do: RubyError.raise!("TypeError", "class or module required for rescue clause, got #{inspect(other)}")
+
+  # ------------------------------------------------------------------
+  # Vec-mode locals. The compiler keeps some array locals as vecs: a tuple when
+  # small, a persistent vector (Corundum.PVec) beyond that. A vec never leaves its variable: every
+  # read outside these functions goes through unvec/1. Each function falls back
+  # to normal dispatch when the variable holds something else (e.g. a String).
+  # ------------------------------------------------------------------
+  # Receivers c_iter can loop over directly (checked once per loop).
+  def iterable?(r) when is_list(r), do: true
+  def iterable?({:range, a, b, _}) when is_integer(a) and is_integer(b), do: true
+  def iterable?({:hash, _}), do: true
+  def iterable?({:dhash, _, _}), do: true
+  # an instance of `class X < Hash` (or Array) without its own each: its value
+  def iterable?(%Obj{ivars: %{__value__: v}, mod: m}) when m != nil, do: not function_exported?(m, :rb_each, 4) and iterable?(v)
+  def iterable?(_), do: false
+
+  def hash?({:hash, _}), do: true
+  def hash?({:dhash, _, _}), do: true
+  def hash?(_), do: false
+
+  def vec?({:vt, _}), do: true
+  def vec?({:pv, _, _, _}), do: true
+  def vec?(_), do: false
+
+  # Two physical forms: {:vt, tuple} for small arrays (O(1) reads, cheap copies)
+  # and a 32-way persistent vector beyond @small elements (2–3 elem calls per
+  # read, one 32-tuple copied per level on write).
+  @small 32
+  defguard is_vec(a) when is_tuple(a) and (elem(a, 0) == :vt or elem(a, 0) == :pv)
+
+  alias Corundum.PVec
+
+  def to_vec(l) when is_list(l) and length(l) <= @small, do: {:vt, List.to_tuple(l)}
+  def to_vec(l) when is_list(l), do: PVec.from_list(l)
+  def to_vec(x), do: x
+
+  def unvec({:vt, t}), do: Tuple.to_list(t)
+  def unvec({:pv, _, _, _} = a), do: PVec.to_list(a)
+  def unvec(x), do: x
+
+  defp promote({:vt, t}), do: PVec.from_list(Tuple.to_list(t))
+
+  def vget(_env, {:vt, t}, i) when is_integer(i) do
+    n = tuple_size(t)
+    i = if i < 0, do: i + n, else: i
+    if i >= 0 and i < n, do: elem(t, i), else: nil
+  end
+
+  def vget(_env, {:pv, n, _, _} = a, i) when is_integer(i) do
+    i = if i < 0, do: i + n, else: i
+    if i >= 0 and i < n, do: PVec.get(a, i), else: nil
+  end
+
+  def vget(env, a, i), do: call(env, unvec(a), "[]", [i], nil, nil)
+
+  # -> {assigned_value, new_var_value}
+  def vset(env, {:vt, t} = a, i, v) when is_integer(i) do
+    n = tuple_size(t)
+    j = if i < 0, do: i + n, else: i
+
+    cond do
+      j < 0 -> RubyError.raise!("IndexError", "index #{i} too small for array; minimum: -#{n}")
+      j < n -> {v, {:vt, put_elem(t, j, v)}}
+      j == n and n < @small -> {v, {:vt, :erlang.append_element(t, v)}}
+      true -> vset(env, promote(a), i, v)
+    end
+  end
+
+  def vset(_env, {:pv, n, _, _} = a, i, v) when is_integer(i) do
+    j = if i < 0, do: i + n, else: i
+    if j < 0, do: RubyError.raise!("IndexError", "index #{i} too small for array; minimum: -#{n}")
+    {v, PVec.set_any(a, j, v)}
+  end
+
+  def vset(env, a, i, v) do
+    {ret, new, _} = mutating(env, unvec(a), "[]=", [i, v], nil, nil)
+    {ret, to_vec(new)}
+  end
+
+  def vpush(_env, {:vt, t}, x) when tuple_size(t) < @small, do: {:vt, :erlang.append_element(t, x)}
+  def vpush(env, {:vt, _} = a, x), do: vpush(env, promote(a), x)
+  def vpush(_env, {:pv, _, _, _} = a, x), do: PVec.push(a, x)
+
+  def vpush(env, a, x) do
+    {_, new, _} = mutating(env, a, "<<", [x], nil, nil)
+    to_vec(new)
+  end
+
+  # -> {popped, new_var_value}
+  def vpop(_env, {:vt, t} = a) do
+    case tuple_size(t) do
+      0 -> {nil, a}
+      n -> {elem(t, n - 1), {:vt, :erlang.delete_element(n, t)}}
+    end
+  end
+
+  def vpop(_env, {:pv, 0, _, _} = a), do: {nil, a}
+  def vpop(_env, {:pv, _, _, _} = a), do: PVec.pop(a)
+
+  def vpop(env, a) do
+    {ret, new, _} = mutating(env, unvec(a), "pop", [], nil, nil)
+    {ret, to_vec(new)}
+  end
+
+  def vcall(_env, {:vt, t}, n) when n in ["size", "length"], do: tuple_size(t)
+  def vcall(_env, {:pv, size, _, _}, n) when n in ["size", "length"], do: size
+  def vcall(env, a, "empty?") when is_vec(a), do: vcall(env, a, "size") == 0
+  def vcall(env, a, "first") when is_vec(a), do: vget(env, a, 0)
+  def vcall(env, a, "last") when is_vec(a), do: vget(env, a, -1)
+  def vcall(env, a, n), do: call(env, unvec(a), n, [], nil, nil)
+end

@@ -1,0 +1,41 @@
+"library"
+3
+["Dune", "Emma"]
+"L'Étranger"
+3.0
+["1", "2", "3"]
+"1942"
+[["1", "Dune", 1965], ["2", "L'Étranger", 1942], ["3", "Emma", 1815]]
+"2"
+"library"
+"3"
+"1"
+["title", "year"]
+{"id" => "2", "lang" => "fr"}
+["book", "library", "document"]
+5722
+<book id="1" lang="en">
+  <title>Dune</title>
+  <year>1965</year>
+</book>
+"a"
+false
+"x"
+strict raises: Nokogiri::XML::SyntaxError
+<?xml version="1.0"?>
+<r>
+  <x>1</x>
+  <y/>
+</r>
+"Shop & Co"
+3
+["/a", "/c"]
+[["Apple", 1.2], ["Banana", 0.5], ["Cherry", 3.0]]
+"Products"
+"Apple"
+"Banana"
+"Total items: 3Thanks!"
+["Apple", "Cherry"]
+["Apple", "Banana", "Cherry"]
+true
+true

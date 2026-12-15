@@ -1,0 +1,1022 @@
+defmodule Corundum.Compiler.Namespaces do
+  @moduledoc """
+  Flattens `module` nesting before compilation. Classes are closed and modules
+  are namespaces, so all of this is static:
+
+    * `module Text; module Levenshtein; ...; end; end` becomes a class node named
+      `"Text::Levenshtein"` marked `"__module"`. Under `extend self` /
+      `module_function` its `def`s become module functions (`def self.x`).
+    * classes inside modules are hoisted with their full name (`"Text::WhiteSimilarity"`)
+    * constant writes inside modules are hoisted (in order) as `"Text::X" = ...`
+
+  Every hoisted class carries `"__lex"`: its lexical constant scopes, innermost
+  first (`["Text::WhiteSimilarity", "Text"]`), which the compiler uses to resolve
+  constant references like Ruby does.
+  """
+
+  alias Corundum.Compiler.Unsupported
+
+  def flatten(stmts) do
+    stmts = stmts |> Corundum.Compiler.Structs.run() |> Enum.map(&builtin_module/1)
+    # every constant the program defines, for compile-time `defined?(X)`
+    Process.put({__MODULE__, :known}, known_constants(stmts, [], MapSet.new()))
+    stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> mixins()
+  end
+
+  # `module Enumerable` / `module Comparable` add methods to every class that
+  # includes them (Array, Hash, String…): compiled like a reopened builtin class.
+  # `module Kernel` methods are Object's.
+  defp builtin_module(%{"type" => "module_node", "constant_path" => %{"type" => "constant_read_node", "name" => m}} = n)
+       when m in ["Enumerable", "Comparable", "Kernel"] do
+    name = if m == "Kernel", do: "Object", else: m
+
+    n
+    |> Map.merge(%{
+      "type" => "class_node",
+      "name" => name,
+      "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => n["line"]},
+      "superclass" => nil,
+      "__builtin_module" => m
+    })
+  end
+
+  defp builtin_module(n), do: n
+
+  defp known_constants(%{"type" => t} = n, lex, acc) when t in ["class_node", "module_node"] do
+    name = path_name(n["constant_path"]) || n["name"]
+    full = Enum.join(Enum.reverse([name | lex]), "::")
+    acc = acc |> MapSet.put(name) |> MapSet.put(full)
+    known_constants(n["body"], [name | lex], acc)
+  end
+
+  defp known_constants(%{"type" => "constant_write_node", "name" => name}, lex, acc),
+    do: acc |> MapSet.put(name) |> MapSet.put(Enum.join(Enum.reverse([name | lex]), "::"))
+
+  defp known_constants(%{"type" => "def_node"}, _lex, acc), do: acc
+  defp known_constants(%{"type" => _} = n, lex, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> known_constants(v, lex, acc) end)
+  defp known_constants(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &known_constants(&1, lex, &2))
+  defp known_constants(_, _lex, acc), do: acc
+
+  # `defined?(X)` / `defined?(A::B)` with a constant: true/false at compile time
+  # (the program is closed), nil when it isn't a constant test
+  defp static_defined(%{"type" => "defined_node", "value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = d),
+    do: static_defined(%{d | "value" => inner})
+
+  defp static_defined(%{"type" => "defined_node", "value" => %{"type" => t} = v}) when t in ["constant_read_node", "constant_path_node"] do
+    name = if t == "constant_read_node", do: v["name"], else: path_name(v)
+    known = Process.get({__MODULE__, :known}, MapSet.new())
+    name = String.trim_leading(name || "", "::")
+
+    name != "" and
+      (Corundum.Values.builtin?(name) or Map.has_key?(Corundum.Values.globals(), name) or MapSet.member?(known, name) or
+         MapSet.member?(known, name |> String.split("::") |> List.last()))
+  end
+
+  # `defined?(OpenSSL.fixed_length_secure_compare)`: false when the receiver
+  # constant doesn't exist (otherwise it depends on the method: undecided)
+  defp static_defined(%{"type" => "defined_node", "value" => %{"type" => "call_node", "receiver" => %{"type" => rt} = r}} = d)
+       when rt in ["constant_read_node", "constant_path_node"] do
+    if static_defined(%{d | "value" => r}), do: nil, else: false
+  end
+
+  defp static_defined(%{"type" => "and_node", "left" => l, "right" => r}) do
+    case static_defined(l) do
+      false -> false
+      true -> static_defined(r)
+      nil -> nil
+    end
+  end
+
+  defp static_defined(%{"type" => "parentheses_node", "body" => %{"type" => "statements_node", "body" => [e]}}), do: static_defined(e)
+  defp static_defined(_), do: nil
+
+  defp defines_tested?(st, %{"type" => "defined_node", "value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = d),
+    do: defines_tested?(st, %{d | "value" => inner})
+
+  defp defines_tested?(st, %{"type" => "defined_node", "value" => v}) do
+    tested = (v["type"] == "constant_read_node" && v["name"]) || path_name(v)
+    last = tested && tested |> String.split("::") |> List.last()
+
+    case st do
+      %{"type" => "constant_write_node", "name" => ^last} -> true
+      %{"type" => t} = d when t in ["class_node", "module_node"] -> (path_name(d["constant_path"]) || d["name"]) in [tested, last]
+      _ -> false
+    end
+  end
+
+  defp defines_tested?(_, _), do: false
+
+  # A class may be reopened to add to it (methods, includes, constants), as long
+  # as no method is defined twice: the program is still closed (every reopening is
+  # known at compile time), there is just no monkey patching.
+  defp merge_classes(nodes) do
+    {out, _} =
+      Enum.reduce(nodes, {[], %{}}, fn
+        %{"type" => "class_node", "name" => name} = c, {out, seen} when not is_map_key(c, "__module") ->
+          case seen do
+            %{^name => idx} ->
+              prev = Enum.at(out, idx)
+              old = body_of(prev)
+              new = body_of(c)
+              key = fn d -> {d["receiver"] != nil, d["name"]} end
+              defs = fn b -> MapSet.new(for %{"type" => "def_node"} = d <- b, do: key.(d)) end
+
+              # a Corundum patch (shims/patches/*.after.rb) may replace a gem's method
+              patched = MapSet.new(for %{"type" => "def_node", "__patch" => true} = d <- new, do: key.(d))
+              old = Enum.reject(old, &(match?(%{"type" => "def_node"}, &1) and MapSet.member?(patched, key.(&1))))
+
+              # redefinitions: the later one wins, in body order (see aliases/1)
+              _ = defs
+
+              sup = superclass_name(prev) || superclass_name(c)
+
+              if superclass_name(prev) && superclass_name(c) && superclass_name(prev) != superclass_name(c),
+                do: raise(Unsupported, message: "superclass mismatch for class #{name}", line: c["line"])
+
+              merged =
+                prev
+                |> Map.put("body", %{"type" => "statements_node", "body" => old ++ new, "line" => prev["line"]})
+                |> Map.put("superclass", if(sup, do: prev["superclass"] || c["superclass"]))
+
+              {List.replace_at(out, idx, merged), seen}
+
+            _ ->
+              {out ++ [c], Map.put(seen, name, length(out))}
+          end
+
+        other, {out, seen} ->
+          {out ++ [other], seen}
+      end)
+
+    out
+  end
+
+  defp body_of(%{"body" => %{"body" => b}}) when is_list(b), do: b
+  defp body_of(_), do: []
+  defp superclass_name(%{"superclass" => nil}), do: nil
+  defp superclass_name(%{"superclass" => sc}), do: path_name(sc)
+  defp superclass_name(_), do: nil
+
+  # `include M` copies M's instance methods into the class (the class's own
+  # methods win, as in Ruby). Modules nobody includes keep only module functions.
+  defp calls_super?(%{"type" => t}) when t in ["super_node", "forwarding_super_node"], do: true
+  defp calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
+  defp calls_super?(%{} = n), do: Enum.any?(Map.values(n), &calls_super?/1)
+  defp calls_super?(list) when is_list(list), do: Enum.any?(list, &calls_super?/1)
+  defp calls_super?(_), do: false
+
+  defp super_to_call(%{"name" => name, "parameters" => ps} = d) do
+    target = "__super_" <> name
+    %{d | "body" => rewrite_super(d["body"], target, forwarded_args(ps))}
+  end
+
+  defp rewrite_super(%{"type" => "forwarding_super_node"} = n, target, {args, blk}),
+    do: super_call(n, target, args, n["block"] || blk)
+
+  defp rewrite_super(%{"type" => "super_node"} = n, target, _fwd),
+    do: super_call(n, target, (n["arguments"] && n["arguments"]["arguments"]) || [], n["block"])
+
+  defp rewrite_super(%{"type" => t} = n, _target, _fwd) when t in ~w(def_node class_node module_node), do: n
+  defp rewrite_super(%{} = n, target, fwd), do: Map.new(n, fn {k, v} -> {k, rewrite_super(v, target, fwd)} end)
+  defp rewrite_super(list, target, fwd) when is_list(list), do: Enum.map(list, &rewrite_super(&1, target, fwd))
+  defp rewrite_super(other, _target, _fwd), do: other
+
+  defp super_call(n, target, args, blk) do
+    l = n["line"]
+
+    %{"type" => "call_node", "receiver" => nil, "name" => target, "line" => l, "block" => blk, "safe_navigation" => false,
+      "arguments" => if(args == [], do: nil, else: %{"type" => "arguments_node", "arguments" => args, "line" => l})}
+  end
+
+  # bare `super`: the method's own parameters, passed on
+  defp forwarded_args(nil), do: {[], nil}
+
+  defp forwarded_args(ps) do
+    read = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => 0} end
+    pos = for(%{"name" => n} <- ps["requireds"] || [], do: read.(n)) ++ for(%{"name" => n} <- ps["optionals"] || [], do: read.(n))
+    rest = if (r = ps["rest"]) && r["name"], do: [%{"type" => "splat_node", "expression" => read.(r["name"]), "line" => 0}], else: []
+    blk = if (b = ps["block"]) && b["name"], do: %{"type" => "block_argument_node", "expression" => read.(b["name"]), "line" => 0}
+    {pos ++ rest, blk}
+  end
+
+  # `Range.prepend(M)` / `prepend M` in a class body, resolved statically: M's
+  # methods replace the class's, whose own versions stay as __prepended_<name>
+  # for M's `super` (into a builtin method, `super` stays as it is)
+  defp prepends(nodes, table) do
+    {top, nodes} =
+      Enum.split_with(nodes, &match?(%{"type" => "call_node", "name" => "prepend", "receiver" => %{"type" => t}} when t in ["constant_read_node", "constant_path_node"], &1))
+
+    by_class =
+      Enum.reduce(top, %{}, fn c, acc ->
+        mods = (c["arguments"] && c["arguments"]["arguments"]) || []
+        Map.update(acc, path_name(c["receiver"]), mods, &(&1 ++ mods))
+      end)
+
+    known = MapSet.new(for %{"type" => "class_node", "name" => n} <- nodes, do: n)
+
+    extra =
+      for {cname, _} <- by_class, not MapSet.member?(known, cname) do
+        %{"type" => "class_node", "name" => cname, "line" => 0, "superclass" => nil,
+          "constant_path" => %{"type" => "constant_read_node", "name" => cname, "line" => 0},
+          "body" => %{"type" => "statements_node", "body" => [], "line" => 0}}
+      end
+
+    Enum.map(nodes ++ extra, fn
+      %{"type" => "class_node", "name" => cname, "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
+        {inline, body} =
+          Enum.split_with(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
+
+        mods = Enum.flat_map(inline, &((&1["arguments"] && &1["arguments"]["arguments"]) || [])) ++ Map.get(by_class, cname, [])
+
+        body =
+          Enum.reduce(mods, body, fn m, body ->
+            case resolve_mixin(path_name(m), c["__lex"] || [], table) do
+              # a module that isn't in the program (e.g. patched away): nothing to add
+              nil -> body
+              full -> prepend_defs(body, table[full])
+            end
+          end)
+
+        %{c | "body" => %{b | "body" => body}}
+
+      other ->
+        other
+    end)
+  end
+
+  defp prepend_defs(body, pdefs) do
+    own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
+
+    renamed =
+      Enum.map(body, fn
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d ->
+          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => "__prepended_" <> n}, else: d
+
+        st ->
+          st
+      end)
+
+    added =
+      Enum.map(pdefs, fn
+        %{"type" => "def_node", "name" => n, "parameters" => ps} = d ->
+          if MapSet.member?(own, n),
+            do: %{d | "body" => rewrite_super(d["body"], "__prepended_" <> n, forwarded_args(ps))},
+            else: d
+
+        st ->
+          st
+      end)
+
+    renamed ++ added
+  end
+
+  # modules including modules: the included methods first, the module's own
+  # (later) win; transitively, each module expanded once
+  defp expand_includes(table) do
+    Enum.reduce(Map.keys(table), table, fn name, t -> elem(expand_one(name, t, []), 1) end)
+  end
+
+  defp expand_one(name, table, stack) do
+    defs = Map.get(table, name, [])
+
+    if name in stack or not Enum.any?(defs, &match?(%{"type" => "__module_include"}, &1)) do
+      {Enum.reject(defs, &match?(%{"type" => "__module_include"}, &1)), table}
+    else
+      {out, table} =
+        Enum.reduce(defs, {[], table}, fn
+          %{"type" => "__module_include", "mods" => mods, "__lex" => lex}, {out, table} ->
+            Enum.reduce(mods, {out, table}, fn m, {out, table} ->
+              case resolve_mixin(path_name(m), lex, table) do
+                nil -> {out, table}
+                full ->
+                  {inc, table} = expand_one(full, table, [name | stack])
+                  {out ++ inc, table}
+              end
+            end)
+
+          d, {out, table} ->
+            {out ++ [d], table}
+        end)
+
+      # own definitions replace included ones of the same name
+      own = MapSet.new(for %{"type" => "def_node", "name" => n} <- defs, do: n)
+      {incl, mine} = Enum.split_with(out, &(not Enum.member?(defs, &1)))
+      out = Enum.reject(incl, &(&1["type"] == "def_node" and MapSet.member?(own, &1["name"]))) ++ mine
+      {out, Map.put(table, name, out)}
+    end
+  end
+
+  defp defs_of(body), do: for(%{"type" => "def_node", "receiver" => nil} = d <- body, do: d)
+
+  defp mixins(nodes) do
+    # module instance methods, tagged with the module's lexical scope (constants in
+    # them resolve there, wherever they're copied to)
+    table =
+      for(%{"__module" => true, "__mixin" => defs, "name" => n} = m <- nodes, into: %{}, do: {n, Enum.map(defs, &Map.put_new(&1, "__lex", m["__lex"] || [n]))})
+      |> Map.merge(
+        # methods added to Enumerable / Comparable: `include Enumerable` copies them
+        for %{"type" => "class_node", "__builtin_module" => bm, "body" => %{"body" => body}} <- nodes, bm != "Kernel", reduce: %{} do
+          acc -> Map.update(acc, bm, defs_of(body), &(&1 ++ defs_of(body)))
+        end
+      )
+    table = expand_includes(table)
+    hooks = included_hooks(nodes, table)
+    nodes = prepends(nodes, table)
+
+    Enum.map(nodes, fn
+      %{"type" => "class_node", "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
+        own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
+
+        # an own method calling `super` into an included module's version of it:
+        # that version is kept as __super_<name>, and the super calls go there
+        supers =
+          for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- body, calls_super?(d["body"]), into: MapSet.new(), do: n
+
+        super_copies =
+          for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} <- body,
+              m <- mods,
+              full = resolve_mixin(path_name(m), c["__lex"] || [], table),
+              d <- table[full],
+              MapSet.member?(supers, d["name"]),
+              into: %{},
+              do: {d["name"], Map.put(d, "name", "__super_" <> d["name"])}
+
+        body =
+          Enum.map(body, fn
+            %{"type" => "def_node", "receiver" => nil, "name" => n} = d when is_map_key(super_copies, n) -> super_to_call(d)
+            st -> st
+          end) ++ Map.values(super_copies)
+
+        included =
+          for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} <- body,
+              m <- mods,
+              full <- Enum.uniq(Enum.filter([builtin_mixin(path_name(m)), resolve_mixin(path_name(m), c["__lex"] || [], table)], & &1)),
+              do: full
+
+        body =
+          Enum.flat_map(body, fn
+            %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc ->
+              {known, rest} =
+                Enum.split_with(mods, fn m -> resolve_mixin(path_name(m), c["__lex"] || [], table) != nil end)
+
+              # Enumerable / Comparable with added methods: copied, and still included
+              rest = rest ++ Enum.filter(known, &builtin_mixin(path_name(&1)))
+
+              copied =
+                Enum.flat_map(known, fn m ->
+                  table[resolve_mixin(path_name(m), c["__lex"] || [], table)]
+                  |> Enum.reject(&MapSet.member?(own, &1["name"]))
+                end)
+
+              if rest == [], do: copied, else: copied ++ [put_in(inc, ["arguments", "arguments"], rest)]
+
+            st ->
+              [st]
+          end)
+
+        # class methods from `extend M` in the class body and from included
+        # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
+        lex = c["__lex"] || []
+
+        extended =
+          (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} <- body,
+               m <- mods, full = resolve_mixin(path_name(m), lex, table), do: full) ++
+            Enum.flat_map(included, &Map.get(hooks, &1, []))
+
+        own_s = MapSet.new(for %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} <- body, do: n)
+
+        class_methods =
+          for x <- Enum.uniq(extended), d <- Map.get(table, x, []), d["type"] == "def_node", not MapSet.member?(own_s, d["name"]),
+              do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+
+        body =
+          Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend"}, &1)) ++ class_methods
+
+        Map.merge(c, %{"body" => %{b | "body" => body}, "__includes" => Enum.reverse(included)})
+
+      other ->
+        other
+    end)
+    |> Enum.map(&Map.delete(&1, "__mixin"))
+  end
+
+  # core modules: nothing to copy (the class defines the methods), but is_a? sees them
+  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "line" => st["line"]}
+
+  defp builtin_mixin(name) when name in ["Enumerable", "Comparable"], do: name
+  defp builtin_mixin(_), do: nil
+
+  # `def self.included(base); base.extend(ClassMethods); end` -> %{module => [extended modules]}
+  defp included_hooks(nodes, table) do
+    for %{"__module" => true, "name" => n, "body" => %{"body" => body}} = m <- nodes,
+        %{"type" => "def_node", "name" => "included", "receiver" => %{"type" => "self_node"}} = d <- body,
+        [param | _] <- [hook_params(d)],
+        %{"type" => "call_node", "name" => "extend", "receiver" => %{"type" => "local_variable_read_node", "name" => ^param},
+          "arguments" => %{"arguments" => mods}} <- body_list(d["body"]),
+        x <- mods,
+        full = resolve_mixin(path_name(x), m["__lex"] || [n], table),
+        reduce: %{} do
+      acc -> Map.update(acc, n, [full], &(&1 ++ [full]))
+    end
+  end
+
+  defp hook_params(%{"parameters" => %{"requireds" => [%{"name" => p} | _]}}), do: [p]
+  defp hook_params(_), do: []
+
+  defp resolve_mixin(nil, _, _), do: nil
+
+  defp resolve_mixin(name, lex, table) do
+    Enum.find_value(lex ++ [nil], fn
+      nil -> if Map.has_key?(table, name), do: name
+      scope -> if Map.has_key?(table, scope <> "::" <> name), do: scope <> "::" <> name
+    end)
+  end
+
+  # A namespace can be reopened to add members (each file of a gem opens
+  # `module Text`); redefining a module function is still an error.
+  defp merge_modules(nodes) do
+    {out, _} =
+      Enum.reduce(nodes, {[], %{}}, fn
+        %{"__module" => true, "name" => name} = m, {out, seen} ->
+          case seen do
+            %{^name => idx} ->
+              prev = Enum.at(out, idx)
+              # a Corundum patch may replace a gem's method
+              patched = fn defs -> MapSet.new(for %{"__patch" => true, "name" => n} <- defs, do: n) end
+              keep = fn defs, p -> Enum.reject(defs, &(is_map(&1) and &1["type"] in ["def_node", nil] and MapSet.member?(p, &1["name"]) and &1["__patch"] != true)) end
+              new = m["body"]["body"]
+              new_mixin = Map.get(m, "__mixin", [])
+              p_funcs = patched.(new)
+              p_mixin = patched.(new_mixin)
+              old = keep.(prev["body"]["body"], p_funcs)
+              old_mixin = keep.(Map.get(prev, "__mixin", []), p_mixin)
+              merged = put_in(prev, ["body", "body"], old ++ new)
+              merged = Map.put(merged, "__mixin", old_mixin ++ new_mixin)
+              {List.replace_at(out, idx, merged), seen}
+
+            _ ->
+              {out ++ [m], Map.put(seen, name, length(out))}
+          end
+
+        other, {out, seen} ->
+          {out ++ [other], seen}
+      end)
+
+    out
+  end
+
+  defp top(%{"type" => "module_node"} = m, lex), do: module(m, lex)
+
+  # `class << Diff::LCS` / `class << self`: singleton methods of that namespace
+  defp top(%{"type" => "singleton_class_node", "expression" => e} = sc, lex) do
+    name = if e["type"] == "self_node", do: hd(lex), else: qualify_path(path_name(e), lex)
+    unless name, do: raise(Unsupported, message: "class << expression (line #{sc["line"]})", line: sc["line"])
+    {defs, consts} = sclass_parts(sc, [name | lex])
+
+    [%{
+       "type" => "class_node",
+       "name" => name,
+       "line" => sc["line"],
+       "superclass" => nil,
+       "__module" => true,
+       "__lex" => [name | lex],
+       "body" => %{"type" => "statements_node", "body" => defs, "line" => sc["line"]}
+     } | consts]
+  end
+
+  # Static guards: `module Diff; end unless defined? Diff` (namespaces are
+  # idempotent), and `unless 0.respond_to?(:positive?)` backports (Corundum's
+  # builtins are current) are resolved at compile time.
+  defp top(%{"type" => "unless_node", "predicate" => %{"type" => "defined_node"}} = u, lex),
+    do: u["statements"] |> body_list() |> Enum.flat_map(&top(&1, lex))
+
+  defp top(%{"type" => "if_node", "predicate" => %{"type" => "defined_node"}}, _lex), do: []
+
+  defp top(%{"type" => "unless_node", "predicate" => %{"type" => "call_node", "name" => "respond_to?"}}, _lex), do: []
+
+  defp top(%{"type" => "class_node"} = c, lex) do
+    full = qualify(path_name(c["constant_path"]) || c["name"], lex)
+    {inner, body} = split_body(c["body"], [full | lex])
+    [Map.merge(c, %{"name" => full, "__lex" => [full | lex], "body" => body}) | inner]
+  end
+
+  # `Rack::VERSION = "1"` at top level: a constant of that namespace
+  defp top(%{"type" => "constant_path_write_node", "target" => target, "value" => v} = w, lex) do
+    case path_name(target) do
+      nil -> [w]
+      name -> [%{"type" => "constant_write_node", "name" => qualify(String.trim_leading(name, "::"), lex), "value" => v, "line" => w["line"], "__lex" => lex}]
+    end
+  end
+
+  defp top(stmt, _lex), do: [stmt]
+
+  defp module(m, lex) do
+    full = qualify(path_name(m["constant_path"]) || m["name"], lex)
+    lex = [full | lex]
+    stmts = m["body"] |> body_list() |> locals_to_consts()
+
+    function_mode? =
+      Enum.any?(stmts, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} -> true
+        %{"type" => "call_node", "receiver" => nil, "name" => "module_function"} -> true
+        _ -> false
+      end)
+
+    {defs, hoisted} =
+      Enum.reduce(stmts, {[], []}, fn st, {defs, hoisted} ->
+        case st do
+          %{"type" => "def_node", "receiver" => nil} = d ->
+            if function_mode?,
+              do: {[%{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}} | defs], hoisted},
+              else: {[Map.put(d, "__mixin", true) | defs], hoisted}
+
+          %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d ->
+            {[d | defs], hoisted}
+
+          # a `require` hoisted out by the loader leaves nil behind
+          %{"type" => "nil_node"} ->
+            {defs, hoisted}
+
+          # visibility doesn't matter here; `private_class_method def self.x …` keeps its def
+          %{"type" => "call_node", "receiver" => nil, "name" => n} = vis
+          when n in ~w(extend module_function private public private_constant deprecate_constant protected private_class_method public_class_method ruby2_keywords) ->
+            args = (vis["arguments"] && vis["arguments"]["arguments"]) || []
+            {Enum.reverse(for(%{"type" => "def_node"} = d <- args, do: d)) ++ defs, hoisted}
+
+          %{"type" => "call_node", "receiver" => nil, "name" => n} = al when n in ["alias_method"] ->
+            {[al | defs], hoisted}
+
+          # attr_reader & co. in a mixin: instance methods for the including class
+          %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => names}} = at
+          when k in ~w(attr_accessor attr_reader attr_writer) ->
+            generated = attr_defs(k, names, at["line"], nil)
+
+            generated =
+              if function_mode?,
+                do: Enum.map(generated, &%{&1 | "receiver" => %{"type" => "self_node", "line" => at["line"]}}),
+                else: Enum.map(generated, &Map.put(&1, "__mixin", true))
+
+            {Enum.reverse(generated) ++ defs, hoisted}
+
+          %{"type" => t} = al when t in ["alias_method_node", "alias_node"] ->
+            {[al | defs], hoisted}
+
+          %{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = sc ->
+            {sdefs, consts} = sclass_parts(sc, lex)
+            {Enum.reverse(sdefs) ++ defs, hoisted ++ consts}
+
+          %{"type" => "singleton_class_node"} = sc ->
+            {defs, hoisted ++ top(sc, lex)}
+
+          %{"type" => t, "statements" => st} = cond_node when t in ["if_node", "unless_node"] and st != nil ->
+            cond do
+              Enum.all?(body_list(st), &declaration?/1) -> {defs, hoisted}
+              # load-time logic around constants or calls (not defs)
+              not Enum.any?(body_list(st), &(&1["type"] in ["def_node", "class_node", "module_node"])) ->
+                {defs, hoisted ++ [module_stmt(cond_node, lex)]}
+              true -> raise(Unsupported, message: "module body #{t} (line #{st["line"]})", line: st["line"])
+            end
+
+          # Constants may be built while their module body runs (like ivars in
+          # initialize): `BUGGY = STANDARD.dup; BUGGY[0] = …` rebinds BUGGY.
+          %{"type" => "call_node", "receiver" => %{"type" => "constant_read_node", "name" => c}, "name" => op} = call ->
+            if String.ends_with?(op, ["=", "!"]) or op in ~w(<< push concat delete),
+              do: {defs, hoisted ++ [Map.merge(call, %{"type" => "__const_mutate", "const" => full <> "::" <> c, "__lex" => lex})]},
+              else: {defs, hoisted ++ [module_stmt(call, lex)]}
+
+          # `Helper.fill(self)` and other calls on an explicit receiver run when the
+          # module body runs, in order (load time)
+          %{"type" => "call_node", "receiver" => r} = call when r != nil ->
+            {defs, hoisted ++ [module_stmt(call, lex)]}
+
+          %{"type" => "constant_write_node"} = cw ->
+            {defs, hoisted ++ [Map.merge(cw, %{"name" => full <> "::" <> cw["name"], "__lex" => lex})]}
+
+          %{"type" => t} = inner when t in ["module_node", "class_node"] ->
+            {defs, hoisted ++ top(inner, lex)}
+
+          # `include Other` in a module: Other's methods become this module's
+          # (resolved with the mixin table, see expand_includes)
+          %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} ->
+            {[%{"type" => "__module_include", "mods" => mods, "__lex" => lex, "__mixin" => true} | defs], hoisted}
+
+          # module-level state, set when the body runs: `@x = …`, `@@x = …`
+          %{"type" => t} = st
+          when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set or_node) ->
+            {defs, hoisted ++ [module_stmt(st, lex)]}
+
+          other ->
+            raise Unsupported, message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]
+        end
+      end)
+
+    all = aliases(Enum.reverse(defs))
+    {mixin, funcs} = Enum.split_with(all, &(&1["__mixin"] == true))
+
+    mod = %{
+      "type" => "class_node",
+      "name" => full,
+      "line" => m["line"],
+      "superclass" => nil,
+      "__module" => true,
+      "__lex" => lex,
+      "__mixin" => Enum.map(mixin, &Map.delete(&1, "__mixin")),
+      "body" => %{"type" => "statements_node", "body" => funcs, "line" => m["line"]}
+    }
+
+    [mod | hoisted]
+  end
+
+  # Class bodies may contain constants and nested classes/modules: hoist them.
+  defp split_body(nil, _lex), do: {[], nil}
+
+  defp split_body(body, lex) do
+    full = hd(lex)
+
+    {inner, keep} =
+      Enum.reduce(body |> body_list() |> locals_to_consts(), {[], []}, fn
+        %{"type" => "constant_write_node"} = cw, {inner, keep} ->
+          {inner ++ [Map.merge(cw, %{"name" => full <> "::" <> cw["name"], "__lex" => lex})], keep}
+
+        %{"type" => t} = n, {inner, keep} when t in ["module_node", "class_node"] ->
+          {inner ++ top(n, lex), keep}
+
+        %{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = sc, {inner, keep} ->
+          {defs, consts} = sclass_parts(sc, lex)
+          {inner ++ consts, keep ++ defs}
+
+        %{"type" => t, "statements" => st} = n, {inner, keep} when t in ["if_node", "unless_node"] and st != nil ->
+          stmts = body_list(st)
+
+          cond do
+            Enum.all?(stmts, &declaration?/1) -> {inner, keep}
+            # load-time logic (no definitions): runs once with self = the class
+            not Enum.any?(stmts, &(&1["type"] in ["def_node", "class_node", "module_node"])) -> {inner ++ [module_stmt(n, lex)], keep}
+            true -> {inner, keep ++ stmts}
+          end
+
+        # load-time statements of the class body, run with self = the class:
+        # class-level ivars (`@priority = [...]`) and calls on a receiver
+        # (`self.ip_filter = lambda { ... }`)
+        %{"type" => t} = st, {inner, keep}
+        when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set) ->
+          {inner ++ [module_stmt(st, lex)], keep}
+
+        %{"type" => "call_node", "receiver" => %{"type" => "self_node"}} = st, {inner, keep} ->
+          {inner ++ [module_stmt(st, lex)], keep}
+
+        %{"type" => "nil_node"}, acc ->
+          acc
+
+        # constant visibility/deprecation: no effect on a closed program
+        %{"type" => "call_node", "receiver" => nil, "name" => n}, acc when n in ~w(private_constant deprecate_constant public_constant) ->
+          acc
+
+        st, {inner, keep} ->
+          {inner, keep ++ [st]}
+      end)
+
+    {inner, %{"type" => "statements_node", "body" => keep |> undefs(full) |> aliases(false), "line" => body["line"]}}
+  end
+
+  # A local variable in a class/module body (`ipv6 = Regexp.union(...)` used to
+  # build constants below it) becomes a hidden constant of the namespace: it's
+  # evaluated once, in order, at load time, and later reads in the body (not in
+  # method bodies, which have their own scope) read the constant.
+  def locals_to_consts(stmts) do
+    stmts = fold_const_builds(stmts)
+
+    {out, _} =
+      Enum.map_reduce(stmts, %{}, fn
+        %{"type" => "local_variable_write_node", "name" => n, "value" => v} = w, env ->
+          c = "LOCAL__" <> n
+          {%{"type" => "constant_write_node", "name" => c, "value" => subst_locals(v, env), "line" => w["line"]}, Map.put(env, n, c)}
+
+        st, env when env == %{} ->
+          {st, env}
+
+        st, env ->
+          {subst_locals(st, env), env}
+      end)
+
+    out
+  end
+
+  # `TABLE = {}` followed by load-time statements that fill it
+  # (`%w(a b).each { |k| TABLE[k] = k.upcase }`): the statements become part of
+  # the constant's initializer, working on a local, so the constant is assigned
+  # once, complete.
+  defp fold_const_builds([%{"type" => "constant_write_node", "name" => c} = cw | rest]) do
+    {builders, others} = Enum.split_with(rest, &(not definition_like?(&1) and mutates_const?(&1, c)))
+
+    if builders == [] do
+      [cw | fold_const_builds(rest)]
+    else
+      local = "__const_" <> c
+      line = cw["line"]
+      env = %{c => local}
+
+      value = %{
+        "type" => "parentheses_node",
+        "line" => line,
+        "body" => %{
+          "type" => "statements_node",
+          "line" => line,
+          "body" =>
+            [%{"type" => "local_variable_write_node", "name" => local, "value" => cw["value"], "line" => line}] ++
+              Enum.map(builders, &subst_const(&1, env)) ++
+              [%{"type" => "local_variable_read_node", "name" => local, "line" => line}]
+        }
+      }
+
+      [%{cw | "value" => value} | fold_const_builds(others)]
+    end
+  end
+
+  defp fold_const_builds([st | rest]), do: [st | fold_const_builds(rest)]
+  defp fold_const_builds([]), do: []
+
+  defp definition_like?(%{"type" => t}), do: t in ~w(def_node class_node module_node singleton_class_node constant_write_node)
+
+  defp mutates_const?(%{"type" => t, "receiver" => %{"type" => "constant_read_node", "name" => c}}, c)
+       when t in ~w(index_operator_write_node index_or_write_node index_and_write_node),
+       do: true
+
+  defp mutates_const?(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "constant_read_node", "name" => c}} = n, c) do
+    Corundum.Mutation.mutator?(m) or Enum.any?(Map.values(n), &mutates_const?(&1, c))
+  end
+
+  defp mutates_const?(%{"type" => "def_node"}, _c), do: false
+  defp mutates_const?(%{"type" => _} = n, c), do: Enum.any?(Map.values(n), &mutates_const?(&1, c))
+  defp mutates_const?(list, c) when is_list(list), do: Enum.any?(list, &mutates_const?(&1, c))
+  defp mutates_const?(_, _c), do: false
+
+  defp subst_const(%{"type" => "def_node"} = d, _env), do: d
+
+  defp subst_const(%{"type" => "constant_read_node", "name" => n} = r, env) when is_map_key(env, n),
+    do: %{"type" => "local_variable_read_node", "name" => env[n], "line" => r["line"]}
+
+  defp subst_const(%{"type" => _} = node, env), do: Map.new(node, fn {k, v} -> {k, subst_const(v, env)} end)
+  defp subst_const(list, env) when is_list(list), do: Enum.map(list, &subst_const(&1, env))
+  defp subst_const(other, _env), do: other
+
+  defp subst_locals(%{"type" => "def_node"} = d, _env), do: d
+
+  defp subst_locals(%{"type" => "local_variable_read_node", "name" => n} = r, env) when is_map_key(env, n),
+    do: %{"type" => "constant_read_node", "name" => env[n], "line" => r["line"]}
+
+  defp subst_locals(%{"type" => _} = node, env), do: Map.new(node, fn {k, v} -> {k, subst_locals(v, env)} end)
+  defp subst_locals(list, env) when is_list(list), do: Enum.map(list, &subst_locals(&1, env))
+  defp subst_locals(other, _env), do: other
+
+  # constants in `class << X` go to X's namespace (close enough: the singleton
+  # class's methods find them the same way)
+  defp sclass_parts(sc, lex) do
+    full = hd(lex)
+
+    {defs, consts} =
+      sc["body"]
+      |> body_list()
+      |> Enum.reduce({[], []}, fn
+        %{"type" => "def_node"} = d, {ds, cs} -> {ds ++ [%{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}], cs}
+        %{"type" => "call_node", "receiver" => nil, "name" => "alias_method"} = al, {ds, cs} -> {ds ++ [Map.put(al, "__singleton", true)], cs}
+        %{"type" => t} = al, {ds, cs} when t in ["alias_method_node", "alias_node"] -> {ds ++ [Map.put(al, "__singleton", true)], cs}
+        %{"type" => "constant_write_node"} = cw, {ds, cs} -> {ds, cs ++ [Map.merge(cw, %{"name" => full <> "::" <> cw["name"], "__lex" => lex})]}
+        %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => names}} = at, {ds, cs}
+        when k in ~w(attr_accessor attr_reader attr_writer) ->
+          {ds ++ singleton_attrs(k, names, at["line"]), cs}
+
+        # visibility and CRuby-only hints
+        %{"type" => "call_node", "receiver" => nil, "name" => k}, acc
+        when k in ~w(private public protected ruby2_keywords silence_redefinition_of_method module_function) ->
+          acc
+
+        st, acc -> if declaration?(st), do: acc, else: raise(Unsupported, message: "class << body statement #{st["type"]} (line #{st["line"]})", line: st["line"])
+      end)
+
+    {aliases(defs, false), consts}
+  end
+
+  # `class << self; attr_accessor :x; end` -> `def self.x = @x` / `def self.x=(v) = (@x = v)`
+  defp singleton_attrs(kind, names, line), do: attr_defs(kind, names, line, %{"type" => "self_node", "line" => line})
+
+  # attr_* as plain defs (receiver: nil for instance methods, self for singleton ones)
+  defp attr_defs(kind, names, line, self_node) do
+
+    Enum.flat_map(names, fn arg ->
+      name = arg["unescaped"] || arg["value"]
+      ivar = "@" <> name
+
+      reader = %{"type" => "def_node", "name" => name, "receiver" => self_node, "parameters" => nil, "line" => line,
+                 "body" => %{"type" => "statements_node", "line" => line, "body" => [%{"type" => "instance_variable_read_node", "name" => ivar, "line" => line}]}}
+
+      writer = %{"type" => "def_node", "name" => name <> "=", "receiver" => self_node, "line" => line,
+                 "parameters" => %{"type" => "parameters_node", "line" => line, "requireds" => [%{"type" => "required_parameter_node", "name" => "value", "line" => line}],
+                                   "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil},
+                 "body" => %{"type" => "statements_node", "line" => line, "body" => [
+                   %{"type" => "instance_variable_write_node", "name" => ivar, "line" => line, "value" => %{"type" => "local_variable_read_node", "name" => "value", "line" => line}}]}}
+
+      case kind do
+        "attr_accessor" -> [reader, writer]
+        "attr_reader" -> [reader]
+        "attr_writer" -> [writer]
+      end
+    end)
+  end
+
+  defp declaration?(%{"type" => "call_node", "receiver" => nil, "name" => n})
+       when n in ~w(private public protected private_constant deprecate_constant module_function private_class_method public_class_method ruby2_keywords),
+       do: true
+
+  defp declaration?(_), do: false
+
+  # `undef :x` hides an inherited method: a method that raises NoMethodError
+  # (dropped when the class defines x again further down)
+  defp undefs(stmts, klass) do
+    stmts
+    |> Enum.with_index()
+    |> Enum.flat_map(fn
+      {%{"type" => "undef_node"} = u, i} ->
+        names = u["names"] || [u["new_name"]]
+        later = stmts |> Enum.drop(i + 1) |> Enum.flat_map(fn %{"type" => "def_node", "name" => n} -> [n]; _ -> [] end)
+
+        for nm <- names, n = sym(nm), n not in later do
+          msg = "undefined method '#{n}' for an instance of #{klass}"
+
+          %{
+            "type" => "def_node",
+            "name" => n,
+            "line" => u["line"],
+            "receiver" => nil,
+            "parameters" => %{"type" => "parameters_node", "requireds" => [], "optionals" => [], "rest" => %{"type" => "rest_parameter_node", "name" => "_"}, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil},
+            "body" => %{"type" => "statements_node", "line" => u["line"], "body" => [
+              %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => u["line"],
+                "arguments" => %{"type" => "arguments_node", "arguments" => [
+                  %{"type" => "constant_read_node", "name" => "NoMethodError", "line" => u["line"]},
+                  %{"type" => "string_node", "unescaped" => msg, "line" => u["line"]}
+                ]}}
+            ]}
+          }
+        end
+
+      {st, _} ->
+        [st]
+    end)
+  end
+
+  # `alias_method :new, :old` / `alias new old` copy the definition under the new name
+  # A class body in order, as Ruby runs it: a later `def` replaces an earlier
+  # one (reopening and redefining), and `alias_method new, old` copies the
+  # definition of `old` current at that point, so the alias chains of
+  # ActiveSupport (`alias_method :at_without_coercion, :at` then
+  # `alias_method :at, :at_with_coercion`) keep the original.
+  # after reopenings are merged: aliases of methods from another reopening
+  defp final_aliases(nodes) do
+    Enum.map(nodes, fn
+      %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) -> %{c | "body" => %{body | "body" => aliases(b, true)}}
+      other -> other
+    end)
+  end
+
+  # final?: false while a class's reopenings aren't merged yet (an alias of a
+  # method defined in another one waits for final_aliases)
+  defp aliases(stmts, final? \\ true) do
+    key = fn d -> {d["receiver"] != nil, d["name"]} end
+    drop = fn out, k -> Enum.reject(out, &(match?(%{"type" => "def_node"}, &1) and key.(&1) == k)) end
+
+    {out, _} =
+      Enum.reduce(stmts, {[], %{}}, fn st, {out, cur} ->
+        case {st, alias_names(st)} do
+          {%{"type" => "def_node"} = d, _} ->
+            {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
+
+          {_, nil} ->
+            {[st | out], cur}
+
+          {_, {new, old}} ->
+            singleton = st["__singleton"] == true
+
+            src =
+              cur[{singleton, old}] || cur[{not singleton, old}] ||
+                (final? && Enum.find(stmts, &(&1["type"] == "def_node" and &1["name"] == old)))
+
+            d =
+              case src do
+                src when src in [nil, false] and not final? ->
+                  nil
+
+                # alias of an attr_reader etc.: a forwarding method
+                src when src in [nil, false] ->
+                  %{
+                    "type" => "def_node",
+                    "name" => new,
+                    "line" => st["line"],
+                    "receiver" => if(singleton, do: %{"type" => "self_node"}),
+                    "parameters" => nil,
+                    "body" => %{"type" => "statements_node", "line" => st["line"], "body" => [
+                      %{"type" => "call_node", "receiver" => nil, "name" => old, "arguments" => nil, "block" => nil, "line" => st["line"]}
+                    ]}
+                  }
+
+                d ->
+                  %{d | "name" => new}
+              end
+
+            if d == nil,
+              do: {[st | out], cur},
+              else: {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
+        end
+      end)
+
+    Enum.reverse(out)
+  end
+
+  defp alias_names(%{"type" => "call_node", "receiver" => nil, "name" => "alias_method", "arguments" => %{"arguments" => [a, b]}}),
+    do: {sym(a), sym(b)}
+
+  defp alias_names(%{"type" => t, "new_name" => a, "old_name" => b}) when t in ["alias_method_node", "alias_node"] and b != nil,
+    do: {sym(a), sym(b)}
+  defp alias_names(_), do: nil
+
+  defp sym(s) when is_binary(s), do: s
+  defp sym(%{"unescaped" => s}), do: s
+  defp sym(%{"value" => s}) when is_binary(s), do: s
+
+  defp qualify_path(nil, _lex), do: nil
+  defp qualify_path(name, []), do: name
+  defp qualify_path(name, [outer | _] = lex), do: if(String.contains?(name, "::"), do: name, else: qualify(name, lex) |> then(fn _ -> outer <> "::" <> name end))
+
+  defp qualify(name, []), do: name
+  defp qualify(name, [outer | _]), do: outer <> "::" <> name
+
+  def path_name(%{"type" => "constant_read_node", "name" => n}), do: n
+  def path_name(%{"type" => "constant_path_node", "parent" => nil, "name" => n}), do: n
+
+  def path_name(%{"type" => "constant_path_node", "parent" => p, "name" => n}) do
+    case path_name(p) do
+      nil -> nil
+      pn -> pn <> "::" <> n
+    end
+  end
+
+  def path_name(_), do: nil
+
+  defp body_list(nil), do: []
+  defp body_list(%{"type" => "statements_node", "body" => b}), do: unfold_defs(b)
+  defp body_list(other), do: unfold_defs([other])
+
+  # `if Loofah.html5_support?; def html5_fragment(...) ... end; end` in a class
+  # body: classes are closed, so methods are defined statically. A conditional
+  # holding only definitions defines them unconditionally (both branches); the
+  # condition still decides at runtime wherever it's used as a value.
+  defp unfold_defs(stmts) do
+    Enum.flat_map(stmts, fn
+      # `if defined?(Process::CLOCK_MONOTONIC) ... else ... end`: decided now
+      %{"type" => t, "predicate" => pred} = n when t in ["if_node", "unless_node"] and is_map(pred) and
+                                                   :erlang.map_get("type", pred) in ["defined_node", "and_node", "parentheses_node"] ->
+        case static_defined(pred) do
+          nil ->
+            [n]
+
+          v ->
+            own = body_list(n["statements"])
+            # `X = 1 unless defined?(X)`: X is "known" because of this very branch
+            if (t == "if_node") == v or (t == "unless_node" and own != [] and Enum.any?(own, &defines_tested?(&1, pred))),
+              do: own,
+              else: else_stmts(n)
+        end
+
+      %{"type" => t, "predicate" => %{"type" => pt}} = n when t in ["if_node", "unless_node"] and pt != "defined_node" ->
+        branches = branch_stmts(n)
+        if branches != [] and Enum.all?(branches, &definition?/1), do: branches, else: [n]
+
+      st ->
+        [st]
+    end)
+  end
+
+  defp else_stmts(n) do
+    case n["subsequent"] || n["else_clause"] || n["consequent"] do
+      %{"type" => "else_node", "statements" => st} -> body_list(st)
+      %{"type" => "if_node"} = elsif -> unfold_defs([elsif])
+      _ -> []
+    end
+  end
+
+  defp branch_stmts(n) do
+    own = body_list(n["statements"])
+
+    alt =
+      case n["subsequent"] || n["else_clause"] || n["consequent"] do
+        %{"type" => "else_node", "statements" => st} -> body_list(st)
+        %{"type" => "if_node"} = elsif -> branch_stmts(elsif)
+        _ -> []
+      end
+
+    own ++ alt
+  end
+
+  defp definition?(%{"type" => t}) when t in ~w(def_node alias_method_node alias_node), do: true
+  defp definition?(%{"type" => "call_node", "receiver" => nil, "name" => "alias_method"}), do: true
+  defp definition?(st), do: declaration?(st)
+end

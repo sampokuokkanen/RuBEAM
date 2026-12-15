@@ -1,0 +1,251 @@
+== strip
+<div id="main" style="color:red;">
+  <h1>Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self">link</a> and <img src="x.png"> image.</p>
+  alert("xss")body { color: red }
+  
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative">rel</a> <a href="mailto:a@b.c">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== prune
+<div id="main" style="color:red;">
+  <h1>Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self">link</a> and <img src="x.png"> image.</p>
+  
+  
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative">rel</a> <a href="mailto:a@b.c">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== escape
+<div id="main" style="color:red;">
+  <h1>Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self">link</a> and <img src="x.png"> image.</p>
+  &lt;script&gt;alert("xss")&lt;/script&gt;&lt;style&gt;body { color: red }&lt;/style&gt;
+  &lt;iframe src="http://evil"&gt;&lt;/iframe&gt;
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  &lt;!-- a comment --&gt;
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative">rel</a> <a href="mailto:a@b.c">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== whitewash
+<div>
+  <h1>Title</h1>
+  <p>Para with <a>link</a> and <img> image.</p>
+  
+  
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form><input></form>
+  <span>span</span>
+  <a>rel</a> <a>mail</a>
+  <table><tr><td>cell</td></tr></table>
+  <svg><circle></circle></svg>
+</div>
+== nofollow
+<div id="main" style="color: red; background: url(javascript:evil); width: expression(alert(1))">
+  <h1 onclick="x()">Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self" rel="nofollow">link</a> and <img src="x.png" onerror="bad()"> image.</p>
+  <script>alert("xss")</script><style>body { color: red }</style>
+  <iframe src="http://evil"></iframe>
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  <!-- a comment -->
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative" rel="nofollow">rel</a> <a href="mailto:a@b.c" rel="nofollow">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== noopener
+<div id="main" style="color: red; background: url(javascript:evil); width: expression(alert(1))">
+  <h1 onclick="x()">Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self" rel="noopener">link</a> and <img src="x.png" onerror="bad()"> image.</p>
+  <script>alert("xss")</script><style>body { color: red }</style>
+  <iframe src="http://evil"></iframe>
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  <!-- a comment -->
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative" rel="noopener">rel</a> <a href="mailto:a@b.c" rel="noopener">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== noreferrer
+<div id="main" style="color: red; background: url(javascript:evil); width: expression(alert(1))">
+  <h1 onclick="x()">Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self" rel="noreferrer">link</a> and <img src="x.png" onerror="bad()"> image.</p>
+  <script>alert("xss")</script><style>body { color: red }</style>
+  <iframe src="http://evil"></iframe>
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  <!-- a comment -->
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative" rel="noreferrer">rel</a> <a href="mailto:a@b.c" rel="noreferrer">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== unprintable
+<div id="main" style="color: red; background: url(javascript:evil); width: expression(alert(1))">
+  <h1 onclick="x()">Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_self">link</a> and <img src="x.png" onerror="bad()"> image.</p>
+  <script>alert("xss")</script><style>body { color: red }</style>
+  <iframe src="http://evil"></iframe>
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  <!-- a comment -->
+  <p>Unicode: héllo — “quotes”  end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative">rel</a> <a href="mailto:a@b.c">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== targetblank
+<div id="main" style="color: red; background: url(javascript:evil); width: expression(alert(1))">
+  <h1 onclick="x()">Title</h1>
+  <p>Para with <a href="http://example.com/a?b=1&amp;c=2" target="_blank">link</a> and <img src="x.png" onerror="bad()"> image.</p>
+  <script>alert("xss")</script><style>body { color: red }</style>
+  <iframe src="http://evil"></iframe>
+  <ul>
+<li>one</li>
+<li>two &amp; three</li>
+</ul>
+  <!-- a comment -->
+  <p>Unicode: héllo — “quotes”   end</p>
+  <form action="/x"><input type="text" value="v"></form>
+  <span data-foo="bar" title="t">span</span>
+  <a href="/relative" target="_blank">rel</a> <a href="mailto:a@b.c" target="_blank">mail</a>
+  <table><tr><td colspan="2">cell</td></tr></table>
+  <svg><circle r="1"></circle></svg>
+</div>
+== newline_block_elements
+
+
+  
+Title
+
+  
+Para with link and  image.
+
+  alert("xss")body { color: red }
+  
+  
+
+one
+
+two &amp; three
+
+
+  
+  
+Unicode: héllo — “quotes”   end
+
+  
+
+
+  span
+  rel mail
+  
+
+
+cell
+
+
+
+  
+
+
+== text
+
+  Title
+  Para with link and  image.
+  alert(&quot;xss&quot;)body { color: red }
+  
+  onetwo &amp; three
+  
+  Unicode: héllo — “quotes”   end
+  
+  span
+  rel mail
+  cell
+  
+
+
+
+Title
+
+Para with link and  image.
+
+  alert(&quot;xss&quot;)body { color: red }
+
+one
+
+two &amp; three
+
+Unicode: héllo — “quotes”   end
+
+  span
+  rel mail
+
+cell
+
+a <b>
+== document
+<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.0 Transitional//EN" "http://www.w3.org/TR/REC-html40/loose.dtd">
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title>T</title>
+</head>
+<body><p>hi</p></body>
+</html>
+hi
+== custom
+<div>a</div><p><div>b</div></p>
+<p>ab</p>
+== shortcuts
+<p>xy</p>
+<b>bold</b><i>it</i>
+color:red;font-weight:bold;

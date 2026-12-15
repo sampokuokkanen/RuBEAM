@@ -1,0 +1,45 @@
+6
+"World"
+"Hello "
+", hello Ruby"
+"Hello"
+nil
+"Hell0 W0rld, hell0 Ruby"
+"World Hello, hello Ruby"
+"HeLLo WorLd, heLLo Ruby"
+["Hello", "World", "Ruby"]
+[["H", "e"], ["h", "e"]]
+["Hello World", "hello Ruby"]
+["a", "b", "c"]
+6
+"Ruby"
+"World"
+false
+true
+"x+y*z"
+"aaaaaa"
+6
+true
+false
+"a\\.b\\*c"
+"a\\.|(?-mix:b+)"
+"running"
+"runn"
+nil
+["2024", "01"]
+"y"
+/world/i
+"world"
+6
+true
+"a-b-c"
+"path::to"
+"a!b"
+"xx\nM"
+2
+0
+"Z"
+["t", "t"]
+2
+3
+"a\nR"

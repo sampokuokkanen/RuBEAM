@@ -1,0 +1,48 @@
+"3"
+1
+"."
+"14"
+"14"
+"3."
+" + fo"
+nil
+false
+1
+"+"
+5
+"+"
+" foo("
+"3.14 + foo"
+"bar)"
+"bar"
+"bar)"
+["bar"]
+2
+4
+2
+3
+"hé"
+"h"
+19
+19
+nil
+false
+false
+"éllo\nnext"
+10
+false
+nil
+false
+"#<StringScanner 19/29 \"...) ; h\" @ \"\\xC3\\xA9llo...\">"
+"unscan-error"
+19
+nil
+nil
+"\xC3"
+0
+"3"
+5
+"+"
+" foo"
+"a"
+"a"

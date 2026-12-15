@@ -1,0 +1,13 @@
+[97, 130, 160, 136, 159]
+#<Encoding:BINARY (ASCII-8BIT)>
+"aあ亜"
+#<Encoding:UTF-8>
+"\"\\x82\" followed by \" \" on Shift_JIS"
+"?"
+[Encoding::ConverterNotFoundError, "code converter not found (Shift_JIS to EUC-JP)"]
+Encoding::UndefinedConversionError
+"あ"
+#<Encoding:UTF-8>
+[ArgumentError, "a String is UTF-8 or ASCII-8BIT; convert Shift_JIS bytes with encode(\"UTF-8\", \"Shift_JIS\")"]
+#<Encoding:UTF-8>
+true

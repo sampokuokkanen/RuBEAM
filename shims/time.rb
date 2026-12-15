@@ -1,0 +1,228 @@
+# Time (core) and `require "time"` (httpdate, rfc2822, iso8601, parse), for
+# Corundum. A Time is epoch nanoseconds, a UTC offset in seconds and whether it
+# is UTC; the calendar math is native (Corundum::Native::Time, OTP :calendar).
+# Like everything in Corundum it's a value: `t.utc` rebinds t.
+class Time
+  include Comparable
+
+  attr_reader :__ns, :__off
+
+  def initialize(*args)
+    if args.empty?
+      @__ns = __native__(:Time, :now_ns)
+      @__off = __native__(:Time, :local_offset, @__ns / 1_000_000_000)
+      @__utc = false
+    elsif args.size == 3 && args[2] == :__raw
+      @__ns = args[0]
+      @__off = args[1].nil? ? 0 : args[1]
+      @__utc = args[1].nil?
+    else
+      y, mo, d, h, mi, s, zone = args
+      mo = Time.__month(mo || 1)
+      off = zone.nil? ? nil : Time.__zone_offset(zone)
+      if off.nil?
+        guess = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s || 0, 0)
+        off = __native__(:Time, :local_offset, guess / 1_000_000_000)
+      end
+      @__ns = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s || 0, off)
+      @__off = off
+      @__utc = false
+    end
+  end
+
+  def self.__raw(ns, off) = new(ns, off, :__raw)
+
+  def self.__local(ns) = __raw(ns, __native__(:Time, :local_offset, ns.div(1_000_000_000)))
+
+  def self.now = __local(__native__(:Time, :now_ns))
+
+  def self.at(sec, sub = nil, unit = :microsecond)
+    ns = if sec.is_a?(Time)
+      sec.__ns
+    elsif sec.is_a?(Float)
+      (sec * 1_000_000_000).round
+    else
+      sec * 1_000_000_000
+    end
+    if sub
+      ns += case unit
+            when :millisecond then (sub * 1_000_000).round
+            when :microsecond, :usec then (sub * 1000).round
+            when :nanosecond, :nsec then sub.round
+            else (sub * 1000).round
+            end
+    end
+    __local(ns)
+  end
+
+  def self.utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, _usec = 0)
+    __raw(__native__(:Time, :from_civil, y, __month(mo), d, h, mi, s, 0), nil)
+  end
+
+  def self.gm(*args) = utc(*args)
+  def self.local(*args) = new(*args)
+  def self.mktime(*args) = new(*args)
+
+  def self.__month(mo)
+    raise ArgumentError, "mon out of range" if mo.is_a?(Integer) && (mo < 1 || mo > 12)
+    return mo if mo.is_a?(Integer)
+    names = %w[jan feb mar apr may jun jul aug sep oct nov dec]
+    i = names.index(mo.to_s.downcase[0, 3])
+    i.nil? ? mo.to_i : i + 1
+  end
+
+  def self.__zone_offset(zone)
+    return zone if zone.is_a?(Integer)
+    z = zone.to_s
+    return 0 if z == "UTC" || z == "Z"
+    m = z.match(/\A([+-])(\d\d):?(\d\d)\z/)
+    raise ArgumentError, "\"+HH:MM\", \"-HH:MM\", \"UTC\" or \"A\"..\"I\",\"K\"..\"Z\" expected for utc_offset: #{z}" if m.nil?
+    (m[1] == "-" ? -1 : 1) * (m[2].to_i * 3600 + m[3].to_i * 60)
+  end
+
+  # --- require "time" ---
+
+  def self.httpdate(str)
+    ns = __native__(:Time, :parse_httpdate, str.to_s)
+    raise ArgumentError, "not RFC 2616 compliant date: #{str.inspect}" if ns.nil?
+    __raw(ns, nil)
+  end
+
+  def self.rfc2822(str)
+    r = __native__(:Time, :parse_rfc2822, str.to_s)
+    raise ArgumentError, "not RFC 2822 compliant date: #{str.inspect}" if r.nil?
+    ns, off = r
+    off == 0 ? __raw(ns, nil).localtime : __raw(ns, off)
+  end
+
+  def self.rfc822(str) = rfc2822(str)
+
+  def self.iso8601(str)
+    r = __native__(:Time, :parse_iso8601, str.to_s)
+    raise ArgumentError, "invalid xmlschema format: #{str.inspect}" if r.nil?
+    ns, off = r
+    if off.nil?
+      __local(ns)
+    elsif off == 0 && str.to_s.strip.end_with?("Z", "z")
+      __raw(ns, nil)
+    else
+      __raw(ns, off)
+    end
+  end
+
+  def self.xmlschema(str) = iso8601(str)
+
+  def self.parse(str)
+    s = str.to_s
+    r = __native__(:Time, :parse_iso8601, s)
+    return iso8601(s) unless r.nil?
+    r = __native__(:Time, :parse_rfc2822, s)
+    return rfc2822(s) unless r.nil?
+    ns = __native__(:Time, :parse_httpdate, s)
+    return __raw(ns, nil).localtime unless ns.nil?
+    raise ArgumentError, "no time information in #{str.inspect}"
+  end
+
+  # --- fields ---
+
+  def __civil = __native__(:Time, :civil, @__ns, @__off)
+  def year = __civil[0]
+  def month = __civil[1]
+  def mon = month
+  def day = __civil[2]
+  def mday = day
+  def hour = __civil[3]
+  def min = __civil[4]
+  def sec = __civil[5]
+  def wday = __civil[6]
+  def yday = __civil[7]
+  def usec = (@__ns % 1_000_000_000) / 1000
+  def nsec = @__ns % 1_000_000_000
+  def subsec = nsec / 1_000_000_000.0
+  def to_i = @__ns.div(1_000_000_000)
+  def tv_sec = to_i
+  def to_f = @__ns / 1_000_000_000.0
+  def to_a = [sec, min, hour, day, month, year, wday, yday, false, zone]
+  def utc? = @__utc
+  def gmt? = @__utc
+  def utc_offset = @__off
+  def gmt_offset = @__off
+  def gmtoff = @__off
+  def zone = @__utc ? "UTC" : __native__(:Time, :local_zone)
+  def sunday? = wday == 0
+  def monday? = wday == 1
+  def saturday? = wday == 6
+
+  # --- conversions (utc/localtime rebind the receiver, as Ruby mutates it) ---
+
+  def utc
+    @__off = 0
+    @__utc = true
+    self
+  end
+
+  def gmtime = utc
+
+  def localtime(offset = nil)
+    @__off = offset.nil? ? __native__(:Time, :local_offset, to_i) : Time.__zone_offset(offset)
+    @__utc = false
+    self
+  end
+
+  def getutc = Time.__raw(@__ns, nil)
+  def getgm = getutc
+  def getlocal(offset = nil) = offset.nil? ? Time.__local(@__ns) : Time.__raw(@__ns, Time.__zone_offset(offset))
+
+  # --- arithmetic and comparison ---
+
+  def +(sec)
+    raise TypeError, "time + time?" if sec.is_a?(Time)
+    Time.__raw(@__ns + (sec * 1_000_000_000).round, @__utc ? nil : @__off)
+  end
+
+  def -(other)
+    if other.is_a?(Time)
+      (@__ns - other.__ns) / 1_000_000_000.0
+    else
+      Time.__raw(@__ns - (other * 1_000_000_000).round, @__utc ? nil : @__off)
+    end
+  end
+
+  def <=>(other) = other.is_a?(Time) ? @__ns <=> other.__ns : nil
+  def ==(other) = other.is_a?(Time) && @__ns == other.__ns
+  def eql?(other) = self == other
+  def hash = @__ns.hash
+  def succ = self + 1
+
+  def round(digits = 0)
+    unit = 10**(9 - digits)
+    Time.__raw(((@__ns + unit / 2) / unit) * unit, @__utc ? nil : @__off)
+  end
+
+  # --- formatting ---
+
+  def strftime(fmt) = __native__(:Time, :strftime, @__ns, @__off, @__utc, zone, fmt.to_s)
+
+  def to_s = @__utc ? strftime("%Y-%m-%d %H:%M:%S UTC") : strftime("%Y-%m-%d %H:%M:%S %z")
+
+  def inspect
+    frac = nsec
+    base = strftime("%Y-%m-%d %H:%M:%S")
+    unless frac == 0
+      digits = format("%09d", frac).sub(/0+\z/, "")
+      base = "#{base}.#{digits}"
+    end
+    @__utc ? "#{base} UTC" : "#{base} #{strftime('%z')}"
+  end
+
+  def httpdate = getutc.strftime("%a, %d %b %Y %H:%M:%S GMT")
+  def rfc2822 = strftime("%a, %d %b %Y %H:%M:%S ") + (@__utc ? "-0000" : strftime("%z"))
+  def rfc822 = rfc2822
+
+  def iso8601(digits = 0)
+    frac = digits > 0 ? "." + format("%09d", nsec)[0, digits] : ""
+    strftime("%Y-%m-%dT%H:%M:%S") + frac + (@__utc ? "Z" : strftime("%:z"))
+  end
+
+  def xmlschema(digits = 0) = iso8601(digits)
+end

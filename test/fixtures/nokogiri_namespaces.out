@@ -1,0 +1,65 @@
+{"xmlns" => "http://www.w3.org/2005/Atom", "xmlns:media" => "http://search.yahoo.com/mrss/", "xmlns:dc" => "http://purl.org/dc/elements/1.1/"}
+"http://www.w3.org/2005/Atom"
+nil
+2
+0
+["One", "Two"]
+["Ann", "Bob"]
+["Ann", "Bob"]
+["Feed", "One", "Two"]
+"a.png"
+"creator"
+"dc"
+"http://purl.org/dc/elements/1.1/"
+"/*/*[2]/dc:creator"
+["1", "2"]
+["One", "Two"]
+["Ann", "Bob"]
+"1"
+"extra"
+"urn:x"
+nil
+["flag"]
+[["x", "urn:x"]]
+{"xmlns:x" => "urn:x", "xmlns" => "http://www.w3.org/2005/Atom", "xmlns:media" => "http://search.yahoo.com/mrss/", "xmlns:dc" => "http://purl.org/dc/elements/1.1/"}
+[[nil, "http://www.w3.org/2005/Atom"], ["media", "http://search.yahoo.com/mrss/"], ["dc", "http://purl.org/dc/elements/1.1/"]]
+2
+"http://purl.org/dc/elements/1.1/"
+"dc:creator"
+"creator"
+"<dc:creator>Ann</dc:creator>"
+2
+["Ann", "Bob"]
+"creator"
+<entry id="1">
+    <title>One</title>
+    <creator>Ann</creator>
+    <thumbnail url="a.png"/>
+    <link href="http://x/1" rel="alternate"/>
+  </entry>
+[["a", "1"], ["b", "2"], ["k", "v"]]
+["2"]
+0
+["v"]
+[["a", nil], ["b", "urn:x"]]
+["a", "b"]
+"2"
+nil
+Nokogiri::XML::XPath::SyntaxError
+"ERROR: Undefined namespace prefix: //nope:i"
+1
+"new"
+"urn:x"
+1
+{"xmlns:x" => "urn:x"}
+1
+{}
+nil
+[]
+<?xml version="1.0"?>
+<r xmlns:x="urn:x" a="1" x:b="2">
+  <x:i x:k="v">t</x:i>
+  <j/>
+  <x:new/>
+  <y:z xmlns:y="urn:y"/>
+</r>

@@ -1,0 +1,8 @@
+benchmark            yjit       ruby     corundum       interp
+fib                 0.030      0.185        0.031       21.913
+fib_typed           0.029      0.185        0.023       22.033
+loop                0.428      1.084        0.275            -
+objects             0.188      0.557        0.374       50.543
+collections         0.299      0.332        0.693            -
+strings             0.215      0.190        0.418        2.344
+weakness_push       0.001      0.001        0.795        0.995

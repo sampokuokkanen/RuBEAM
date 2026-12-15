@@ -1,0 +1,24 @@
+こんにちは、世界 abc ｱｲｳ
+16
+UTF-8
+true
+re-encode: Encoding::UndefinedConversionError
+true
+Windows-31J
+Windows-31J
+EUC-JP
+24
+true
+true
+[135, 64, 135, 86, 135, 138]
+[233, 116, 233]
+[104, 0, 233, 0]
+Encoding::InvalidByteSequenceError: incomplete "\x82" on Shift_JIS
+Encoding::InvalidByteSequenceError: "\xFF" on Shift_JIS
+Encoding::UndefinedConversionError: "\x85@" from Shift_JIS to UTF-8
+Encoding::InvalidByteSequenceError: "\x80" on US-ASCII
+�Aあ
+?X
+U+20AC from UTF-8 to Shift_JIS
+[63, 32, 111, 107]
+code converter not found (KOI8-Z to UTF-8)

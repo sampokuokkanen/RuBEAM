@@ -1,0 +1,81 @@
+/inventory/section/item => <item a1>, <item b2>, <item c3>, <item d4>, <item e5>
+//item => <item a1>, <item b2>, <item c3>, <item d4>, <item e5>, <item f6>
+//section[@name='veg']/item => <item d4>, <item e5>
+//item[1] => <item a1>, <item d4>, <item f6>
+//item[last()] => <item c3>, <item e5>, <item f6>
+(//item)[2] => <item b2>
+(//item)[last()] => <item f6>
+//item[position() < 3] => <item a1>, <item b2>, <item d4>, <item e5>, <item f6>
+//section/item[2] => <item b2>, <item e5>
+//item[@qty > 10] => <item b2>, <item e5>
+//item[@price >= 2 and @qty != 0] => <item d4>, <item e5>
+//item[@price < 1 or @sku = 'f6'] => <item b2>, <item f6>
+//item[contains(@class, 'red')] => <item c3>, <item e5>
+//item[contains(concat(' ', normalize-space(@class), ' '), ' red ')] => <item c3>, <item e5>
+//item[starts-with(@sku, 'c')] => <item c3>
+//item[not(@class)] => <item a1>, <item b2>, <item d4>, <item f6>
+//*[@id] => <section fruit>, <section veg>
+//section/* => <item a1>, <item b2>, <item c3>, <item d4>, <item e5>, <group >
+//section//item => <item a1>, <item b2>, <item c3>, <item d4>, <item e5>, <item f6>
+//group/.. => <section veg>
+//item[text()='Banana'] => <item b2>
+//item[. = 'Daikon'] => <item d4>
+//item[string-length(.) > 6] => <item e5>
+//section[count(item) = 3] => <section fruit>
+//section[item[@qty = 0]] => <section fruit>
+//item/@sku => @sku=a1, @sku=b2, @sku=c3, @sku=d4, @sku=e5, @sku=f6
+//section/@name => @name=fruit, @name=veg
+//comment() => note
+//text()[normalize-space()] => Apple, Banana, Cherry, Daikon, Eggplant, Fennel
+//item[1]/following-sibling::item => <item b2>, <item c3>, <item e5>
+//item[last()]/preceding-sibling::item => <item a1>, <item b2>, <item d4>
+//item[@sku='f6']/ancestor::* => <inventory >, <section veg>, <group >
+//item[@sku='f6']/ancestor-or-self::section => <section veg>
+//section[2]/descendant::item => <item d4>, <item e5>, <item f6>
+//item[@sku='b2']/following::item => <item c3>, <item d4>, <item e5>, <item f6>
+//item[@sku='e5']/preceding::item => <item a1>, <item b2>, <item c3>, <item d4>
+//empty | //group => <group >, <empty >
+//section[@id='s1']/item | //section[@id='s2']/item[1] => <item a1>, <item b2>, <item c3>, <item d4>
+/inventory/*[name()='empty'] => <empty >
+//item[translate(., 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = 'APPLE'] => <item a1>
+//item[substring(@sku, 2) = '2'] => <item b2>
+//item[substring-after(@price, '.') = '5'] => <item a1>
+//item[@qty mod 2 = 0] => <item a1>, <item b2>, <item c3>, <item e5>
+//item[@price * @qty > 20] => <item b2>, <item e5>
+//item[-@price < -3] => <item c3>, <item e5>
+//*[local-name()='group'] => <group >
+//item[@sku='a1']/self::item => <item a1>
+//section[1]/item[@sku='c3']/preceding-sibling::*[1] => <item b2>
+//item[ancestor::group] => <item f6>
+count(//item) => 6.0
+sum(//item/@qty) => 228.0
+string(//item[2]) => "Banana"
+string(//item/@price) => "1.5"
+number(//item[3]/@price) * 2 => 8.0
+boolean(//empty) => true
+boolean(//nothing) => false
+concat('a', 'b', //item[1]) => "abApple"
+normalize-space('  x   y ') => "x y"
+string-length('héllo') => 5.0
+round(2.5) => 3.0
+floor(-1.5) => -2.0
+ceiling(1.2) => 2.0
+10 div 4 => 2.5
+7 mod 3 => 1.0
+1 = 1.0 => true
+'abc' < 'abd' => false
+count(//item[@price > 1]) => 4.0
+substring('12345', 1.5, 2.6) => "234"
+substring-before('a/b/c', '/') => "a"
+sum(//item/@price) div count(//item) => 2.0833333333333335
+//item[1]/@qty * 3 => 30.0
+name(//section[2]) => "section"
+string(1 div 0) => "Infinity"
+number('x') = number('x') => false
+count(//item) > 5 => true
+["Daikon", "Eggplant"]
+3
+2
+6
+["veg"]
+"12"

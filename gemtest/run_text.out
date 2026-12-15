@@ -1,0 +1,6 @@
+3
+["K350", "S352", "S363", "S530", "R232", "R232", "C653", "R100", "E426", "E645", "B500", "I531", "M314", "V400", "S553", "L152", "D235", "A426", "I514", "U523", "C315"]
+["KTN", "STNK", "STRT", "SNT", "RSTKT", "RS0SWRT", "KRNTM", "RB", "ELXR", "ERLNK", "BM", "IMTBL", "MTBL", "FL", "SMNTKS", "LFNXTN", "TSTNS", "ALKR0M", "IMPLMNTXN", "UNKT", "KTPNT"]
+["kitten", "sit", "saturdai", "sundai", "rosettacod", "raisethysword", "corundum", "rubi", "elixir", "erlang", "beam", "immut", "mutabl", "valu", "semant", "levenshtein", "distanc", "algorithm", "implement", "unicod", "codepoint"]
+[["KTN", nil], ["STNK", nil], ["STRT", nil], ["SNT", nil]]
+0.4

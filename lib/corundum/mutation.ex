@@ -1,0 +1,238 @@
+defmodule Corundum.Mutation do
+  @moduledoc """
+  Swift-style mutating methods, inferred for the whole program.
+
+  Objects are values. A method may still assign instance variables, like a
+  Swift `mutating func`; the caller then rebinds the receiver to the updated
+  copy (`cb.discard_a(e)` rebinds `cb`). A method that mutates one of its
+  parameters (`list << x`, `cb.match(e)`, passing it on to another inout
+  position) without reassigning it gets an inout parameter: the final value is
+  handed back and the caller rebinds the argument variable.
+
+  Ruby code that mutates objects therefore keeps working. What changes is
+  aliasing: two variables never share one object, so mutating through one is
+  never visible through the other.
+
+  The result is keyed by method name (dispatch is by name):
+  `%{name => %{self: boolean, inout: [positional index]}}`, holding only the
+  names that mutate something. Every method with such a name uses the
+  mutating calling convention.
+  """
+
+  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace
+               insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
+               transform_values! transform_keys! merge! filter! instance_eval instance_exec)
+  @not_setters ~w(== != <= >= === =~ !)
+  @ivar_writes ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
+                  instance_variable_and_write_node instance_variable_target_node)
+  @index_writes ~w(index_operator_write_node index_or_write_node index_and_write_node call_operator_write_node
+                   call_or_write_node call_and_write_node)
+  @local_writes ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
+                   local_variable_and_write_node local_variable_target_node)
+
+  @key :corundum_mut
+
+  def put(info), do: Process.put(@key, info)
+  def get, do: Process.get(@key, %{})
+  def lookup(name), do: Map.get(get(), name)
+
+  def mutator?(name) do
+    name in @mutators or
+      ((String.ends_with?(name, "!") or String.ends_with?(name, "=")) and name not in @not_setters)
+  end
+
+  @doc "Analyze a list of top-level statements (classes, modules, defs anywhere inside)."
+  def analyze(stmts) do
+    defs = collect(stmts, [])
+    fix(defs, %{})
+  end
+
+  # Equality, hashing and printing are queries: never treated as mutating, even
+  # when some class's version happens to touch state (it would make every
+  # `a == b` in the program a mutating call)
+  @queries ~w(== != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
+
+  defp fix(defs, info) do
+    new =
+      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), %{}, fn d, acc ->
+        {self?, inout} = scan(d, info)
+
+        if (dbg = System.get_env("CORUNDUM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
+          do: IO.inspect({d["name"], d["line"], d["body"] |> inspect(limit: 12) |> String.slice(0, 400)}, label: "mutating def")
+
+        if self? or inout != [] do
+          Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
+            %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))}
+          end)
+        else
+          acc
+        end
+      end)
+
+    if new == info, do: info, else: fix(defs, new)
+  end
+
+  defp collect(%{"type" => "def_node", "name" => "initialize"} = d, acc), do: collect_children(d, acc)
+  defp collect(%{"type" => "def_node"} = d, acc), do: collect_children(d, [d | acc])
+  defp collect(%{"type" => _} = n, acc), do: collect_children(n, acc)
+  defp collect(list, acc) when is_list(list), do: Enum.reduce(list, acc, &collect/2)
+  defp collect(_, acc), do: acc
+  defp collect_children(n, acc), do: n |> children() |> collect(acc)
+
+  # {mutates self?, inout positions} for one def
+  defp scan(d, info) do
+    req = req_params(d)
+    body = d["body"]
+    # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
+    # mutates self as the overridden method does
+    self? = mutates_self?(body, info) or (mutator?(d["name"]) and any?(body, &(&1["type"] in ["super_node", "forwarding_super_node"])))
+    reassigned = writes(body, MapSet.new())
+
+    inout =
+      for {p, i} <- Enum.with_index(req),
+          not MapSet.member?(reassigned, p),
+          mutates_local?(body, p, info),
+          do: i
+
+    {self?, inout}
+  end
+
+  # positional parameters (required, then optional), in call order
+  def req_params(%{"parameters" => %{"requireds" => reqs} = ps}) when is_list(reqs),
+    do: for(%{"type" => "required_parameter_node", "name" => n} <- reqs, do: n) ++ for(%{"name" => n} <- ps["optionals"] || [], do: n)
+
+  def req_params(_), do: []
+
+  defp mutates_self?(node, info), do: any?(node, &self_mut_node?(&1, info))
+
+  defp self_mut_node?(%{"type" => t}, _) when t in @ivar_writes, do: true
+
+  defp self_mut_node?(%{"type" => t, "receiver" => %{"type" => "instance_variable_read_node"}}, _) when t in @index_writes,
+    do: true
+
+  defp self_mut_node?(%{"type" => "call_node", "name" => name, "receiver" => r} = c, info) do
+    recv_self = r == nil or match?(%{"type" => "self_node"}, r)
+    recv_ivar = match?(%{"type" => "instance_variable_read_node"}, r)
+    m = Map.get(info, name)
+
+    (recv_ivar and (mutator?(name) or (m != nil and m.self))) or
+      (recv_self and m != nil and m.self) or
+      # a bare builtin mutator (`store(k, v)`, `clear` in a `Hash` subclass)
+      (r == nil and name in @mutators) or
+      (r != nil and match?(%{"type" => "self_node"}, r) and mutator?(name)) or
+      (m != nil and Enum.any?(m.inout, &match?(%{"type" => "instance_variable_read_node"}, arg_at(c, &1))))
+  end
+
+  defp self_mut_node?(_, _), do: false
+
+  defp mutates_local?(node, p, info), do: any?(node, &local_mut_node?(&1, p, info))
+
+  defp local_mut_node?(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => p}}, p, _)
+       when t in @index_writes,
+       do: true
+
+  defp local_mut_node?(%{"type" => "call_node", "name" => name, "receiver" => r} = c, p, info) do
+    m = Map.get(info, name)
+
+    (match?(%{"type" => "local_variable_read_node", "name" => ^p}, r) and (mutator?(name) or (m != nil and m.self))) or
+      (m != nil and Enum.any?(m.inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1))))
+  end
+
+  defp local_mut_node?(_, _, _), do: false
+
+  def arg_at(%{"arguments" => %{"arguments" => args}}, i) when is_list(args), do: Enum.at(args, i)
+  def arg_at(_, _), do: nil
+
+  # `p ||= default` only rebinds when the caller passed nil: p can still be inout
+  defp writes(%{"type" => "local_variable_or_write_node"} = node, acc), do: writes_children(node, acc)
+  defp writes(%{"type" => t, "name" => n} = node, acc) when t in @local_writes, do: writes_children(node, MapSet.put(acc, n))
+  defp writes(%{"type" => t}, acc) when t in ~w(def_node class_node module_node), do: acc
+  defp writes(%{"type" => _} = node, acc), do: writes_children(node, acc)
+  defp writes(list, acc) when is_list(list), do: Enum.reduce(list, acc, &writes/2)
+  defp writes(_, acc), do: acc
+  defp writes_children(node, acc), do: node |> children() |> writes(acc)
+
+  # walk a method body, not descending into nested definitions
+  defp any?(%{"type" => t}, _) when t in ~w(def_node class_node module_node singleton_class_node), do: false
+  defp any?(%{"type" => _} = n, f), do: f.(n) or Enum.any?(children(n), &any?(&1, f))
+  defp any?(list, f) when is_list(list), do: Enum.any?(list, &any?(&1, f))
+  defp any?(_, _), do: false
+
+  @doc """
+  `a << x << y` -> `a << x; a << y; a`, for a variable `a`. `<<` returns its
+  receiver (Array, String, Set, and by convention user classes), so every
+  append lands on `a`; with value semantics the chained form would append to
+  a temporary. nil when the chain doesn't start at a variable.
+  """
+  def append_chain(n) do
+    case chain(n, []) do
+      {%{"type" => t} = base, [_, _ | _] = args} when t in ~w(local_variable_read_node instance_variable_read_node) ->
+        appends =
+          Enum.map(args, fn arg ->
+            %{"type" => "call_node", "name" => "<<", "receiver" => base, "block" => nil, "line" => n["line"],
+              "arguments" => %{"type" => "arguments_node", "arguments" => [arg]}}
+          end)
+
+        %{"type" => "statements_node", "body" => appends ++ [base], "line" => n["line"]}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp chain(%{"type" => "call_node", "name" => "<<", "block" => nil, "receiver" => r, "arguments" => %{"arguments" => [arg]}}, acc)
+       when r != nil,
+       do: chain(r, [arg | acc])
+
+  defp chain(base, acc), do: {base, acc}
+
+  @doc """
+  `h[k] << x` / `@grid[i][j] = v` / `@items[i].incr`: mutation through an index
+  expression is `t = h[k]; t << x; h[k] = t` (the container is rebound in turn).
+  Returns the rewritten node, or nil when `n` isn't such a call.
+  """
+  def index_chain(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "call_node", "name" => "[]"} = r} = n) do
+    m = lookup(name)
+
+    if (mutator?(name) or (m != nil and m.self)) and root(r) != nil and plain_args?(r) do
+      l = n["line"]
+      u = System.unique_integer([:positive])
+      idx = Enum.with_index(r["arguments"]["arguments"], fn a, j -> {"__ix#{u}_#{j}", a} end)
+      {t, res} = {"__it#{u}", "__ir#{u}"}
+      w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
+      rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
+      args = fn list -> %{"type" => "arguments_node", "arguments" => list, "line" => l} end
+      call = fn recv, nm, list -> %{"type" => "call_node", "receiver" => recv, "name" => nm, "arguments" => args.(list), "block" => nil, "line" => l} end
+      ixs = Enum.map(idx, fn {nm, _} -> rd.(nm) end)
+
+      stmts =
+        Enum.map(idx, fn {nm, a} -> w.(nm, a) end) ++
+          [
+            w.(t, call.(r["receiver"], "[]", ixs)),
+            w.(res, %{n | "receiver" => rd.(t)}),
+            call.(r["receiver"], "[]=", ixs ++ [rd.(t)]),
+            rd.(res)
+          ]
+
+      %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
+    end
+  end
+
+  def index_chain(_), do: nil
+
+  defp plain_args?(%{"arguments" => %{"arguments" => [_ | _] = a}}), do: Enum.all?(a, &(&1["type"] not in ["splat_node", "keyword_hash_node"]))
+  defp plain_args?(_), do: false
+
+  @doc "Variable at the root of an index chain (`@a` in `@a[i][j]`), or nil."
+  def root(%{"type" => t} = n) when t in ["local_variable_read_node", "instance_variable_read_node"], do: n
+  def root(%{"type" => "call_node", "name" => "[]", "receiver" => r}) when r != nil, do: root(r)
+  def root(_), do: nil
+
+  defp children(%{} = node) do
+    Enum.flat_map(node, fn
+      {_k, %{"type" => _} = c} -> [c]
+      {_k, list} when is_list(list) -> Enum.filter(list, &match?(%{"type" => _}, &1))
+      _ -> []
+    end)
+  end
+end

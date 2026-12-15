@@ -1,0 +1,52 @@
+{"default" => {"adapter" => "postgresql", "pool" => 5, "timeout" => 5000.5, "host" => "localhost"}, "development" => {"adapter" => "postgresql", "pool" => 5, "timeout" => 5000.5, "host" => "localhost", "database" => "app_dev", "flags" => ["a", "b c", 3, true, nil], "opts" => {"x" => 1, "y" => false}}, "list" => ["one", {"two" => 2, "three" => 3}, ["nested", 7]], "text" => "line one\nline two\n", "folded" => "folded text", "sym" => :ruby, "quoted" => "it's", "esc" => "tab\thereé", "empty" => nil, "date" => #<Date: 2024-01-02 ((2460312j,0s,0n),+0s,-Infj)>}
+[1, [2, 3], {"a" => "b"}]
+42
+"foo"
+nil
+{a: 1}
+Psych::AliasesNotEnabled
+---
+a: 1
+b:
+- 1
+- two
+-
+- true
+c:
+  d: 'x: y'
+  e: []
+:f: :g
+g: |
+  multi
+  line
+h: ''
+i: '123'
+j:
+- k: 1
+  l: 2
+- - 1
+  - 2
+---
+- 1
+- - 2
+  - 3
+- a:
+  - 4
+--- str
+--- 1.5
+---
+[0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 0, 0, 6]
+[1, 2]
+"YWJj"
+"YWJj\n"
+"abc"
+"abcd"
+"61626364"
+["61", "62"]
+[97, 32, 32, 98, 0]
+"AB"
+"☃"
+[1, 0, 255, 255, 255, 254]
+[1, -2]
+[0, 0, 0, 0, 0, 0, 0, 1]
+["hi", "there"]

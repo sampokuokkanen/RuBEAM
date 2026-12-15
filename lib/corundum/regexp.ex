@@ -1,0 +1,490 @@
+defmodule Corundum.Regexp do
+  @moduledoc """
+  Ruby regexps on Elixir's `Regex` (PCRE2). Both dialects are Perl-style, so the
+  translation is small:
+
+    * Ruby `^`/`$` always match at line boundaries -> PCRE multiline (`m`)
+    * Ruby `/m` (dot matches newline) -> PCRE dotall (`s`); same inside `(?m:…)`
+    * `\\h` (hex digit in Ruby) -> `[0-9a-fA-F]`; `/o` is ignored
+    * everything is unicode (`u`)
+
+  Values: a regexp is `{:regex, source, flags}` (compiled once, cached in
+  `:persistent_term`); a match is `{:match, string, [{byte_start, byte_len}], named}`.
+  Positions reported to programs are character indices, as in Ruby.
+
+  `$~`, `$1`, `` $` `` … read the last match from the process dictionary. They're
+  frame-local in Ruby, so compiled methods that can match save and restore the
+  caller's value (see `Compiler`).
+  """
+  alias Corundum.{Interpreter, RubyError, Values}
+  import Kernel, except: [inspect: 1]
+
+  @last :corundum_last_match
+
+  # ------------------------------------------------------------------
+  # Compilation
+  # ------------------------------------------------------------------
+
+  # Cached as {raw :re pattern, group names}; hot paths call :re.run directly
+  # (Regex.run/scan add option parsing and version checks on every call).
+  def compile(re), do: elem(cached(re), 0)
+
+  defp cached({:regex, src, flags}) do
+    key = {:corundum_re, src, flags}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        rx = do_compile(src, flags)
+        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags)}
+        :persistent_term.put(key, entry)
+        entry
+
+      re ->
+        re
+    end
+  end
+
+  defp do_compile(src, flags) do
+    # UTF-8, but not PCRE's UCP: in Ruby \w, \d, \s and \b are ASCII-only
+    # (POSIX classes and \p{...} are Unicode; see posix/1)
+    opts =
+      [:unicode, :multiline] ++
+        if(String.contains?(flags, "i"), do: [:caseless], else: []) ++
+        if(String.contains?(flags, "x"), do: [:extended], else: []) ++
+        if(String.contains?(flags, "m"), do: [:dotall], else: [])
+
+    case Regex.compile(translate(src), opts) do
+      {:ok, re} -> re
+      {:error, {msg, pos}} -> RubyError.raise!("RegexpError", "#{msg} at #{pos}: /#{src}/")
+    end
+  end
+
+  # Regexps that are just a literal, optionally anchored (/th/, /^wr/, /mb$/),
+  # skip PCRE: :binary.match is several times cheaper per call than :re.run.
+  defp literal(src, "") do
+    {pre, body} = if String.starts_with?(src, "^"), do: {true, binary_part(src, 1, byte_size(src) - 1)}, else: {false, src}
+    {suf, body} =
+      if String.ends_with?(body, "$") and not String.ends_with?(body, "\\$"),
+        do: {true, binary_part(body, 0, byte_size(body) - 1)},
+        else: {false, body}
+
+    case lit_body(body, []) do
+      nil -> nil
+      "" -> nil
+      lit -> {lit, pre, suf}
+    end
+  end
+
+  defp literal(_, _), do: nil
+
+  defp lit_body(<<"\\", c, rest::binary>>, acc) when c in ~c".\\/-^$*+?()[]{}|", do: lit_body(rest, [acc, c])
+  defp lit_body(<<c, _::binary>>, _) when c in ~c".\\^$*+?()[]{}|", do: nil
+  defp lit_body(<<c, rest::binary>>, acc), do: lit_body(rest, [acc, c])
+  defp lit_body(<<>>, acc), do: IO.iodata_to_binary(acc)
+
+  # first match at byte `offset`: :nomatch | [{start, len}, ...groups]
+  defp first({pat, _, _, nil}, str, offset), do: re_first(pat, str, offset)
+
+  defp first({pat, _, _, {lit, pre, suf}}, str, offset) do
+    if (pre or suf) and :binary.match(str, "\n") != :nomatch do
+      re_first(pat, str, offset)
+    else
+      size = byte_size(str)
+      len = byte_size(lit)
+
+      cond do
+        pre and suf -> if offset == 0 and str == lit, do: [{0, len}], else: :nomatch
+        pre -> if offset == 0 and :binary.part(str, 0, min(len, size)) == lit, do: [{0, len}], else: :nomatch
+        suf -> if size - len >= offset and :binary.part(str, size - len, len) == lit, do: [{size - len, len}], else: :nomatch
+        offset >= size -> :nomatch
+        true -> (case :binary.match(str, lit, scope: {offset, size - offset}) do :nomatch -> :nomatch; m -> [m] end)
+      end
+    end
+  end
+
+  defp re_first(pat, str, offset) do
+    case :re.run(str, pat, [{:offset, offset}, {:capture, :all, :index}]) do
+      :nomatch -> :nomatch
+      {:match, idxs} -> idxs
+    end
+  end
+
+  defp translate(src) do
+    src = src |> String.replace("\\h", "[0-9a-fA-F]") |> posix() |> boundaries() |> unicode_escapes()
+    # Ruby: once a regexp has named groups, plain (...) groups don't capture
+    src = if String.contains?(src, "(?<") and Regex.match?(~r/\(\?<[a-zA-Z_]/, src), do: uncapture(src), else: src
+
+    Regex.replace(~r/\(\?([imx]*)(?:-([imx]*))?(?=[:)])/, src, fn _, on, off ->
+      "(?" <> String.replace(on, "m", "s") <> if(off != "", do: "-" <> String.replace(off, "m", "s"), else: "")
+    end)
+  end
+
+  # Ruby's POSIX bracket classes are Unicode-aware; PCRE's (without UCP) are ASCII
+  @posix %{
+    "alpha" => "\\p{L}\\p{M}", "alnum" => "\\p{L}\\p{M}\\p{Nd}", "upper" => "\\p{Lu}",
+    "lower" => "\\p{Ll}", "digit" => "\\p{Nd}", "space" => "\\s\\p{Z}\\x{85}",
+    "word" => "\\w\\p{L}\\p{M}\\p{Nd}\\p{Pc}", "punct" => "\\p{P}$+<=>^`|~",
+    "blank" => "\\p{Zs}\\t", "cntrl" => "\\p{Cc}", "xdigit" => "0-9A-Fa-f",
+    "print" => "\\P{C}", "graph" => "^\\p{Z}\\p{C}"
+  }
+
+  defp posix(src) do
+    if String.contains?(src, "[:") do
+      Regex.replace(~r/\[:(\^?)(alpha|alnum|upper|lower|digit|space|word|punct|blank|cntrl|xdigit|print):\]/, src, fn
+        _, "", name -> @posix[name]
+        all, "^", _ -> all
+      end)
+    else
+      src
+    end
+  end
+
+  # Ruby's \uXXXX and \u{X Y} are PCRE's \x{XXXX}
+  defp unicode_escapes(src) do
+    if String.contains?(src, "\\u"), do: uesc(src, []), else: src
+  end
+
+  defp uesc(<<"\\u{", rest::binary>>, acc) do
+    [cps, rest] = String.split(rest, "}", parts: 2)
+    uesc(rest, [acc | Enum.map(String.split(cps), &["\\x{", &1, "}"])])
+  end
+
+  defp uesc(<<"\\u", hex::binary-size(4), rest::binary>>, acc), do: uesc(rest, [acc, "\\x{", hex, "}"])
+  defp uesc(<<"\\", c::utf8, rest::binary>>, acc), do: uesc(rest, [acc, "\\", <<c::utf8>>])
+  defp uesc(<<c::utf8, rest::binary>>, acc), do: uesc(rest, [acc, <<c::utf8>>])
+  defp uesc(<<>>, acc), do: IO.iodata_to_binary(acc)
+
+  # Ruby's \b/\B use Unicode word characters (unlike its \w)
+  @wc"[\\w\\p{L}\\p{M}\\p{Nd}\\p{Pc}]"
+  @word_b "(?:(?<=#{@wc})(?!#{@wc})|(?<!#{@wc})(?=#{@wc}))"
+  @word_nb "(?:(?<=#{@wc})(?=#{@wc})|(?<!#{@wc})(?!#{@wc}))"
+
+  defp boundaries(src) do
+    if String.contains?(src, ["\\b", "\\B"]), do: boundaries(src, false, []), else: src
+  end
+
+  defp boundaries(<<"\\b", rest::binary>>, false, acc), do: boundaries(rest, false, [acc, @word_b])
+  defp boundaries(<<"\\B", rest::binary>>, false, acc), do: boundaries(rest, false, [acc, @word_nb])
+  defp boundaries(<<"\\", c::utf8, rest::binary>>, cls, acc), do: boundaries(rest, cls, [acc, "\\", <<c::utf8>>])
+  defp boundaries(<<"[", rest::binary>>, false, acc), do: boundaries(rest, true, [acc, "["])
+  defp boundaries(<<"]", rest::binary>>, true, acc), do: boundaries(rest, false, [acc, "]"])
+  defp boundaries(<<c::utf8, rest::binary>>, cls, acc), do: boundaries(rest, cls, [acc, <<c::utf8>>])
+  defp boundaries(<<>>, _, acc), do: IO.iodata_to_binary(acc)
+
+  defp uncapture(src), do: uncapture(src, false, [])
+
+  defp uncapture(<<"\\", c::utf8, rest::binary>>, cls, acc), do: uncapture(rest, cls, [acc, "\\", <<c::utf8>>])
+  defp uncapture(<<"[", rest::binary>>, false, acc), do: uncapture(rest, true, [acc, "["])
+  defp uncapture(<<"]", rest::binary>>, true, acc), do: uncapture(rest, false, [acc, "]"])
+  defp uncapture(<<"(?", rest::binary>>, false, acc), do: uncapture(rest, false, [acc, "(?"])
+  defp uncapture(<<"(", rest::binary>>, false, acc), do: uncapture(rest, false, [acc, "(?:"])
+  defp uncapture(<<c::utf8, rest::binary>>, cls, acc), do: uncapture(rest, cls, [acc, <<c::utf8>>])
+  defp uncapture(<<>>, _, acc), do: IO.iodata_to_binary(acc)
+
+  def new(src, flags \\ "")
+  def new({:regex, _, _} = re, _), do: re
+  def new(src, flags) when is_binary(src), do: {:regex, src, flags}
+
+  def escape(s), do: Regex.escape(s) |> String.replace("\\-", "-")
+
+  # Ruby's to_s: "(?mi-x:src)", embeddable in another regexp.
+  def to_s({:regex, src, flags}) do
+    on = Enum.filter(["m", "i", "x"], &String.contains?(flags, &1)) |> Enum.join()
+    off = Enum.reject(["m", "i", "x"], &String.contains?(flags, &1)) |> Enum.join()
+    "(?#{on}#{if off != "", do: "-" <> off, else: ""}:#{src})"
+  end
+
+  # an unescaped / in the source is shown escaped, as Ruby does
+  def inspect({:regex, src, flags}),
+    do: "/#{Regex.replace(~r{(?<!\\)((?:\\\\)*)/}, src, "\\1\\/")}/" <> Enum.join(Enum.filter(["m", "i", "x"], &String.contains?(flags, &1)))
+
+  # ------------------------------------------------------------------
+  # Matching
+  # ------------------------------------------------------------------
+
+  @doc "First match at or after character index `pos`, as a MatchData value (or nil)."
+  def match(re, str, pos \\ 0) do
+    {pat, names, _, _} = entry = cached(re)
+    offset = char_to_byte(str, pos)
+
+    case first(entry, str, offset) do
+      :nomatch -> nil
+      idxs -> {:match, str, idxs, named(pat, names, str, offset)}
+    end
+  end
+
+  defp named(_pat, [], _str, _offset), do: []
+
+  defp named(pat, names, str, offset) do
+    case :re.run(str, pat, [{:offset, offset}, {:capture, names, :index}]) do
+      {:match, idxs} -> Enum.zip(names, idxs)
+      :nomatch -> []
+    end
+  end
+
+  # A plain first match is much cheaper than :re's global machinery, and most
+  # gsub/scan calls (e.g. rule tables) don't match at all.
+  defp run_all({_, _, _, {lit, false, false}}, str),
+    do: Enum.map(:binary.matches(str, lit), &[&1])
+
+  defp run_all({pat, _, _, _} = entry, str) do
+    case first(entry, str, 0) do
+      :nomatch ->
+        []
+
+      [_] = m when elem(entry, 3) != nil ->
+        [m]
+
+      _ ->
+        {:match, all} = :re.run(str, pat, [:global, {:capture, :all, :index}])
+        all
+    end
+  end
+
+  def set_last(m), do: (Process.put(@last, m); m)
+  def last, do: Process.get(@last)
+  def restore(saved), do: Process.put(@last, saved)
+
+  @doc "`$1`…: group n of the last match."
+  def last_group(n) do
+    case last() do
+      nil -> nil
+      m -> group(m, n)
+    end
+  end
+
+  @doc "`$&`, `` $` ``, `$'`, `$+`."
+  def last_ref(name) do
+    case {last(), name} do
+      {nil, _} -> nil
+      {m, "$&"} -> group(m, 0)
+      {m, "$`"} -> pre_match(m)
+      {m, "$'"} -> post_match(m)
+      {{:match, _, idxs, _} = m, "$+"} -> group(m, length(idxs) - 1)
+    end
+  end
+
+  def group({:match, str, idxs, _}, n) when is_integer(n) do
+    case Enum.at(idxs, n) do
+      {s, l} when s >= 0 -> binary_part(str, s, l)
+      _ -> nil
+    end
+  end
+
+  def group({:match, str, _, named}, name) when is_binary(name) do
+    case List.keyfind(named, name, 0) do
+      {_, {s, l}} when s >= 0 -> binary_part(str, s, l)
+      {_, _} -> nil
+      nil -> RubyError.raise!("IndexError", "undefined group name reference: #{name}")
+    end
+  end
+
+  def pre_match({:match, str, [{s, _} | _], _}), do: binary_part(str, 0, s)
+  def post_match({:match, str, [{s, l} | _], _}), do: binary_part(str, s + l, byte_size(str) - s - l)
+
+  defp char_index(str, byte), do: str |> binary_part(0, byte) |> String.length()
+
+  defp char_to_byte(_str, 0), do: 0
+
+  defp char_to_byte(str, pos) when pos < 0, do: char_to_byte(str, max(String.length(str) + pos, 0))
+
+  defp char_to_byte(str, pos) do
+    case String.split_at(str, pos) do
+      {pre, _} -> byte_size(pre)
+    end
+  end
+
+  # ------------------------------------------------------------------
+  # String methods taking a regexp
+  # ------------------------------------------------------------------
+
+  def str(s, "=~", [re], _, _) do
+    case set_last(match(re, s)) do
+      nil -> nil
+      {:match, _, [{b, _} | _], _} -> char_index(s, b)
+    end
+  end
+
+  def str(s, "!~", [re], blk, env), do: str(s, "=~", [re], blk, env) == nil
+  def str(s, "match", [re], _, _), do: set_last(match(re, s))
+  def str(s, "match", [re, pos], _, _), do: set_last(match(re, s, pos))
+  def str(s, "match?", [re | rest], _, _), do: match(re, s, List.first(rest) || 0) != nil
+
+  def str(s, n, [re], _, _) when n in ["[]", "slice"] do
+    case set_last(match(re, s)) do
+      nil -> nil
+      m -> group(m, 0)
+    end
+  end
+
+  def str(s, n, [re, g], _, _) when n in ["[]", "slice"] do
+    case set_last(match(re, s)) do
+      nil -> nil
+      m -> group(m, if(is_tuple(g), do: elem(g, 1), else: g))
+    end
+  end
+
+  def str(s, "index", [re | rest], _, _) do
+    case set_last(match(re, s, List.first(rest) || 0)) do
+      nil -> nil
+      {:match, _, [{b, _} | _], _} -> char_index(s, b)
+    end
+  end
+
+  def str(s, "start_with?", [re], _, _) do
+    case match(re, s) do
+      {:match, _, [{0, _} | _], _} = m -> set_last(m) && true
+      _ -> false
+    end
+  end
+
+  def str(s, "scan", [re], blk, env) do
+    all = run_all(cached(re), s)
+
+    items =
+      Enum.map(all, fn idxs ->
+        m = {:match, s, idxs, []}
+        set_last(m)
+
+        case idxs do
+          [_] -> group(m, 0)
+          [_ | groups] -> Enum.map(1..length(groups), &group(m, &1))
+        end
+      end)
+
+    if blk, do: (Enum.each(items, &Interpreter.call_block(blk, [&1], env)); s), else: items
+  end
+
+  def str(s, "split", [re | rest], _, _) do
+    limit = List.first(rest) || 0
+    rx = elem(cached(re), 2)
+    parts = if limit > 0, do: Regex.split(rx, s, parts: limit, include_captures: has_groups?(re)), else: Regex.split(rx, s, include_captures: has_groups?(re))
+    parts = if parts != [] and hd(parts) == "" and s != "", do: drop_leading_empty(parts, rx, s), else: parts
+    if limit == 0, do: parts |> Enum.reverse() |> Enum.drop_while(&(&1 == "")) |> Enum.reverse(), else: parts
+  end
+
+  def str(s, op, [re, rep], nil, env) when op in ["sub", "gsub"], do: replace(s, op, re, {:rep, rep}, env)
+  def str(s, op, [re], blk, env) when op in ["sub", "gsub"] and blk != nil, do: replace(s, op, re, {:blk, blk}, env)
+
+  # Ruby keeps a leading "" only when the match at 0 is non-empty
+  defp drop_leading_empty(parts, rx, s) do
+    case Regex.run(rx, s, return: :index) do
+      [{0, 0} | _] -> tl(parts)
+      _ -> parts
+    end
+  end
+
+  defp has_groups?({:regex, src, _}), do: String.contains?(src, "(") and Regex.match?(~r/\((?!\?)/, src)
+
+  defp replace(s, op, re, how, env) do
+    {pat, names, _, _} = entry = cached(re)
+
+    matches =
+      if op == "gsub" do
+        run_all(entry, s)
+      else
+        case first(entry, s, 0) do
+          :nomatch -> []
+          idxs -> [idxs]
+        end
+      end
+
+    if matches == [] do
+      s
+    else
+      {out, pos} =
+        Enum.reduce(matches, {[], 0}, fn [{b, l} | _] = idxs, {acc, pos} ->
+          m = {:match, s, idxs, named(pat, names, s, b)}
+          set_last(m)
+          r = replacement(how, m, env)
+          {[acc, binary_part(s, pos, b - pos), r], b + l}
+        end)
+
+      IO.iodata_to_binary([out, binary_part(s, pos, byte_size(s) - pos)])
+    end
+  end
+
+  defp replacement({:blk, blk}, m, env), do: Interpreter.to_s(Interpreter.call_block(blk, [group(m, 0)], env), env)
+
+  defp replacement({:rep, {:hash, pairs}}, m, env) do
+    case Values.h_get(pairs, group(m, 0)) do
+      {:ok, v} -> Interpreter.to_s(v, env)
+      :error -> ""
+    end
+  end
+
+  defp replacement({:rep, rep}, m, _env) when is_binary(rep) do
+    if :binary.match(rep, "\\") == :nomatch, do: rep, else: expand(rep, m)
+  end
+
+  # Ruby replacement escapes: \1..\9, \0 / \&, \k<name>, \` \' \\
+  defp expand(rep, m) do
+    Regex.replace(elem(cached({:regex, "\\\\(\\d|&|`|'|\\\\|k<(\\w+)>)", ""}), 2), rep, fn
+      _, "\\", _ -> "\\"
+      _, "&", _ -> group(m, 0) || ""
+      _, "`", _ -> pre_match(m)
+      _, "'", _ -> post_match(m)
+      _, "k<" <> _, name -> group(m, name) || ""
+      _, d, _ -> group(m, String.to_integer(d)) || ""
+    end)
+  end
+
+  # ------------------------------------------------------------------
+  # Regexp and MatchData methods
+  # ------------------------------------------------------------------
+
+  def re(re, "=~", [s], blk, env) when is_binary(s), do: str(s, "=~", [re], blk, env)
+  def re(_re, "=~", [nil], _, _), do: set_last(nil)
+  def re(re, "!~", [s], blk, env), do: re(re, "=~", [s], blk, env) == nil
+  def re(re, "match", [s | rest], _, _) when is_binary(s), do: set_last(match(re, s, List.first(rest) || 0))
+  def re(_re, "match", [nil], _, _), do: set_last(nil)
+  def re(re, "match?", [s | rest], _, _) when is_binary(s), do: match(re, s, List.first(rest) || 0) != nil
+  def re(_re, "match?", [nil], _, _), do: false
+
+  def re(re, "===", [s], _, _) do
+    if is_binary(s), do: set_last(match(re, s)) != nil, else: false
+  end
+
+  def re({:regex, src, _}, "source", [], _, _), do: src
+  def re(re, "to_s", [], _, _), do: to_s(re)
+  def re(re, "inspect", [], _, _), do: inspect(re)
+  def re({:regex, _, flags}, "casefold?", [], _, _), do: String.contains?(flags, "i")
+  def re(re, "names", [], _, _), do: elem(cached(re), 1)
+  def re(a, "==", [b], _, _), do: a == b
+  def re(re, "freeze", [], _, _), do: re
+  def re(re, n, _, _, _), do: RubyError.raise!("NoMethodError", "undefined method '#{n}' for #{inspect(re)}:Regexp")
+
+  def klass("new", [src | rest]), do: new(src, opts(List.first(rest)))
+  def klass("compile", args), do: klass("new", args)
+  def klass(n, [s]) when n in ["escape", "quote"], do: escape(s)
+
+  def klass("union", args) do
+    items = if match?([l] when is_list(l), args), do: hd(args), else: args
+    src = Enum.map_join(items, "|", fn {:regex, _, _} = r -> to_s(r); s -> escape(s) end)
+    {:regex, src, ""}
+  end
+
+  defp opts(nil), do: ""
+  defp opts(false), do: ""
+  defp opts(true), do: "i"
+  defp opts(s) when is_binary(s), do: s
+  defp opts(n) when is_integer(n),
+    do: (if Bitwise.band(n, 1) != 0, do: "i", else: "") <> (if Bitwise.band(n, 2) != 0, do: "x", else: "") <> (if Bitwise.band(n, 4) != 0, do: "m", else: "")
+
+  def md(m, "[]", [n], _, _) when is_integer(n), do: group(m, n)
+  def md(m, "[]", [{:sym, n}], _, _), do: group(m, n)
+  def md(m, "[]", [n], _, _) when is_binary(n), do: group(m, n)
+  def md({:match, _, idxs, _} = m, n, [], _, _) when n in ["to_a"], do: Enum.map(0..(length(idxs) - 1), &group(m, &1))
+  def md({:match, _, idxs, _} = m, "captures", [], _, _), do: if(length(idxs) > 1, do: Enum.map(1..(length(idxs) - 1), &group(m, &1)), else: [])
+  def md({:match, _, _, named} = m, "named_captures", [], _, _), do: {:hash, Enum.map(named, fn {k, _} -> {k, group(m, k)} end)}
+  def md({:match, _, _, named}, "names", [], _, _), do: Enum.map(named, &elem(&1, 0))
+  def md(m, "pre_match", [], _, _), do: pre_match(m)
+  def md(m, "post_match", [], _, _), do: post_match(m)
+  def md(m, "to_s", [], _, _), do: group(m, 0)
+  def md({:match, _, idxs, _}, n, [], _, _) when n in ["size", "length"], do: length(idxs)
+  def md({:match, s, idxs, _}, "begin", [n], _, _), do: (case Enum.at(idxs, n) do {b, _} when b >= 0 -> char_index(s, b); _ -> nil end)
+  def md({:match, s, idxs, _}, "end", [n], _, _), do: (case Enum.at(idxs, n) do {b, l} when b >= 0 -> char_index(s, b + l); _ -> nil end)
+  def md(m, "values_at", ns, _, _), do: Enum.map(ns, &group(m, &1))
+  def md(m, "inspect", [], _, _), do: "#<MatchData #{Kernel.inspect(group(m, 0))}>"
+  def md(_, n, _, _, _), do: RubyError.raise!("NoMethodError", "undefined method '#{n}' for an instance of MatchData")
+end

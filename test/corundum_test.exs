@@ -1,0 +1,239 @@
+defmodule CorundumTest do
+  use ExUnit.Case, async: false
+  import ExUnit.CaptureIO
+
+  # Every snippet runs on both backends: the interpreter and the compiler (strict,
+  # no fallback). Their output must be identical.
+  defp run(code) do
+    [i, c] = for mode <- [:interp, :compile], do: capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: mode}) end)
+    assert c == i, "compiled output differs from interpreter"
+    i
+  end
+
+  defp run_err(code) do
+    [i, c] =
+      for mode <- [:interp, :compile] do
+        capture_io(:stderr, fn -> capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: mode}) end) end)
+      end
+
+    assert c == i, "compiled error differs from interpreter"
+    i
+  end
+
+  describe "value semantics" do
+    test "<< rebinds the variable, never touches the shared value" do
+      assert run("a = [1]; b = a; b << 2; p a; p b") == "[1]\n[1, 2]\n"
+    end
+
+    test "hash []= is copy-on-write" do
+      assert run("h = {a: 1}; g = h; g[:b] = 2; p h; p g") == "{a: 1}\n{a: 1, b: 2}\n"
+    end
+
+    test "bang methods rebind" do
+      assert run("s = 'hi'; t = s; t.upcase!; puts s, t") == "hi\nHI\n"
+    end
+
+    test "compound index assignment" do
+      assert run("c = {a: 1}; c[:a] += 5; c[:b] ||= 9; p c") == "{a: 6, b: 9}\n"
+    end
+
+    test "mutating a temporary is an error" do
+      assert run_err("[1].push(2).push(3)") =~ "ImmutableError"
+    end
+  end
+
+  describe "blocks" do
+    test "a call's block may rebind the caller's variables; an escaping lambda can't" do
+      assert run("t = 0; p [1, 2].map { |x| t += x }, t") == "[1, 3]\n3\n"
+      assert run("def each2 = (yield 1; yield 2)\nh = {}; each2 { |x| h[x] = x * 2 }; p h") == "{1 => 2, 2 => 4}\n"
+      assert run_err("t = 0; f = -> { t = 1 }; f.()") =~ "can't reassign 't' inside a block"
+    end
+
+    test "builtin iterator blocks run as loops and may rebind outer locals" do
+      assert run("t = 0; [1, 2].each { |x| t += x }; 3.times { |i| t += i }; p t") == "6\n"
+      assert run("d = [0, 0]; 2.times { |j| d[j] = j + 5 }; p d") == "[5, 6]\n"
+    end
+
+    test "block-local variables and params are fine" do
+      assert run("p [1, 2].map { |x| y = x * 2; y + 1 }") == "[3, 5]\n"
+    end
+
+    test "closures snapshot values" do
+      assert run("x = 1; f = -> { x }; x = 2; p f.()") == "1\n"
+    end
+
+    test "break and next" do
+      assert run("p [1, 2, 3].each { |x| break x if x == 2 }; p [1, 2, 3].map { |x| next 0 if x == 2; x }") ==
+               "2\n[1, 0, 3]\n"
+    end
+
+    test "it and numbered params" do
+      assert run("p [1, 2].map { it * 3 }, [1, 2].map { _1 + 1 }") == "[3, 6]\n[2, 3]\n"
+    end
+  end
+
+  describe "objects" do
+    @point """
+    class Point
+      attr_reader :x, :y
+      def initialize(x, y) = (@x = x; @y = y)
+      def shift(dx) = with(x: x + dx)
+      def bad = (@x = 0)
+    end
+    """
+
+    test "structural equality and with" do
+      assert run(@point <> "a = Point.new(1, 2); p a.shift(3), a == Point.new(1, 2)") ==
+               "#<Point x=4, y=2>\ntrue\n"
+    end
+
+    test "mutating methods (Swift-style): receivers and inout args are rebound, no aliasing" do
+      code = ~S"""
+      class Counter
+        attr_reader :n, :log
+        def initialize = (@n = 0; @log = [])
+        def incr(by = 1) = (@n += by; note("incr #{by}"); self)
+        def note(s) = @log << s
+        def reset!
+          return :already if @n == 0
+          @n = 0
+          :done
+        end
+      end
+      def drive(c, k) = (k.times { |i| c.incr(i) }; c.note("driven"))
+      def fill(list, k) = (k.times { |i| list << i }; nil)
+      c = Counter.new
+      c.incr(5)
+      drive(c, 3)
+      p c.n, c.log
+      xs = []
+      fill(xs, 3)
+      p xs, c.reset!, c.reset!
+      d = c
+      d.incr(10)
+      p c.n, d.n
+      """
+
+      assert run(code) ==
+               ~s|8\n["incr 5", "incr 0", "incr 1", "incr 2", "driven"]\n[0, 1, 2]\n:done\n:already\n0\n10\n|
+    end
+
+    test "mutating self inside an escaping block is an error" do
+      code = """
+      class B
+        def initialize = (@n = 0)
+        def later = -> { @n += 1 }
+      end
+      B.new.later.call
+      """
+
+      assert run_err(code) =~ "ImmutableError"
+    end
+
+    test "classes can be reopened; a later definition replaces an earlier one, aliases keep the old" do
+      assert run(@point <> "class Point\n  def sum = x + y\nend\np Point.new(1, 2).sum") == "3\n"
+
+      src = """
+      class G
+        def hi = "hi"
+      end
+      class G
+        alias_method :hi_without_shout, :hi
+        def hi = hi_without_shout.upcase
+      end
+      p G.new.hi
+      """
+
+      assert run(src) == "\"HI\"\n"
+    end
+
+    test "data-style constructor from attrs" do
+      assert run("class M; attr_reader :a, :b; end; p M.new(a: 1, b: 2), M.new(3, 4)") ==
+               "#<M a=1, b=2>\n#<M a=3, b=4>\n"
+    end
+
+    test "super and inheritance" do
+      code = ~S"""
+      class A; attr_reader :n; def initialize(n) = (@n = n); def hi = "A#{n}"; end
+      class B < A; def initialize = super(7); def hi = super + "!"; end
+      puts B.new.hi
+      """
+
+      assert run(code) == "A7!\n"
+    end
+  end
+
+  describe "errors" do
+    test "rescue by class with ensure" do
+      code = """
+      begin
+        1 / 0
+      rescue ZeroDivisionError => e
+        puts "zde: " + e.message
+      ensure
+        puts "done"
+      end
+      """
+
+      assert run(code) == "zde: divided by 0\ndone\n"
+    end
+
+    test "uncaught errors report line and class" do
+      assert run_err("x = 1\nnope(x)") =~ "-e:2: undefined method 'nope'"
+    end
+  end
+
+  describe "concurrency" do
+    test "spawn and pmap" do
+      assert run("p [1, 2, 3].map { |n| spawn { n * 2 } }.map(&:value), (1..4).to_a.pmap { it ** 2 }") ==
+               "[2, 4, 6]\n[1, 4, 9, 16]\n"
+    end
+
+    test "errors cross process boundaries" do
+      assert run("f = spawn { raise 'x' }; begin; f.value; rescue => e; puts e.message; end") == "x\n"
+    end
+  end
+
+  test "regexps: Ruby semantics on Elixir Regex, both backends match CRuby's recorded output" do
+    expected = File.read!("test/fixtures/regexp.out")
+
+    for mode <- [:interp, :compile] do
+      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/regexp.rb", %{mode: mode, load_path: []}) end)
+      assert out == expected, "#{mode} differs"
+    end
+  end
+
+  test "memoizing ivars in a method stores (the method is mutating)" do
+    src = """
+    class C
+      def initialize = (@cache = {})
+      def get(k) = @cache[k] ||= k * 2
+      def one = @one ||= 1
+    end
+    c = C.new
+    p c.get(2), c.get(2), c.one
+    """
+
+    assert run(src) == "4\n4\n1\n"
+  end
+
+  # core_ext: reopened String/Hash/Integer/Enumerable/Comparable, prepend, method_missing;
+  # stdlib_shims: json, date, digest, openssl, delegate, singleton, securerandom, pack
+  for fixture <- ~w(collections2 mixins core_ext stdlib_shims yaml_pack lowering) do
+    test "fixture #{fixture}.rb matches CRuby's recorded output on both backends" do
+      expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
+
+      # modules are compiler-only for now
+      modes = if unquote(fixture) in ["mixins", "core_ext", "stdlib_shims", "yaml_pack", "lowering"], do: [:compile], else: [:interp, :compile]
+
+      for mode <- modes do
+        out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
+        assert out == expected, "#{mode} differs"
+      end
+    end
+  end
+
+  test "reading a missing key of a defaulting hash doesn't store it (reads never mutate)" do
+    assert run("h = Hash.new { |hh, k| hh[k] = [] }\np h[1], h.size\nh[1] << 5\np h") == "[]\n0\n{1 => [5]}\n"
+  end
+end

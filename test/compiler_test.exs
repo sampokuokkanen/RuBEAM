@@ -1,0 +1,404 @@
+defmodule CompilerTest do
+  use ExUnit.Case, async: false
+  import ExUnit.CaptureIO
+
+  defp both(code) do
+    [i, c] = for mode <- [:interp, :compile], do: capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: mode}) end)
+    assert c == i
+    c
+  end
+
+  defp err(code, mode \\ :compile),
+    do: capture_io(:stderr, fn -> capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: mode}) end) end)
+
+  test "while threads rebound locals, with break and next" do
+    assert both(~S"""
+           i = 0
+           s = 0
+           while i < 10
+             i += 1
+             next if i.even?
+             break if i > 7
+             s += i
+           end
+           p [i, s]
+           """) == "[9, 16]\n"
+  end
+
+  test "if/case/rescue rebind outer locals" do
+    assert both(~S"""
+           x = 1
+           if x > 0 then y = 2 else x = 5 end
+           case x
+           when 1 then z = :one
+           when Integer then z = :int
+           end
+           begin
+             w = 1
+             raise ArgumentError, "no"
+           rescue ArgumentError => e
+             w = e.message
+           ensure
+             v = 3
+           end
+           p [x, y, z, w]
+           """) == "[1, 2, :one, \"no\"]\n"
+  end
+
+  test "mutation inside loops rebinds" do
+    assert both("a = []; i = 0; while i < 3; a << i * i; i += 1; end; p a") == "[0, 1, 4]\n"
+  end
+
+  test "super, inherited methods, class methods, early return" do
+    assert both(~S"""
+           class Animal
+             attr_reader :name
+             def initialize(name) = (@name = name)
+             def speak = "..."
+             def describe
+               return "silent #{name}" if speak == "..."
+               "#{name} says #{speak}"
+             end
+             def self.create(n) = new(n)
+           end
+           class Dog < Animal
+             def initialize(name, breed)
+               super(name)
+               @breed = breed
+             end
+             def speak = "woof (#{@breed})"
+           end
+           puts Animal.create("rock").describe, Dog.new("rex", "lab").describe
+           p Dog.new("a", "b").is_a?(Animal)
+           """) == "silent rock\nrex says woof (lab)\ntrue\n"
+  end
+
+  test "optional, splat and keyword params" do
+    assert both(~S"""
+           def f(a, b = a * 2, *rest, k: 1) = [a, b, rest, k]
+           p f(1), f(1, 2, 3, 4, k: 5)
+           """) == "[1, 2, [], 1]\n[1, 2, [3, 4], 5]\n"
+  end
+
+  test "signatures become guards" do
+    code = ~S"""
+    #: (Integer) -> Integer
+    def double(n) = n * 2
+    p double(21)
+    double("x")
+    """
+
+    assert err(code) =~ "TypeError"
+    assert capture_io(fn -> err(code) end) == ""
+    assert err("#: (Integer) -> String\ndef f(n) = n\nf(1)") =~ "TypeError"
+  end
+
+  test "unsupported constructs fall back to the interpreter in auto mode" do
+    assert capture_io(fn -> Corundum.CLI.run_source("class A; x = 1; end; puts :ok") end) == "ok\n"
+  end
+
+  test "lambdas keep arity and curry" do
+    assert both("f = ->(a, b) { a + b }; p f.arity, f.curry[1][2], f.(3, 4), f.lambda?") == "2\n3\n7\ntrue\n"
+  end
+
+  test "append-only loop accumulators keep Ruby order in every exit path" do
+    assert both(~S"""
+           a = [9]
+           s = "x"
+           i = 0
+           while i < 6
+             i += 1
+             next if i == 2
+             if i.odd? then a << i else a.push(i * 10) end
+             s << i.to_s
+             break if i == 5
+           end
+           p a, s
+           b = []
+           j = 0
+           while j < 3
+             b << j
+             b << b.size      # reads b: must not be rewritten
+             j += 1
+           end
+           p b
+           c = []
+           k = 0
+           while k < 3
+             c << k
+             k += 1
+           end
+           d = c
+           d << 99
+           p c, d
+           """) == "[9, 1, 3, 40, 5]\n\"x1345\"\n[0, 1, 1, 3, 2, 5]\n[0, 1, 2]\n[0, 1, 2, 99]\n"
+  end
+
+  test "vec-mode locals (OTP :array) match list semantics" do
+    out =
+      both(~S"""
+      def total(xs) = xs.sum
+      a = [10, 20, 30]
+      s = "hey"
+      i = 0
+      while i < 3
+        a[i] += 1
+        a << a[-1] * 2 if i == 0
+        s[i]
+        i += 1
+      end
+      p a, a[-2], a[99], a.size, a.first, a.last, a.empty?, s
+      a[7] = :far
+      p a
+      x = a.pop
+      p x, a, a[1..2], total(a.first(2))
+      b = []
+      j = 0
+      while j < 4
+        b.push(j * j)
+        b[j] = b[j] + 1 if j.odd?
+        j += 1
+      end
+      c = b
+      c[0] = 99
+      p b, c, b.map { |e| e * 2 }, b == [0, 2, 4, 10]
+      """)
+
+    assert out == """
+           [11, 21, 31, 60]
+           31
+           nil
+           4
+           11
+           60
+           false
+           "hey"
+           [11, 21, 31, 60, nil, nil, nil, :far]
+           :far
+           [11, 21, 31, 60, nil, nil, nil]
+           [21, 31]
+           32
+           [0, 2, 4, 10]
+           [99, 2, 4, 10]
+           [0, 4, 8, 20]
+           true
+           """
+  end
+
+  # bump mutates its parameter, so xs is inout (rebound, as Ruby callers expect)
+  test "array parameters indexed in a loop are converted on entry" do
+    assert both(~S"""
+           def bump(a, by: 1)
+             i = 0
+             while i < a.length
+               a[i] += by
+               i += 1
+             end
+             a
+           end
+
+           def chars(s)
+             out = []
+             i = 0
+             while i < s.size
+               out << s[i]
+               i += 1
+             end
+             out
+           end
+
+           def maybe(a = nil)
+             return :none if a.nil?
+             i = 0
+             while i < a.size
+               a[i] = a[i] * 2
+               i += 1
+             end
+             a
+           end
+
+           xs = [1, 2, 3]
+           ys = bump(xs, by: 10)
+           p xs, ys, bump(ys), chars("hey"), maybe, maybe([1, 2])
+           """) == "[11, 12, 13]\n[11, 12, 13]\n[12, 13, 14]\n[\"h\", \"e\", \"y\"]\n:none\n[2, 4]\n"
+  end
+
+  test "vec arrays flow through helper chains, signatures and plain callers" do
+    assert both(~S"""
+           def get(a, i) = a[i]
+           #: (Array, Integer) -> Integer
+           def typed_get(a, i) = a[i] + 0
+           def step(a, i) = get(a, i) + typed_get(a, i)
+           def show(a) = a.inspect
+
+           class Grid
+             def cell(cells, i) = cells[i]
+             def sum(cells)
+               s = 0
+               i = 0
+               while i < cells.size
+                 s += cell(cells, i)
+                 i += 1
+               end
+               s
+             end
+           end
+
+           a = [1, 2, 3, 4]
+           s = 0
+           i = 0
+           while i < 4
+             s += step(a, i)
+             a[i] = a[i] * 10
+             i += 1
+           end
+           p s, a, Grid.new.sum(a), show(a), get([5, 6], 1), step([1, 1], 0)
+           """) == "20\n[10, 20, 30, 40]\n100\n\"[10, 20, 30, 40]\"\n6\n2\n"
+  end
+
+  test "require/require_relative load once at compile time; modules are namespaces" do
+    out =
+      capture_io(fn ->
+        Corundum.CLI.run_file("test/fixtures/req/main.rb", %{mode: :compile, load_path: []})
+      end)
+
+    assert out == "[10, 21, 32]\n80\n10\n"
+    assert err("require 'nope/missing'") =~ "cannot load such file -- nope/missing"
+  end
+
+  @text_gem Path.expand("~/.rbenv/versions/4.0.10/lib/ruby/gems/4.0.0/gems/text-1.3.1/lib")
+  if File.dir?(@text_gem) do
+    test "the unmodified text gem (all algorithms) matches CRuby" do
+      out =
+        capture_io(fn ->
+          Corundum.CLI.run_file("gemtest/run_text.rb", %{mode: :compile, load_path: [@text_gem]})
+        end)
+
+      assert out == File.read!("gemtest/run_text.out")
+    end
+  end
+
+  @diff_lcs Path.expand("~/.rbenv/versions/4.0.10/lib/ruby/gems/4.0.0/gems/diff-lcs-1.6.2/lib")
+  if File.dir?(@diff_lcs) do
+    test "the unmodified diff-lcs gem (mutable callback objects) matches CRuby" do
+      out =
+        capture_io(fn ->
+          Corundum.CLI.run_file("gemtest/run_lcs.rb", %{mode: :compile, load_path: [@diff_lcs]})
+        end)
+
+      assert out == File.read!("gemtest/run_lcs.out")
+    end
+  end
+
+  # recorded from the real nokogiri gem (1.19.7, libxml2)
+  # Loofah (+ crass) run unmodified from the installed gems; output from CRuby + Nokogiri
+  @gem_libs (try do
+               {out, 0} = System.cmd("ruby", ["-e", "print %w[loofah crass].map { |g| Gem::Specification.find_by_name(g).full_gem_path + '/lib' }.join(',')"], stderr_to_stdout: true)
+               String.split(out, ",")
+             rescue
+               _ -> nil
+             end)
+
+  if @gem_libs do
+    test "loofah sanitizes like CRuby + Nokogiri" do
+      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/loofah_sanitize.rb", %{mode: :compile, load_path: @gem_libs}) end)
+      assert out == File.read!("test/fixtures/loofah_sanitize.out")
+    end
+  end
+
+  # Rack 3.2 runs unmodified (Builder, URLMap, Request, Response, MockRequest, middleware)
+  @rack_lib (try do
+               {out, 0} = System.cmd("ruby", ["-e", "print Gem::Specification.find_by_name('rack').full_gem_path + '/lib'"], stderr_to_stdout: true)
+               out
+             rescue
+               _ -> nil
+             end)
+
+  if @rack_lib do
+    @tag timeout: 600_000
+    test "a Rack app with middleware runs like CRuby" do
+      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/rack_app.rb", %{mode: :compile, load_path: [@rack_lib]}) end)
+      assert out == File.read!("test/fixtures/rack_app.out")
+    end
+  end
+
+  # ActiveSupport 8.1 core extensions, unmodified apart from shims/patches
+  @as_lib (try do
+             {out, 0} = System.cmd("ruby", ["-e", "print Gem::Specification.find_by_name('activesupport').full_gem_path + '/lib'"], stderr_to_stdout: true)
+             out
+           rescue
+             _ -> nil
+           end)
+
+  if @as_lib do
+    @tag timeout: 600_000
+    test "ActiveSupport core extensions run like CRuby" do
+      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/active_support_core.rb", %{mode: :compile, load_path: [@as_lib]}) end)
+      assert out == File.read!("test/fixtures/active_support_core.out")
+    end
+  end
+
+  test "corundum/server serves a Rack app over HTTP/1.1 (keep-alive, bodies, chunked)" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+    System.put_env("PORT", Integer.to_string(port))
+
+    task =
+      Task.async(fn ->
+        capture_io(fn -> Corundum.CLI.run_file("test/fixtures/server.rb", %{mode: :compile, load_path: []}) end)
+      end)
+
+    sock = Enum.find_value(1..200, fn _ ->
+      case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]) do
+        {:ok, s} -> s
+        _ -> (Process.sleep(50); nil)
+      end
+    end)
+
+    recv_all = fn sock, want ->
+      Enum.reduce_while(1..50, "", fn _, acc ->
+        if String.contains?(acc, want), do: {:halt, acc}, else: (case :gen_tcp.recv(sock, 0, 2000) do {:ok, d} -> {:cont, acc <> d}; _ -> {:halt, acc} end)
+      end)
+    end
+
+    :ok = :gen_tcp.send(sock, "GET /a/b?x=1 HTTP/1.1\r\nHost: example.test:80\r\nUser-Agent: t\r\n\r\n")
+    r1 = recv_all.(sock, "in=")
+    assert r1 =~ "HTTP/1.1 201 Created\r\n"
+    assert r1 =~ "set-cookie: a=1\r\nset-cookie: b=2\r\n"
+    assert r1 =~ "GET /a/b q=x=1 host=example.test type= ua=t in="
+
+    :ok = :gen_tcp.send(sock, "POST /p HTTP/1.1\r\nHost: h\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello")
+    assert recv_all.(sock, "in=hello") =~ "POST /p q= host=h type=text/plain ua= in=hello"
+
+    :ok = :gen_tcp.send(sock, "PUT /c HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n")
+    r3 = recv_all.(sock, "in=abcde")
+    assert r3 =~ "connection: close"
+    assert r3 =~ "PUT /c q= host=h type= ua= in=abcde"
+    :gen_tcp.close(sock)
+
+    assert Task.await(task, 120_000) == "served\n"
+  end
+
+  for fixture <- ~w(nokogiri_xml nokogiri_html nokogiri_xpath nokogiri_encoding nokogiri_edit nokogiri_namespaces shim_set shim_strscan shim_cgi lang_extras) do
+    test "the Nokogiri native shim matches the real gem: #{fixture}" do
+      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: :compile, load_path: []}) end)
+      assert out == File.read!("test/fixtures/#{unquote(fixture)}.out")
+    end
+  end
+
+  test "strings are UTF-8; other encodings convert at the boundary like CRuby" do
+    out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/encoding.rb", %{mode: :compile, load_path: []}) end)
+    assert out == File.read!("test/fixtures/encoding.out")
+  end
+
+  test "encoding follows ZRuby's rules where they differ from CRuby" do
+    out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/encoding_zruby.rb", %{mode: :compile, load_path: []}) end)
+    assert out == File.read!("test/fixtures/encoding_zruby.out")
+  end
+
+  test "__native__ only reaches registered native modules" do
+    out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/native_guard.rb", %{mode: :compile, load_path: []}) end)
+    assert out == "NameError\nNoMethodError\n"
+  end
+end

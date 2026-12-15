@@ -1,0 +1,52 @@
+<a href="/x" rel="nofollow">link</a>
+<p data-x="1">changed &lt;&amp;&gt;</p>
+<span data-x="1">changed &lt;&amp;&gt;</span><a href="/x" rel="nofollow">link</a>
+<div id="m">
+<i>first</i><span data-x="1">changed &lt;&amp;&gt;</span><a href="/x" rel="nofollow">link</a>txt<em class="z">hi</em><s>repl</s><b>bold</b>
+</div>
+<i>first</i><span data-x="1">changed &lt;&amp;&gt;</span><a href="/x" rel="nofollow">link</a>txt<em class="z">hi</em><section><s>repl</s></section><b>bold</b>
+<div id="m">
+<p>fresh</p> text</div>
+2
+<p>x</p><p>y</p>
+2
+["x", "y"]
+<div id="m">
+<p>fresh</p> text</div>
+<p>x</p>
+<p>y</p>
+2
+<body>
+<div id="m"> text</div>
+<span id="s">s</span><span id="dup">s</span>
+</body>
+<span id="s" class="k k">s</span>
+["k", "k"]
+<span id="s" class="k k"><b>new kids</b></span>
+2
+new kidstail more
+body
+<?xml version="1.0"?>
+<r>
+  <a k="v"/>
+  <!-- note -->
+  <b>t</b>
+  <c>z</c>
+</r>
+["a", "b", "c"]
+3
+nil
+["a", "c", "b"]
+["a"]
+"/r/c"
+<r>
+  <z/>
+  <c>z</c>
+  <!-- note -->
+  <b>t</b>
+  <new a="1"/>
+</r>
+["q", "q"]
+["z", "c", "comment", "b", "new", "q", "q"]
+"q"
+1
