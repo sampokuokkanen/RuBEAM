@@ -623,13 +623,23 @@ defmodule Corundum.Compiler.Namespaces do
     lex = [full | lex]
     stmts = m["body"] |> body_list() |> static_branches() |> locals_to_consts()
 
-    function_mode? =
+    module_wide? =
       MapSet.member?(Process.get({__MODULE__, :function_modules}, MapSet.new()), full) or
         Enum.any?(stmts, fn
           %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} -> true
-          %{"type" => "call_node", "receiver" => nil, "name" => "module_function"} -> true
+          %{"type" => "call_node", "receiver" => nil, "name" => "module_function", "arguments" => nil} -> true
           _ -> false
         end)
+
+    # `module_function :a, :b`: just those
+    named_functions =
+      for %{"type" => "call_node", "receiver" => nil, "name" => "module_function", "arguments" => %{"arguments" => args}} <- stmts,
+          %{"type" => t} = a <- args,
+          t in ["symbol_node", "string_node"],
+          into: MapSet.new(),
+          do: a["unescaped"] || a["value"]
+
+    function? = fn name -> module_wide? or MapSet.member?(named_functions, name) end
 
     # value constants this body builds (`BUGGY = STANDARD.dup`)
     own_consts = for %{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c
@@ -638,7 +648,7 @@ defmodule Corundum.Compiler.Namespaces do
       Enum.reduce(stmts, {[], []}, fn st, {defs, hoisted} ->
         case st do
           %{"type" => "def_node", "receiver" => nil} = d ->
-            if function_mode?,
+            if function?.(d["name"]),
               do: {[%{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}} | defs], hoisted},
               else: {[Map.put(d, "__mixin", true) | defs], hoisted}
 
@@ -671,7 +681,7 @@ defmodule Corundum.Compiler.Namespaces do
             generated = attr_defs(k, names, at["line"], nil)
 
             generated =
-              if function_mode?,
+              if module_wide?,
                 do: Enum.map(generated, &%{&1 | "receiver" => %{"type" => "self_node", "line" => at["line"]}}),
                 else: Enum.map(generated, &Map.put(&1, "__mixin", true))
 
