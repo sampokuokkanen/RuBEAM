@@ -526,6 +526,9 @@ defmodule Corundum.Builtins do
 
   def call(%Obj{} = r, name, args, blk, env), do: obj(r, name, args, blk, env)
 
+  def call({:regex, _, _} = r, name, args, blk, env) when name in ~w(is_a? kind_of? instance_of? class nil? hash frozen? respond_to? then tap dup itself eql? equal? !=),
+    do: generic(r, name, args, blk, env)
+
   def call({:regex, _, _} = r, name, args, blk, env), do: Corundum.Regexp.re(r, name, args, blk, env)
   def call({:match, _, _, _} = r, name, args, blk, env), do: Corundum.Regexp.md(r, name, args, blk, env)
   def call(r, name, args, blk, env) when is_function(r), do: prc(r, name, args, blk, env)
@@ -564,6 +567,17 @@ defmodule Corundum.Builtins do
   end
   defp klass(c, "===", [x], _, env), do: Values.is_a?(x, c, env.program)
   defp klass(c, "ancestors", [], _, env), do: Enum.map(Values.ancestors(c, env.program), &{:class, &1})
+
+  # `String.method_defined?(:encode)`: user methods, then the core method tables
+  defp klass(c, n, [m | _], _, env) when n in ["method_defined?", "public_method_defined?", "instance_method_defined?"] do
+    name = case m do
+      {:sym, x} -> x
+      x when is_binary(x) -> x
+    end
+
+    I.user_method({:class, c}, name, env.program, false) != nil or
+      Enum.any?(Values.ancestors(c, env.program), &(Corundum.MethodTables.responds?(&1, name) == true))
+  end
 
   defp klass(c, "instance_methods", _, _, env),
     do: env.program.classes[c].methods |> Map.keys() |> Enum.map(&{:sym, &1})
@@ -1371,6 +1385,9 @@ defmodule Corundum.Builtins do
 
   defp hsh({:hash, p} = h, n, [], blk, env) when n in ["each", "each_pair"] and blk != nil,
     do: (Enum.each(p, fn {k, v} -> I.call_block(blk, [[k, v]], env) end); h)
+
+  # without a block: an enumerator over the [key, value] pairs
+  defp hsh({:hash, p}, n, [], nil, _) when n in ["each", "each_pair"], do: {:enum, Enum.map(p, fn {k, v} -> [k, v] end), "map"}
 
   defp hsh({:hash, p} = h, "each_key", [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 0), env)); h)
   defp hsh({:hash, p} = h, "each_value", [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 1), env)); h)

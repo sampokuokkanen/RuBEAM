@@ -96,6 +96,16 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   defp static_defined(%{"type" => "parentheses_node", "body" => %{"type" => "statements_node", "body" => [e]}}), do: static_defined(e)
+  # `String.method_defined?(:encode)`: core classes from their method tables;
+  # other classes: the polyfill idiom, "not defined" (see Loader)
+  defp static_defined(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r,
+                        "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = s | _]}})
+       when rt in ["constant_read_node", "constant_path_node"] and m in ["method_defined?", "public_method_defined?"] do
+    c = path_name(r)
+    name = s["unescaped"] || s["value"]
+    if c && Corundum.Values.builtin?(c), do: Corundum.MethodTables.responds?(c, name) == true, else: false
+  end
+
   defp static_defined(_), do: nil
 
   defp defines_tested?(st, %{"type" => "defined_node", "value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = d),
@@ -531,8 +541,8 @@ defmodule Corundum.Compiler.Namespaces do
   # idempotent), and `unless 0.respond_to?(:positive?)` backports (Corundum's
   # builtins are current) are resolved at compile time.
   # `unless Socket.const_defined?(:AF_INET6) … end` at the top level: decided now
-  defp top(%{"type" => t, "predicate" => %{"type" => "call_node", "name" => "const_defined?"} = p} = n, lex)
-       when t in ["if_node", "unless_node"] do
+  defp top(%{"type" => t, "predicate" => %{"type" => "call_node", "name" => pm} = p} = n, lex)
+       when t in ["if_node", "unless_node"] and pm in ["const_defined?", "method_defined?", "public_method_defined?"] do
     case static_defined(p) do
       nil -> [n]
       v ->
@@ -575,6 +585,9 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => nil, "name" => "module_function"} -> true
         _ -> false
       end)
+
+    # value constants this body builds (`BUGGY = STANDARD.dup`)
+    own_consts = for %{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c
 
     {defs, hoisted} =
       Enum.reduce(stmts, {[], []}, fn st, {defs, hoisted} ->
@@ -641,7 +654,8 @@ defmodule Corundum.Compiler.Namespaces do
           # Constants may be built while their module body runs (like ivars in
           # initialize): `BUGGY = STANDARD.dup; BUGGY[0] = …` rebinds BUGGY.
           %{"type" => "call_node", "receiver" => %{"type" => "constant_read_node", "name" => c}, "name" => op} = call ->
-            if String.ends_with?(op, ["=", "!"]) or op in ~w(<< push concat delete),
+            # (on a class or module, `XmlBase.cache = true` is a call)
+            if (String.ends_with?(op, ["=", "!"]) or op in ~w(<< push concat delete)) and MapSet.member?(own_consts, c),
               do: {defs, hoisted ++ [Map.merge(call, %{"type" => "__const_mutate", "const" => full <> "::" <> c, "__lex" => lex})]},
               else: {defs, hoisted ++ [module_stmt(call, lex)]}
 

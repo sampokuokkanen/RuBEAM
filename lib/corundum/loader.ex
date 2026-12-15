@@ -369,6 +369,20 @@ defmodule Corundum.Loader do
              "value" => %{"type" => "constant_path_node", "parent" => r, "name" => s["unescaped"] || s["value"], "line" => c["line"]}})
   end
 
+  # `if String.method_defined?(:encode)` / `unless IPAddr.method_defined?(:as_json, false)`:
+  # core classes answer from their method tables; for others it's the polyfill
+  # idiom, so "not defined" and the guarded definition is kept
+  defp static_defined_test(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = s | _]}})
+       when rt in ["constant_read_node", "constant_path_node"] and m in ["method_defined?", "public_method_defined?"] do
+    name = s["unescaped"] || s["value"]
+
+    case const_name(r) do
+      nil -> nil
+      c -> if Corundum.Values.builtin?(c), do: Corundum.MethodTables.responds?(c, name) == true, else: false
+    end
+  end
+
   defp static_defined_test(_), do: nil
 
   defp const_name(%{"type" => "constant_read_node", "name" => n}), do: n

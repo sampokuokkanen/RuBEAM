@@ -23,8 +23,50 @@ defmodule Corundum.Lower do
 
   def run(ast) do
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
+    ast = update_in(ast, ["statements"], &(&1 && reopen_loops(&1)))
     walk(ast, "Object")
   end
+
+  @core_modules ~w(Enumerable Comparable Kernel)
+
+  # top level `[Array, Hash].each { |k| k.include(M) }` (also reverse_each,
+  # prepend, extend, class_eval): one `class Array; include M; end` per class
+  defp reopen_loops(%{"type" => "statements_node", "body" => stmts} = b),
+    do: %{b | "body" => Enum.flat_map(stmts, &reopen_loop/1)}
+
+  defp reopen_loops(other), do: other
+
+  defp reopen_loop(%{"type" => "call_node", "name" => each, "receiver" => %{"type" => "array_node", "elements" => els},
+                     "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => body}}} = c)
+       when each in ["each", "reverse_each"] and is_list(els) do
+    names = Enum.map(els, &Corundum.Compiler.Namespaces.path_name/1)
+
+    with true <- Enum.all?(els, &(&1["type"] in ["constant_read_node", "constant_path_node"])),
+         [var] <- block_param_names(bp),
+         stmts when is_list(stmts) <- Enum.map(body, &reopen_stmt(&1, var)),
+         true <- Enum.all?(stmts, &is_map/1) do
+      names = if each == "reverse_each", do: Enum.reverse(names), else: names
+      l = c["line"]
+
+      Enum.map(names, fn name ->
+        type = if name in @core_modules, do: "module_node", else: "class_node"
+        %{"type" => type, "line" => l, "name" => name, "superclass" => nil,
+          "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
+          "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}}
+      end)
+    else
+      _ -> [c]
+    end
+  end
+
+  defp reopen_loop(st), do: [st]
+
+  # `k.include(M)` -> `include M`; `k.class_eval do … end` -> its body
+  defp reopen_stmt(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "local_variable_read_node", "name" => v}} = c, v)
+       when m in ["include", "prepend", "extend"],
+       do: %{c | "receiver" => nil}
+
+  defp reopen_stmt(_, _), do: nil
 
   # module full name -> {"extended" | "included" => statements of its
   # `def self.extended(base); base.class_eval do … end; end`}
@@ -300,6 +342,32 @@ defmodule Corundum.Lower do
 
       _ ->
         [walk(c, owner)]
+    end
+  end
+
+  # `A, B = v` in a class/module body (the parser's temporaries are locals,
+  # which a namespace body doesn't have): through a hidden constant
+  defp body_stmt2(%{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => "multi_write_node", "rest" => nil} = w | sets]}} = p, owner)
+       when sets != [] do
+    consts = for %{"type" => "constant_write_node", "name" => c, "value" => %{"name" => tmp}} <- sets, do: {tmp, c}
+
+    if length(consts) == length(sets) and length(consts) == length(w["lefts"]) do
+      l = p["line"]
+      hidden = "MLHS__#{System.unique_integer([:positive])}"
+      read = %{"type" => "constant_read_node", "name" => hidden, "line" => l}
+
+      writes =
+        w["lefts"]
+        |> Enum.with_index()
+        |> Enum.map(fn {%{"name" => tmp}, i} ->
+          {_, c} = List.keyfind(consts, tmp, 0)
+          %{"type" => "constant_write_node", "name" => c, "line" => l,
+            "value" => call(read, "[]", [%{"type" => "integer_node", "value" => i, "line" => l}], l)}
+        end)
+
+      Enum.flat_map([%{"type" => "constant_write_node", "name" => hidden, "line" => l, "value" => call(%{"type" => "call_node", "name" => "Array", "receiver" => nil, "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => [w["value"]], "line" => l}}, "to_a", [], l)} | writes], &body_stmt(&1, owner))
+    else
+      [walk(p, owner)]
     end
   end
 
