@@ -1044,6 +1044,14 @@ defmodule Corundum.Compiler.Namespaces do
   # ActiveSupport (`alias_method :at_without_coercion, :at` then
   # `alias_method :at, :at_with_coercion`) keep the original.
   # after reopenings are merged: aliases of methods from another reopening
+  defp pin_super(%{"type" => t} = n, name) when t in ["super_node", "forwarding_super_node"],
+    do: Map.put_new(n, "__super_name", name) |> Map.new(fn {k, v} -> {k, pin_super(v, name)} end)
+
+  defp pin_super(%{"type" => t} = n, _name) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: n
+  defp pin_super(%{} = n, name), do: Map.new(n, fn {k, v} -> {k, pin_super(v, name)} end)
+  defp pin_super(l, name) when is_list(l), do: Enum.map(l, &pin_super(&1, name))
+  defp pin_super(x, _name), do: x
+
   defp final_aliases(nodes) do
     Enum.map(nodes, fn
       %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) -> %{c | "body" => %{body | "body" => aliases(b, true)}}
@@ -1075,9 +1083,12 @@ defmodule Corundum.Compiler.Namespaces do
                 # the alias keeps the original constructor (a forwarder to it)
                 singleton and old == "new" and cur[{true, "new"}] == nil -> nil
                 true ->
-                  cur[{singleton, old}] || cur[{not singleton, old}] ||
-                    (final? && Enum.find(stmts, &(&1["type"] == "def_node" and &1["name"] == old)))
+                  cur[{singleton, old}] || cur[{not singleton, old}]
               end
+
+            # `alias_method :regular_writer, :[]=` ahead of the class's own
+            # `def []=`: the alias keeps the inherited method (a call to super)
+            later? = src == nil and final? and Enum.any?(stmts, &(&1["type"] == "def_node" and &1["name"] == old and key.(&1) == {singleton, old}))
 
             old = if singleton and old == "new" and src == nil, do: "__orig_new", else: old
 
@@ -1091,7 +1102,7 @@ defmodule Corundum.Compiler.Namespaces do
                 src when src in [nil, false] ->
                   l = st["line"]
                   rd = fn n -> %{"type" => "local_variable_read_node", "name" => n, "line" => l} end
-                  setter? = String.ends_with?(old, "=") and old not in ["==", "!=", "<=", ">=", "==="]
+                  setter? = String.ends_with?(old, "=") and old not in ["==", "!=", "<=", ">=", "===", "[]="]
 
                   {params, args, blk} =
                     if setter? do
@@ -1106,19 +1117,23 @@ defmodule Corundum.Compiler.Namespaces do
                        %{"type" => "block_argument_node", "expression" => rd.("__ablk"), "line" => l}}
                     end
 
+                  call =
+                    if later?,
+                      do: %{"type" => "super_node", "__super_name" => old, "arguments" => args, "block" => blk, "line" => l},
+                      else: %{"type" => "call_node", "receiver" => if(setter? or old == "[]=", do: %{"type" => "self_node", "line" => l}), "name" => old, "arguments" => args, "block" => blk, "line" => l}
+
                   %{
                     "type" => "def_node",
                     "name" => new,
                     "line" => l,
                     "receiver" => if(singleton, do: %{"type" => "self_node"}),
                     "parameters" => params,
-                    "body" => %{"type" => "statements_node", "line" => l, "body" => [
-                      %{"type" => "call_node", "receiver" => if(setter?, do: %{"type" => "self_node", "line" => l}), "name" => old, "arguments" => args, "block" => blk, "line" => l}
-                    ]}
+                    "body" => %{"type" => "statements_node", "line" => l, "body" => [call]}
                   }
 
+                # the copy's `super` still means the original's
                 d ->
-                  %{d | "name" => new}
+                  %{d | "name" => new, "body" => pin_super(d["body"], old)}
               end
 
             if d == nil,

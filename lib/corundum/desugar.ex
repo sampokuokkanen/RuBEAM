@@ -99,6 +99,13 @@ defmodule Corundum.Desugar do
     run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest}, "body" => body})
   end
 
+  # `::Kernel::raise …`, `Kernel.block_given?` (BasicObject classes like
+  # Builder's): the plain Kernel call, so block_given? sees the method's block
+  def run(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => t, "name" => "Kernel"} = r} = c)
+      when n in ~w(raise fail block_given? loop lambda proc format sprintf puts print p pp catch throw sleep rand Integer Float String Array Hash Rational) and
+             (t == "constant_read_node" or (t == "constant_path_node" and :erlang.map_get("parent", r) == nil)),
+      do: run(%{c | "receiver" => nil})
+
   # `Proc.new { … }` is `proc { … }`
   def run(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Proc"},
             "arguments" => nil, "block" => %{"type" => "block_node"}} = c),

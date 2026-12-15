@@ -207,6 +207,26 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # self.name(...) through self's class module. In a reopened builtin
+  # (Hash, String…) self is usually a raw value, whose method is the
+  # builtin's own; a subclass instance (an Obj) still dispatches virtually.
+  defp self_dispatch(ctx, name, args) do
+    virtual = dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), args)
+
+    if Values.builtin?(ctx.class) do
+      {_, owner} = find_method(ctx, ctx.class, name)
+
+      quote do
+        case rb_self do
+          %Corundum.Obj{mod: mm} when mm != nil -> unquote(virtual)
+          _ -> unquote(dyn_call(owner.mod, fname(name), args))
+        end
+      end
+    else
+      virtual
+    end
+  end
+
   defp caused_raises(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil} = c, exc) when n in ["raise", "fail"] do
     args = (c["arguments"] && c["arguments"]["arguments"]) || []
     q = %{"type" => "__q__", "q" => exc}
@@ -885,8 +905,14 @@ defmodule Corundum.Compiler do
     mconv =
       if minfo do
         positional = ps.req ++ Enum.map(ps.opt, &elem(&1, 0))
-        outs = Enum.map(minfo.inout, fn i -> (p = Enum.at(positional, i)) && v(p) end)
-        outs
+        # an argument that went into `*rest` (`update(*hashes)` sharing the
+        # name of a mutating `update(h)`) comes back as passed
+        Enum.map(minfo.inout, fn i ->
+          case {Enum.at(positional, i), ps.rest} do
+            {nil, r} when r != nil -> quote(do: Enum.at(unquote(v(r)), unquote(i - length(positional))))
+            {p, _} -> p && v(p)
+          end
+        end)
       end
 
     mctx = %{
@@ -3706,7 +3732,7 @@ defmodule Corundum.Compiler do
           end
 
         recv == nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
-          dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), [self_var(), aq, kw, bq])
+          self_dispatch(ctx, name, [self_var(), aq, kw, bq])
 
         recv == nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil ->
           {_, owner} = find_method(ctx, ctx.class, name, :smethods)
@@ -3825,7 +3851,7 @@ defmodule Corundum.Compiler do
                   call
 
                 nil ->
-                  dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), [self_var(), aq, kw, bq])
+                  self_dispatch(ctx, name, [self_var(), aq, kw, bq])
 
                 clauses ->
                   {:case, [], [self_var(), [do: clauses]]}
@@ -4419,10 +4445,11 @@ defmodule Corundum.Compiler do
 
   defp c_super(aq, kw, bq, n, ctx) do
     info = ctx.classes[ctx.class] || unsupported(n, "super outside a class")
-    name = ctx.method
+    # an alias forwarding to the inherited method of another name
+    name = n["__super_name"] || ctx.method
 
     cond do
-      ctx.init? ->
+      ctx.init? or (name == "initialize" and ctx.kind == :instance) ->
         case Enum.find(chain(ctx, info.sup), &Map.has_key?(&1.methods, "initialize")) do
           nil ->
             {quote(do: rb_self = RT.super_default_init(env(), rb_self, unquote(info.sup), unquote(aq), unquote(kw))), ctx}

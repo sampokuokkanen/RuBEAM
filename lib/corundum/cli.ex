@@ -100,7 +100,7 @@ defmodule Corundum.CLI do
         line = error_line(__STACKTRACE__, label)
         IO.puts(:stderr, "#{Corundum.Loader.location(label, line)}: #{exc.ivars[:"@message"]} (#{exc.class})")
 
-        if System.get_env("CORUNDUM_DEBUG") && not is_struct(e, RubyError),
+        if System.get_env("CORUNDUM_DEBUG") && (System.get_env("CORUNDUM_DEBUG") == "all" or not is_struct(e, RubyError)),
           do: IO.puts(:stderr, Exception.format(:error, e, __STACKTRACE__))
 
         1

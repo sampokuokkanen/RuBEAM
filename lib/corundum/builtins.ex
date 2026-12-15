@@ -350,6 +350,10 @@ defmodule Corundum.Builtins do
   def mutate(a, "pop", [], _, _) when is_list(a), do: {List.last(a), Enum.drop(a, -1)}
   def mutate([], "shift", [], _, _), do: {nil, []}
   def mutate([h | t], "shift", [], _, _), do: {h, t}
+  def mutate(a, "shift", [n], _, _) when is_list(a) and is_integer(n) and n >= 0, do: Enum.split(a, n)
+  def mutate(a, "pop", [n], _, _) when is_list(a) and is_integer(n) and n >= 0,
+    do: (k = max(length(a) - n, 0); {Enum.drop(a, k), Enum.take(a, k)})
+  def mutate(a, op, [n], _, _) when is_list(a) and op in ["shift", "pop"] and is_integer(n), do: err("ArgumentError", "negative array size")
 
   def mutate(a, "delete", [x], _, _) when is_list(a),
     do: if(Enum.any?(a, &(&1 == x)), do: {x, Enum.reject(a, &(&1 == x))}, else: {nil, a})
@@ -363,6 +367,13 @@ defmodule Corundum.Builtins do
 
   def mutate(s, "replace", [x], _, _) when is_binary(s) and is_binary(x), do: {x, x}
   def mutate(s, "clear", [], _, _) when is_binary(s), do: {"", ""}
+
+  # Hash#default= / default_proc=: switch between a plain and a defaulted hash
+  def mutate({tag, p, _}, op, [v], _, env) when tag == :dhash and op in ["default=", "default_proc="],
+    do: mutate({:hash, p}, op, [v], nil, env)
+
+  def mutate({:hash, p}, "default=", [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:value, v}}); {v, n})
+  def mutate({:hash, p}, "default_proc=", [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:block, v}}); {v, n})
 
   def mutate({:dhash, p, d}, op, args, blk, env) do
     case mutate({:hash, p}, op, args, blk, env) do
@@ -625,6 +636,11 @@ defmodule Corundum.Builtins do
   end
 
   def call({:dhash, _, {:value, v}}, "default", [], _, _), do: v
+  def call({:dhash, _, {:value, _}}, "default", [_], _, _), do: nil
+  def call({:dhash, _, {:block, _}}, "default", [], _, _), do: nil
+  def call({:dhash, _, {:block, b}} = h, "default", [k], _, env), do: I.call_block(b, [h, k], env)
+  def call({:dhash, _, {:block, b}}, "default_proc", [], _, _), do: b
+  def call({:dhash, _, _}, "default_proc", [], _, _), do: nil
   def call({:dhash, p, _}, name, args, blk, env), do: hsh({:hash, p}, name, args, blk, env)
   def call({:range, _, _, _} = r, name, args, blk, env), do: rng(r, name, args, blk, env)
   def call({:future, _} = r, name, args, blk, env), do: future(r, name, args, blk, env)
@@ -758,6 +774,9 @@ defmodule Corundum.Builtins do
 
   # Hash[[[k, v], ...]], Hash[k, v, ...], Hash[hash]
   defp klass("Hash", "[]", [{:hash, _} = h], _, _), do: h
+  defp klass("Hash", "[]", [{:dhash, p, _}], _, _), do: {:hash, p}
+  defp klass("Hash", "[]", [%Obj{ivars: %{__value__: {tag, p, _}}}], _, _) when tag == :dhash, do: {:hash, p}
+  defp klass("Hash", "[]", [%Obj{ivars: %{__value__: {:hash, _} = h}}], _, _), do: h
   defp klass("Hash", "[]", [l], _, _) when is_list(l), do: {:hash, l |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
   defp klass("Hash", "[]", kvs, _, _) when rem(length(kvs), 2) == 0,
     do: {:hash, kvs |> Enum.chunk_every(2) |> Enum.map(fn [k, v] -> {k, v} end) |> dedup_pairs()}
@@ -873,6 +892,10 @@ defmodule Corundum.Builtins do
   defp num(a, "divmod", [b], _, env), do: [num(a, "/", [b], nil, env) |> floor(), num(a, "%", [b], nil, env)]
   defp num(a, "gcd", [b], _, _), do: Integer.gcd(a, b)
   # bits needed in two's complement, sign excluded: (-1).bit_length == 0
+  # Integer#[]: the bit at a position (two's complement, so -1[100] is 1)
+  defp num(a, "[]", [i], _, _) when is_integer(a) and is_integer(i), do: if(i < 0, do: 0, else: Bitwise.band(Bitwise.bsr(a, i), 1))
+  defp num(a, "[]", [i], _, _) when is_integer(a), do: err("TypeError", "no implicit conversion of #{if i == nil, do: "nil", else: Values.class_of(i)} into Integer")
+
   defp num(a, "bit_length", [], _, _) when is_integer(a), do: if(a < 0, do: bit_len(-a - 1), else: bit_len(a))
   defp num(a, "lcm", [b], _, _), do: div(abs(a * b), Integer.gcd(a, b))
   defp num(a, "digits", [], _, _), do: a |> Integer.digits() |> Enum.reverse()
@@ -1712,9 +1735,20 @@ defmodule Corundum.Builtins do
   defp hsh({:hash, p}, "reject", [], blk, env) when blk != nil,
     do: {:hash, Enum.reject(p, fn {k, v} -> t?(I.call_block(blk, [[k, v]], env)) end)}
 
+  defp hsh({:hash, _}, "default", [_], _, _), do: nil
+  defp hsh({:hash, _}, n, [], _, _) when n in ["default", "default_proc"], do: nil
+
   defp hsh({:hash, p}, "merge", others, blk, env) do
     merged =
-      Enum.reduce(others, p, fn {:hash, q}, acc ->
+      Enum.reduce(others, p, fn other, acc ->
+        {:hash, q} =
+          case other do
+            # a Hash subclass instance (HashWithIndifferentAccess)
+            %Obj{ivars: %{__value__: {:hash, _} = v}} -> v
+            {:hash, _} -> other
+            _ -> err("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
+          end
+
         Enum.reduce(q, acc, fn {k, v}, acc ->
           case {Values.h_get(acc, k), blk} do
             {{:ok, old}, b} when b != nil -> Values.h_put(acc, k, I.call_block(b, [k, old, v], env))

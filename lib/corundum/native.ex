@@ -21,7 +21,8 @@ defmodule Corundum.Native do
 
   @modules %{"XML" => Corundum.Native.XML, "StrScan" => Corundum.Native.StrScan, "Time" => Corundum.Native.Time,
               "Web" => Corundum.Native.Web, "Server" => Corundum.Native.Server,
-              "JSON" => Corundum.Native.JSON, "Digest" => Corundum.Native.Digest, "Zlib" => Corundum.Native.Zlib}
+              "JSON" => Corundum.Native.JSON, "Digest" => Corundum.Native.Digest, "Zlib" => Corundum.Native.Zlib,
+              "Cell" => Corundum.Native.Cell}
 
   @shim_dir Path.expand("../../shims", __DIR__)
   # shims/cgi/escape.rb answers `require "cgi/escape"`

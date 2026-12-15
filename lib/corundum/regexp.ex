@@ -481,6 +481,14 @@ defmodule Corundum.Regexp do
   def md({:match, _, idxs, _} = m, "captures", [], _, _), do: if(length(idxs) > 1, do: Enum.map(1..(length(idxs) - 1), &group(m, &1)), else: [])
   def md({:match, _, _, named} = m, "named_captures", [], _, _), do: {:hash, Enum.map(named, fn {k, _} -> {k, group(m, k)} end)}
   def md({:match, _, _, named}, "names", [], _, _), do: Enum.map(named, &elem(&1, 0))
+  # m[1, 3], m[1..2]: Array#[] on to_a
+  def md(m, "[]", args, blk, env) when length(args) == 2 or (length(args) == 1 and is_tuple(hd(args)) and elem(hd(args), 0) == :range),
+    do: Corundum.Builtins.call(md(m, "to_a", [], nil, env), "[]", args, blk, env)
+
+  def md(m, "deconstruct", [], blk, env), do: md(m, "captures", [], blk, env)
+  def md(m, "match", [n], _, _), do: group(m, n)
+  def md(m, "match_length", [n], _, _), do: (g = group(m, n); g && String.length(g))
+  def md(m, "string", [], _, _), do: elem(m, 1)
   def md(m, "pre_match", [], _, _), do: pre_match(m)
   def md(m, "post_match", [], _, _), do: post_match(m)
   def md(m, "to_s", [], _, _), do: group(m, 0)
