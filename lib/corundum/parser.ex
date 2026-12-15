@@ -308,7 +308,10 @@ defmodule Corundum.Parser do
       end
 
     {more, st} = accept(st, :op, ",")
-    if more, do: setter_targets(st, acc, rest, sets), else: {Enum.reverse(acc), rest, sets, st}
+
+    if more and not is?(st, :op, "="),
+      do: setter_targets(st, acc, rest, sets),
+      else: {Enum.reverse(acc), rest, sets, st}
   end
 
   # one target of a multiple assignment: its tokens up to the next top-level `,` or `=`
@@ -373,6 +376,8 @@ defmodule Corundum.Parser do
   defp scoped_setter?([{:const, _, _, _}, {:op, o, _, _} | _]) when o in ["[", ".", "&."], do: true
   defp scoped_setter?(_), do: false
 
+  # `sec, = data.unpack("L>")`: the trailing comma makes it a destructuring
+  defp mlhs_after([{:op, ",", _, _}, {:op, "=", _, _} | _], n), do: n >= 1
   defp mlhs_after([{:op, ",", _, _} | rest], n), do: mlhs?(rest, n)
   defp mlhs_after([{:op, "=", _, _} | _], n), do: n > 1
   defp mlhs_after(_, _), do: false

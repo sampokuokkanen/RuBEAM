@@ -190,7 +190,7 @@ defmodule Corundum.Lexer do
   end
 
   # --- percent literals ---
-  defp lex(<<"%", t, d, rest::binary>>, st) when t in ~c"wWiIqQr" and d in ~c"([{<|!/^\"'#@~:,.-+" do
+  defp lex(<<"%", t, d, rest::binary>>, st) when t in ~c"wWiIqQr" and d in ~c"([{<|!/^\"'#@~:,.-+$" do
     if literal_ok?(st, <<t>>), do: percent(t, d, rest, st), else: lex_op(<<"%", t, d, rest::binary>>, st)
   end
 

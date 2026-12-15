@@ -1050,6 +1050,7 @@ defmodule Corundum.Builtins do
   defp string(s, "each_char", [], nil, _), do: String.graphemes(s)
   defp string(s, "each_byte", [], nil, _), do: :binary.bin_to_list(s)
   defp string(s, "each_char", [], blk, env), do: (Enum.each(String.graphemes(s), &yield1(blk, &1, env)); s)
+  defp string(s, "each_byte", [], blk, env), do: (Enum.each(:binary.bin_to_list(s), &yield1(blk, &1, env)); s)
   defp string(s, "hex", [], _, _), do: s |> Integer.parse(16) |> then(fn {n, _} -> n; :error -> 0 end)
   defp string(s, n, args, blk, env), do: generic(s, n, args, blk, env)
 

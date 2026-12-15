@@ -63,7 +63,7 @@ defmodule Corundum.Lower do
 
   # `k.include(M)` -> `include M`; `k.class_eval do … end` -> its body
   defp reopen_stmt(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "local_variable_read_node", "name" => v}} = c, v)
-       when m in ["include", "prepend", "extend"],
+       when m in ["include", "prepend", "extend", "undef_method", "remove_method", "alias_method", "private", "public"],
        do: %{c | "receiver" => nil}
 
   defp reopen_stmt(_, _), do: nil
@@ -89,6 +89,7 @@ defmodule Corundum.Lower do
           acc
       end)
 
+    acc = if t == "module_node" and concern?(stmts), do: concern_hooks(full, stmts, acc), else: acc
     hooks(stmts, full, acc)
   end
 
@@ -96,9 +97,59 @@ defmodule Corundum.Lower do
   defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
   defp hooks(_, _owner, acc), do: acc
 
+  # --- ActiveSupport::Concern, at compile time ---
+  # `module M; extend ActiveSupport::Concern; included do … end; class_methods do … end`:
+  # `include M` in a class runs, in its body, the included blocks of M's own
+  # concern dependencies, then `class << self` with M's class methods
+  # (class_methods / module ClassMethods), then M's included block
+
+  defp concern?(stmts) do
+    Enum.any?(stmts, fn
+      %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [m]}} ->
+        (Corundum.Compiler.Namespaces.path_name(m) || "") in ["ActiveSupport::Concern", "Concern", "::ActiveSupport::Concern"]
+
+      _ ->
+        false
+    end)
+  end
+
+  defp concern_hooks(full, stmts, acc) do
+    block_body = fn c -> (c["block"]["body"] && c["block"]["body"]["body"]) || [] end
+    sclass = fn defs, l ->
+      %{"type" => "singleton_class_node", "line" => l, "expression" => %{"type" => "self_node", "line" => l},
+        "body" => %{"type" => "statements_node", "line" => l, "body" => defs}}
+    end
+
+    {incl, cms, deps} =
+      Enum.reduce(stmts, {[], [], []}, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => "included", "arguments" => nil, "block" => %{"type" => "block_node"}} = c, {i, cm, d} ->
+          {i ++ block_body.(c), cm, d}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => "class_methods", "block" => %{"type" => "block_node"}} = c, {i, cm, d} ->
+          {i, cm ++ block_body.(c), d}
+
+        %{"type" => "module_node", "constant_path" => %{"type" => "constant_read_node", "name" => "ClassMethods"}} = m, {i, cm, d} ->
+          {i, cm ++ ((m["body"] && m["body"]["body"]) || []), d}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}}, {i, cm, d} ->
+          {i, cm, d ++ mods}
+
+        _, acc ->
+          acc
+      end)
+
+    l = 0
+    stmts = if(cms == [], do: [], else: [sclass.(cms, l)]) ++ incl
+    entry = %{"concern" => true, "included_deps" => deps}
+    entry = if stmts == [], do: entry, else: Map.put(entry, "included", stmts)
+    Map.update(acc, full, entry, &Map.merge(&1, entry))
+  end
+
+  defp concern_owner?(owner), do: get_in(Process.get({__MODULE__, :hooks}, %{}), [owner, "concern"]) == true
+
   # `extend M` / `include M` where M's hook class_evals the base: its statements
   # run in this body, right after
-  defp hook_stmts(kind, mods, owner) do
+  defp hook_stmts(kind, mods, owner, seen \\ MapSet.new()) do
     table = Process.get({__MODULE__, :hooks}, %{})
 
     Enum.flat_map(mods, fn m ->
@@ -107,7 +158,20 @@ defmodule Corundum.Lower do
         name ->
           scopes = Enum.scan(String.split(owner, "::"), &(&2 <> "::" <> &1))
           candidates = Enum.map(Enum.reverse(scopes), &(&1 <> "::" <> name)) ++ [name]
-          Enum.find_value(candidates, [], &get_in(table, [&1, kind]))
+
+          case Enum.find(candidates, &Map.has_key?(table, &1)) do
+            nil ->
+              []
+
+            full ->
+              if MapSet.member?(seen, full) do
+                []
+              else
+                seen = MapSet.put(seen, full)
+                deps = if kind == "included", do: hook_stmts(kind, table[full]["included_deps"] || [], full, seen), else: []
+                deps ++ (table[full][kind] || [])
+              end
+          end
       end
     end)
   end
@@ -210,8 +274,15 @@ defmodule Corundum.Lower do
   defp walk(list, owner) when is_list(list), do: Enum.map(list, &walk(&1, owner))
   defp walk(other, _owner), do: other
 
-  defp walk_body(%{"type" => "statements_node", "body" => stmts} = b, owner),
-    do: %{b | "body" => Enum.flat_map(stmts, &body_stmt(&1, owner))}
+  defp walk_body(%{"type" => "statements_node", "body" => stmts} = b, owner) do
+    # `LOGGER_METHODS = %w[…]` (optionally .freeze): known to the unroller below
+    lits =
+      for %{"type" => "constant_write_node", "name" => c, "value" => v} <- stmts,
+          els = literal_array(v), els != nil, into: %{}, do: {c, els}
+
+    Process.put({__MODULE__, :lits, owner}, Map.merge(Process.get({__MODULE__, :lits, owner}, %{}), lits))
+    %{b | "body" => Enum.flat_map(stmts, &body_stmt(&1, owner))}
+  end
 
   defp walk_body(other, owner), do: walk(other, owner)
 
@@ -266,13 +337,41 @@ defmodule Corundum.Lower do
     [walk(%{d | "name" => name, "body" => %{"type" => "statements_node", "body" => stmts, "line" => d["line"]}}, owner)]
   end
 
+  # `attr_writer :x` in a class: `def x=(value) = @x = value` (attr_reader and
+  # attr_accessor are compiled directly)
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "attr_writer", "arguments" => %{"arguments" => args}} = c, owner) do
+    case literal_strings(args) do
+      names when is_list(names) ->
+        names
+        |> Enum.map(&"def #{&1}=(value)\n  @#{&1} = value\nend")
+        |> Enum.join("\n")
+        |> generated(c["line"], owner)
+
+      _ ->
+        [walk(c, owner)]
+    end
+  end
+
+  # the Concern DSL itself, applied where the module is included (see concern_hooks)
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => %{"type" => "block_node"}} = c, owner)
+       when n in ["included", "class_methods", "prepended"] do
+    if concern_owner?(owner) and (n == "class_methods" or c["arguments"] == nil), do: [], else: body_stmt2(c, owner)
+  end
+
   defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, owner)
        when k in ["extend", "include"] do
+    concern_ext = k == "extend" and match?([_], mods) and
+      (Corundum.Compiler.Namespaces.path_name(hd(mods)) || "") in ["ActiveSupport::Concern", "Concern", "::ActiveSupport::Concern"]
+
     kind = if k == "extend", do: "extended", else: "included"
 
-    case hook_stmts(kind, mods, owner) do
-      [] -> [walk(c, owner)]
-      stmts -> [walk(c, owner) | Enum.flat_map(stmts, &body_stmt(&1, owner))]
+    # a concern including a concern: the hooks run in the eventual base
+    stmts = if k == "include" and concern_owner?(owner), do: [], else: hook_stmts(kind, mods, owner)
+
+    cond do
+      concern_ext -> []
+      stmts == [] -> [walk(c, owner)]
+      true -> [walk(c, owner) | Enum.flat_map(stmts, &body_stmt(&1, owner))]
     end
   end
 
@@ -377,6 +476,15 @@ defmodule Corundum.Lower do
        when m in ~w(silence_redefinition_of_method ruby2_keywords),
        do: []
 
+  # `LOGGER_METHODS.each do |m| … end` with the constant a literal list in this body
+  defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "constant_read_node", "name" => k},
+                   "block" => %{"type" => "block_node"}} = c, owner) do
+    case Process.get({__MODULE__, :lits, owner}, %{})[k] do
+      nil -> [walk(c, owner)]
+      els -> body_stmt2(%{c | "receiver" => %{"type" => "array_node", "elements" => els, "line" => c["line"]}}, owner)
+    end
+  end
+
   # `%w(a b).each do |m| define_method("#{m}!") { … } end`: a loop over a
   # literal list unrolled, each define_method with the name it computes
   defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "array_node", "elements" => els},
@@ -441,6 +549,12 @@ defmodule Corundum.Lower do
   end
 
   defp definitional?(_), do: false
+
+  defp literal_array(%{"type" => "call_node", "name" => "freeze", "receiver" => r, "arguments" => nil}), do: literal_array(r)
+  defp literal_array(%{"type" => "array_node", "elements" => els}) when is_list(els) do
+    if Enum.all?(els, &(&1["type"] in ["string_node", "symbol_node"])), do: els
+  end
+  defp literal_array(_), do: nil
 
   defp block_param_names(%{"parameters" => %{"requireds" => reqs}}), do: for(%{"name" => n} <- reqs, do: n)
   defp block_param_names(_), do: []

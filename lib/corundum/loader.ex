@@ -23,7 +23,7 @@ defmodule Corundum.Loader do
   # core classes that are shims: loaded when a program uses them without a require
   @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
-              "RbConfig" => "rbconfig"}
+              "RbConfig" => "rbconfig", "Fiber" => "fiber"}
 
   def expand(ast, file, load_path \\ []) do
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
@@ -228,33 +228,84 @@ defmodule Corundum.Loader do
     end)
   end
 
-  defp strip_autoloads(%{"type" => "statements_node", "body" => b} = n, acc) do
+  # ctx: {module path (for ActiveSupport::Autoload's default paths), under, at}
+  defp strip_autoloads(n, acc), do: strip_autoloads(n, acc, {[], nil, nil})
+
+  defp strip_autoloads(%{"type" => "statements_node", "body" => b} = n, acc, ctx) do
     {b, acc} =
       Enum.flat_map_reduce(b, acc, fn st, acc ->
-        case autoload_decl(st) do
+        case autoload_decl(st, ctx) do
+          {:block, inner} -> (fn {_, acc} -> {[], acc} end).(strip_autoloads(st["block"]["body"] || %{"type" => "statements_node", "body" => []}, acc, inner))
           {c, p} -> {[], [{c, p} | acc]}
-          nil -> (fn {st, acc} -> {[st], acc} end).(strip_autoloads(st, acc))
+          :drop -> {[], acc}
+          nil -> (fn {st, acc} -> {[st], acc} end).(strip_autoloads(st, acc, ctx))
         end
       end)
 
     {%{n | "body" => b}, acc}
   end
 
-  defp strip_autoloads(%{"type" => t} = n, acc) when t in ["module_node", "class_node", "singleton_class_node"] do
+  defp strip_autoloads(%{"type" => t} = n, acc, {mods, _, _}) when t in ["module_node", "class_node", "singleton_class_node"] do
+    mods =
+      case t do
+        "singleton_class_node" -> mods
+        _ -> mods ++ [Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"]]
+      end
+
     case n["body"] do
       nil -> {n, acc}
-      b -> (fn {b, acc} -> {%{n | "body" => b}, acc} end).(strip_autoloads(b, acc))
+      b -> (fn {b, acc} -> {%{n | "body" => b}, acc} end).(strip_autoloads(b, acc, {mods, nil, nil}))
     end
   end
 
-  defp strip_autoloads(n, acc), do: {n, acc}
+  defp strip_autoloads(n, acc, _ctx), do: {n, acc}
 
   defp autoload_decl(%{"type" => "call_node", "name" => "autoload", "receiver" => r, "block" => nil,
-                       "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => c}, %{"type" => "string_node", "unescaped" => p}]}})
+                       "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => c}, %{"type" => "string_node", "unescaped" => p}]}}, _ctx)
        when r == nil or :erlang.map_get("type", r) == "self_node",
        do: {c, p}
 
-  defp autoload_decl(_), do: nil
+  # ActiveSupport::Autoload: `autoload :Concern` in `module ActiveSupport` is
+  # active_support/concern (under `autoload_under "x"`: active_support/x/…;
+  # in `autoload_at "path"`: that path)
+  defp autoload_decl(%{"type" => "call_node", "name" => "autoload", "receiver" => nil, "block" => nil,
+                       "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => c}]}}, {mods, under, at})
+       when mods != [] do
+    path = at || underscore(Enum.join(mods ++ List.wrap(under) ++ [c], "::"))
+    {c, path}
+  end
+
+  defp autoload_decl(%{"type" => "call_node", "name" => n, "receiver" => nil, "block" => %{"type" => "block_node"}} = c, {mods, under, at})
+       when n in ["eager_autoload", "autoload_under", "autoload_at"] do
+    arg =
+      case c["arguments"] do
+        %{"arguments" => [%{"type" => "string_node", "unescaped" => s}]} -> s
+        _ -> nil
+      end
+
+    case n do
+      "eager_autoload" -> {:block, {mods, under, at}}
+      "autoload_under" -> {:block, {mods, arg, at}}
+      "autoload_at" -> {:block, {mods, under, arg}}
+    end
+  end
+
+  defp autoload_decl(%{"type" => "call_node", "name" => "extend", "receiver" => nil,
+                       "arguments" => %{"arguments" => [m]}}, _ctx) do
+    if Corundum.Compiler.Namespaces.path_name(m) in ["ActiveSupport::Autoload", "::ActiveSupport::Autoload"], do: :drop
+  end
+
+  defp autoload_decl(_, _), do: nil
+
+  # ActiveSupport::Inflector.underscore without acronyms
+  defp underscore(s) do
+    s
+    |> String.replace("::", "/")
+    |> then(&Regex.replace(~r/([A-Z\d]+)([A-Z][a-z])/, &1, "\\1_\\2"))
+    |> then(&Regex.replace(~r/([a-z\d])([A-Z])/, &1, "\\1_\\2"))
+    |> String.replace("-", "_")
+    |> String.downcase()
+  end
 
   defp mentions_const?(%{"type" => t, "name" => c}, c) when t in ["constant_read_node", "constant_path_node"], do: true
   defp mentions_const?(%{} = node, c), do: Enum.any?(node, fn {_, v} -> mentions_const?(v, c) end)

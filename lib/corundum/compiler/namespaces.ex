@@ -52,6 +52,12 @@ defmodule Corundum.Compiler.Namespaces do
   defp known_constants(%{"type" => "constant_write_node", "name" => name}, lex, acc),
     do: acc |> MapSet.put(name) |> MapSet.put(Enum.join(Enum.reverse([name | lex]), "::"))
 
+  # `def self.m` in X: "X.m" (and "Last.m"), for `defined?(X.m)`
+  defp known_constants(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => m}, [_ | _] = lex, acc) do
+    full = Enum.join(Enum.reverse(lex), "::")
+    acc |> MapSet.put(full <> "." <> m) |> MapSet.put(hd(lex) <> "." <> m)
+  end
+
   defp known_constants(%{"type" => "def_node"}, _lex, acc), do: acc
   defp known_constants(%{"type" => _} = n, lex, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> known_constants(v, lex, acc) end)
   defp known_constants(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &known_constants(&1, lex, &2))
@@ -67,16 +73,29 @@ defmodule Corundum.Compiler.Namespaces do
     known = Process.get({__MODULE__, :known}, MapSet.new())
     name = String.trim_leading(name || "", "::")
 
+    # a bare name may be relative (any namespace's X); a path must match as a
+    # whole, or as the tail of a known path when not rooted at ::
+    rooted = t == "constant_path_node" and String.starts_with?(path_name(v) || "", "::")
+    qualified = String.contains?(name, "::")
+
     name != "" and
       (Corundum.Values.builtin?(name) or Map.has_key?(Corundum.Values.globals(), name) or MapSet.member?(known, name) or
-         MapSet.member?(known, name |> String.split("::") |> List.last()))
+         (not qualified and MapSet.member?(known, name)) or
+         (qualified and not rooted and Enum.any?(known, &String.ends_with?(&1, "::" <> name))))
   end
 
   # `defined?(OpenSSL.fixed_length_secure_compare)`: false when the receiver
   # constant doesn't exist (otherwise it depends on the method: undecided)
   defp static_defined(%{"type" => "defined_node", "value" => %{"type" => "call_node", "receiver" => %{"type" => rt} = r}} = d)
        when rt in ["constant_read_node", "constant_path_node"] do
-    if static_defined(%{d | "value" => r}), do: nil, else: false
+    if static_defined(%{d | "value" => r}) do
+      known = Process.get({__MODULE__, :known}, MapSet.new())
+      name = String.trim_leading(path_name(r) || "", "::")
+      m = d["value"]["name"]
+      MapSet.member?(known, name <> "." <> m) or MapSet.member?(known, (name |> String.split("::") |> List.last()) <> "." <> m)
+    else
+      false
+    end
   end
 
   # `X.const_defined?(:Y)` is `defined?(X::Y)`
@@ -577,7 +596,7 @@ defmodule Corundum.Compiler.Namespaces do
   defp module(m, lex) do
     full = qualify(path_name(m["constant_path"]) || m["name"], lex)
     lex = [full | lex]
-    stmts = m["body"] |> body_list() |> locals_to_consts()
+    stmts = m["body"] |> body_list() |> static_branches() |> locals_to_consts()
 
     function_mode? =
       Enum.any?(stmts, fn
@@ -715,7 +734,7 @@ defmodule Corundum.Compiler.Namespaces do
     full = hd(lex)
 
     {inner, keep} =
-      Enum.reduce(body |> body_list() |> locals_to_consts(), {[], []}, fn
+      Enum.reduce(body |> body_list() |> static_branches() |> locals_to_consts(), {[], []}, fn
         %{"type" => "constant_write_node"} = cw, {inner, keep} ->
           {inner ++ [Map.merge(cw, %{"name" => full <> "::" <> cw["name"], "__lex" => lex})], keep}
 
@@ -871,6 +890,10 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => nil, "name" => k}, acc
         when k in ~w(private public protected ruby2_keywords silence_redefinition_of_method module_function) ->
           acc
+
+        # `@@cache = nil` (lowered to class-level state): set when the body runs
+        %{"type" => t} = st, {ds, cs} when t in ["__cvar_set", "__tvar_set"] ->
+          {ds, cs ++ [module_stmt(st, lex)]}
 
         st, acc -> if declaration?(st), do: acc, else: raise(Unsupported, message: "class << body statement #{st["type"]} (line #{st["line"]})", line: st["line"])
       end)
@@ -1084,6 +1107,25 @@ defmodule Corundum.Compiler.Namespaces do
       %{"type" => t, "predicate" => %{"type" => pt}} = n when t in ["if_node", "unless_node"] and pt != "defined_node" ->
         branches = branch_stmts(n)
         if branches != [] and Enum.all?(branches, &definition?/1), do: branches, else: [n]
+
+      st ->
+        [st]
+    end)
+  end
+
+  # `if defined?(::JSON::Coder) && …` in a class or module body, decidable now
+  # (the program is closed): the taken branch's statements, in place
+  defp static_branches(stmts) do
+    Enum.flat_map(stmts, fn
+      %{"type" => t, "predicate" => p} = n when t in ["if_node", "unless_node"] ->
+        case static_defined(p) do
+          v when is_boolean(v) ->
+            branch = if (t == "if_node") == v, do: body_list(n["statements"]), else: else_stmts(n)
+            static_branches(branch)
+
+          nil ->
+            [n]
+        end
 
       st ->
         [st]

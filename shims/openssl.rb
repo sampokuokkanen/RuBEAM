@@ -3,6 +3,18 @@
 require "digest"
 
 module OpenSSL
+  # constant-time comparison of equal-length strings (:crypto.hash_equals)
+  def self.fixed_length_secure_compare(a, b)
+    raise ArgumentError, "inputs must be of equal length" unless a.bytesize == b.bytesize
+    __native__(:Digest, :secure_compare, a, b)
+  end
+
+  def self.secure_compare(a, b)
+    hashed_a = OpenSSL::Digest.digest("SHA256", a)
+    hashed_b = OpenSSL::Digest.digest("SHA256", b)
+    fixed_length_secure_compare(hashed_a, hashed_b) && a == b
+  end
+
   class OpenSSLError < StandardError; end
 
   class Digest

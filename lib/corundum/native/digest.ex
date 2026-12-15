@@ -15,6 +15,7 @@ defmodule Corundum.Native.Digest do
   def length(alg), do: byte_size(digest(alg, ""))
   def block_length(alg) when alg in ["sha384", "sha512"], do: 128
   def block_length(_alg), do: 64
+  def secure_compare(a, b), do: :crypto.hash_equals(a, b)
   def hex(bin), do: Base.encode16(bin, case: :lower)
   def base64(bin), do: Base.encode64(bin)
 end

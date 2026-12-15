@@ -51,6 +51,33 @@ defmodule Corundum.Desugar do
     %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
   end
 
+  # `s.each_byte { … }` -> `s.bytes.each { … }` (and each_char): the loop form
+  # rebinds outer variables the block updates (`r |= v ^ l[i += 1]`)
+  def run(%{"type" => "call_node", "name" => n, "receiver" => recv, "arguments" => nil, "block" => %{"type" => "block_node"} = blk} = c)
+      when n in ["each_byte", "each_char", "each_codepoint", "each_grapheme_cluster"] and recv != nil do
+    line = c["line"]
+    list = %{"each_byte" => "bytes", "each_char" => "chars", "each_codepoint" => "codepoints", "each_grapheme_cluster" => "grapheme_clusters"}[n]
+    arr = %{"type" => "call_node", "name" => list, "receiver" => run(recv), "arguments" => nil, "block" => nil, "line" => line}
+    %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
+  end
+
+  # `obj.tap { |o| o.name = n }` -> `obj.then { |o| o.name = n; o }`: with value
+  # semantics the block's own `o` (as it ends) is the result
+  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
+            "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => o}]}} = bp} = blk} = c)
+      when recv != nil do
+    body = (blk["body"] && blk["body"]["body"]) || []
+
+    if Enum.any?(body, &has_next?/1) do
+      Map.new(c, fn {k, v} -> {k, run(v)} end)
+    else
+      line = c["line"]
+      body = body ++ [%{"type" => "local_variable_read_node", "name" => o, "line" => line}]
+      blk = %{blk | "parameters" => bp, "body" => %{"type" => "statements_node", "body" => body, "line" => line}}
+      run(%{c | "name" => "then", "block" => blk})
+    end
+  end
+
   # `@x &&= v` -> `@x = (@x && v)` (rewriting a falsy value with itself is
   # invisible with value semantics); the same for locals
   def run(%{"type" => t, "name" => name, "value" => v} = n) when t in ["instance_variable_and_write_node", "local_variable_and_write_node"] do
@@ -72,8 +99,15 @@ defmodule Corundum.Desugar do
     do: %{n | "body" => body |> Enum.map(&run/1) |> alias_destructured()}
 
   def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
+
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
+
+  defp has_next?(%{"type" => "next_node"}), do: true
+  defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
+  defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
+  defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)
+  defp has_next?(_), do: false
 
   defp alias_destructured([]), do: []
 

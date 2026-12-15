@@ -588,6 +588,17 @@ module Psych
     end
   end
 
+  # tag <-> class tables (consulted by CRuby's Psych for custom tags)
+  def self.load_tags = (@load_tags ||= {})
+  def self.load_tags=(h)
+    @load_tags = h
+  end
+
+  def self.dump_tags = (@dump_tags ||= {})
+  def self.dump_tags=(h)
+    @dump_tags = h
+  end
+
   def self.load(yaml, permitted_classes: [], permitted_symbols: [], aliases: false, filename: nil, fallback: nil,
                 symbolize_names: false, freeze: false, strict_integer: false)
     yaml = yaml.read if yaml.respond_to?(:read)
