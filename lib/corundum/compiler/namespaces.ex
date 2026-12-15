@@ -79,6 +79,14 @@ defmodule Corundum.Compiler.Namespaces do
     if static_defined(%{d | "value" => r}), do: nil, else: false
   end
 
+  # `X.const_defined?(:Y)` is `defined?(X::Y)`
+  defp static_defined(%{"type" => "call_node", "name" => "const_defined?", "receiver" => %{"type" => rt} = r,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = s]}} = c)
+       when rt in ["constant_read_node", "constant_path_node"] do
+    static_defined(%{"type" => "defined_node", "line" => c["line"],
+             "value" => %{"type" => "constant_path_node", "parent" => r, "name" => s["unescaped"] || s["value"], "line" => c["line"]}})
+  end
+
   defp static_defined(%{"type" => "and_node", "left" => l, "right" => r}) do
     case static_defined(l) do
       false -> false
@@ -324,6 +332,19 @@ defmodule Corundum.Compiler.Namespaces do
     nodes = prepends(nodes, table)
 
     Enum.map(nodes, fn
+      # a module's `extend Other`: Other's (expanded) methods as `def self.x`
+      %{"type" => "class_node", "__module" => true, "body" => %{"body" => body} = b} = c ->
+        own_s = MapSet.new(for %{"type" => "def_node", "name" => n} <- body, do: n)
+
+        {exts, body} = Enum.split_with(body, &match?(%{"type" => "__module_extend"}, &1))
+
+        added =
+          for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table),
+              d <- Map.get(table, full, []), d["type"] == "def_node", not MapSet.member?(own_s, d["name"]),
+              do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+
+        %{c | "body" => %{b | "body" => body ++ added}}
+
       %{"type" => "class_node", "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
         own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
 
@@ -487,6 +508,17 @@ defmodule Corundum.Compiler.Namespaces do
   # Static guards: `module Diff; end unless defined? Diff` (namespaces are
   # idempotent), and `unless 0.respond_to?(:positive?)` backports (Corundum's
   # builtins are current) are resolved at compile time.
+  # `unless Socket.const_defined?(:AF_INET6) … end` at the top level: decided now
+  defp top(%{"type" => t, "predicate" => %{"type" => "call_node", "name" => "const_defined?"} = p} = n, lex)
+       when t in ["if_node", "unless_node"] do
+    case static_defined(p) do
+      nil -> [n]
+      v ->
+        branch = if (t == "if_node") == v, do: body_list(n["statements"]), else: else_stmts(n)
+        Enum.flat_map(branch, &top(&1, lex))
+    end
+  end
+
   defp top(%{"type" => "unless_node", "predicate" => %{"type" => "defined_node"}} = u, lex),
     do: u["statements"] |> body_list() |> Enum.flat_map(&top(&1, lex))
 
@@ -538,6 +570,13 @@ defmodule Corundum.Compiler.Namespaces do
             {defs, hoisted}
 
           # visibility doesn't matter here; `private_class_method def self.x …` keeps its def
+          # `extend self`: module functions (function_mode?)
+          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} ->
+            {defs, hoisted}
+
+          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [_ | _] = mods}} ->
+            {[%{"type" => "__module_extend", "mods" => mods, "__lex" => lex} | defs], hoisted}
+
           %{"type" => "call_node", "receiver" => nil, "name" => n} = vis
           when n in ~w(extend module_function private public private_constant deprecate_constant protected private_class_method public_class_method ruby2_keywords) ->
             args = (vis["arguments"] && vis["arguments"]["arguments"]) || []
@@ -594,6 +633,12 @@ defmodule Corundum.Compiler.Namespaces do
 
           %{"type" => t} = inner when t in ["module_node", "class_node"] ->
             {defs, hoisted ++ top(inner, lex)}
+
+          # `extend Other` (not self) in a module: Other's methods become this
+          # module's singleton methods (resolved in mixins/1)
+          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}}
+          when mods != [] and not is_map_key(hd(mods), "__self") and :erlang.map_get("type", hd(mods)) != "self_node" ->
+            {[%{"type" => "__module_extend", "mods" => mods, "__lex" => lex} | defs], hoisted}
 
           # `include Other` in a module: Other's methods become this module's
           # (resolved with the mixin table, see expand_includes)
@@ -970,7 +1015,21 @@ defmodule Corundum.Compiler.Namespaces do
   # holding only definitions defines them unconditionally (both branches); the
   # condition still decides at runtime wherever it's used as a value.
   defp unfold_defs(stmts) do
-    Enum.flat_map(stmts, fn
+    stmts
+    |> Enum.map(fn
+      %{"predicate" => %{"type" => "call_node", "name" => "const_defined?"} = p} = n ->
+        case static_defined(p) do
+          nil -> n
+          v -> %{n | "predicate" => (if v, do: %{"type" => "true_node"}, else: %{"type" => "false_node"}) |> Map.put("line", n["line"])}
+        end
+
+      n ->
+        n
+    end)
+    |> Enum.flat_map(fn
+      %{"type" => t, "predicate" => %{"type" => pt}} = n when t in ["if_node", "unless_node"] and pt in ["true_node", "false_node"] ->
+        if (t == "if_node") == (pt == "true_node"), do: body_list(n["statements"]), else: else_stmts(n)
+
       # `if defined?(Process::CLOCK_MONOTONIC) ... else ... end`: decided now
       %{"type" => t, "predicate" => pred} = n when t in ["if_node", "unless_node"] and is_map(pred) and
                                                    :erlang.map_get("type", pred) in ["defined_node", "and_node", "parentheses_node"] ->

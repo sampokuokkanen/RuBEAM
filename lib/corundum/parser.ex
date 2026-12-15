@@ -954,6 +954,13 @@ defmodule Corundum.Parser do
     paren = match?({:op, "(", _, false}, peek(st1))
 
     cond do
+      # `def t(raise: false) … raise Disabled.new` : a Kernel method name shadowed
+      # by a local is still a call when an argument follows
+      local?(st, name) and not paren and name in ~w(raise fail warn puts print p format sprintf) and
+          match?({t, _, _, _} when t in [:const, :str, :sym, :int, :ident, :ivar], peek(st1)) and cmd_start?(st1) ->
+        {args, blk, st} = command_args(st1)
+        {call(nil, name, args, blk, l), st}
+
       local?(st, name) and not paren ->
         {node("local_variable_read_node", l, %{"name" => name}), st1}
 

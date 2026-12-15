@@ -1022,7 +1022,8 @@ defmodule Corundum.Interpreter do
   end
 
   def construct(c, args, kw, blk, env) do
-    compiled = match?(%{mod: m} when m != nil, env.program.classes[c])
+    # a reopened Hash/Array/String is still built by the core
+    compiled = match?(%{mod: m} when m != nil, env.program.classes[c]) and c not in ["Array", "Hash", "String", "Object", "Regexp", "Range"]
 
     cond do
       compiled ->

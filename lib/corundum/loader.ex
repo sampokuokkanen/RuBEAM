@@ -360,6 +360,14 @@ defmodule Corundum.Loader do
     end
   end
 
+  # `X.const_defined?(:Y)` is `defined?(X::Y)`
+  defp static_defined_test(%{"type" => "call_node", "name" => "const_defined?", "receiver" => %{"type" => rt} = r,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = s]}} = c)
+       when rt in ["constant_read_node", "constant_path_node"] do
+    static_defined_test(%{"type" => "defined_node", "line" => c["line"],
+             "value" => %{"type" => "constant_path_node", "parent" => r, "name" => s["unescaped"] || s["value"], "line" => c["line"]}})
+  end
+
   defp static_defined_test(_), do: nil
 
   defp const_name(%{"type" => "constant_read_node", "name" => n}), do: n

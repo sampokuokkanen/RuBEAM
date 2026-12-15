@@ -3785,6 +3785,10 @@ defmodule Corundum.Compiler do
      ]), ctx}
   end
 
+  # a reopened builtin (`class Hash; include M; end`) is still built by the core
+  defp class_call(c, "new", aq, kw, bq, _ctx) when c in ~w(Hash Array String Object Range Proc Regexp),
+    do: quote(do: RT.call(env(), {:class, unquote(c)}, "new", unquote(aq), unquote(kw), unquote(bq)))
+
   defp class_call(c, "new", aq, kw, bq, ctx) do
     init = Enum.find_value(chain(ctx, c), & &1.methods["initialize"])
 
@@ -3950,10 +3954,16 @@ defmodule Corundum.Compiler do
         end
 
       %{"type" => "instance_variable_read_node", "name" => iv} ->
-        if (ctx.init? or ctx.mut?) and ctx.kind == :instance do
-          {block([head, quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(iv)), unquote(new))})]), ctx}
-        else
-          {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.ivar_error(unquote(iv))))]), ctx}
+        cond do
+          (ctx.init? or ctx.mut?) and ctx.kind == :instance ->
+            {block([head, quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(iv)), unquote(new))})]), ctx}
+
+          # class-level state (`@hooks[name] << x` in a class method)
+          ctx.kind != :instance ->
+            {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.set_civar(unquote(ctx.main), rb_self, unquote(String.to_atom(iv)), unquote(new))))]), ctx}
+
+          true ->
+            {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.ivar_error(unquote(iv))))]), ctx}
         end
 
       r when r == nil or (is_map(r) and :erlang.map_get("type", r) == "self_node") ->

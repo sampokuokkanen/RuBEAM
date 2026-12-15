@@ -21,7 +21,54 @@ defmodule Corundum.Lower do
   @accessors ~w(mattr_accessor cattr_accessor)
   @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
 
-  def run(ast), do: walk(ast, "Object")
+  def run(ast) do
+    Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
+    walk(ast, "Object")
+  end
+
+  # module full name -> {"extended" | "included" => statements of its
+  # `def self.extended(base); base.class_eval do … end; end`}
+  defp hooks(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = (n["body"] && n["body"]["body"]) || []
+
+    acc =
+      Enum.reduce(stmts, acc, fn
+        %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => h, "parameters" => %{"requireds" => [%{"name" => base}]}} = d, acc
+        when h in ["extended", "included"] ->
+          evals =
+            for %{"type" => "call_node", "name" => ce, "receiver" => %{"type" => "local_variable_read_node", "name" => ^base},
+                  "block" => %{"type" => "block_node", "body" => %{"body" => body}}} <- (d["body"] && d["body"]["body"]) || [],
+                ce in ["class_eval", "module_eval", "instance_eval"], st <- body, do: st
+
+          if evals == [], do: acc, else: Map.update(acc, full, %{h => evals}, &Map.put(&1, h, evals))
+
+        _, acc ->
+          acc
+      end)
+
+    hooks(stmts, full, acc)
+  end
+
+  defp hooks(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &hooks(&1, owner, &2))
+  defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
+  defp hooks(_, _owner, acc), do: acc
+
+  # `extend M` / `include M` where M's hook class_evals the base: its statements
+  # run in this body, right after
+  defp hook_stmts(kind, mods, owner) do
+    table = Process.get({__MODULE__, :hooks}, %{})
+
+    Enum.flat_map(mods, fn m ->
+      case Corundum.Compiler.Namespaces.path_name(m) do
+        nil -> []
+        name ->
+          scopes = Enum.scan(String.split(owner, "::"), &(&2 <> "::" <> &1))
+          candidates = Enum.map(Enum.reverse(scopes), &(&1 <> "::" <> name)) ++ [name]
+          Enum.find_value(candidates, [], &get_in(table, [&1, kind]))
+      end
+    end)
+  end
 
   defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
     inner = scoped(owner, Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
@@ -134,6 +181,16 @@ defmodule Corundum.Lower do
     name = if h == "append_features", do: "included", else: h
     stmts = Enum.reject((d["body"] && d["body"]["body"]) || [], &(&1["type"] in ["super_node", "forwarding_super_node"]))
     [walk(%{d | "name" => name, "body" => %{"type" => "statements_node", "body" => stmts, "line" => d["line"]}}, owner)]
+  end
+
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, owner)
+       when k in ["extend", "include"] do
+    kind = if k == "extend", do: "extended", else: "included"
+
+    case hook_stmts(kind, mods, owner) do
+      [] -> [walk(c, owner)]
+      stmts -> [walk(c, owner) | Enum.flat_map(stmts, &body_stmt(&1, owner))]
+    end
   end
 
   defp body_stmt(st, owner), do: body_stmt2(st, owner)
