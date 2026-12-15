@@ -50,9 +50,27 @@ defmodule Corundum.Pack do
 
   def pack(items, fmt) do
     {out, _} =
-      Enum.reduce(parse(fmt), {[], items}, fn {d, count, endian}, {out, items} ->
-        {bin, items} = pack1(d, count, endian, items)
-        {[out, bin], items}
+      Enum.reduce(parse(fmt), {[], items}, fn
+        # `@n`: pad with NULs (or truncate) to absolute offset n
+        {?@, count, _}, {out, items} ->
+          bin = IO.iodata_to_binary(out)
+          n = if is_integer(count), do: count, else: 0
+          size = byte_size(bin)
+          {if(n >= size, do: [bin, :binary.copy(<<0>>, n - size)], else: binary_part(bin, 0, n)), items}
+
+        {d, count, _endian}, {out, items} when d in ~c"EeGgDdFf" ->
+          n = case count do
+            :star -> length(items)
+            nil -> 1
+            n -> n
+          end
+
+          {now, rest} = Enum.split(items, n)
+          {[out, for(f <- now, into: "", do: float_bin(d, f * 1.0))], rest}
+
+        {d, count, endian}, {out, items} ->
+          {bin, items} = pack1(d, count, endian, items)
+          {[out, bin], items}
       end)
 
     IO.iodata_to_binary(out)
@@ -129,11 +147,47 @@ defmodule Corundum.Pack do
 
   # --- unpack -----------------------------------------------------------------
 
+  defp float_bin(d, f) when d in ~c"EDd", do: <<f::float-little-64>>
+  defp float_bin(?G, f), do: <<f::float-big-64>>
+  defp float_bin(d, f) when d in ~c"eFf", do: <<f::float-little-32>>
+  defp float_bin(?g, f), do: <<f::float-big-32>>
+
+  defp float_val(d, <<f::float-little-64>>) when d in ~c"EDd", do: f
+  defp float_val(?G, <<f::float-big-64>>), do: f
+  defp float_val(d, <<f::float-little-32>>) when d in ~c"eFf", do: f
+  defp float_val(?g, <<f::float-big-32>>), do: f
+  defp float_val(_, _), do: nil
+
   def unpack(s, fmt) do
+    orig = s
+
     {out, _} =
-      Enum.reduce(parse(fmt), {[], s}, fn {d, count, endian}, {out, s} ->
-        {vals, s} = unpack1(d, count, endian, s)
-        {out ++ vals, s}
+      Enum.reduce(parse(fmt), {[], s}, fn
+        # `@n`: continue at absolute offset n of the whole string
+        {?@, count, _}, {out, _rest} ->
+          n = min(if(is_integer(count), do: count, else: 0), byte_size(orig))
+          {out, binary_part(orig, n, byte_size(orig) - n)}
+
+        {d, count, _}, {out, s} when d in ~c"EeGgDdFf" ->
+          size = if d in ~c"EGDd", do: 8, else: 4
+          n = case count do
+            :star -> div(byte_size(s), size)
+            nil -> 1
+            n -> n
+          end
+
+          {vals, s} =
+            Enum.map_reduce(1..max(n, 1)//1, s, fn _, s ->
+              if byte_size(s) >= size,
+                do: {float_val(d, binary_part(s, 0, size)), binary_part(s, size, byte_size(s) - size)},
+                else: {nil, s}
+            end)
+
+          {out ++ Enum.take(vals, n), s}
+
+        {d, count, endian}, {out, s} ->
+          {vals, s} = unpack1(d, count, endian, s)
+          {out ++ vals, s}
       end)
 
     out

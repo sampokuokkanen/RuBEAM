@@ -202,6 +202,11 @@ defmodule Corundum.Values do
              "Regexp::IGNORECASE" => 1, "Regexp::EXTENDED" => 2, "Regexp::MULTILINE" => 4,
              "Regexp::FIXEDENCODING" => 16, "Regexp::NOENCODING" => 32,
              "File::SEPARATOR" => "/", "File::Separator" => "/", "File::ALT_SEPARATOR" => nil, "File::PATH_SEPARATOR" => ":",
+             # File::Constants open and flock flags (the darwin values CRuby reports)
+             "File::RDONLY" => 0, "File::WRONLY" => 1, "File::RDWR" => 2, "File::APPEND" => 8, "File::CREAT" => 512,
+             "File::EXCL" => 2048, "File::TRUNC" => 1024, "File::NONBLOCK" => 4, "File::BINARY" => 0, "File::SHARE_DELETE" => 0,
+             "File::SYNC" => 128, "File::NOCTTY" => 131_072, "File::LOCK_SH" => 1, "File::LOCK_EX" => 2, "File::LOCK_NB" => 4,
+             "File::LOCK_UN" => 8,
              # Process.clock_gettime clocks (realtime 0; monotonic and the CPU clocks read the monotonic clock)
              "Process::CLOCK_REALTIME" => 0, "Process::CLOCK_MONOTONIC" => 1, "Process::CLOCK_PROCESS_CPUTIME_ID" => 2,
              "Process::CLOCK_THREAD_CPUTIME_ID" => 3}

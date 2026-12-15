@@ -394,8 +394,48 @@ defmodule Corundum.Runtime do
 
   def const_get(main, name) do
     case :persistent_term.get({main, name}, @undef) do
-      @undef -> RubyError.raise!("NameError", "uninitialized constant #{name}")
-      v -> v
+      @undef ->
+        case :persistent_term.get({main, :lazy, name}, nil) do
+          nil -> RubyError.raise!("NameError", "uninitialized constant #{name}")
+          _ -> const_force(main, name)
+        end
+
+      v ->
+        v
+    end
+  end
+
+  @doc "a constant's initializer, run when first read (or at its own statement)"
+  def const_lazy(main, name, f) do
+    if :persistent_term.get({main, name}, @undef) == @undef, do: :persistent_term.put({main, :lazy, name}, f)
+    :ok
+  end
+
+  def const_force(main, name) do
+    case :persistent_term.get({main, name}, @undef) do
+      @undef ->
+        case :persistent_term.get({main, :lazy, name}, nil) do
+          nil ->
+            RubyError.raise!("NameError", "uninitialized constant #{name}")
+
+          f ->
+            # a cycle (A's initializer reads A) is an ordinary uninitialized constant
+            if Process.get({:corundum_forcing, name}), do: RubyError.raise!("NameError", "uninitialized constant #{name}")
+            Process.put({:corundum_forcing, name}, true)
+
+            v =
+              try do
+                f.()
+              after
+                Process.delete({:corundum_forcing, name})
+              end
+
+            :persistent_term.put({main, name}, v)
+            v
+        end
+
+      v ->
+        v
     end
   end
 

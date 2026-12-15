@@ -154,6 +154,13 @@ defmodule Corundum.Compiler do
     Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
   end
 
+  # does a constant's initializer read a top-level local (outside blocks)?
+  defp reads_local?(%{"type" => "local_variable_read_node"}), do: true
+  defp reads_local?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node", "class_node", "module_node"], do: false
+  defp reads_local?(%{} = n), do: Enum.any?(Map.values(n), &reads_local?/1)
+  defp reads_local?(l) when is_list(l), do: Enum.any?(l, &reads_local?/1)
+  defp reads_local?(_), do: false
+
   defp body_list(nil), do: []
   defp body_list(%{"type" => "statements_node", "body" => b}), do: b
   defp body_list(other), do: [other]
@@ -691,7 +698,22 @@ defmodule Corundum.Compiler do
         [%{"type" => "__q__", "q" => quote(do: Process.put(:corundum_line, unquote(st["line"])))}, st]
       end)
 
+    # Constant initializers run when first read if that comes before their
+    # statement (`URI_PARSER = ::URI::RFC2396_PARSER` in a file loaded before
+    # the uri shim's body ran): each is registered as a thunk up front
+    writes = for %{"type" => "constant_write_node", "name" => c} <- run_stmts, do: c
+    once = writes |> Enum.frequencies() |> Enum.filter(fn {_, n} -> n == 1 end) |> Enum.map(&elem(&1, 0)) |> MapSet.new()
+
+    lazy =
+      for %{"type" => "constant_write_node", "name" => c, "value" => v} = w <- run_stmts,
+          MapSet.member?(once, c), not reads_local?(v), not Map.has_key?(ctx.const_lits, c) do
+        {q, _} = c(v, %{ctx | lex: w["__lex"] || ctx.lex, kind: :main, types: %{}})
+        Process.put({:corundum_flag, {:lazy_const, c}}, true)
+        quote(do: RT.const_lazy(unquote(ctx.main), unquote(c), fn -> unquote(q) end))
+      end
+
     {body, _} = c_list(run_stmts, %{ctx | types: types, vecs: Map.get(ctx.vec_sets, :main, MapSet.new())}, false)
+    body = quote(do: (unquote_splicing(lazy); unquote(body)))
 
     quote do
       defmodule unquote(ctx.main) do
@@ -1849,6 +1871,13 @@ defmodule Corundum.Compiler do
         {q, _} = c(st, %{ctx | lex: lex})
         {q, ctx}
     end
+  end
+
+  defp node("constant_write_node", %{"name" => name} = n, ctx)
+       when ctx.method == nil and ctx.kind == :main and not is_map_key(n, "__forced") do
+    if Process.get({:corundum_flag, {:lazy_const, name}}),
+      do: {quote(do: RT.const_force(unquote(ctx.main), unquote(name))), ctx},
+      else: node("constant_write_node", Map.put(n, "__forced", true), ctx)
   end
 
   defp node("constant_write_node", %{"name" => name, "value" => val} = n, ctx) do
@@ -3290,7 +3319,70 @@ defmodule Corundum.Compiler do
     ps = Corundum.Interpreter.params(b["parameters"])
 
     if ps.opt != [] or (ps.kw != [] or ps.kwrest != nil) or ps.block != nil,
-      do: unsupported(b, "block parameters with defaults/keywords/&block")
+      do: c_block(rest_block(b, ps), ctx, lambda?),
+      else: c_block2(b, ps, ctx, lambda?)
+  end
+
+  # `|a, b = 1, *r, k: 2, **kw, &blk|` -> `|*__bargs|` and a prologue: keywords
+  # come from a trailing Hash (as with_kw passes them), defaults fill the rest
+  defp rest_block(b, ps) do
+    l = b["line"]
+    nreq = length(ps.req)
+    kw? = ps.kw != [] or ps.kwrest != nil
+    named = Enum.map(ps.kw, fn {k, _} -> ":#{k}" end)
+
+    lines =
+      (if kw?, do: ["__bkw = __bargs.last.is_a?(Hash) ? __bargs.pop : {}"], else: []) ++
+        Enum.with_index(ps.req, fn n, i -> "#{n} = __bargs[#{i}]" end) ++
+        Enum.with_index(ps.opt, fn {n, _}, i -> "#{n} = __bargs.size > #{nreq + i} ? __bargs[#{nreq + i}] : BDEF__#{i}" end) ++
+        (if ps.rest && ps.rest != "*", do: ["#{ps.rest} = __bargs[#{nreq + length(ps.opt)}..] || []"], else: []) ++
+        Enum.with_index(ps.kw, fn
+          {k, :required}, _ -> "#{k} = __bkw.fetch(:#{k})"
+          {k, _}, i -> "#{k} = __bkw.key?(:#{k}) ? __bkw[:#{k}] : BKW__#{i}"
+        end) ++
+        (if ps.kwrest && ps.kwrest != "**", do: ["#{ps.kwrest} = __bkw.except(#{Enum.join(named, ", ")})"], else: []) ++
+        (if ps.block && ps.block != "&", do: ["#{ps.block} = nil"], else: [])
+
+    prologue =
+      lines
+      |> Enum.join("\n")
+      |> Corundum.Parser.parse_string!("(block)")
+      |> get_in(["statements", "body"])
+      |> relined(l)
+      |> as_locals(["__bargs", "__bkw" | ps.req ++ Enum.map(ps.opt, &elem(&1, 0))])
+
+    defaults = Enum.with_index(ps.opt, fn {_, v}, i -> {"BDEF__#{i}", v} end) ++ Enum.with_index(ps.kw, fn {_, v}, i -> {"BKW__#{i}", v} end)
+    prologue = Enum.reduce(defaults, prologue, fn {c, v}, acc -> replace_const_node(acc, c, v) end)
+
+    params = %{"type" => "block_parameters_node", "line" => l,
+               "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [], "optionals" => [], "posts" => [],
+                                 "rest" => %{"type" => "rest_parameter_node", "name" => "__bargs", "line" => l},
+                                 "keywords" => [], "keyword_rest" => nil, "block" => nil}}
+
+    body = %{"type" => "statements_node", "line" => l, "body" => prologue ++ body_list(b["body"])}
+    %{b | "parameters" => params, "body" => body}
+  end
+
+  # names parsed without their declaration: `__bargs` is the block's parameter
+  defp as_locals(%{"type" => "call_node", "receiver" => nil, "arguments" => nil, "block" => nil, "name" => n} = c, names) do
+    if n in names, do: %{"type" => "local_variable_read_node", "name" => n, "line" => c["line"]}, else: c
+  end
+
+  defp as_locals(%{} = m, names), do: Map.new(m, fn {k, v} -> {k, as_locals(v, names)} end)
+  defp as_locals(l, names) when is_list(l), do: Enum.map(l, &as_locals(&1, names))
+  defp as_locals(x, _), do: x
+
+  defp relined(%{"line" => _} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, relined(v, l)} end)
+  defp relined(%{} = n, l), do: Map.new(n, fn {k, v} -> {k, relined(v, l)} end)
+  defp relined(list, l) when is_list(list), do: Enum.map(list, &relined(&1, l))
+  defp relined(x, _), do: x
+
+  defp replace_const_node(%{"type" => "constant_read_node", "name" => n}, n, v), do: v
+  defp replace_const_node(%{} = m, n, v), do: Map.new(m, fn {k, x} -> {k, replace_const_node(x, n, v)} end)
+  defp replace_const_node(l, n, v) when is_list(l), do: Enum.map(l, &replace_const_node(&1, n, v))
+  defp replace_const_node(x, _, _), do: x
+
+  defp c_block2(b, ps, ctx, lambda?) do
 
     names = ps.req ++ List.wrap(ps.rest)
     # |(a, _), b|: the destructured names are parameters too (they shadow outer ones)

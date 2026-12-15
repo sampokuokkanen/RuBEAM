@@ -59,7 +59,33 @@ defmodule Corundum.Lower do
     end
   end
 
+  defp reopen_loop(%{"type" => "constant_write_node"} = w), do: [class_new(w) || w]
   defp reopen_loop(st), do: [st]
+
+  defp class_new(%{"name" => name, "value" => %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Class"}} = v} = w) do
+    sup =
+      case v["arguments"] do
+        nil -> nil
+        %{"arguments" => [%{"type" => t} = s]} when t in ["constant_read_node", "constant_path_node"] -> s
+        _ -> :dynamic
+      end
+
+    body =
+      case v["block"] do
+        nil -> []
+        %{"type" => "block_node", "parameters" => nil, "body" => b} -> (b && b["body"]) || []
+        _ -> :dynamic
+      end
+
+    if sup != :dynamic and body != :dynamic do
+      l = w["line"]
+      %{"type" => "class_node", "line" => l, "name" => name, "superclass" => sup,
+        "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
+        "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
+    end
+  end
+
+  defp class_new(_), do: nil
 
   # `k.include(M)` -> `include M`; `k.class_eval do … end` -> its body
   defp reopen_stmt(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "local_variable_read_node", "name" => v}} = c, v)
@@ -337,6 +363,54 @@ defmodule Corundum.Lower do
     [walk(%{d | "name" => name, "body" => %{"type" => "statements_node", "body" => stmts, "line" => d["line"]}}, owner)]
   end
 
+  # `class_attribute :x, default: v`: inheritable class-level state. Each class
+  # keeps its own value boxed in class-level @__ca_x (so nil can be set); the
+  # reader walks up the superclasses to the defining one, then the default.
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "class_attribute"} = c, owner) do
+    case macro_args(c) do
+      {:ok, names, opts} ->
+        off? = fn k -> match?(%{"type" => "false_node"}, opts[k]) end
+        inst_reader? = not off?.("instance_reader") and not off?.("instance_accessor")
+        inst_writer? = not off?.("instance_writer") and not off?.("instance_accessor")
+        pred? = not off?.("instance_predicate")
+        top = owner |> String.split("::") |> List.last()
+
+        src =
+          Enum.map_join(names, "\n", fn n ->
+            box = "@__ca_#{n}"
+
+            """
+            def self.__ca_#{n}_box = #{box}
+            def self.#{n}
+              k = self
+              while k
+                b = k.__ca_#{n}_box
+                return b[0] if b
+                break if k == ::#{owner}
+                k = k.superclass
+              end
+              CA_DEFAULT__
+            end
+            def self.#{n}=(value)
+              #{box} = [value]
+              value
+            end
+            """ <>
+              if(pred?, do: "def self.#{n}? = !!#{n}\n", else: "") <>
+              if(inst_reader?, do: "def #{n} = (#{box} ? #{box}[0] : self.class.#{n})\n", else: "") <>
+              if(inst_reader? and pred?, do: "def #{n}? = !!#{n}\n", else: "") <>
+              if(inst_writer?, do: "def #{n}=(value)\n  #{box} = [value]\n  value\nend\n", else: "")
+          end)
+
+        _ = top
+        default = opts["default"] || %{"type" => "nil_node", "line" => c["line"]}
+        src |> generated(c["line"], owner) |> replace_const("CA_DEFAULT__", default)
+
+      :error ->
+        [walk(c, owner)]
+    end
+  end
+
   # `attr_writer :x` in a class: `def x=(value) = @x = value` (attr_reader and
   # attr_accessor are compiled directly)
   defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "attr_writer", "arguments" => %{"arguments" => args}} = c, owner) do
@@ -476,6 +550,39 @@ defmodule Corundum.Lower do
        when m in ~w(silence_redefinition_of_method ruby2_keywords),
        do: []
 
+  # `UnexpectedError = Class.new(Exception) { … }`: `class UnexpectedError < Exception; …; end`
+  defp body_stmt2(%{"type" => "constant_write_node"} = w, owner) do
+    case class_new(w) do
+      nil -> [walk(w, owner)]
+      cls -> [walk(cls, owner)]
+    end
+  end
+
+  # `singleton_class.attr_accessor :x` (also alias_method, attr_reader…, private):
+  # `class << self; attr_accessor :x; end`
+  defp body_stmt2(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil, "arguments" => nil}} = c, owner)
+       when m in ~w(attr_accessor attr_reader attr_writer alias_method private public protected) do
+    l = c["line"]
+    sc = %{"type" => "singleton_class_node", "line" => l, "expression" => %{"type" => "self_node", "line" => l},
+           "body" => %{"type" => "statements_node", "line" => l, "body" => [%{c | "receiver" => nil}]}}
+    [walk(sc, owner)]
+  end
+
+  # the blank-slate idiom `instance_methods.each { |m| undef_method m unless … }`:
+  # core methods stay (they can't be removed per class); method_missing still
+  # gets everything else
+  defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "call_node", "name" => "instance_methods", "receiver" => nil},
+                   "block" => %{"type" => "block_node"} = blk}, _owner) do
+    if mentions_call?(blk, "undef_method"), do: [], else: [blk]
+  end
+
+  # a feature probe in a class body: `begin; probe; def x … end; rescue; def x … end; end`
+  # takes the main branch's definitions (the probe's features are provided)
+  defp body_stmt2(%{"type" => "begin_node", "rescue_clause" => r, "statements" => %{"body" => main}} = b, owner) when r != nil do
+    defs = Enum.filter(main, &(&1["type"] in ["def_node", "alias_method_node", "constant_write_node"]))
+    if defs == [], do: [walk(b, owner)], else: Enum.flat_map(defs, &body_stmt(&1, owner))
+  end
+
   # `LOGGER_METHODS.each do |m| … end` with the constant a literal list in this body
   defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "constant_read_node", "name" => k},
                    "block" => %{"type" => "block_node"}} = c, owner) do
@@ -549,6 +656,16 @@ defmodule Corundum.Lower do
   end
 
   defp definitional?(_), do: false
+
+  defp replace_const(%{"type" => "constant_read_node", "name" => n}, n, v), do: v
+  defp replace_const(%{} = m, n, v), do: Map.new(m, fn {k, x} -> {k, replace_const(x, n, v)} end)
+  defp replace_const(l, n, v) when is_list(l), do: Enum.map(l, &replace_const(&1, n, v))
+  defp replace_const(x, _, _), do: x
+
+  defp mentions_call?(%{"type" => "call_node", "name" => n}, n), do: true
+  defp mentions_call?(%{} = m, n), do: Enum.any?(Map.values(m), &mentions_call?(&1, n))
+  defp mentions_call?(l, n) when is_list(l), do: Enum.any?(l, &mentions_call?(&1, n))
+  defp mentions_call?(_, _), do: false
 
   defp literal_array(%{"type" => "call_node", "name" => "freeze", "receiver" => r, "arguments" => nil}), do: literal_array(r)
   defp literal_array(%{"type" => "array_node", "elements" => els}) when is_list(els) do
