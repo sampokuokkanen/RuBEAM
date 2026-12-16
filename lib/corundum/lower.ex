@@ -25,6 +25,7 @@ defmodule Corundum.Lower do
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
+    Process.put({__MODULE__, :path_lits}, path_lits(ast, "Object", %{}))
     ast = update_in(ast, ["statements"], &(&1 && reopen_loops(&1)))
     Process.put({__MODULE__, :dm_defs}, [])
     ast = walk(ast, "Object")
@@ -68,9 +69,47 @@ defmodule Corundum.Lower do
   # top level `[Array, Hash].each { |k| k.include(M) }` (also reverse_each,
   # prepend, extend, class_eval): one `class Array; include M; end` per class
   defp reopen_loops(%{"type" => "statements_node", "body" => stmts} = b),
-    do: %{b | "body" => Enum.flat_map(stmts, &reopen_loop/1)}
+    do: %{b | "body" => stmts |> Enum.map(&nested_reopens(&1, [])) |> Enum.flat_map(&reopen_loop/1)}
 
   defp reopen_loops(other), do: other
+
+  # the same in module and class bodies: `Object.prepend(self)`,
+  # `NormalizedValueType.include(Decorator)` (self: the enclosing module; a
+  # one-segment receiver that's a core class is the top-level one)
+  defp nested_reopens(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = n, path)
+       when t in ["module_node", "class_node"] and is_list(stmts) do
+    path = path ++ [Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+
+    stmts =
+      stmts
+      |> Enum.map(&nested_reopens(&1, path))
+      |> Enum.flat_map(fn
+        %{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "block" => nil,
+          "arguments" => %{"arguments" => [_ | _] = mods}} = c
+        when m in ["include", "prepend"] and rt in ["constant_read_node", "constant_path_node"] ->
+          mods = Enum.map(mods, fn
+            %{"type" => "self_node", "line" => l} -> rooted_path(Enum.join(path, "::"), l)
+            other -> other
+          end)
+
+          r = if rt == "constant_read_node" and Corundum.Values.builtin?(r["name"]), do: rooted_path(r["name"], r["line"]), else: r
+          reopen_loop(%{c | "receiver" => r, "arguments" => %{c["arguments"] | "arguments" => mods}})
+
+        st ->
+          [st]
+      end)
+
+    %{n | "body" => %{b | "body" => stmts}}
+  end
+
+  defp nested_reopens(n, _path), do: n
+
+  # "A::B" -> ::A::B
+  defp rooted_path(name, l) do
+    name
+    |> String.split("::")
+    |> Enum.reduce(nil, fn seg, parent -> %{"type" => "constant_path_node", "parent" => parent, "name" => seg, "line" => l} end)
+  end
 
   # names defined with `module` anywhere (last path segment and full path)
   defp module_names(%{"type" => "module_node"} = n, acc) do
@@ -357,30 +396,41 @@ defmodule Corundum.Lower do
         walk_map(c, owner)
 
       _ ->
-        l = c["line"]
-        target = "__dm_#{System.unique_integer([:positive])}"
-        bparams = b["parameters"] && b["parameters"]["parameters"]
-        caps = free_locals(b)
-        cap_params = Enum.map(caps, &%{"type" => "required_parameter_node", "name" => &1, "line" => l})
-        empty = %{"type" => "parameters_node", "line" => l, "requireds" => [], "optionals" => [], "rest" => nil, "posts" => [],
-                  "keywords" => [], "keyword_rest" => nil, "block" => nil}
-        params = Map.update!(Map.merge(empty, bparams || %{}), "requireds", &(cap_params ++ (&1 || [])))
-        parts = String.split(owner, "::")
-        lex = if owner == "Object", do: [], else: for(i <- length(parts)..1//-1, do: parts |> Enum.take(i) |> Enum.join("::"))
-
-        d = %{"type" => "def_node", "name" => target, "line" => l, "receiver" => nil, "parameters" => params, "body" => b["body"], "__lex" => lex}
-        Process.put({__MODULE__, :dm_defs}, [walk(d, owner) | Process.get({__MODULE__, :dm_defs}, [])])
-
-        reg = %{"type" => "call_node", "name" => "__define_method", "line" => l, "block" => nil,
-                "receiver" => %{"type" => "self_node", "line" => l},
-                "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
-                  walk(name_node, owner),
-                  %{"type" => "string_node", "unescaped" => target, "line" => l},
-                  %{"type" => "array_node", "line" => l, "elements" => Enum.map(caps, &%{"type" => "local_variable_read_node", "name" => &1, "line" => l})}
-                ]}}
-
-        reg
+        dm_register("__define_method", %{"type" => "self_node", "line" => c["line"]}, name_node, b, c["line"], owner)
     end
+  end
+
+  # `klass.define_singleton_method("before_#{cb}") do |*args, &block| … end`
+  # (ActiveModel's define_model_callbacks): the same, registered in the
+  # receiver's singleton table
+  defp walk(%{"type" => "call_node", "name" => "define_singleton_method", "receiver" => r, "block" => %{"type" => "block_node"} = b,
+              "arguments" => %{"arguments" => [name_node]}} = c, owner) do
+    l = c["line"]
+    dm_register("__define_singleton_method", walk(r || %{"type" => "self_node", "line" => l}, owner), name_node, b, l, owner)
+  end
+
+  # a define_method block as the hidden method __dm_N (captured locals first),
+  # and the call registering it under the computed name on `recv`
+  defp dm_register(reg_name, recv, name_node, b, l, owner) do
+    target = "__dm_#{System.unique_integer([:positive])}"
+    bparams = b["parameters"] && b["parameters"]["parameters"]
+    caps = free_locals(b)
+    cap_params = Enum.map(caps, &%{"type" => "required_parameter_node", "name" => &1, "line" => l})
+    empty = %{"type" => "parameters_node", "line" => l, "requireds" => [], "optionals" => [], "rest" => nil, "posts" => [],
+              "keywords" => [], "keyword_rest" => nil, "block" => nil}
+    params = Map.update!(Map.merge(empty, bparams || %{}), "requireds", &(cap_params ++ (&1 || [])))
+    parts = String.split(owner, "::")
+    lex = if owner == "Object", do: [], else: for(i <- length(parts)..1//-1, do: parts |> Enum.take(i) |> Enum.join("::"))
+
+    d = %{"type" => "def_node", "name" => target, "line" => l, "receiver" => nil, "parameters" => params, "body" => b["body"], "__lex" => lex}
+    Process.put({__MODULE__, :dm_defs}, [walk(d, owner) | Process.get({__MODULE__, :dm_defs}, [])])
+
+    %{"type" => "call_node", "name" => reg_name, "line" => l, "block" => nil, "receiver" => recv,
+      "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+        walk(name_node, owner),
+        %{"type" => "string_node", "unescaped" => target, "line" => l},
+        %{"type" => "array_node", "line" => l, "elements" => Enum.map(caps, &%{"type" => "local_variable_read_node", "name" => &1, "line" => l})}
+      ]}}
   end
 
   # `define_method(:x, Kernel.instance_method(:y))`: x calls the core method y
@@ -638,7 +688,38 @@ defmodule Corundum.Lower do
   defp keep_clex(out, _), do: out
 
   # a class/module body statement: macros expand into several
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m} = c, owner)
+
+  # `attr_accessor(*PROPERTIES)`, `delegate(*METHODS, to: :x)` with a literal-list
+  # constant: its elements spliced in
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => name,
+                   "arguments" => %{"arguments" => [%{"type" => "splat_node"} | _] = args} = a} = c, owner)
+       when name != "each" do
+    spliced =
+      Enum.flat_map(args, fn
+        %{"type" => "splat_node", "expression" => e} = sp ->
+          case const_lits(e, owner) do
+            els when is_list(els) -> els
+            _ -> [sp]
+          end
+
+        arg ->
+          [arg]
+      end)
+
+    if spliced == args, do: body_stmt_plain(c, owner), else: body_stmt(%{c | "arguments" => %{a | "arguments" => spliced}}, owner)
+  end
+
+  defp body_stmt(c, owner), do: body_stmt_plain(c, owner)
+
+  defp const_lits(%{"type" => "constant_read_node", "name" => k}, owner), do: Process.get({__MODULE__, :lits, owner}, %{})[k]
+
+  defp const_lits(%{"type" => "constant_path_node", "parent" => %{"type" => pt} = parent, "name" => k}, _owner)
+       when pt in ["constant_read_node", "constant_path_node"],
+       do: Process.get({__MODULE__, :path_lits}, %{})[(parent["name"] || "") <> "::" <> k]
+
+  defp const_lits(_, _), do: nil
+
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => m} = c, owner)
        when m in @readers or m in @writers or m in @accessors or m in @thread do
     case macro_args(c) do
       {:ok, syms, opts} -> Enum.flat_map(syms, &attr_defs(m, &1, opts, c, owner))
@@ -646,7 +727,7 @@ defmodule Corundum.Lower do
     end
   end
 
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "delegate"} = c, owner) do
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "delegate"} = c, owner) do
     case macro_args(c, true) do
       {:ok, syms, opts} -> delegate_defs(syms, opts, c, owner)
       :error -> [walk(c, owner)]
@@ -654,7 +735,7 @@ defmodule Corundum.Lower do
   end
 
   # ActiveSupport's own `Delegation.generate(self, [:to_f, …], to: :@value, …)`
-  defp body_stmt(%{"type" => "call_node", "name" => "generate", "receiver" => %{"type" => rt} = r} = c, owner)
+  defp body_stmt_plain(%{"type" => "call_node", "name" => "generate", "receiver" => %{"type" => rt} = r} = c, owner)
        when rt in ["constant_read_node", "constant_path_node"] do
     with name when name in ["Delegation", "ActiveSupport::Delegation", "::ActiveSupport::Delegation"] <-
            Corundum.Compiler.Namespaces.path_name(r),
@@ -668,7 +749,7 @@ defmodule Corundum.Lower do
   end
 
   # `undef_method :a, :b` is `undef a, b`
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "undef_method"} = c, owner) do
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "undef_method"} = c, owner) do
     case macro_args(c, true) do
       {:ok, syms, _} ->
         [%{"type" => "undef_node", "line" => c["line"], "names" => for(n <- syms, do: %{"type" => "symbol_node", "unescaped" => n, "line" => c["line"]})}]
@@ -681,7 +762,7 @@ defmodule Corundum.Lower do
   # hooks: `def self.append_features(base); super; base.extend(ClassMethods); end`
   # is an `included` hook; the `super` (Module's own include/extend/inherit
   # behaviour) is what the compiler does statically anyway
-  defp body_stmt(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => h} = d, owner)
+  defp body_stmt_plain(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => h} = d, owner)
        when h in ~w(append_features included extended inherited prepended extend_object) do
     name = if h == "append_features", do: "included", else: h
     stmts = Enum.reject((d["body"] && d["body"]["body"]) || [], &(&1["type"] in ["super_node", "forwarding_super_node"]))
@@ -691,7 +772,7 @@ defmodule Corundum.Lower do
   # `class_attribute :x, default: v`: inheritable class-level state. Each class
   # keeps its own value boxed in class-level @__ca_x (so nil can be set); the
   # reader walks up the superclasses to the defining one, then the default.
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "class_attribute"} = c, owner) do
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "class_attribute"} = c, owner) do
     case macro_args(c) do
       {:ok, names, opts} ->
         off? = fn k -> match?(%{"type" => "false_node"}, opts[k]) end
@@ -738,7 +819,7 @@ defmodule Corundum.Lower do
 
   # `attr_writer :x` in a class: `def x=(value) = @x = value` (attr_reader and
   # attr_accessor are compiled directly)
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "attr_writer", "arguments" => %{"arguments" => args}} = c, owner) do
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "attr_writer", "arguments" => %{"arguments" => args}} = c, owner) do
     case literal_strings(args) do
       names when is_list(names) ->
         names
@@ -753,7 +834,7 @@ defmodule Corundum.Lower do
 
   # ActiveSupport's `attr_internal :foo`: accessors over `@_foo` (the default
   # attr_internal_naming_format)
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => args}} = c, owner)
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => args}} = c, owner)
        when m in ~w(attr_internal attr_internal_accessor attr_internal_reader attr_internal_writer) do
     case literal_strings(args) do
       names when is_list(names) ->
@@ -777,12 +858,12 @@ defmodule Corundum.Lower do
   end
 
   # the Concern DSL itself, applied where the module is included (see concern_hooks)
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => %{"type" => "block_node"}} = c, owner)
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => %{"type" => "block_node"}} = c, owner)
        when n in ["included", "class_methods", "prepended"] do
     if concern_owner?(owner) and (n == "class_methods" or c["arguments"] == nil), do: [], else: body_stmt2(c, owner)
   end
 
-  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, owner)
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, owner)
        when k in ["extend", "include"] do
     concern_ext = k == "extend" and match?([_], mods) and
       (Corundum.Compiler.Namespaces.path_name(hd(mods)) || "") in ["ActiveSupport::Concern", "Concern", "::ActiveSupport::Concern"]
@@ -792,14 +873,21 @@ defmodule Corundum.Lower do
     # a concern including a concern: the hooks run in the eventual base
     stmts = if k == "include" and concern_owner?(owner), do: [], else: hook_stmts(kind, mods, owner)
 
+    # a concern's `extend ClassMethods` (after its `class_methods do`): those
+    # methods on the concern itself too, as they're given to includers
+    own_cms =
+      k == "extend" and match?([%{"type" => "constant_read_node", "name" => "ClassMethods"}], mods) and concern_owner?(owner) &&
+        Enum.find(get_in(Process.get({__MODULE__, :hooks}, %{}), [owner, "included"]) || [], &(&1["type"] == "singleton_class_node"))
+
     cond do
       concern_ext -> []
+      own_cms -> [walk(own_cms, owner)]
       stmts == [] -> [walk(c, owner)]
       true -> [walk(c, owner) | Enum.flat_map(stmts, fn st -> st |> body_stmt(owner) |> keep_clex(st) end)]
     end
   end
 
-  defp body_stmt(st, owner), do: body_stmt2(st, owner)
+  defp body_stmt_plain(st, owner), do: body_stmt2(st, owner)
 
   defp delegate_defs(syms, opts, c, owner) do
     with {:ok, target} <- literal_name(opts["to"]) do
@@ -933,12 +1021,56 @@ defmodule Corundum.Lower do
     if defs == [], do: [walk(b, owner)], else: Enum.flat_map(defs, &body_stmt(&1, owner))
   end
 
+  # `Context::PROPERTIES.each do |name| delegate name, to: :context end`: the
+  # constant a literal list in another class (`Context` and `PROPERTIES` as
+  # written: the last segment of its class and its name)
+  defp body_stmt2(%{"type" => "call_node", "name" => "each",
+                    "receiver" => %{"type" => "constant_path_node", "parent" => %{"type" => pt} = parent, "name" => k},
+                    "block" => %{"type" => "block_node"}} = c, owner)
+       when pt in ["constant_read_node", "constant_path_node"] do
+    key = (parent["name"] || "") <> "::" <> k
+
+    case Process.get({__MODULE__, :path_lits}, %{})[key] do
+      els when is_list(els) -> body_stmt2(%{c | "receiver" => %{"type" => "array_node", "elements" => els, "line" => c["line"]}}, owner)
+      _ -> [walk(c, owner)]
+    end
+  end
+
   # `LOGGER_METHODS.each do |m| … end` with the constant a literal list in this body
   defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "constant_read_node", "name" => k},
                    "block" => %{"type" => "block_node"}} = c, owner) do
     case Process.get({__MODULE__, :lits, owner}, %{})[k] do
       nil -> [walk(c, owner)]
       els -> body_stmt2(%{c | "receiver" => %{"type" => "array_node", "elements" => els, "line" => c["line"]}}, owner)
+    end
+  end
+
+  # `%w{Join Union}.each { |name| const_set name, Class.new(Binary) }` (Arel):
+  # a class per name
+  defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "array_node", "elements" => els},
+                    "block" => %{"type" => "block_node", "parameters" => bp,
+                                 "body" => %{"body" => [%{"type" => "call_node", "receiver" => nil, "name" => "const_set",
+                                                          "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => var},
+                                                                                           %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Class"}} = new]}}]}}} = c, owner)
+       when is_list(els) do
+    with [^var] <- block_param_names(bp),
+         names when is_list(names) <- literal_strings(els),
+         sup <- (case new["arguments"] do
+                   %{"arguments" => [s]} -> s
+                   nil -> nil
+                   _ -> :error
+                 end),
+         true <- sup != :error and (new["block"] == nil or match?(%{"parameters" => nil}, new["block"])) do
+      l = c["line"]
+
+      Enum.flat_map(names, fn name ->
+        body = (new["block"] && new["block"]["body"]) || %{"type" => "statements_node", "body" => [], "line" => l}
+
+        body_stmt(%{"type" => "class_node", "name" => name, "line" => l, "superclass" => sup,
+                    "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l}, "body" => body}, owner)
+      end)
+    else
+      _ -> [walk(c, owner)]
     end
   end
 
@@ -1045,6 +1177,25 @@ defmodule Corundum.Lower do
     if Enum.all?(els, &(&1["type"] in ["string_node", "symbol_node"])), do: els
   end
   defp literal_array(_), do: nil
+
+  # literal-list constants of every class: "Class::NAME" (the class's last
+  # segment) -> elements; :ambiguous when two classes so named disagree
+  defp path_lits(%{"type" => t, "body" => body} = n, _owner, acc) when t in ["class_node", "module_node"] do
+    owner = n["constant_path"] && (n["constant_path"]["name"] || "")
+    path_lits(body, owner, acc)
+  end
+
+  defp path_lits(%{"type" => "constant_write_node", "name" => c, "value" => v}, owner, acc) do
+    case literal_array(v) do
+      nil -> acc
+      els -> Map.update(acc, owner <> "::" <> c, els, fn old -> if old == els, do: old, else: :ambiguous end)
+    end
+  end
+
+  defp path_lits(%{"type" => "def_node"}, _owner, acc), do: acc
+  defp path_lits(%{} = n, owner, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> path_lits(v, owner, acc) end)
+  defp path_lits(l, owner, acc) when is_list(l), do: Enum.reduce(l, acc, &path_lits(&1, owner, &2))
+  defp path_lits(_, _, acc), do: acc
 
   defp block_param_names(%{"parameters" => %{"requireds" => reqs}}), do: for(%{"name" => n} <- reqs, do: n)
   defp block_param_names(_), do: []

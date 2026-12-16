@@ -190,7 +190,7 @@ defmodule Corundum.Values do
 
   # Corundum follows Ruby 4.0's language and core library
   @globals %{"RUBY_VERSION" => "4.0.0", "RUBY_ENGINE" => "corundum", "RUBY_ENGINE_VERSION" => "0.1.0",
-             "RUBY_PLATFORM" => "beam", "RUBY_PATCHLEVEL" => 0, "RUBY_RELEASE_DATE" => "2025-12-25",
+             "RUBY_PLATFORM" => "beam", "RUBY_DESCRIPTION" => "corundum 0.1.0 (Ruby 4.0.0 compatible) [beam]", "RUBY_PATCHLEVEL" => 0, "RUBY_RELEASE_DATE" => "2025-12-25",
              "RUBY_COPYRIGHT" => "corundum - Ruby on the BEAM",
              # IEEE 754 doubles, as in CRuby (the BEAM has no Infinity/NaN floats)
              "Float::MAX" => 1.7976931348623157e308, "Float::MIN" => 2.2250738585072014e-308,

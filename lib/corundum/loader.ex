@@ -23,7 +23,8 @@ defmodule Corundum.Loader do
   # core classes that are shims: loaded when a program uses them without a require
   @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
-              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational"}
+              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational",
+              "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal"}
 
   def expand(ast, file, load_path \\ []) do
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
@@ -125,6 +126,11 @@ defmodule Corundum.Loader do
                 do: {[], seen},
                 else: expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, key))
 
+            path when is_map_key(st, "__optional") and is_binary(path) ->
+              if loadable?(path, load_path),
+                do: expand_path(path, load_path, seen),
+                else: {[], seen}
+
             nil when is_map_key(st, "__optional") ->
               # a conditional require of a file that doesn't exist here: skipped
               {[], seen}
@@ -133,21 +139,25 @@ defmodule Corundum.Loader do
               raise Error, message: "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)"
 
             path ->
-              if MapSet.member?(seen, path) do
-                {[], seen}
-              else
-                {replacement, appended} = Corundum.Native.patch(path)
-                ast = if replacement, do: Parser.parse_string!(replacement, path), else: Parser.parse_file!(path)
-
-                ast =
-                  if appended,
-                    do: update_in(ast, ["statements", "body"], &(&1 ++ (Parser.parse_string!(appended, path <> " (corundum patch)") |> body() |> mark_patch()))),
-                    else: ast
-
-                expand_stmts(body(relines(ast, path)), path, load_path, MapSet.put(seen, path))
-              end
+              expand_path(path, load_path, seen)
           end
       end
+  end
+
+  defp expand_path(path, load_path, seen) do
+    if MapSet.member?(seen, path) do
+      {[], seen}
+    else
+      {replacement, appended} = Corundum.Native.patch(path)
+      ast = if replacement, do: Parser.parse_string!(replacement, path), else: Parser.parse_file!(path)
+
+      ast =
+        if appended,
+          do: update_in(ast, ["statements", "body"], &(&1 ++ (Parser.parse_string!(appended, path <> " (corundum patch)") |> body() |> mark_patch()))),
+          else: ast
+
+      expand_stmts(body(relines(ast, path)), path, load_path, MapSet.put(seen, path))
+    end
   end
 
   # defs in a patch's appended code replace the gem's (see Namespaces.merge_classes)
@@ -224,39 +234,84 @@ defmodule Corundum.Loader do
   # pulled in (a file required by an earlier one stays before it)
   # mentioned: every constant name the statements mention, kept up to date as
   # files are spliced in (rescanning the program per declaration was quadratic)
-  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned) do
+  # forced: [{decl, position}] — autoloads a spliced file's load-time code
+  # uses (`include AutosaveAssociation` in class Base, whose `included` block
+  # reads Builder::Association.extensions): Ruby loads those lazily the moment
+  # they're used, so they go right before the file, ahead of everything else
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced \\ [])
+
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{{_, _, name} = d, pos} | forced]) do
+    path = cached_resolve(name, file, load_path)
+
+    if path == nil or MapSet.member?(seen, seen_key(path, name)),
+      do: autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced),
+      else: splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, d, path, pos, true)
+  end
+
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, []) do
     pending =
       for {_idx, const, name} = d <- decls, MapSet.member?(mentioned, const),
           path = cached_resolve(name, file, load_path), path != nil,
           not MapSet.member?(seen, seen_key(path, name)), do: {d, path}
 
     case pending do
-      [] ->
-        {stmts, seen}
-
-      [{{idx, _const, name}, path} | _] ->
-        {loaded, seen} =
-          case path do
-            {:shim, src} -> expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, "shim:" <> name))
-            path -> expand_stmts([require_node(path)], file, load_path, seen)
-          end
-
-        {loaded, more} = take_autoloads(loaded)
-        at = Map.get(ends, idx, idx + 1)
-        {before, rest} = Enum.split(stmts, at)
-        n = length(loaded)
-        # everything after the insertion point moves down by n
-        shift = fn decls -> Enum.map(decls, fn {i, c, p} -> {if(i >= at, do: i + n, else: i), c, p} end) end
-        more = Enum.map(more, fn {i, c, p} -> {at + i, c, p} end)
-
-        ends =
-          ends
-          |> Map.new(fn {k, e} -> {if(k >= at, do: k + n, else: k), if(e > at or (e == at and k != idx), do: e + n, else: e)} end)
-          |> Map.put(idx, at + n)
-
-        autoload_fix(before ++ loaded ++ rest, shift.(decls) ++ more, ends, file, load_path, seen, mentioned_consts(loaded, mentioned))
+      [] -> {stmts, seen}
+      [{{idx, _, _} = d, path} | _] -> splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
     end
   end
+
+  defp splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, {idx, _const, name}, path, at, forced?) do
+    {loaded, seen} =
+      case path do
+        {:shim, src} -> expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, "shim:" <> name))
+        path -> expand_stmts([require_node(path)], file, load_path, seen)
+      end
+
+    {loaded, more} = take_autoloads(loaded)
+    {before, rest} = Enum.split(stmts, at)
+    n = length(loaded)
+    # everything after the insertion point moves down by n
+    shift = fn decls -> Enum.map(decls, fn {i, c, p} -> {if(i >= at, do: i + n, else: i), c, p} end) end
+    more = Enum.map(more, fn {i, c, p} -> {at + i, c, p} end)
+
+    ends =
+      Map.new(ends, fn {k, e} -> {if(k >= at, do: k + n, else: k), if(e > at or (e == at and k != idx), do: e + n, else: e)} end)
+
+    # a normal splice: the declaring statement's next file goes after this one
+    ends = if forced?, do: ends, else: Map.put(ends, idx, at + n)
+    decls = shift.(decls) ++ more
+    forced = Enum.map(forced, fn {{i, c, p}, pos} -> {{if(i >= at, do: i + n, else: i), c, p}, if(pos > at, do: pos + n, else: pos)} end)
+
+    # declared earlier and used by this file as it loads: before it
+    # last segment -> underscored full names
+    uses =
+      load_time_consts(loaded, [])
+      |> Enum.uniq()
+      |> Enum.group_by(&(&1 |> String.split("::") |> List.last()), &underscore(String.trim_leading(&1, "::")))
+
+    deps =
+      for {i, c, p} = d <- decls, i < at, Enum.any?(Map.get(uses, c, []), &(p == &1 or String.ends_with?(p, "/" <> &1))),
+          dpath = cached_resolve(p, file, load_path), dpath != nil, not MapSet.member?(seen, seen_key(dpath, p)),
+          do: {d, at}
+
+    autoload_fix(before ++ loaded ++ rest, decls, ends, file, load_path, seen, mentioned_consts(loaded, mentioned), deps ++ forced)
+  end
+
+  # constants named by code run as the file loads: not method bodies, nor
+  # `ActiveSupport.on_load` blocks (run later)
+  defp load_time_consts(%{"type" => "def_node"}, acc), do: acc
+  defp load_time_consts(%{"type" => "call_node", "name" => "on_load"} = c, acc), do: load_time_consts([c["receiver"], c["arguments"]], acc)
+
+  defp load_time_consts(%{"type" => t} = n, acc) when t in ["constant_read_node", "constant_path_node"] do
+    case Corundum.Compiler.Namespaces.path_name(n) do
+      nil -> load_time_consts(Map.delete(n, "type"), acc)
+      name -> [name | acc]
+    end
+  end
+
+  defp load_time_consts(%{} = node, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> load_time_consts(v, acc) end)
+  defp load_time_consts(list, acc) when is_list(list), do: Enum.reduce(list, acc, &load_time_consts/2)
+  defp load_time_consts(_, acc), do: acc
 
   defp seen_key({:shim, _}, name), do: "shim:" <> name
   defp seen_key(path, _), do: path
@@ -446,7 +501,7 @@ defmodule Corundum.Loader do
   defp missing_raise(%{"type" => "nil_node", "__require" => {kind, name}} = n) do
     {file, load_path} = Process.get(:corundum_loader_at) || {"", []}
 
-    if resolve(kind, name, file, load_path) == nil do
+    if not loadable?(resolve(kind, name, file, load_path), load_path) do
       l = n["line"]
       msg = %{"type" => "string_node", "unescaped" => "cannot load such file -- #{name}", "line" => l}
       err = %{"type" => "constant_read_node", "name" => "LoadError", "line" => l}
@@ -458,8 +513,48 @@ defmodule Corundum.Loader do
   end
 
   defp missing_raise(%{} = n), do: Map.new(n, fn {k, v} -> {k, missing_raise(v)} end)
+
   defp missing_raise(l) when is_list(l), do: Enum.map(l, &missing_raise/1)
   defp missing_raise(x), do: x
+
+  # A file that's there but whose own top-level requires aren't (a gem whose C
+  # extension is missing: bcrypt's `require "bcrypt_ext"`) can't load either.
+  defp loadable?(nil, _), do: false
+  defp loadable?(:builtin, _), do: true
+  defp loadable?({:shim, _}, _), do: true
+
+  defp loadable?(path, load_path) do
+    key = {:corundum_loadable, path}
+
+    case Process.get(key) do
+      nil ->
+        # cycles count as loadable
+        Process.put(key, true)
+
+        ok =
+          case File.read(path) do
+            {:ok, src} ->
+              src
+              |> Parser.parse_string!(path)
+              |> body()
+              |> Enum.all?(fn st ->
+                case required(st) do
+                  nil -> true
+                  {kind, name} -> loadable?(resolve(kind, name, path, load_path), load_path)
+                end
+              end)
+
+            _ ->
+              false
+          end
+
+        Process.put(key, ok)
+        ok
+
+      ok ->
+        ok
+    end
+  end
 
   defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_VERSION"},
                              "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})

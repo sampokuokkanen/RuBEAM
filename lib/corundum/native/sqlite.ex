@@ -1,0 +1,340 @@
+defmodule Corundum.Native.SQLite do
+  @moduledoc """
+  The sqlite3 gem's C extension (`sqlite3_native`), on exqlite's NIF
+  (`Exqlite.Sqlite3NIF`, with the SQLite amalgamation it bundles). The Ruby
+  half is shims/sqlite3.rb; the gem's own Ruby files (Database, Statement,
+  Pragmas, ResultSet, errors) run on top unchanged.
+
+  Handles are the NIF's resources: a database or statement keeps its native
+  state (cursor position, transaction) however many copies of the Ruby object
+  exist.
+
+  Errors raise the gem's exception classes, picked from SQLite's message
+  (exqlite reports messages, not result codes).
+
+  A NIF can't load from inside the escript archive: there, the shared library
+  and its loader module are written out to the cache directory once and loaded
+  from disk.
+  """
+
+  alias Corundum.RubyError
+  alias Exqlite.Sqlite3NIF, as: NIF
+
+  @build Mix.Project.build_path()
+  @so Path.join([@build, "lib", "exqlite", "priv", "sqlite3_nif.so"])
+  @beam Path.join([@build, "lib", "exqlite", "ebin", "Elixir.Exqlite.Sqlite3NIF.beam"])
+  @external_resource @so
+  @external_resource @beam
+  @so_bin File.read!(@so)
+  @beam_bin File.read!(@beam)
+
+  # --- loading ----------------------------------------------------------
+
+  defp nif! do
+    case :persistent_term.get({__MODULE__, :loaded}, false) do
+      true ->
+        :ok
+
+      false ->
+        # the library is on disk (mix run, a release): the normal loader;
+        # inside the escript archive it isn't
+        if File.dir?(to_string(:code.priv_dir(:exqlite))) and Code.ensure_loaded?(NIF),
+          do: :ok,
+          else: load_extracted()
+        :persistent_term.put({__MODULE__, :loaded}, true)
+    end
+  end
+
+  # cache dir/nif/<hash>/exqlite/{ebin,priv}: on the code path ahead of the
+  # escript's copy, so the loader's :code.priv_dir(:exqlite) finds the library
+  defp load_extracted do
+    hash = :crypto.hash(:md5, @so_bin) |> Base.encode16(case: :lower)
+    root = Path.join([Corundum.Cache.dir(), "nif", hash, "exqlite"])
+    ebin = Path.join(root, "ebin")
+    so = Path.join([root, "priv", "sqlite3_nif.so"])
+
+    if not File.regular?(so) do
+      File.mkdir_p!(ebin)
+      File.mkdir_p!(Path.dirname(so))
+      File.write!(Path.join(ebin, "Elixir.Exqlite.Sqlite3NIF.beam"), @beam_bin)
+      tmp = so <> ".#{System.unique_integer([:positive])}"
+      File.write!(tmp, @so_bin)
+      File.rename!(tmp, so)
+    end
+
+    Code.prepend_path(ebin)
+    :code.purge(NIF)
+
+    case :code.load_abs(String.to_charlist(Path.join(ebin, "Elixir.Exqlite.Sqlite3NIF"))) do
+      {:module, NIF} -> :ok
+      err -> RubyError.raise!("LoadError", "sqlite3: cannot load the SQLite NIF (#{inspect(err)})")
+    end
+  end
+
+  # --- module functions -------------------------------------------------
+
+  def libversion do
+    case :persistent_term.get({__MODULE__, :version}, nil) do
+      nil ->
+        db = open(":memory:", 6)
+        [v] = query_row(db, "select sqlite_version()")
+        close(db)
+        :persistent_term.put({__MODULE__, :version}, v)
+        v
+
+      v ->
+        v
+    end
+  end
+
+  def version_number do
+    [a, b, c] = libversion() |> String.split(".") |> Enum.take(3) |> Enum.map(&String.to_integer/1)
+    a * 1_000_000 + b * 1000 + c
+  end
+
+  # --- Database ---------------------------------------------------------
+
+  # serialized mode (FULLMUTEX): a connection may be used from several BEAM
+  # processes; extended result codes for precise errors
+  @fullmutex 0x00010000
+
+  def open(path, flags) do
+    nif!()
+
+    case NIF.open(path, Bitwise.bor(flags, @fullmutex)) do
+      {:ok, db} -> db
+      {:error, reason} -> raise_error(reason, "CantOpenException")
+    end
+  end
+
+  def close(db) do
+    if not closed(db) do
+      ok!(NIF.close(db))
+      put_state(db, :closed, true)
+    end
+
+    nil
+  end
+
+  def closed(db), do: get_state(db, :closed, false)
+
+  def execute(db, sql), do: ok!(NIF.execute(db, sql))
+
+  def changes(db), do: value!(NIF.changes(db))
+
+  def total_changes(db), do: hd(query_row(db, "select total_changes()"))
+
+  def last_insert_rowid(db), do: value!(NIF.last_insert_rowid(db))
+
+  def transaction_active(db) do
+    case NIF.transaction_status(db) do
+      {:ok, :transaction} -> true
+      _ -> false
+    end
+  end
+
+  def busy_timeout(db, ms), do: ok!(NIF.set_busy_timeout(db, ms))
+
+  def interrupt(db), do: ok!(NIF.interrupt(db))
+
+  def errmsg(db), do: NIF.errmsg(db)
+
+  # --- Statement --------------------------------------------------------
+
+  def prepare(db, sql) do
+    if closed(db), do: RubyError.raise!("SQLite3::Exception", "cannot use a closed database")
+
+    case NIF.prepare(db, sql) do
+      {:ok, stmt} -> stmt
+      {:error, reason} -> raise_error(reason, "SQLException", sql)
+    end
+  end
+
+  # (the statement's closed flag is the Ruby object's: nothing is kept for a
+  # finalized statement)
+  def finalize(db, stmt) do
+    ok!(NIF.release(db, stmt))
+    :ets.delete(table(), {stmt, :done})
+    :ets.delete(table(), {stmt, :columns})
+    nil
+  end
+
+  def done(stmt), do: get_state(stmt, :done, false)
+
+  def reset(stmt) do
+    ok!(NIF.reset(stmt))
+    put_state(stmt, :done, false)
+    nil
+  end
+
+  def blob(s), do: {:blob, s}
+
+  def bind_parameter_count(stmt), do: NIF.bind_parameter_count(stmt)
+
+  # key: a 1-based index, or a parameter name (`:name`, `$name`, `@name`;
+  # a bare name means `:name`)
+  def bind(stmt, key, value) do
+    idx =
+      case key do
+        i when is_integer(i) -> i
+        name -> param_index(stmt, name)
+      end
+
+    if idx == 0, do: RubyError.raise!("SQLite3::Exception", "no such bind parameter '#{key_name(key)}'")
+
+    res =
+      case value do
+        nil -> NIF.bind_null(stmt, idx)
+        true -> NIF.bind_integer(stmt, idx, 1)
+        false -> NIF.bind_integer(stmt, idx, 0)
+        i when is_integer(i) and i >= -9_223_372_036_854_775_808 and i <= 9_223_372_036_854_775_807 -> NIF.bind_integer(stmt, idx, i)
+        i when is_integer(i) -> NIF.bind_text(stmt, idx, Integer.to_string(i))
+        f when is_float(f) -> NIF.bind_float(stmt, idx, f)
+        s when is_binary(s) -> NIF.bind_text(stmt, idx, s)
+        {:sym, s} -> NIF.bind_text(stmt, idx, s)
+        {:blob, b} -> NIF.bind_blob(stmt, idx, b)
+        other -> RubyError.raise!("TypeError", "can't bind #{Corundum.Values.describe(other)} to a SQL parameter")
+      end
+
+    # the bind NIFs return SQLite's result code
+    case res do
+      0 -> nil
+      :ok -> nil
+      25 -> RubyError.raise!("SQLite3::RangeException", "column index out of range")
+      rc when is_integer(rc) -> raise_error(NIF.errmsg(stmt) || NIF.errstr(rc), "SQLException")
+      {:error, reason} -> raise_error(reason, "RangeException")
+    end
+  end
+
+  defp param_index(stmt, name) do
+    name = key_name(name)
+    name = if String.starts_with?(name, [":", "$", "@", "?"]), do: name, else: ":" <> name
+    NIF.bind_parameter_index(stmt, name)
+  end
+
+  defp key_name({:sym, s}), do: s
+  defp key_name(s) when is_binary(s), do: s
+  defp key_name(other), do: inspect(other)
+
+  @doc "The next row (a list of values), or nil when the statement is done"
+  def step(db, stmt) do
+    if done(stmt), do: nil, else: do_step(db, stmt)
+  end
+
+  defp do_step(db, stmt) do
+    case NIF.step(db, stmt) do
+      {:row, row} -> row
+      :done -> (put_state(stmt, :done, true); nil)
+      :busy -> RubyError.raise!("SQLite3::BusyException", "database is locked")
+      {:error, reason} -> raise_error(reason, "SQLException")
+    end
+  end
+
+  def columns(db, stmt) do
+    case get_state(stmt, :columns, nil) do
+      nil ->
+        case NIF.columns(db, stmt) do
+          {:ok, cols} -> (put_state(stmt, :columns, cols); cols)
+          {:error, reason} -> raise_error(reason, "SQLException")
+        end
+
+      cols ->
+        cols
+    end
+  end
+
+  # --- handle state -----------------------------------------------------
+  # done / closed flags and column names per handle, shared by every process
+  # (a connection is opened at boot and used by request processes): an ETS
+  # table owned by a process that lives as long as the node
+
+  defp table do
+    case :persistent_term.get({__MODULE__, :table}, nil) do
+      nil ->
+        :global.trans({__MODULE__, :table}, fn ->
+          case :persistent_term.get({__MODULE__, :table}, nil) do
+            nil ->
+              me = self()
+
+              owner =
+                spawn(fn ->
+                  t = :ets.new(__MODULE__, [:set, :public, read_concurrency: true, write_concurrency: true])
+                  send(me, {:table, t})
+                  Process.sleep(:infinity)
+                end)
+
+              t = receive do: ({:table, t} -> t)
+              _ = owner
+              :persistent_term.put({__MODULE__, :table}, t)
+              t
+
+            t ->
+              t
+          end
+        end)
+
+      t ->
+        t
+    end
+  end
+
+  defp get_state(ref, k, default) do
+    case :ets.lookup(table(), {ref, k}) do
+      [{_, v}] -> v
+      [] -> default
+    end
+  end
+
+  defp put_state(ref, k, v), do: :ets.insert(table(), {{ref, k}, v})
+
+  # --- helpers ----------------------------------------------------------
+
+  defp query_row(db, sql) do
+    stmt = prepare(db, sql)
+
+    try do
+      step(db, stmt)
+    after
+      NIF.release(db, stmt)
+    end
+  end
+
+  defp ok!(:ok), do: nil
+  defp ok!({:error, reason}), do: raise_error(reason, "SQLException")
+
+  defp value!({:ok, v}), do: v
+  defp value!({:error, reason}), do: raise_error(reason, "SQLException")
+  defp value!(v), do: v
+
+  # SQLite's message -> the gem's exception class (what its C layer derives
+  # from the result code)
+  @classes [
+    {~r/constraint failed|may not be NULL|is not unique|are not unique/i, "ConstraintException"},
+    {~r/database table is locked/i, "LockedException"},
+    {~r/database is locked|database is busy/i, "BusyException"},
+    {~r/readonly database/i, "ReadOnlyException"},
+    {~r/interrupted/i, "InterruptException"},
+    {~r/unable to open|cannot open|database_open_failed|invalid_filename/i, "CantOpenException"},
+    {~r/disk I\/O error/i, "IOException"},
+    {~r/malformed|corrupt/i, "CorruptException"},
+    {~r/file is not a database/i, "NotADatabaseException"},
+    {~r/too big/i, "TooBigException"},
+    {~r/datatype mismatch/i, "MismatchException"},
+    {~r/bad parameter or other API misuse|library routine called out of sequence/i, "MisuseException"},
+    {~r/column index out of range|bind or column index out of range/i, "RangeException"},
+    {~r/connection_closed|invalid_connection/i, "MisuseException"}
+  ]
+
+  defp raise_error(reason, default, _sql \\ nil) do
+    msg =
+      case reason do
+        a when is_atom(a) -> Atom.to_string(a)
+        s when is_binary(s) -> s
+        other -> inspect(other)
+      end
+
+    msg = if msg == "connection_closed", do: "cannot use a closed database", else: msg
+    klass = Enum.find_value(@classes, default, fn {re, k} -> if Regex.match?(re, msg), do: k end)
+    RubyError.raise!("SQLite3::" <> klass, msg)
+  end
+end

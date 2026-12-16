@@ -1,6 +1,10 @@
 # Set (core in Ruby 4.0), backed by a Hash of member => true. A Set is a value:
 # add/delete/merge update it in place (Swift-style), dup is free.
 class Set
+  # values have no identity: members compare by value either way
+  def compare_by_identity = self
+  def compare_by_identity? = false
+
   include Enumerable
 
   def self.[](*items) = new(items)

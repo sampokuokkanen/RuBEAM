@@ -81,6 +81,19 @@ defmodule Corundum.Runtime do
   def os_env, do: {:hash, System.get_env() |> Enum.sort() |> Enum.map(fn {k, v} -> {k, v} end)}
 
   @doc "defined?(recv.name) / defined?(name): does the method exist"
+  @doc """
+  A class definition runs: Sub is among Super's subclasses, and
+  `Super.inherited(Sub)` runs when Super (or what it extends) defines the hook
+  """
+  def class_defined(_env, nil, name), do: Process.put({:corundum_class_defined, name}, true)
+
+  def class_defined(env, sup, name) do
+    Process.put({:corundum_class_defined, name}, true)
+
+    if I.user_method({:class, sup}, "inherited", env.program, false) != nil,
+      do: call(env, {:class, sup}, "inherited", [{:class, name}], nil, nil)
+  end
+
   def respond_to?(env, r, name, _private?) do
     I.user_method(r, name, env.program, false) != nil or Builtins.call(r, "respond_to?", [{:sym, name}], nil, env) == true
   rescue
@@ -131,14 +144,33 @@ defmodule Corundum.Runtime do
 
     case :persistent_term.get({:corundum_dm, main, c}, nil) do
       %{^name => e} -> {:dynamic, e}
-      _ -> Enum.find_value(dyn_includes(main, c), &dyn_method(program, &1, name))
+      _ ->
+        # (and what boot defined on a module it includes: a concern's
+        # `module_eval "def …"` from its own class methods)
+        static = case program.classes[c] do
+          %{includes: inc} -> inc
+          _ -> []
+        end
+
+        Enum.find_value(dyn_includes(main, c) ++ static, &dyn_method(program, &1, name))
     end
   end
 
   # calling an entry: the plain value / the mutating form
+  # (a singleton method's hidden method is Object's: found as a private one)
+  def call_dyn(env, {:class, _} = recv, {:target, t, caps}, args, kw, blk) do
+    case I.user_method(recv, t, env.program, true) do
+      {:compiled, mod, fun, _} -> apply(mod, fun, [recv, caps ++ args, kw, blk])
+      _ -> I.call(recv, t, caps ++ args, kw, blk, env)
+    end
+  end
+
   def call_dyn(env, recv, {:target, t, caps}, args, kw, blk), do: I.call(recv, t, caps ++ args, kw, blk, env)
   def call_dyn(_env, recv, {:fn, mod, fun, true}, args, kw, blk), do: elem(apply(mod, fun, [recv, args, kw, blk]), 0)
   def call_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: apply(mod, fun, [recv, args, kw, blk])
+
+  def mutating_dyn(env, {:class, _} = recv, {:target, _, _} = e, args, kw, blk),
+    do: {call_dyn(env, recv, e, args, kw, blk), recv, :called}
 
   def mutating_dyn(env, recv, {:target, t, caps}, args, kw, blk), do: mutating(env, recv, t, caps ++ args, kw, blk)
 
@@ -183,11 +215,21 @@ defmodule Corundum.Runtime do
 
         inout = not plain? and Map.get(mut, name)
 
-        case is_struct(s, Obj) and find_dyn(env.program, s, name) do
+        case is_struct(s, Obj) and I.user_method(s, name, env.program, true) do
           # defined while the program booted (define_method, module_eval)
           {:dynamic, e} ->
             {v, new, _} = mutating_dyn(env, s, e, a, k, b)
             if is_list(inout), do: {v, new, Enum.map(inout, &Enum.at(a, &1))}, else: v
+
+          # an attr_writer whose name another class's mutating method shares
+          {:writer, iv} ->
+            v = hd(a)
+            new = %{s | ivars: Map.put(s.ivars, iv, v)}
+            if is_list(inout), do: {v, new, Enum.map(inout, &Enum.at(a, &1))}, else: v
+
+          {:reader, iv} ->
+            v = Map.get(s.ivars, iv)
+            if is_list(inout), do: {v, s, Enum.map(inout, &Enum.at(a, &1))}, else: v
 
           _ when is_list(inout) ->
             {v, s} = value_super(env, s, name, a, k, b)

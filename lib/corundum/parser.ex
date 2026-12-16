@@ -974,10 +974,12 @@ defmodule Corundum.Parser do
         st1 = if paren, do: skip1(skip1(st1)), else: st1
         {node("string_node", l, %{"unescaped" => Path.dirname(Path.expand(st.label))}), st1}
 
-      # `def t(raise: false) … raise Disabled.new` : a Kernel method name shadowed
-      # by a local is still a call when an argument follows
-      local?(st, name) and not paren and name in ~w(raise fail warn puts print p format sprintf) and
-          match?({t, _, _, _} when t in [:const, :str, :sym, :int, :ident, :ivar], peek(st1)) and cmd_start?(st1) ->
+      # a local followed by an argument is a method call, as in Ruby:
+      # `def t(raise: false) … raise Disabled.new`, `opts = opts model`
+      local?(st, name) and not paren and
+          (match?({t, _, _, _} when t in [:const, :str, :int, :float, :ident, :ivar], peek(st1)) or
+             (name in ~w(raise fail warn puts print p format sprintf) and match?({:sym, _, _, _}, peek(st1)))) and
+          cmd_start?(st1) ->
         {args, blk, st} = command_args(st1)
         {call(nil, name, args, blk, l), st}
 
@@ -1281,7 +1283,6 @@ defmodule Corundum.Parser do
       cond do
         is?(st, :op, "(") ->
           {p, st} = param_list(skip1(st), ")")
-          if is_map(p) and Map.has_key?(p, "__destructure"), do: fail(st, "destructuring method parameters aren't supported; destructure in the body")
           {p, expect(skip_nl(st), :op, ")")}
 
         match?({:nl, _, _, _}, peek(st)) or is?(st, :op, "=") ->
@@ -1310,6 +1311,23 @@ defmodule Corundum.Parser do
         body_with_rescue(st, l, false)
       end
 
+    # `def f((a, b))`: the parameter's destructuring assignments open the body
+    {params, body} =
+      case params do
+        %{"__destructure" => writes} = p ->
+          body =
+            case body do
+              %{"type" => "statements_node", "body" => b} = n -> %{n | "body" => writes ++ b}
+              nil -> stmts(writes, l)
+              other -> stmts(writes ++ [other], l)
+            end
+
+          {Map.delete(p, "__destructure"), body}
+
+        p ->
+          {p, body}
+      end
+
     st = %{st | scopes: outer_scopes}
     fields = %{"name" => name, "receiver" => recv, "parameters" => params, "body" => body}
     fields = if sig = st.sigs[l], do: Map.put(fields, "signature", sig), else: fields
@@ -1329,7 +1347,10 @@ defmodule Corundum.Parser do
         {_, name, st} = def_name(st)
         {node("self_node", l, %{"const" => c}), name, st}
 
-      {{t, n, _, _}, {:op, "=", _, false}} when t in [:ident, :const] ->
+      {{:ident, v, _, _}, {:op, ".", _, _}} ->
+        fail(st, "singleton methods on a value (def #{v}.…) aren't supported: values have no identity")
+
+      {{t, n, _, _}, {:op, "=", _, false}} when t in [:ident, :const, :kw] ->
         if match?({:op, "(", _, _}, Enum.at(st.toks, 2)),
           do: {nil, n <> "=", skip1(skip1(st))},
           else: {nil, n, skip1(st)}

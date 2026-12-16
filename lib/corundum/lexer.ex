@@ -306,8 +306,17 @@ defmodule Corundum.Lexer do
   defp string_token(rest, close, open, mode, st) do
     line0 = st.line
     {parts, rest, line} = scan(rest, close, open, mode, st.line)
-    st = emit(st, :str, {parts, mode == :dq}, line0)
-    lex(rest, %{st | line: line})
+
+    # `"limit=": v` — a quoted hash key / keyword label
+    plain = Enum.all?(parts, &match?({:s, _}, &1))
+
+    if plain and label?(rest, st) do
+      name = Enum.map_join(parts, fn {:s, s} -> s end)
+      lex(drop1(rest), %{emit(st, :label, name, line0) | line: line})
+    else
+      st = emit(st, :str, {parts, mode == :dq}, line0)
+      lex(rest, %{st | line: line})
+    end
   end
 
   @pairs %{?( => ?), ?[ => ?], ?{ => ?}, ?< => ?>}
@@ -556,17 +565,18 @@ defmodule Corundum.Lexer do
   defp label?(":", st), do: not ternary_open?(st)
   defp label?(_, _), do: false
 
-  # `a ? b : c` — don't read `b :` as a label while a ternary is open on this line.
-  defp ternary_open?(st) do
-    st.toks
-    |> Enum.take_while(fn t -> elem(t, 0) != :nl end)
-    |> Enum.reduce(0, fn
-      {:op, "?", _, _}, n -> n + 1
-      {:op, ":", _, _}, n -> n - 1
-      _, n -> n
-    end)
-    |> Kernel.>(0)
-  end
+  # `a ? b : c` — don't read `b :` as a label while a ternary is open on this
+  # line at this bracket depth (`c ? f(x, k: v) : y`: `k:` is a label).
+  defp ternary_open?(st), do: ternary_open?(st.toks, 0, 0)
+
+  defp ternary_open?([], _depth, n), do: n > 0
+  defp ternary_open?([{:nl, _, _, _} | _], _depth, n), do: n > 0
+  defp ternary_open?([{:op, c, _, _} | rest], depth, n) when c in [")", "]", "}"], do: ternary_open?(rest, depth + 1, n)
+  defp ternary_open?([{:op, o, _, _} | _], 0, n) when o in ["(", "[", "{"], do: n > 0
+  defp ternary_open?([{:op, o, _, _} | rest], depth, n) when o in ["(", "[", "{"], do: ternary_open?(rest, depth - 1, n)
+  defp ternary_open?([{:op, "?", _, _} | rest], 0, n), do: ternary_open?(rest, 0, n + 1)
+  defp ternary_open?([{:op, ":", _, _} | rest], 0, n), do: ternary_open?(rest, 0, n - 1)
+  defp ternary_open?([_ | rest], depth, n), do: ternary_open?(rest, depth, n)
 
   defp prev_is_dot?(%{toks: [{:op, op, _, _} | _]}) when op in [".", "&."], do: true
   defp prev_is_dot?(%{toks: [{:kw, "def", _, _} | _]}), do: true
@@ -586,6 +596,8 @@ defmodule Corundum.Lexer do
       [{:kw, kw, _, _} | _] -> kw not in @value_end_kws
       [{:label, _, _, _} | _] -> true
       [{:ident, _, _, _} | _] -> st.sp and not space_after
+      # `alias :eql? :==`
+      [{:sym, _, _, _}, {:kw, "alias", _, _} | _] -> st.sp and not space_after
       _ -> false
     end
   end

@@ -383,7 +383,9 @@ defmodule Corundum.Interpreter do
           end
       end
 
-    if Values.builtin?(superclass) and superclass != "Object" and
+    # (as compiled: `class Scalar < Numeric`, `class BasicSocket < IO` are
+    # object classes)
+    if Values.builtin?(superclass) and superclass not in ["Object", "Numeric", "IO", "Comparable"] and
          not Values.subclass?(superclass, "Exception", env.program) do
       RubyError.raise!("TypeError", "can't subclass built-in #{superclass}")
     end
@@ -976,10 +978,12 @@ defmodule Corundum.Interpreter do
   def user_method(recv, name, program, allow_private) do
     found =
       find_in_chain(Values.class_of(recv), program, fn k ->
+        # (a method defined at boot replaces an attr of the same name:
+        # `attr_accessor :primary_key` then `define_method(:primary_key)`)
         Map.get(k.methods, name) ||
+          (is_map_key(program, :main) && Corundum.Runtime.dyn_method(program, k.name, name)) ||
           if(List.keymember?(k.attrs, name, 0), do: {:reader, String.to_atom("@" <> name)}) ||
-          writer(k.attrs, name) ||
-          (is_map_key(program, :main) && Corundum.Runtime.dyn_method(program, k.name, name))
+          writer(k.attrs, name)
       end)
 
     case found do

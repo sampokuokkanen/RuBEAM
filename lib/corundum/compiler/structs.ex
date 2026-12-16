@@ -13,6 +13,13 @@ defmodule Corundum.Compiler.Structs do
   """
   alias Corundum.Parser
 
+  # `Value = DelegateClass(::Time)` (ActiveSupport::Delegation's too): a
+  # class, whose superclass the compiler takes for SimpleDelegator
+  def run(%{"type" => "constant_write_node", "value" => %{"type" => "call_node", "name" => "DelegateClass", "arguments" => %{"arguments" => [_]}} = value} = cw) do
+    %{"type" => "class_node", "name" => cw["name"], "line" => cw["line"], "superclass" => value,
+      "body" => %{"type" => "statements_node", "line" => cw["line"], "body" => []}}
+  end
+
   def run(%{"type" => "constant_write_node", "value" => value} = cw) do
     case struct_call(value) do
       nil ->
@@ -128,6 +135,14 @@ defmodule Corundum.Compiler.Structs do
     end
   end
 
+  # Data.define(:a, :b) [do ... end]
+  defp struct_call(%{"type" => "call_node", "name" => "define", "receiver" => %{"type" => "constant_read_node", "name" => "Data"}} = c) do
+    args = (c["arguments"] && c["arguments"]["arguments"]) || []
+
+    if Enum.all?(args, &(&1["type"] == "symbol_node")),
+      do: {Enum.map(args, & &1["unescaped"]), :data, c["block"] && c["block"]["body"]}
+  end
+
   defp struct_call(_), do: nil
 
   defp body_list(nil), do: []
@@ -137,16 +152,94 @@ defmodule Corundum.Compiler.Structs do
   defp last_name(%{"name" => n}), do: n
   defp last_name(_), do: "Struct"
 
+  @keywords ~w(alias and begin break case class def defined? do else elsif end ensure false for if in module
+                next nil not or redo rescue retry return self super then true undef unless until when while yield)
+
+  # a member named like a keyword (`Struct.new(:name, :alias)`) or a
+  # predicate (`:exclude_end?`) can't be a local, and the latter no ivar
+  defp plain?(f), do: f not in @keywords and not String.ends_with?(f, ["?", "!"])
+  defp local(f), do: if(plain?(f), do: f, else: "__member_" <> safe(f))
+  defp iv(f), do: "@" <> safe(f)
+  defp safe(f), do: f |> String.replace("?", "_p") |> String.replace("!", "_b")
+
+  # Data: immutable, built from keywords or positions (all required)
+  defp generated(_name, fields, :data, own, line) do
+    defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
+    syms = Enum.map_join(fields, ", ", &":#{&1}")
+    ivars = Enum.map_join(fields, ", ", &iv/1)
+    to_h = Enum.map_join(fields, ", ", &":#{&1} => #{iv(&1)}")
+    inspect = Enum.map_join(fields, ", ", fn f -> "#{f}=\#{#{iv(f)}.inspect}" end)
+    n = length(fields)
+
+    init = """
+      def initialize(*__args, **__kw)
+        if __args.size > #{n}
+          raise ArgumentError, "wrong number of arguments (given \#{__args.size}, expected 0..#{n})"
+        end
+        __args.each_with_index { |v, i| __kw[[#{syms}][i]] = v }
+        __missing = [#{syms}] - __kw.keys
+        unless __missing.empty?
+          raise ArgumentError, "missing keyword\#{__missing.size > 1 ? "s" : ""}: \#{__missing.map(&:inspect).join(", ")}"
+        end
+        __unknown = __kw.keys - [#{syms}]
+        unless __unknown.empty?
+          raise ArgumentError, "unknown keyword\#{__unknown.size > 1 ? "s" : ""}: \#{__unknown.map(&:inspect).join(", ")}"
+        end
+    #{Enum.map_join(fields, "\n", &"    #{iv(&1)} = __kw[:#{&1}]")}
+      end
+    """
+
+    methods = [
+      {"initialize", init},
+      {"__struct_values", "  def __struct_values = [#{ivars}]"},
+      {"to_h", "  def to_h(&block) = block ? {#{to_h}}.to_h(&block) : {#{to_h}}"},
+      {"members", "  def members = [#{syms}]"},
+      {"deconstruct", "  def deconstruct = [#{ivars}]"},
+      {"deconstruct_keys", "  def deconstruct_keys(keys) = keys ? to_h.slice(*keys) : to_h"},
+      {"with", "  def with(**kw) = kw.empty? ? self : self.class.new(**to_h.merge(kw))"},
+      {"==", "  def ==(other) = other.class == self.class && other.__struct_values == __struct_values"},
+      {"eql?", "  def eql?(other) = self == other"},
+      {"hash", "  def hash = [self.class, __struct_values].hash"},
+      {"inspect", "  def inspect = \"#<data \#{self.class.name} #{inspect}>\""},
+      {"to_s", "  def to_s = inspect"}
+    ]
+
+    readers = for f <- fields, not MapSet.member?(defined, f), do: "  def #{f} = #{iv(f)}"
+
+    src =
+      ["class Generated", "  def self.members = [#{syms}]"] ++
+        readers ++ for({m, code} <- methods, not MapSet.member?(defined, m), do: code) ++ ["end"]
+
+    %{"statements" => %{"body" => [%{"body" => %{"body" => body}}]}} = Parser.parse_string!(Enum.join(src, "\n"), "data")
+    Enum.map(body, &relines(&1, line))
+  end
+
   defp generated(name, fields, kw?, own, line) do
     defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
     syms = Enum.map_join(fields, ", ", &":#{&1}")
-    ivars = Enum.map_join(fields, ", ", &"@#{&1}")
-    params = if kw?, do: Enum.map_join(fields, ", ", &"#{&1}: nil"), else: Enum.map_join(fields, ", ", &"#{&1} = nil")
-    assigns = Enum.map_join(fields, "\n", &"    @#{&1} = #{&1}")
-    index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then @#{f}" end)
-    set_index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then @#{f} = value" end)
-    inspect = Enum.map_join(fields, ", ", &"#{&1}=\#{@#{&1}.inspect}")
-    to_h = Enum.map_join(fields, ", ", &"#{&1}: @#{&1}")
+    ivars = Enum.map_join(fields, ", ", &iv/1)
+    # such members' positional parameters are renamed, keyword ones read from **
+    {params, assigns} =
+      cond do
+        kw? and not Enum.all?(fields, &plain?/1) ->
+          syms = Enum.map_join(fields, ", ", &":#{&1}")
+
+          {"**__kw",
+           "    __unknown = __kw.keys - [#{syms}]\n" <>
+             "    raise ArgumentError, \"unknown keywords: \#{__unknown.join(\", \")}\" unless __unknown.empty?\n" <>
+             Enum.map_join(fields, "\n", &"    #{iv(&1)} = __kw[:#{&1}]")}
+
+        kw? ->
+          {Enum.map_join(fields, ", ", &"#{&1}: nil"), Enum.map_join(fields, "\n", &"    #{iv(&1)} = #{&1}")}
+
+        true ->
+          {Enum.map_join(fields, ", ", &"#{local(&1)} = nil"), Enum.map_join(fields, "\n", &"    #{iv(&1)} = #{local(&1)}")}
+      end
+
+    index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then #{iv(f)}" end)
+    set_index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then #{iv(f)} = value" end)
+    inspect = Enum.map_join(fields, ", ", fn f -> "#{if plain?(f) or f in @keywords, do: f, else: ":" <> f}=\#{#{iv(f)}.inspect}" end)
+    to_h = Enum.map_join(fields, ", ", &":#{&1} => #{iv(&1)}")
     short = name |> String.split("::") |> List.last()
 
     methods = [
@@ -170,7 +263,12 @@ defmodule Corundum.Compiler.Structs do
       {"to_s", "  def to_s = inspect"}
     ]
 
-    accessors = for f <- fields, not MapSet.member?(defined, f), do: "  def #{f} = @#{f}\n  def #{f}=(value)\n    @#{f} = value\n  end"
+    # (`exclude_end?=` can't be written as a def: such members are set through []=)
+    accessors =
+      for f <- fields, not MapSet.member?(defined, f) do
+        reader = "  def #{f} = #{iv(f)}"
+        if String.ends_with?(f, ["?", "!"]), do: reader, else: reader <> "\n  def #{f}=(value)\n    #{iv(f)} = value\n  end"
+      end
 
     src =
       ["class Generated", "  def self.members = [#{syms}]"] ++

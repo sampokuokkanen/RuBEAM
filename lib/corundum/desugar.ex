@@ -7,6 +7,45 @@ defmodule Corundum.Desugar do
     * `each_with_object(memo) { |x, acc| }` -> `reduce(memo) { |acc, x| ...; acc }`
   """
 
+  # `conn.query_cache ||= v` -> `conn.query_cache || (conn.query_cache = v)`
+  # (and `&&=`), for a receiver that's safe to evaluate twice (a variable, or a
+  # reader: `relation.lock_value ||= v`)
+  def run(%{"type" => t, "receiver" => %{"type" => rt} = r, "read_name" => rn, "write_name" => wn, "value" => v} = n)
+      when t in ["call_or_write_node", "call_and_write_node"] and
+             (rt in ["local_variable_read_node", "self_node", "instance_variable_read_node", "constant_read_node", "constant_path_node"] or
+                (rt == "call_node" and :erlang.map_get("receiver", r) == nil and :erlang.map_get("arguments", r) == nil and
+                   :erlang.map_get("block", r) == nil)) do
+    l = n["line"]
+    read = %{"type" => "call_node", "receiver" => r, "name" => rn, "arguments" => nil, "block" => nil, "line" => l}
+
+    write = %{"type" => "call_node", "receiver" => r, "name" => wn, "block" => nil, "line" => l,
+              "arguments" => %{"type" => "arguments_node", "arguments" => [v], "line" => l}}
+
+    paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => [write], "line" => l}}
+    run(%{"type" => if(t == "call_or_write_node", do: "or_node", else: "and_node"), "left" => read, "right" => paren, "line" => l})
+  end
+
+  # `singleton_class.class_eval do … end` (no block parameters): `class << self … end`
+  def run(%{"type" => "call_node", "name" => ce, "arguments" => nil,
+            "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => r, "arguments" => nil},
+            "block" => %{"type" => "block_node", "parameters" => nil, "body" => body}} = n)
+      when ce in ["class_eval", "class_exec", "instance_eval"] and (r == nil or :erlang.map_get("type", r) == "self_node") do
+    l = n["line"]
+    body = body || %{"type" => "statements_node", "body" => [], "line" => l}
+    run(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node", "line" => l}, "body" => body, "line" => l})
+  end
+
+  # `binding.local_variable_get(:if)` (a keyword parameter named like a
+  # keyword): the local itself
+  def run(%{"type" => "call_node", "name" => "local_variable_get", "block" => nil,
+            "receiver" => %{"type" => "call_node", "name" => "binding", "receiver" => nil, "arguments" => nil},
+            "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = sym]}} = n),
+      do: %{"type" => "local_variable_read_node", "name" => sym["unescaped"] || sym["value"], "line" => n["line"]}
+
+  # `self::OPTION_NAMES = […]` in a class body (where it's legal): `OPTION_NAMES = […]`
+  def run(%{"type" => "constant_path_write_node", "target" => %{"parent" => %{"type" => "self_node"}, "name" => name}, "value" => v} = n),
+    do: run(%{"type" => "constant_write_node", "name" => name, "value" => v, "line" => n["line"]})
+
   def run(%{"type" => "call_node", "receiver" => nil, "name" => "loop", "arguments" => nil,
             "block" => %{"type" => "block_node", "parameters" => nil, "body" => body}} = n) do
     %{"type" => "while_node", "line" => n["line"], "predicate" => %{"type" => "true_node", "line" => n["line"]},
@@ -237,7 +276,66 @@ defmodule Corundum.Desugar do
   # `response`. With values, later reads of `response` become
   # `[status, headers, body]` and `response[i] = x` assigns the i-th local.
   def run(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
-    do: %{n | "body" => body |> Enum.map(&run/1) |> alias_destructured()}
+    do: %{n | "body" => body |> Enum.flat_map(&splice_sclass/1) |> Enum.map(&run/1) |> alias_destructured()}
+
+  # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;
+  # attr_accessor :name; end }`): `def self.…` methods
+  # (spliced into the enclosing statements)
+  defp splice_sclass(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = n) do
+    case simple_sclass_defs(n) do
+      nil -> [n]
+      defs -> defs
+    end
+  end
+
+  defp splice_sclass(st), do: [st]
+
+  defp simple_sclass_defs(%{"body" => %{"type" => "statements_node", "body" => stmts}} = n) when is_list(stmts) do
+    simple? =
+      Enum.all?(stmts, fn
+        %{"type" => "def_node", "receiver" => nil} -> true
+        %{"type" => "call_node", "receiver" => nil, "name" => a, "arguments" => %{"arguments" => args}} when a in ~w(attr_accessor attr_reader attr_writer) ->
+          Enum.all?(args, &(&1["type"] == "symbol_node"))
+        _ -> false
+      end)
+
+    if simple? and stmts != [] do
+      l = n["line"]
+      me = %{"type" => "self_node", "line" => l}
+
+      defs =
+        Enum.flat_map(stmts, fn
+          %{"type" => "def_node"} = d ->
+            [%{d | "receiver" => me}]
+
+          %{"name" => a, "arguments" => %{"arguments" => args}} ->
+            Enum.flat_map(args, fn sym ->
+              name = sym["unescaped"] || sym["value"]
+              iv = %{"type" => "instance_variable_read_node", "name" => "@" <> name, "line" => l}
+
+              reader = %{"type" => "def_node", "name" => name, "receiver" => me, "parameters" => nil, "line" => l,
+                         "body" => %{"type" => "statements_node", "body" => [iv], "line" => l}}
+
+              writer = %{"type" => "def_node", "name" => name <> "=", "receiver" => me, "line" => l,
+                         "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => "value", "line" => l}],
+                                           "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil},
+                         "body" => %{"type" => "statements_node", "line" => l,
+                                     "body" => [%{"type" => "instance_variable_write_node", "name" => "@" <> name, "line" => l,
+                                                  "value" => %{"type" => "local_variable_read_node", "name" => "value", "line" => l}}]}}
+
+              case a do
+                "attr_reader" -> [reader]
+                "attr_writer" -> [writer]
+                _ -> [reader, writer]
+              end
+            end)
+        end)
+
+      defs
+    end
+  end
+
+  defp simple_sclass_defs(_), do: nil
 
   def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
 

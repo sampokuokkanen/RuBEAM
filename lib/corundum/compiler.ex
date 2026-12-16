@@ -68,7 +68,7 @@ defmodule Corundum.Compiler do
   end
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
-             require require_relative load)
+             require require_relative load gem)
   @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
@@ -395,6 +395,27 @@ defmodule Corundum.Compiler do
     # autoloaded superclass (`EachValidator`) may be spliced in after its users
     Process.put({__MODULE__, :all_classes}, MapSet.new(for %{"type" => "class_node", "name" => n} <- stmts, do: n))
 
+    # `Value = ActiveModel::Type::Value` (a class under another name), for
+    # superclasses written through the alias: full name -> the class's name
+    all = Process.get({__MODULE__, :all_classes})
+
+    aliases =
+      for %{"type" => "constant_write_node", "name" => full, "value" => %{"type" => vt} = v} = cw <- stmts,
+          vt in ["constant_read_node", "constant_path_node"],
+          vname = Namespaces.path_name(v),
+          vname != nil,
+          target = (cw["__lex"] || [])
+                   |> Kernel.++([nil])
+                   |> Enum.find_value(fn
+                     nil -> if MapSet.member?(all, String.trim_leading(vname, "::")), do: String.trim_leading(vname, "::")
+                     cref -> if MapSet.member?(all, cref <> "::" <> vname), do: cref <> "::" <> vname
+                   end),
+          target != nil,
+          into: %{},
+          do: {full, target}
+
+    Process.put({__MODULE__, :class_aliases}, aliases)
+
     Enum.reduce(stmts, {%{}, %{}}, fn
       %{"type" => "class_node", "name" => name} = n, {classes, top} ->
         if Map.has_key?(classes, name), do: {classes, top}, else: {Map.put(classes, name, class_info(n, classes, main)), top}
@@ -425,10 +446,24 @@ defmodule Corundum.Compiler do
 
         sname = Namespaces.path_name(n["superclass"]) ->
           # resolved in the enclosing lexical scope, like Ruby
+          aliases = Process.get({__MODULE__, :class_aliases}, %{})
+
           Enum.find_value(tl(lex) ++ [nil], fn
-            nil -> sname
-            cref -> if Map.has_key?(classes, cref <> "::" <> sname) or (cref <> "::" <> sname != name and MapSet.member?(Process.get({__MODULE__, :all_classes}), cref <> "::" <> sname)), do: cref <> "::" <> sname
+            nil -> Map.get(aliases, sname, sname)
+            cref ->
+              full = cref <> "::" <> sname
+
+              cond do
+                Map.has_key?(classes, full) or (full != name and MapSet.member?(Process.get({__MODULE__, :all_classes}), full)) -> full
+                Map.has_key?(aliases, full) -> aliases[full]
+                true -> nil
+              end
           end)
+
+        # `class X < DelegateClass(Y)` (stdlib or ActiveSupport::Delegation's):
+        # a SimpleDelegator, as in shims/delegate.rb
+        match?(%{"type" => "call_node", "name" => "DelegateClass"}, n["superclass"]) ->
+          "SimpleDelegator"
 
         true ->
           unsupported(n["superclass"], "dynamic superclass")
@@ -445,7 +480,7 @@ defmodule Corundum.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || []}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], publics: n["__public_methods"]}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
@@ -536,7 +571,8 @@ defmodule Corundum.Compiler do
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
-          own: for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),
+          # (a module's methods live in its includers: the names its body defines)
+          own: Map.get(c, :publics) || for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),
           # a reopened builtin keeps its core includes (String: Comparable)
           includes: Enum.uniq(((acc[name] && acc[name].includes) || []) ++ c.includes)
         })
@@ -662,9 +698,12 @@ defmodule Corundum.Compiler do
 
   # The program's env (its class table) is one literal, in the main module; class
   # modules call it there rather than each carrying a copy.
+  # (not inlined: the program table is a big literal, and inlined at each of
+  # the main module's env() calls, the BEAM's validator checked it at every
+  # one, minutes for a big program; a local call returning a literal is
+  # nearly free)
   defp env_def(env) do
     quote do
-      @compile {:inline, env: 0}
       defp env, do: unquote(Macro.escape(env))
       def __env__, do: env()
     end
@@ -875,6 +914,61 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # Top-level statements cut into runs of about @chunk_weight AST nodes,
+  # only where no local variable is live across the cut. Each required
+  # file's top level is a scope of its own: a local is its file's (the file
+  # of the statement's line, see Corundum.Loader), so two files' `x` are
+  # two variables.
+  @chunk_weight 4000
+
+  defp run_chunks(stmts) do
+    infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_locals(st)} end)
+    # locals mentioned at or after each statement
+    {after_sets, _} =
+      infos
+      |> Enum.reverse()
+      |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> (acc = MapSet.union(acc, ls)) |> then(&{&1, &1}) end)
+
+    later = after_sets |> Enum.reverse() |> tl() |> Kernel.++([MapSet.new()])
+
+    {chunks, cur, _, _} =
+      infos
+      |> Enum.zip(later)
+      |> Enum.reduce({[], [], 0, MapSet.new()}, fn {{st, w, ls}, rest}, {chunks, cur, size, seen} ->
+        cur = [st | cur]
+        size = size + w
+        seen = MapSet.union(seen, ls)
+
+        if size >= @chunk_weight and MapSet.disjoint?(seen, rest),
+          do: {[Enum.reverse(cur) | chunks], [], 0, MapSet.new()},
+          else: {chunks, cur, size, seen}
+      end)
+
+    chunks = if cur == [], do: chunks, else: [Enum.reverse(cur) | chunks]
+    Enum.reverse(chunks)
+  end
+
+  defp weight(%{} = n, acc), do: Enum.reduce(n, acc + 1, fn {_, v}, acc -> weight(v, acc) end)
+  defp weight(l, acc) when is_list(l), do: Enum.reduce(l, acc, &weight/2)
+  defp weight(_, acc), do: acc
+
+  # {file, name} of every local a statement mentions (not inside method bodies)
+  defp stmt_locals(%{"line" => line} = st) when is_integer(line), do: locals_in(st, div(line, 1_000_000), MapSet.new())
+  defp stmt_locals(st), do: locals_in(st, nil, MapSet.new())
+
+  defp locals_in(%{"type" => "def_node"}, _f, acc), do: acc
+  defp locals_in(%{"type" => "__q__"}, _f, acc), do: acc
+
+  defp locals_in(%{"type" => t, "name" => n} = node, f, acc) when is_binary(n) do
+    acc = if String.starts_with?(t, "local_variable") or t in ["required_parameter_node", "optional_parameter_node", "rest_parameter_node"],
+            do: MapSet.put(acc, {f, n}), else: acc
+    Enum.reduce(node, acc, fn {_, v}, acc -> locals_in(v, f, acc) end)
+  end
+
+  defp locals_in(%{} = node, f, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> locals_in(v, f, acc) end)
+  defp locals_in(l, f, acc) when is_list(l), do: Enum.reduce(l, acc, &locals_in(&1, f, &2))
+  defp locals_in(_, _f, acc), do: acc
+
   defp main_module(stmts, ctx, env) do
     ctx = %{ctx | module: ctx.main, kind: :main}
     top_defs = Enum.flat_map(ctx.top, fn {m, d} -> method_defs(d, fname(m), ctx) end)
@@ -885,9 +979,16 @@ defmodule Corundum.Compiler do
 
     # Tail calls drop stack frames, so record the line of each top-level statement
     # (once per statement — never inside loops or methods) for error reports.
+    # (class definition marks only for classes under a program class: no others
+    # show up in a program class's subclasses or have its inherited hooks)
     run_stmts =
-      Enum.flat_map(run_stmts, fn st ->
-        [%{"type" => "__q__", "q" => quote(do: Process.put(:corundum_line, unquote(st["line"])))}, st]
+      Enum.flat_map(run_stmts, fn
+        %{"type" => "__class_mark", "name" => n} = st ->
+          sup = ctx.classes[n] && ctx.classes[n].sup
+          if sup != nil and Map.has_key?(ctx.classes, sup), do: [st], else: []
+
+        st ->
+          [%{"type" => "__q__", "q" => quote(do: Process.put(:corundum_line, unquote(st["line"])))}, st]
       end)
 
     # Constant initializers run when first read if that comes before their
@@ -904,8 +1005,34 @@ defmodule Corundum.Compiler do
         quote(do: RT.const_lazy(unquote(ctx.main), unquote(c), fn -> unquote(q) end))
       end
 
-    {body, _} = c_list(run_stmts, %{ctx | types: types, vecs: Map.get(ctx.vec_sets, :main, MapSet.new())}, false)
-    body = quote(do: (unquote_splicing(lazy); unquote(body)))
+    # the top-level code as a chain of functions of a bounded size: the
+    # BEAM's validator is superlinear in a function's size, and all of a
+    # big program's top level as one function took minutes to compile
+    vars0 = ctx.vars
+
+    {chunk_defs, calls, _} =
+      run_stmts
+      |> run_chunks()
+      |> Enum.with_index()
+      |> Enum.reduce({[], [], %{ctx | types: types, vecs: Map.get(ctx.vec_sets, :main, MapSet.new())}}, fn {chunk, i}, {defs, calls, ctx} ->
+        # (each a function of its own: none of the last one's variables)
+        {q, ctx} = c_list(chunk, %{ctx | vars: vars0}, false)
+        f = :"run_#{i}"
+
+        d =
+          quote do
+            defp unquote(f)(rb_self) do
+              rb_blk = nil
+              _ = {rb_self, rb_blk}
+              unquote(q)
+              rb_self
+            end
+          end
+
+        {[d | defs], [quote(do: rb_self = unquote(f)(rb_self)) | calls], ctx}
+      end)
+
+    body = quote(do: (unquote_splicing(lazy); unquote_splicing(Enum.reverse(calls)); nil))
 
     quote do
       defmodule unquote(ctx.main) do
@@ -915,12 +1042,15 @@ defmodule Corundum.Compiler do
         def __mut__, do: unquote(Macro.escape(Map.new(ctx.mut, fn {n, m} -> {n, m.inout} end)))
 
         def run do
+          # the program's definitions run in this process (see Class#subclasses)
+          Process.put(:corundum_booting, true)
           rb_self = unquote(Macro.escape(%Obj{class: "Object"}))
           rb_blk = nil
           _ = {rb_self, rb_blk}
           unquote(body)
         end
 
+        unquote_splicing(Enum.reverse(chunk_defs))
         unquote_splicing(top_defs)
 
         unquote_splicing(
@@ -977,7 +1107,8 @@ defmodule Corundum.Compiler do
         # name of a mutating `update(h)`) comes back as passed
         Enum.map(minfo.inout, fn i ->
           case {Enum.at(positional, i), ps.rest} do
-            {nil, r} when r != nil -> quote(do: Enum.at(unquote(v(r)), unquote(i - length(positional))))
+            # (`rest` as bound: the method may have changed its *args)
+            {nil, r} when r != nil -> quote(do: Enum.at(rest, unquote(i - length(positional))))
             {p, _} -> p && v(p)
           end
         end)
@@ -2000,6 +2131,19 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # a self-block (instance_exec / class_eval target) may run with a class as
+  # self: its ivars are then the class's
+  defp node("instance_variable_read_node", %{"name" => name}, %{self_block: true, kind: :instance} = ctx) do
+    key = String.to_atom(name)
+
+    {quote do
+       case rb_self do
+         {:class, _} -> RT.civar(unquote(ctx.main), rb_self, unquote(key))
+         _ -> unquote(ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), key))
+       end
+     end, ctx}
+  end
+
   defp node("instance_variable_read_node", %{"name" => name}, ctx) do
     if ctx.kind == :instance,
       do: {ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom(name)), ctx},
@@ -2089,6 +2233,21 @@ defmodule Corundum.Compiler do
 
   # a statement from a module body, run at load time in its lexical scope
   # a statement of a class/module body runs at load time with self = the class
+  # a class definition runs here: `Super.inherited(Sub)` (before the body's
+  # statements, as in Ruby), then it's among Super's subclasses
+  # (a hook the superclass defines further down the same file doesn't exist
+  # yet: `class Current < Migration` above Migration's `def self.inherited`)
+  defp node("__class_mark", %{"name" => name} = n, ctx) do
+    sup = ctx.classes[name].sup
+    hook = ctx.classes[sup] && ctx.classes[sup].smethods["inherited"]
+    later? = is_map(hook) and is_integer(hook["line"]) and is_integer(n["line"]) and
+               div(hook["line"], 1_000_000) == div(n["line"], 1_000_000) and hook["line"] > n["line"]
+
+    if later?,
+      do: {quote(do: RT.class_defined(env(), nil, unquote(name))), ctx},
+      else: {quote(do: RT.class_defined(env(), unquote(sup), unquote(name))), ctx}
+  end
+
   defp node("__module_stmt", %{"stmt" => st} = n, ctx) do
     lex = n["__lex"] || ctx.lex
 
@@ -2126,7 +2285,19 @@ defmodule Corundum.Compiler do
       {%{"name" => "Process"}, "CLOCK_MONOTONIC"} -> {{:sym, "CLOCK_MONOTONIC"}, ctx}
       # an encoding is its canonical name: Encoding::SJIS -> :"Shift_JIS" (prints as Shift_JIS)
       {%{"name" => "Encoding"}, enc} -> {Macro.escape(Corundum.Encoding.constant(enc)), ctx}
-      _ -> {const_value(const_path(n, ctx) || unsupported(n, "dynamic constant path"), ctx), ctx}
+      {parent, name} ->
+        case const_path(n, ctx) do
+          # `self.class::LOCK_CLAUSES`: looked up at run time, in the class and its ancestors
+          nil when parent != nil ->
+            {pq, ctx} = c(parent, ctx)
+            {quote(do: RT.call(env(), unquote(pq), "const_get", [unquote(name)], nil, nil)), ctx}
+
+          nil ->
+            unsupported(n, "dynamic constant path")
+
+          path ->
+            {const_value(path, ctx), ctx}
+        end
     end
   end
 
@@ -2364,6 +2535,20 @@ defmodule Corundum.Compiler do
       else: node("call_node", Map.put(n, "__builtin_recv", false), ctx)
   end
 
+  # `@listeners&.each { … }` with a mutating method: `if @listeners != nil then
+  # @listeners.each { … } end` (an `if` carries the rebinding out of its branch)
+  defp node("call_node", %{"name" => name, "safe_navigation" => true, "receiver" => %{"type" => rt} = r} = n, ctx)
+       when is_map_key(ctx.mut, name) and
+              rt in ["local_variable_read_node", "instance_variable_read_node", "self_node", "class_variable_read_node"] do
+    l = n["line"]
+    test = %{"type" => "call_node", "name" => "!=", "receiver" => r, "block" => nil, "line" => l,
+             "arguments" => %{"type" => "arguments_node", "arguments" => [%{"type" => "nil_node", "line" => l}], "line" => l}}
+
+    node("if_node", %{"type" => "if_node", "line" => l, "predicate" => test,
+                      "statements" => %{"type" => "statements_node", "body" => [Map.delete(n, "safe_navigation")], "line" => l},
+                      "subsequent" => nil}, ctx)
+  end
+
   defp node("call_node", %{"name" => name} = n, ctx)
        when is_map_key(ctx.mut, name) and (not is_map_key(n, "__builtin_recv") or :erlang.map_get("__builtin_recv", n) != true) do
     if rev_append?(n, ctx.rev) do
@@ -2442,6 +2627,17 @@ defmodule Corundum.Compiler do
         case v["receiver"] do
           nil ->
             {quote(do: if(RT.respond_to?(env(), rb_self, unquote(name), true), do: "method")), ctx}
+
+          # `defined?(Rails.env)` without Rails: nil, not a NameError
+          %{"type" => rt} = r when rt in ["constant_read_node", "constant_path_node"] ->
+            case node("defined_node", %{"value" => r}, ctx) do
+              {nil, ctx} ->
+                {nil, ctx}
+
+              _ ->
+                {rq, ctx} = c(r, ctx)
+                {quote(do: if(RT.respond_to?(env(), unquote(rq), unquote(name), false), do: "method")), ctx}
+            end
 
           r ->
             {rq, ctx} = c(r, ctx)
@@ -2764,6 +2960,22 @@ defmodule Corundum.Compiler do
 
   defp set_ivar(name, q, %{in_block: true, self_boxed: false} = ctx),
     do: {quote(do: (_ = unquote(q); RT.block_ivar_error(unquote(name)))), ctx}
+
+  defp set_ivar(name, q, %{self_block: true, kind: :instance} = ctx) do
+    t = tmp()
+    key = String.to_atom(name)
+
+    {block([
+       quote(do: unquote(t) = unquote(q)),
+       quote do
+         rb_self =
+           case rb_self do
+             {:class, _} -> (RT.set_civar(unquote(ctx.main), rb_self, unquote(key), unquote(t)); rb_self)
+             _ -> %{rb_self | ivars: Map.put(rb_self.ivars, unquote(key), unquote(t))}
+           end
+       end
+     ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
+  end
 
   defp set_ivar(name, q, ctx) do
     if (ctx.init? or ctx.mut?) and ctx.kind == :instance do
@@ -3557,7 +3769,15 @@ defmodule Corundum.Compiler do
   # also a block made outside an instance method that uses an object's state
   # (`set_callback :save, :before, -> { @log << :x }` in a class body): it's
   # there to be instance_exec'd on one
-  defp self_block?(body, ctx), do: unresolved_calls(body, ctx) != [] or (ctx.kind != :instance and self_state?(body))
+  # (a block calling super belongs to its method: never a self-block)
+  defp self_block?(body, ctx),
+    do: (unresolved_calls(body, ctx) != [] or (ctx.kind != :instance and self_state?(body))) and not calls_super?(body)
+
+  defp calls_super?(%{"type" => t}) when t in ~w(super_node forwarding_super_node), do: true
+  defp calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node singleton_class_node), do: false
+  defp calls_super?(%{} = n), do: n |> Types.children() |> Enum.any?(&calls_super?/1)
+  defp calls_super?(list) when is_list(list), do: Enum.any?(list, &calls_super?/1)
+  defp calls_super?(_), do: false
 
   defp self_state?(%{"type" => t}) when t in ~w(def_node class_node module_node singleton_class_node), do: false
   defp self_state?(%{"type" => t}) when t in ~w(instance_variable_read_node instance_variable_write_node instance_variable_or_write_node
@@ -3879,8 +4099,13 @@ defmodule Corundum.Compiler do
     out_vars = Enum.map(m.inout, fn _ -> tmp() end)
     head = quote(do: {unquote(ret), unquote(new), unquote(out_vars)} = unquote(with_break(call, tag)))
 
+    # a setter may be some class's attr_writer (which updates its receiver)
+    # even where the table only knows another class's `x=` mutating its argument
+    setter? = String.ends_with?(name, "=") and name not in ["==", "!=", "<=", ">=", "==="] and
+                (recv == nil or recv["type"] in ["self_node", "local_variable_read_node", "instance_variable_read_node"])
+
     self_upd =
-      if m.self do
+      if m.self or setter? do
         case recv do
           %{"type" => "local_variable_read_node", "name" => l} ->
             if MapSet.member?(ctx.captured, l),
@@ -3988,7 +4213,8 @@ defmodule Corundum.Compiler do
 
         call =
           cond do
-            ctx.kind == :instance and aq == [] and kw == nil and bq == nil and
+            # (a self-block has no class: self may be anything)
+            ctx.kind == :instance and ctx.class != nil and aq == [] and kw == nil and bq == nil and
                 Enum.all?(subclasses(ctx, ctx.class), &(&1 in attr_classes(ctx, name))) ->
               ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> name))
 
@@ -4685,7 +4911,7 @@ defmodule Corundum.Compiler do
   end
 
   defp c_super(aq, kw, bq, n, ctx) do
-    info = ctx.classes[ctx.class] || unsupported(n, "super outside a class")
+    info = ctx.classes[ctx.class] || unsupported(n, "super outside a class (in #{inspect(ctx.class)})")
     # an alias forwarding to the inherited method of another name
     name = n["__super_name"] || ctx.method
 

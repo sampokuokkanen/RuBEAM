@@ -764,6 +764,17 @@ defmodule Corundum.Builtins do
 
   defp klass("Module", "new", [], nil, _), do: {:class, "#<Module:0x#{String.pad_leading(Integer.to_string(System.unique_integer([:positive]), 16), 16, "0")}>"}
 
+  # `subclass.class_eval { @active_key = … }`: the block with self = the class
+  defp klass(c, n, args, blk, env) when blk != nil and n in ~w(class_eval module_eval class_exec module_exec instance_eval instance_exec) do
+    me = {:class, c}
+    bargs = if n in ~w(class_exec module_exec instance_exec), do: args, else: [me]
+
+    case blk do
+      %Corundum.Proc{body: {:self_compiled, _, sf}} -> elem(sf.(me, bargs), 0)
+      _ -> I.call_block(blk, bargs, env)
+    end
+  end
+
   defp klass(c, n, [src | rest], nil, env) when n in ["module_eval", "class_eval"] and is_binary(src) do
     {file, line} =
       case rest do
@@ -773,6 +784,43 @@ defmodule Corundum.Builtins do
       end
 
     Corundum.Eval.module_eval(env, c, src, file, line)
+  end
+
+  # `delegate(*computed_names, to: :scope)` (CollectionProxy): the forwarding
+  # methods as source, compiled in one module_eval (literal lists are lowered)
+  defp klass(c, "delegate", args, nil, env) do
+    {names, opts} =
+      case List.last(args) do
+        {:hash, pairs} -> {Enum.drop(args, -1), Map.new(pairs, fn {{:sym, k}, v} -> {k, v} end)}
+        _ -> err("ArgumentError", "Delegation needs a target. Supply a keyword argument 'to' (e.g. delegate :hello, to: :greeter).")
+      end
+
+    to = case opts["to"] do
+      {:sym, t} -> t
+      t when is_binary(t) -> t
+      _ -> err("ArgumentError", "Delegation needs a target. Supply a keyword argument 'to' (e.g. delegate :hello, to: :greeter).")
+    end
+
+    prefix = case opts["prefix"] do
+      true -> String.trim_leading(to, "@") <> "_"
+      {:sym, p} -> p <> "_"
+      p when is_binary(p) -> p <> "_"
+      _ -> ""
+    end
+
+    target = if opts["allow_nil"] in [nil, false], do: to, else: "(_t = #{to}; return nil if _t.nil?; _t)"
+
+    src =
+      names
+      |> Enum.map(&Corundum.Runtime.method_name(&1, env))
+      |> Enum.map_join("\n", fn m ->
+        if String.ends_with?(m, "=") and m not in ["==", "!=", "<=", ">=", "==="],
+          do: "def #{prefix}#{m}(v)\n  #{target}.#{String.trim_trailing(m, "=")} = v\nend",
+          else: "def #{prefix}#{m}(...)\n  #{target}.#{m}(...)\nend"
+      end)
+
+    Corundum.Eval.module_eval(env, c, src, "(delegate)", 1)
+    Enum.map(names, &{:sym, prefix <> Corundum.Runtime.method_name(&1, env)})
   end
 
   defp klass(c, "instance_method", [name], _, env) do
@@ -812,6 +860,34 @@ defmodule Corundum.Builtins do
   # captured locals first (see Lower); the class's dynamic table points to it
   defp klass(c, "__define_method", [name, target, caps], _, env),
     do: Corundum.Runtime.define_method(env, c, name, target, caps)
+
+  # `klass.define_singleton_method(name) { … }` (see Lower)
+  defp klass(c, "__define_singleton_method", [name, target, caps], _, env),
+    do: Corundum.Runtime.define_method(env, Corundum.Runtime.singleton_key(c), name, target, caps)
+  # `superclass <= Base`: true when c is o or descends from (or includes) it,
+  # false the other way around, nil when unrelated
+  defp klass(c, op, [{:class, o}], _, env) when op in ["<", "<=", ">", ">="] do
+    {a, b} = if op in ["<", "<="], do: {c, o}, else: {o, c}
+
+    cond do
+      a == b -> op in ["<=", ">="]
+      b in Values.ancestors(a, env.program) -> true
+      a in Values.ancestors(b, env.program) -> false
+      true -> nil
+    end
+  end
+
+  defp klass(_c, op, [other], _, _env) when op in ["<", "<=", ">", ">="],
+    do: err("TypeError", "compared with non class/module (#{inspect(other)})")
+
+  # Class#inherited and friends: Ruby's defaults do nothing (hooks `super` into them)
+  defp klass(_c, hook, [_], _, _env) when hook in ~w(inherited method_added singleton_method_added), do: nil
+
+  # Corundum has no singleton class objects: a class stands for its own
+  # (`deprecate_methods(singleton_class, …)`, `singleton_class.include?(M)`);
+  # class-level definitions on it are compiled from `class << self`
+  defp klass(c, "singleton_class", [], _, _env), do: {:class, c}
+
   defp klass(c, "superclass", [], _, env), do: (s = env.program.classes[c].superclass) && {:class, s}
 
   # constant reflection (compiled programs record constant names per module)
@@ -851,6 +927,9 @@ defmodule Corundum.Builtins do
     do: const_str(name) in Enum.map(klass(c, "constants", [], nil, env), &elem(&1, 1))
 
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
+  # constant visibility isn't enforced
+  defp klass(_c, v, _names, _, _env) when v in ["private_constant", "public_constant"], do: nil
+
   defp klass(c, "const_set", [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))
     :persistent_term.put({env.program.main, full}, v)
@@ -868,6 +947,9 @@ defmodule Corundum.Builtins do
   defp klass(c, "ancestors", [], _, env), do: Enum.map(Values.ancestors(c, env.program), &{:class, &1})
 
   # `String.method_defined?(:encode)`: user methods, then the core method tables
+  # (visibility isn't tracked: every method counts as public)
+  defp klass(_c, n, [_ | _], _, _env) when n in ["private_method_defined?", "protected_method_defined?"], do: false
+
   defp klass(c, n, [m | _], _, env) when n in ["method_defined?", "public_method_defined?", "instance_method_defined?"] do
     name = case m do
       {:sym, x} -> x
@@ -878,11 +960,14 @@ defmodule Corundum.Builtins do
       Enum.any?(Values.ancestors(c, env.program), &(Corundum.MethodTables.responds?(&1, name) == true))
   end
 
+  # (visibility isn't tracked per method: every method counts as public)
+  defp klass(c, "public_instance_methods", args, blk, env), do: klass(c, "instance_methods", args, blk, env)
+
   defp klass(c, "instance_methods", args, _, env) do
     own = fn k ->
       klass = env.program.classes[k]
       dyn = :persistent_term.get({:corundum_dm, env.program[:main], k}, %{})
-      static = (klass && (if args == [false] and klass.own, do: klass.own, else: Map.keys(klass.methods))) || []
+      static = (klass && (if args == [false] and klass.own, do: klass.own, else: Enum.uniq(Map.keys(klass.methods) ++ (klass.own || [])))) || []
       attrs = (klass && Enum.flat_map(klass.attrs, fn {a, kind} -> if kind == :accessor, do: [a, a <> "="], else: [a] end)) || []
       static ++ Map.keys(dyn) ++ attrs
     end
@@ -910,9 +995,16 @@ defmodule Corundum.Builtins do
   end
 
   defp klass("Process", "pid", [], _, _), do: :erlang.phash2(self())
-  # the hierarchy is closed: known from the program
-  defp klass(c, "subclasses", [], _, env),
-    do: for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, do: {:class, n}) |> Enum.sort()
+  # the hierarchy is closed: known from the program. While the program runs
+  # its definitions (boot), a class counts once its definition has run, as in
+  # Ruby (`reload_schema_from_cache` walks the subclasses defined so far);
+  # processes that didn't run them see them all
+  defp klass(c, "subclasses", [], _, env) do
+    booting? = Process.get(:corundum_booting) == true
+
+    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or Process.get({:corundum_class_defined, n}) == true, do: {:class, n})
+    |> Enum.sort()
+  end
 
   defp klass(c, "descendants", [], blk, env) do
     klass(c, "subclasses", [], blk, env)
@@ -1887,6 +1979,9 @@ defmodule Corundum.Builtins do
     end)
   end
 
+  # values have no identity: keys compare by value either way
+  defp hsh(h, "compare_by_identity", [], _, _), do: h
+  defp hsh(_h, "compare_by_identity?", [], _, _), do: false
   defp hsh(h, "flatten", [], _, _), do: h |> Values.to_list() |> Enum.concat()
   defp hsh(h, "to_proc", [], _, env), do: fn [k | _] -> hsh(h, "[]", [k], nil, env) end
 
@@ -2194,6 +2289,10 @@ defmodule Corundum.Builtins do
   end
 
   # --- Anything -----------------------------------------------------------
+  # `subscriber.public_methods(false)`: its class's instance methods
+  defp generic(%Obj{class: c}, m, args, blk, env) when m in ["methods", "public_methods"],
+    do: klass(c, "instance_methods", if(args == [false], do: [false], else: []), blk, env)
+
   defp generic(r, "==", [o], _, _), do: r == o
   defp generic(r, "!=", [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
   defp generic(r, "!", [], _, _), do: not t?(r)

@@ -157,6 +157,12 @@ defmodule Corundum.Compiler.Namespaces do
     if c && Corundum.Values.builtin?(c), do: Corundum.MethodTables.responds?(c, name) == true, else: false
   end
 
+  # `if Process.respond_to?(:fork)`: no fork on the BEAM
+  defp static_defined(%{"type" => "call_node", "name" => "respond_to?", "receiver" => %{"type" => "constant_read_node", "name" => "Process"},
+                        "arguments" => %{"arguments" => [%{"type" => "symbol_node"} = s]}}) do
+    if (s["unescaped"] || s["value"]) in ["fork", "_fork", "daemon", "spawn"], do: (s["unescaped"] || s["value"]) == "spawn", else: nil
+  end
+
   defp static_defined(%{"type" => "or_node", "left" => l, "right" => r}) do
     case static_defined(l) do
       true -> true
@@ -714,7 +720,10 @@ defmodule Corundum.Compiler.Namespaces do
 
     full = qualify(path_name(c["constant_path"]) || c["name"], lex)
     {inner, body} = split_body(c["body"], [full | lex])
-    [Map.merge(c, %{"name" => full, "__lex" => [full | lex], "body" => body}) | inner]
+    # where the definition runs: from here on the class is among its
+    # superclass's subclasses (see Class#subclasses)
+    mark = %{"type" => "__class_mark", "name" => full, "line" => c["line"]}
+    [Map.merge(c, %{"name" => full, "__lex" => [full | lex], "body" => body}), mark | inner]
   end
 
   # `Rack::VERSION = "1"` at top level: a constant of that namespace
@@ -726,6 +735,32 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   defp top(stmt, _lex), do: [stmt]
+
+  # the public instance methods a module body defines (for
+  # `M.public_instance_methods(false)`): `private`/`protected` with no
+  # arguments hide the defs after them, `private :x` / `private def x` just x
+  defp public_defs(stmts) do
+    {names, hidden, _} =
+      Enum.reduce(stmts, {[], MapSet.new(), true}, fn
+        %{"type" => "def_node", "receiver" => nil, "name" => n}, {acc, hid, pub} ->
+          {if(pub, do: [n | acc], else: acc), hid, pub}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => args}, {acc, hid, pub} when v in ["private", "protected", "public"] ->
+          case (args && args["arguments"]) || [] do
+            [] -> {acc, hid, v == "public"}
+            as ->
+              names = for a <- as, n = a["unescaped"] || a["name"], is_binary(n), do: n
+              defs = for %{"type" => "def_node", "name" => n} <- as, do: n
+              acc = if v == "public", do: acc ++ defs, else: acc
+              hid = if v == "public", do: MapSet.difference(hid, MapSet.new(names)), else: MapSet.union(hid, MapSet.new(names))
+              {acc, hid, pub}
+          end
+
+        _, st -> st
+      end)
+
+    names |> Enum.reverse() |> Enum.reject(&(MapSet.member?(hidden, &1) or String.starts_with?(&1, "__"))) |> Enum.uniq()
+  end
 
   defp module(m, lex) do
     full = qualify(path_name(m["constant_path"]) || m["name"], lex)
@@ -871,6 +906,7 @@ defmodule Corundum.Compiler.Namespaces do
       "__module" => true,
       "__lex" => lex,
       "__mixin" => Enum.map(mixin, &Map.delete(&1, "__mixin")),
+      "__public_methods" => public_defs(stmts) |> Enum.filter(fn n -> Enum.any?(mixin, &(&1["name"] == n)) end),
       "body" => %{"type" => "statements_node", "body" => funcs, "line" => m["line"]}
     }
 
@@ -1080,6 +1116,12 @@ defmodule Corundum.Compiler.Namespaces do
         # a constant of the enclosing namespace
         %{"type" => t} = n, {ds, cs} when t in ["class_node", "module_node"] ->
           {ds, cs ++ top(n, lex)}
+
+        # `include M` in a singleton body (`module ClassMethods; include
+        # ActiveModel::Callbacks`): M's methods become the class's own (an
+        # `extend M` in the class body, resolved statically)
+        %{"type" => "call_node", "receiver" => nil, "name" => "include"} = st, {ds, cs} ->
+          {ds ++ [%{st | "name" => "extend"}], cs}
 
         # singleton-level DSL calls run at load time with self = the class
         %{"type" => "call_node", "receiver" => nil, "name" => n} = st, {ds, cs} when n not in @class_declarations ->
@@ -1324,6 +1366,10 @@ defmodule Corundum.Compiler.Namespaces do
   # condition still decides at runtime wherever it's used as a value.
   defp unfold_defs(stmts) do
     stmts
+    # `undef to_yaml if method_defined?(:to_yaml)`: clears an inherited method
+    # Corundum's classes don't get (dropped)
+    |> Enum.reject(&match?(%{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "method_defined?"},
+                             "statements" => %{"body" => [%{"type" => "undef_node"}]}}, &1))
     |> Enum.map(fn
       %{"predicate" => %{"type" => "call_node", "name" => "const_defined?"} = p} = n ->
         case static_defined(p) do

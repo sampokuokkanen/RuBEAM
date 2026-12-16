@@ -1,0 +1,20 @@
+"Ann"
+42
+true
+true
+{"name" => "Ann", "age" => 42, "admin" => true}
+7
+true
+["name", "age", "admin"]
+false
+["Name can't be blank", "Age must be greater than 0"]
+false
+["Name can't be Bob"]
+["can't be Bob"]
+["name", "age", "admin"]
+"people"
+true
+true
+before
+run
+after

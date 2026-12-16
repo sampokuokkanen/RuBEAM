@@ -1,5 +1,5 @@
 # `require "openssl"` for Corundum: digests, HMAC and PBKDF2 on OTP's :crypto.
-# (Ciphers, keys and certificates aren't provided yet.)
+# (Ciphers, keys and certificates aren't provided yet: Cipher is a stub.)
 require "digest"
 
 module OpenSSL
@@ -79,6 +79,16 @@ module OpenSSL
   module PKCS5
     def self.pbkdf2_hmac(pass, salt, iter, len, digest) = __native__(:Digest, :pbkdf2, OpenSSL::HMAC.__algo(digest), pass.to_s, salt.to_s, iter, len)
     def self.pbkdf2_hmac_sha1(pass, salt, iter, len) = pbkdf2_hmac(pass, salt, iter, len, "sha1")
+  end
+
+  # (only its error class for now: ActiveRecord::Encryption names it at load)
+  class Cipher
+    class CipherError < OpenSSLError; end
+
+    def self.ciphers = []
+    def initialize(name)
+      raise NotImplementedError, "OpenSSL::Cipher (#{name}) isn't supported yet"
+    end
   end
 
   module KDF
