@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Candidate: Corundum's escript (bench/duel/corundum/bin -> the repo root).
+# Schedulers don't busy-wait: their spinning would count as the program's CPU time.
+export ERL_FLAGS="${ERL_FLAGS:-} +sbwt none +sbwtdcpu none +sbwtdio none"
+exec "$(cd "$(dirname "$0")/../../../.." && pwd)/corundum" --compile "$@"

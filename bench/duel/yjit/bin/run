@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Baseline: CRuby with YJIT.
+exec ruby --yjit "$@"
