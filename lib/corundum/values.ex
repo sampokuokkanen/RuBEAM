@@ -10,7 +10,9 @@ end
 
 defmodule Corundum.Klass do
   # includes: mixin modules (their methods are copied in; kept for is_a?/===)
-  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: []]
+  # own: names of the instance methods the class body itself defines (not
+  # copied from a module), for instance_methods(false)
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil]
 end
 
 defmodule Corundum.Method do
@@ -78,6 +80,7 @@ defmodule Corundum.Values do
     {"FalseClass", "Object"},
     {"Proc", "Object"},
     {"Class", "Object"},
+    {"Module", "Object"},
     {"Future", "Object"},
     {"Math", "Object"},
     {"Process", "Object"},
@@ -238,6 +241,7 @@ defmodule Corundum.Values do
   def class_of(%Obj{class: c}), do: c
   def class_of(%Proc{}), do: "Proc"
   def class_of({:method, _, _}), do: "Method"
+  def class_of({:unbound_method, _, _, _}), do: "UnboundMethod"
   def class_of({:symproc, _}), do: "Proc"
   def class_of({:compose, _, _}), do: "Proc"
   def class_of(f) when is_function(f), do: "Proc"

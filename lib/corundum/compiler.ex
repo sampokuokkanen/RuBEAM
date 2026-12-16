@@ -44,6 +44,9 @@ defmodule Corundum.Compiler do
               loop: nil,
               block_tag: nil,
               in_block: false,
+              # compiling an instance_eval/exec form of a block (self_block_fun):
+              # `next v` ends it with v
+              self_block: false,
               box: nil,
               self_boxed: false,
               # the enclosing block's box {ref, names}: break/next store it first
@@ -66,10 +69,10 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load)
-  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if instance_eval instance_exec)
+  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
-  @kernel_names ~w(puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
+  @kernel_names ~w(gem __corundum_undef __corundum_undef? puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
                    sleep rand srand Integer Float String Array Hash Rational catch throw block_given? exit abort at_exit
                    spawn gets freeze frozen? send public_send __send__ respond_to? is_a? kind_of? instance_of? tap then
                    itself object_id class dup clone inspect to_s hash nil? __method__ __native__ binding caller
@@ -122,6 +125,14 @@ defmodule Corundum.Compiler do
 
     env = %Env{program: program(classes, top, main, stmts), self: %Obj{class: "Object"}}
 
+    # kept for methods compiled while the program boots (Corundum.Eval: a
+    # class_eval/module_eval of source text)
+    :persistent_term.put({:corundum_ctx, main}, ctx)
+
+    # memoizing readers (`def errors = @errors ||= Errors.new(self)`), for
+    # writing a mutation back through `record.errors.add(...)`
+    :persistent_term.put({:corundum_memo_readers, main}, memo_readers(classes))
+
     mods =
       Corundum.Timing.phase("codegen", fn ->
         Enum.map(Map.values(classes), &class_module(&1, ctx, env)) ++ [main_module(stmts, ctx, env)]
@@ -151,6 +162,45 @@ defmodule Corundum.Compiler do
     end
 
     {main, quoted, diags}
+  after
+    Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
+  end
+
+  @doc """
+  Compiles `defs` (def nodes of a runtime `module_eval`) as the module `mod`,
+  against the program's compile context. `owner` is the compiled class the
+  methods belong to, or nil (an anonymous module: self calls dispatch at run
+  time). Returns the quoted module.
+  """
+  def compile_fragment(ctx, owner, mod, defs) do
+    info = owner && ctx.classes[owner]
+    ctx = %{ctx | class: info && info.name, module: mod, lex: (info && info.lex) || [], kind: :instance}
+
+    funs =
+      Enum.flat_map(defs, fn d ->
+        {fun, ctx} = if d["receiver"], do: {sname(d["name"]), %{ctx | kind: :class}}, else: {fname(d["name"]), ctx}
+
+        d =
+          if info,
+            do: d,
+            else: %{d | "body" => to_self_calls(d["body"], MapSet.new(unresolved_calls(d["body"], ctx)))}
+
+        method_defs(d, fun, ctx)
+      end)
+
+    quoted =
+      quote do
+        defmodule unquote(mod) do
+          @moduledoc false
+          unquote(env_ref(ctx.main))
+          unquote_splicing(funs)
+        end
+      end
+
+    Macro.prewalk(quoted, fn
+      {name, meta, c} when is_atom(name) and is_atom(c) and c != nil -> {name, meta, nil}
+      other -> other
+    end)
   after
     Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
   end
@@ -286,6 +336,18 @@ defmodule Corundum.Compiler do
   defp unsupported(node, what),
     do: raise(Unsupported, message: "#{what} (line #{node["line"]})", line: node["line"])
 
+  # a class/module body's constant: its value is computed with self = the
+  # class (`X = @list` reads the module's @list, `BASE = new`)
+  defp const_init(val, [owner | _] = lex, ctx) when is_map_key(ctx.classes, owner) do
+    {q, _} = c(val, %{ctx | lex: lex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
+    quote(do: (fn rb_self -> _ = rb_self; unquote(q) end).({:class, unquote(owner)}))
+  end
+
+  defp const_init(val, lex, ctx) do
+    {q, _} = c(val, %{ctx | lex: lex || ctx.lex})
+    q
+  end
+
   # ===================================================================
   # Program structure
   # ===================================================================
@@ -328,6 +390,10 @@ defmodule Corundum.Compiler do
   defp self_recv(other, _skip), do: other
 
   defp collect(stmts, main) do
+    # every class the program defines, for superclass resolution: an
+    # autoloaded superclass (`EachValidator`) may be spliced in after its users
+    Process.put({__MODULE__, :all_classes}, MapSet.new(for %{"type" => "class_node", "name" => n} <- stmts, do: n))
+
     Enum.reduce(stmts, {%{}, %{}}, fn
       %{"type" => "class_node", "name" => name} = n, {classes, top} ->
         if Map.has_key?(classes, name), do: {classes, top}, else: {Map.put(classes, name, class_info(n, classes, main)), top}
@@ -360,7 +426,7 @@ defmodule Corundum.Compiler do
           # resolved in the enclosing lexical scope, like Ruby
           Enum.find_value(tl(lex) ++ [nil], fn
             nil -> sname
-            cref -> if Map.has_key?(classes, cref <> "::" <> sname), do: cref <> "::" <> sname
+            cref -> if Map.has_key?(classes, cref <> "::" <> sname) or (cref <> "::" <> sname != name and MapSet.member?(Process.get({__MODULE__, :all_classes}), cref <> "::" <> sname)), do: cref <> "::" <> sname
           end)
 
         true ->
@@ -368,7 +434,7 @@ defmodule Corundum.Compiler do
       end
 
     cond do
-      sup == nil or Map.has_key?(classes, sup) or sup in ["Object", "Hash", "Array", "String"] or sup in @exc_builtins or
+      sup == nil or Map.has_key?(classes, sup) or MapSet.member?(Process.get({__MODULE__, :all_classes}), sup) or sup in ["Object", "Hash", "Array", "String"] or sup in @exc_builtins or
           (Corundum.Values.builtin?(name) and n["superclass"] == nil) or
           Corundum.Values.builtin_exception?(sup) or
           # `class Duration < Numeric`, `class BasicSocket < IO`: an object class
@@ -469,6 +535,7 @@ defmodule Corundum.Compiler do
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
+          own: for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),
           # a reopened builtin keeps its core includes (String: Comparable)
           includes: Enum.uniq(((acc[name] && acc[name].includes) || []) ++ c.includes)
         })
@@ -831,7 +898,7 @@ defmodule Corundum.Compiler do
     lazy =
       for %{"type" => "constant_write_node", "name" => c, "value" => v} = w <- run_stmts,
           MapSet.member?(once, c), not reads_local?(v), not Map.has_key?(ctx.const_lits, c) do
-        {q, _} = c(v, %{ctx | lex: w["__lex"] || ctx.lex, kind: :main, types: %{}})
+        q = const_init(v, w["__lex"], %{ctx | kind: :main, types: %{}})
         Process.put({:corundum_flag, {:lazy_const, c}}, true)
         quote(do: RT.const_lazy(unquote(ctx.main), unquote(c), fn -> unquote(q) end))
       end
@@ -1303,7 +1370,7 @@ defmodule Corundum.Compiler do
   defp assigned(%{"type" => "call_node", "name" => name} = node) do
     case Process.get(:corundum_mut, %{}) do
       %{^name => m} -> assigned_mut(node, m)
-      _ -> assigned_call(node)
+      _ -> send_args_assigned(node, assigned_call(node))
     end
   end
 
@@ -1331,19 +1398,46 @@ defmodule Corundum.Compiler do
               %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
               _ -> s
             end
+          %{"type" => "call_node"} = r -> reader_root_var(r, s)
           _ -> s
         end
       else
         s
       end
 
+    s = send_args_assigned(node, s)
+
     Enum.reduce(m.inout, s, fn i, s ->
       case Corundum.Mutation.arg_at(node, i) do
         %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
-        %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+        %{"type" => t} when t in ["instance_variable_read_node", "self_node"] -> MapSet.put(s, "__self__")
         _ -> s
       end
     end)
+  end
+
+  # `v.public_send(m, self, x)` rebinds self and x (see c_mutating_cow)
+  defp send_args_assigned(%{"name" => s, "arguments" => %{"arguments" => [_ | args]}}, set) when s in ["send", "public_send", "__send__"] do
+    Enum.reduce(args, set, fn
+      %{"type" => "local_variable_read_node", "name" => l}, set -> MapSet.put(set, l)
+      %{"type" => "self_node"}, set -> MapSet.put(set, "__self__")
+      _, set -> set
+    end)
+  end
+
+  defp send_args_assigned(_, set), do: set
+
+  # `record.errors.add(x)`: the change goes back into the chain's root variable
+  defp reader_root_var(r, s) do
+    if Corundum.Mutation.fresh_value?(r) do
+      s
+    else
+      case Corundum.Mutation.reader_root(r) do
+        {:local, l} -> MapSet.put(s, l)
+        x when x in [:self, :ivar] -> MapSet.put(s, "__self__")
+        _ -> s
+      end
+    end
   end
 
   # `x << 1`, `h[k] = v`, `o.a = 1` rebind their receiver variable
@@ -1369,6 +1463,11 @@ defmodule Corundum.Compiler do
       %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
       _ -> s
     end
+  end
+
+  defp assigned_call(%{"receiver" => %{"type" => "call_node", "arguments" => nil} = r, "name" => name} = node) do
+    s = assigned_children(node)
+    if mutator?(name), do: reader_root_var(r, s), else: s
   end
 
   defp assigned_call(node), do: assigned_children(node)
@@ -1994,7 +2093,9 @@ defmodule Corundum.Compiler do
 
     case lex do
       [owner | _] when is_map_key(ctx.classes, owner) ->
-        {q, _} = c(st, %{ctx | lex: lex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
+        # spliced from a concern's included block: its constants resolve there first
+        clex = (n["__clex"] || []) ++ lex
+        {q, _} = c(st, %{ctx | lex: clex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
         {quote(do: (fn rb_self -> _ = rb_self; unquote(q) end).({:class, unquote(owner)})), ctx}
 
       _ ->
@@ -2012,7 +2113,8 @@ defmodule Corundum.Compiler do
 
   defp node("constant_write_node", %{"name" => name, "value" => val} = n, ctx) do
     if ctx.method, do: unsupported(n, "constant assignment in a method")
-    {q, _} = c(val, %{ctx | lex: n["__lex"] || ctx.lex})
+
+    q = const_init(val, n["__lex"], ctx)
     {quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q))), ctx}
   end
 
@@ -2079,6 +2181,10 @@ defmodule Corundum.Compiler do
       ctx.in_block and ctx.loop == nil ->
         flag({:next, ctx.block_tag})
         {block(store_box(ctx) ++ [quote(do: throw({:corundum_next, unquote(q), nil}))]), ctx}
+
+      ctx.self_block and ctx.loop == nil ->
+        flag({:snext, ctx.block_tag})
+        {quote(do: throw({:rb_snext, unquote(ctx.block_tag), unquote(q)})), ctx}
 
       ctx.loop ->
         flag({:wnext, ctx.loop.tag})
@@ -3447,7 +3553,17 @@ defmodule Corundum.Compiler do
   # fn(self, args) -> {value, self}, where those calls go to self (rebinding it
   # when they mutate). instance_eval/instance_exec use the second form.
 
-  defp self_block?(body, ctx), do: unresolved_calls(body, ctx) != []
+  # also a block made outside an instance method that uses an object's state
+  # (`set_callback :save, :before, -> { @log << :x }` in a class body): it's
+  # there to be instance_exec'd on one
+  defp self_block?(body, ctx), do: unresolved_calls(body, ctx) != [] or (ctx.kind != :instance and self_state?(body))
+
+  defp self_state?(%{"type" => t}) when t in ~w(def_node class_node module_node singleton_class_node), do: false
+  defp self_state?(%{"type" => t}) when t in ~w(instance_variable_read_node instance_variable_write_node instance_variable_or_write_node
+                                                 instance_variable_operator_write_node instance_variable_and_write_node self_node), do: true
+  defp self_state?(%{} = n), do: n |> Types.children() |> Enum.any?(&self_state?/1)
+  defp self_state?(list) when is_list(list), do: Enum.any?(list, &self_state?/1)
+  defp self_state?(_), do: false
 
   defp unresolved_calls(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: []
 
@@ -3473,7 +3589,7 @@ defmodule Corundum.Compiler do
     names = MapSet.new(unresolved_calls(b["body"], bctx))
     body = to_self_calls(b["body"], names)
 
-    sctx = %{bctx | kind: :instance, mut?: true, in_block: false, mconv: nil, loop: nil, class: nil,
+    sctx = %{bctx | kind: :instance, mut?: true, in_block: false, self_block: true, mconv: nil, loop: nil, class: nil,
                     block_tag: :"sblk_#{System.unique_integer([:positive])}"}
 
     {sq, _} =
@@ -3483,6 +3599,19 @@ defmodule Corundum.Compiler do
       end
 
     r = tmp()
+
+    sq =
+      if flag?({:snext, sctx.block_tag}) do
+        quote do
+          try do
+            unquote(sq)
+          catch
+            :throw, {:rb_snext, unquote(sctx.block_tag), v} -> v
+          end
+        end
+      else
+        sq
+      end
 
     quote do
       fn rb_self, unquote(args) ->
@@ -3771,6 +3900,26 @@ defmodule Corundum.Compiler do
           r when r == nil or :erlang.map_get("type", r) == "self_node" ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance, do: [quote(do: rb_self = unquote(new))], else: []
 
+          # `record.errors.add(x)`: back through the reader (see rebind_receiver)
+          %{"type" => "call_node"} = r ->
+            if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
+              {oq, _} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
+              outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), :maybe, unquote(name)))
+              {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
+              [upd]
+            else
+              if index_through_reader?(r) do
+                [key] = r["arguments"]["arguments"]
+                {cq, _} = c(r["receiver"], ctx)
+                {kq, _} = c(key, ctx)
+                outer = quote(do: RT.write_index(env(), unquote(cq), unquote(kq), unquote(new), :maybe))
+                {upd, _} = rebind_receiver(r["receiver"], "[]=", outer, n, ctx)
+                [upd]
+              else
+                []
+              end
+            end
+
           _ ->
             []
         end
@@ -3799,6 +3948,10 @@ defmodule Corundum.Compiler do
               [quote(do: if(unquote(val) !== unquote(cur), do: unquote(elem(set_ivar(iv, val, ctx), 0))))]
             end
 
+          # `validator.validate(self)` updating the record
+          %{"type" => "self_node"} ->
+            if (ctx.init? or ctx.mut?) and ctx.kind == :instance, do: [quote(do: rb_self = unquote(got))], else: []
+
           _ ->
             []
         end
@@ -3818,6 +3971,10 @@ defmodule Corundum.Compiler do
 
       name in ["lambda", "proc"] and match?(%{"type" => "block_node"}, n["block"]) ->
         c_block(n["block"], ctx, name == "lambda")
+
+      # in a class method (boot code): a call on the class (`include Module.new`)
+      name in ["include", "private"] and ctx.kind == :class ->
+        c(%{n | "receiver" => %{"type" => "self_node", "line" => n["line"]}}, ctx)
 
       name in ["attr_reader", "attr_accessor", "attr_writer", "private", "include"] ->
         unsupported(n, "#{name} outside a class body")
@@ -4322,7 +4479,41 @@ defmodule Corundum.Compiler do
      end, ctx}
   end
 
-  defp c_mutating_cow(n, ctx) do
+  defp c_mutating_cow(%{"name" => s} = n, ctx) when s in ["send", "public_send", "__send__"] do
+    args = (n["arguments"] || %{})["arguments"] || []
+    # arguments the target method may update, rebound after the call
+    rebound =
+      for {a, i} <- Enum.with_index(Enum.drop(args, 1)),
+          match?(%{"type" => "local_variable_read_node"}, a) and not MapSet.member?(ctx.captured, a["name"]) or
+            (match?(%{"type" => "self_node"}, a) and (ctx.init? or ctx.mut?) and ctx.kind == :instance),
+          do: {a, i}
+
+    if rebound == [] or Enum.any?(args, &(&1["type"] in ["splat_node", "block_argument_node"])) do
+      c_mutating_cow_plain(n, ctx)
+    else
+      {rq, ctx} = c(n["receiver"], ctx)
+      {aq, kw, ctx} = c_args(n["arguments"], ctx)
+      {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+      {ret, new, kind, outs} = {tmp(), tmp(), tmp(), tmp()}
+      call = with_break(quote(do: RT.send_inout(env(), unquote(rq), unquote(aq), unquote(kw), unquote(bq))), tag)
+      head = quote(do: {unquote(ret), unquote(new), unquote(kind), unquote(outs)} = unquote(call))
+      {upd, ctx} = rebind_receiver(n["receiver"], n["name"], quote(do: {nil, unquote(new), unquote(kind)}), n, ctx)
+
+      backs =
+        for {a, i} <- rebound do
+          case a do
+            %{"type" => "self_node"} -> quote(do: rb_self = Enum.at(unquote(outs), unquote(i)))
+            %{"name" => l} -> quote(do: unquote(v(l)) = unquote(revec(l, quote(do: Enum.at(unquote(outs), unquote(i))), ctx)))
+          end
+        end
+
+      {block([head, upd] ++ backs ++ [quote(do: _ = unquote(outs)), ret]), ctx}
+    end
+  end
+
+  defp c_mutating_cow(n, ctx), do: c_mutating_cow_plain(n, ctx)
+
+  defp c_mutating_cow_plain(n, ctx) do
     {rq, ctx} = c(n["receiver"], ctx)
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
@@ -4371,13 +4562,62 @@ defmodule Corundum.Compiler do
 
       # `h.keys.sort!`: a value the call just made; nothing else holds it
       r ->
-        if Corundum.Mutation.fresh_value?(r) do
+        cond do
+          Corundum.Mutation.fresh_value?(r) ->
           {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
-        else
-          temp_error(head, kind, name, n, ctx)
+
+          through_reader?(r) ->
+            {oq, ctx} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
+            outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), unquote(kind), unquote(name)))
+            {upd, ctx} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
+            {block([head, upd]), ctx}
+
+          # `_validators[k] << v`: the element goes back with []=, then the
+          # collection back through its reader
+          index_through_reader?(r) ->
+            [key] = r["arguments"]["arguments"]
+            {cq, ctx} = c(r["receiver"], ctx)
+            {kq, ctx} = c(key, ctx)
+            outer = quote(do: RT.write_index(env(), unquote(cq), unquote(kq), unquote(new), unquote(kind)))
+            {upd, ctx} = rebind_receiver(r["receiver"], "[]=", outer, n, ctx)
+            {block([head, upd]), ctx}
+
+          true ->
+            temp_error(head, kind, name, n, ctx)
         end
     end
   end
+
+  defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => "call_node"} = rr,
+                               "arguments" => %{"arguments" => [key]}}),
+       do: plain_key?(key) and through_reader?(rr) and not Corundum.Mutation.fresh_value?(rr)
+
+  defp index_through_reader?(_), do: false
+
+  # a key that's evaluated again to store the element back: a variable, a
+  # literal, or argument-free calls on one (`attribute.to_sym`)
+  defp plain_key?(%{"type" => t}) when t in ~w(local_variable_read_node symbol_node string_node integer_node instance_variable_read_node nil_node),
+    do: true
+
+  defp plain_key?(%{"type" => "call_node", "receiver" => r, "arguments" => nil, "block" => nil}) when r != nil, do: plain_key?(r)
+  defp plain_key?(_), do: false
+
+  defp memo_readers(classes) do
+    for {c, k} <- classes, {m, %{"type" => "def_node", "parameters" => nil, "body" => body}} <- k.methods,
+        %{"type" => "instance_variable_or_write_node", "name" => iv} <- [memo_body(body)],
+        into: %{}, do: {{c, m}, String.to_atom(iv)}
+  end
+
+  defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
+  defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)
+  defp memo_body(%{"type" => "instance_variable_or_write_node"} = w), do: w
+  defp memo_body(_), do: nil
+
+  # `x.r.add(e)`, `x` rebindable: the changed value goes back through the
+  # reader (its writer, or the attribute / memoized ivar behind it), then x
+  # is rebound — Swift's get/modify/set
+  defp through_reader?(%{"type" => "call_node"} = c), do: Corundum.Mutation.reader_root(c) not in [nil]
+  defp through_reader?(_), do: false
 
   defp temp_error(head, kind, name, _n, ctx),
     do: {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.temp_mutation_error(unquote(name))))]), ctx}

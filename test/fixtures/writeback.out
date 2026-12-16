@@ -1,0 +1,13 @@
+[:x]
+[:x, :y]
+[:v]
+[:bad]
+[:v]
+[:v]
+"Ann"
+{a: [1, 2]}
+[:a, true, true]
+[:b, 5, nil]
+[true, true]
+[2, nil]
+[42, [21, 1]]

@@ -19,9 +19,10 @@ defmodule Corundum.Mutation do
   mutating calling convention.
   """
 
+  @sends ~w(send public_send __send__)
   @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace
                insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
-               transform_values! transform_keys! merge! filter! instance_eval instance_exec)
+               transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   @ivar_writes ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
                   instance_variable_and_write_node instance_variable_target_node)
@@ -44,7 +45,32 @@ defmodule Corundum.Mutation do
   @doc "Analyze a list of top-level statements (classes, modules, defs anywhere inside)."
   def analyze(stmts) do
     defs = collect(stmts, [])
-    fix(defs, %{})
+    base = dynamic_mutators(stmts)
+    fix(defs, base, base)
+  end
+
+  # Methods that exist only once the program boots, compiled from source text,
+  # which callers must still treat as changing self: ActiveSupport's
+  # `_run_<name>_callbacks` (define_callbacks' module_eval), which run
+  # callbacks that update the object
+  @dynamic_mutator ~r/\A_run_\w+_callbacks!?\z/
+
+  defp dynamic_mutators(stmts) do
+    stmts
+    |> call_names(MapSet.new())
+    |> Enum.filter(&Regex.match?(@dynamic_mutator, &1))
+    |> Map.new(&{&1, %{self: true, inout: []}})
+  end
+
+  defp call_names(%{"type" => "call_node", "name" => n} = c, acc), do: c |> children() |> call_names(MapSet.put(acc, n))
+  defp call_names(%{"type" => _} = n, acc), do: n |> children() |> call_names(acc)
+  defp call_names(list, acc) when is_list(list), do: Enum.reduce(list, acc, &call_names/2)
+  defp call_names(_, acc), do: acc
+
+  @doc "Methods compiled later (a runtime module_eval), on top of the program's table."
+  def analyze_more(stmts, known) do
+    defs = collect(stmts, [])
+    fix(defs, known, known)
   end
 
   # Equality, hashing and printing are queries: never treated as mutating, even
@@ -52,9 +78,9 @@ defmodule Corundum.Mutation do
   # `a == b` in the program a mutating call)
   @queries ~w(== != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
 
-  defp fix(defs, info) do
+  defp fix(defs, info, base \\ %{}) do
     new =
-      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), %{}, fn d, acc ->
+      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), base, fn d, acc ->
         {self?, inout} = scan(d, info)
 
         if (dbg = System.get_env("CORUNDUM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
@@ -69,7 +95,7 @@ defmodule Corundum.Mutation do
         end
       end)
 
-    if new == info, do: info, else: fix(defs, new)
+    if new == info, do: info, else: fix(defs, new, base)
   end
 
   defp collect(%{"type" => "def_node", "name" => "initialize"} = d, acc), do: collect_children(d, acc)
@@ -121,7 +147,12 @@ defmodule Corundum.Mutation do
       # a bare builtin mutator (`store(k, v)`, `clear` in a `Hash` subclass)
       (r == nil and name in @mutators) or
       (r != nil and match?(%{"type" => "self_node"}, r) and mutator?(name)) or
-      (m != nil and Enum.any?(m.inout, &match?(%{"type" => "instance_variable_read_node"}, arg_at(c, &1))))
+      (m != nil and Enum.any?(m.inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1)))) or
+      # `validator.public_send(scope, self)`: the target may update self
+      (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1))) or
+      # `errors.add(x)`, `@a.list << x`: written back through the reader
+      ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
+         reader_root(r) in [:self] ++ [:ivar] and not fresh_value?(r))
   end
 
   defp self_mut_node?(_, _), do: false
@@ -136,10 +167,32 @@ defmodule Corundum.Mutation do
     m = Map.get(info, name)
 
     (match?(%{"type" => "local_variable_read_node", "name" => ^p}, r) and (mutator?(name) or (m != nil and m.self))) or
-      (m != nil and Enum.any?(m.inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1))))
+      (m != nil and Enum.any?(m.inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1)))) or
+      (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "local_variable_read_node", "name" => ^p}, &1))) or
+      # `record.errors.add(x)`: written back through the reader into p
+      ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
+         reader_root(r) == {:local, p} and not fresh_value?(r))
   end
 
+  @doc """
+  The variable a reader chain starts from (`record` in `record.errors`):
+  {:local, name}, :ivar or :self; nil when it isn't a plain reader chain.
+  """
+  def reader_root(%{"type" => "local_variable_read_node", "name" => n}), do: {:local, n}
+  def reader_root(%{"type" => "instance_variable_read_node"}), do: :ivar
+  def reader_root(%{"type" => "self_node"}), do: :self
+  def reader_root(nil), do: :self
+
+  def reader_root(%{"type" => "call_node", "name" => r, "arguments" => nil, "block" => nil} = c) do
+    if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, r), do: reader_root(c["receiver"])
+  end
+
+  def reader_root(_), do: nil
+
   defp local_mut_node?(_, _, _), do: false
+
+  defp args_of(%{"arguments" => %{"arguments" => [_ | args]}}), do: args
+  defp args_of(_), do: []
 
   def arg_at(%{"arguments" => %{"arguments" => args}}, i) when is_list(args), do: Enum.at(args, i)
   def arg_at(_, _), do: nil

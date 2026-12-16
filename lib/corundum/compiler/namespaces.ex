@@ -16,6 +16,13 @@ defmodule Corundum.Compiler.Namespaces do
 
   alias Corundum.Compiler.Unsupported
 
+  # receiver-less calls in a class body that declare (compiled statically);
+  # anything else is a DSL call run at load time
+  @class_declarations ~w(attr_reader attr_accessor attr_writer private public protected private_class_method
+                         public_class_method include extend prepend alias_method module_function ruby2_keywords
+                         private_constant deprecate_constant public_constant undef_method remove_method
+                         define_method attr require require_relative)
+
   def flatten(stmts) do
     stmts = stmts |> Corundum.Compiler.Structs.run() |> Enum.map(&builtin_module/1)
     # every constant the program defines, for compile-time `defined?(X)`
@@ -253,6 +260,35 @@ defmodule Corundum.Compiler.Namespaces do
 
   # `include M` copies M's instance methods into the class (the class's own
   # methods win, as in Ruby). Modules nobody includes keep only module functions.
+  # Two included modules defining the same method (API#initialize, then
+  # Attributes#initialize calling super): the later copy wins, and its super
+  # reaches the earlier one, kept as a hidden method
+  defp chain_copied_supers(body) do
+    {out, _} =
+      Enum.reduce(body, {[], %{}}, fn
+        %{"type" => "def_node", "receiver" => nil, "__copied" => true, "name" => n} = d, {out, cur} ->
+          case cur[n] do
+            %{} = prev ->
+              if calls_super?(d["body"]) do
+                hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
+                prev2 = %{prev | "name" => hidden, "body" => pin_super(prev["body"], n)}
+                d2 = %{d | "body" => rewrite_super(d["body"], hidden, forwarded_args(d["parameters"]))}
+                {[d2 | Enum.map(out, &if(&1 === prev, do: prev2, else: &1))], Map.put(cur, n, d2)}
+              else
+                {[d | Enum.reject(out, &(&1 === prev))], Map.put(cur, n, d)}
+              end
+
+            nil ->
+              {[d | out], Map.put(cur, n, d)}
+          end
+
+        st, {out, cur} ->
+          {[st | out], cur}
+      end)
+
+    Enum.reverse(out)
+  end
+
   defp calls_super?(%{"type" => t}) when t in ["super_node", "forwarding_super_node"], do: true
   defp calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
   defp calls_super?(%{} = n), do: Enum.any?(Map.values(n), &calls_super?/1)
@@ -290,7 +326,18 @@ defmodule Corundum.Compiler.Namespaces do
     pos = for(%{"name" => n} <- ps["requireds"] || [], do: read.(n)) ++ for(%{"name" => n} <- ps["optionals"] || [], do: read.(n))
     rest = if (r = ps["rest"]) && r["name"], do: [%{"type" => "splat_node", "expression" => read.(r["name"]), "line" => 0}], else: []
     blk = if (b = ps["block"]) && b["name"], do: %{"type" => "block_argument_node", "expression" => read.(b["name"]), "line" => 0}
-    {pos ++ rest, blk}
+
+    kws =
+      for(%{"name" => n} <- ps["keywords"] || [],
+          do: %{"type" => "assoc_node", "line" => 0, "key" => %{"type" => "symbol_node", "unescaped" => n, "value" => n, "line" => 0}, "value" => read.(n)}) ++
+        case ps["keyword_rest"] do
+          %{"type" => "keyword_rest_parameter_node", "name" => n} when is_binary(n) -> [%{"type" => "assoc_splat_node", "value" => read.(n), "line" => 0}]
+          _ -> []
+        end
+
+    kw = if kws == [], do: [], else: [%{"type" => "keyword_hash_node", "elements" => kws, "line" => 0}]
+    fwd = if match?(%{"type" => "forwarding_parameter_node"}, ps["keyword_rest"]), do: [%{"type" => "forwarding_arguments_node", "line" => 0}], else: []
+    {pos ++ rest ++ kw ++ fwd, blk}
   end
 
   # `Range.prepend(M)` / `prepend M` in a class body, resolved statically: M's
@@ -397,7 +444,10 @@ defmodule Corundum.Compiler.Namespaces do
       {incl, mine} = Enum.split_with(out, &(not Enum.member?(defs, &1)))
 
       # an own method calling `super` reaches the included one, kept as __super_<name>
-      supering = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- mine, calls_super?(d["body"]), do: n)
+      # (only when an included module has one: otherwise super goes past the
+      # module, to the class's superclass)
+      inc_names = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- out, not Enum.member?(defs, d), do: n)
+      supering = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- mine, calls_super?(d["body"]), MapSet.member?(inc_names, n), do: n)
 
       incl =
         Enum.flat_map(incl, fn
@@ -435,6 +485,18 @@ defmodule Corundum.Compiler.Namespaces do
           acc -> Map.update(acc, bm, defs_of(body), &(&1 ++ defs_of(body)))
         end
       )
+    # which modules each module includes (for ancestors / is_a?): resolved
+    # before the includes are expanded away
+    minc =
+      for {n, defs} <- table, into: %{} do
+        {n, for(%{"type" => "__module_include", "mods" => mods, "__lex" => lex} <- defs, m <- mods,
+                full = resolve_mixin(path_name(m), lex, table), do: full)}
+      end
+
+    trans = fn trans, m, seen ->
+      if m in seen, do: [], else: [m | Enum.flat_map(Enum.reverse(Map.get(minc, m, [])), &trans.(trans, &1, [m | seen]))]
+    end
+
     table = expand_includes(table)
     hooks = included_hooks(nodes, table)
     nodes = prepends(nodes, table)
@@ -462,13 +524,14 @@ defmodule Corundum.Compiler.Namespaces do
           for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- body, calls_super?(d["body"]), into: MapSet.new(), do: n
 
         super_copies =
-          for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} <- body,
+          for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc <- body,
               m <- mods,
-              full = resolve_mixin(path_name(m), c["__lex"] || [], table),
+              full = resolve_mixin(path_name(m), stmt_lex(inc, c), table),
               d <- table[full],
               MapSet.member?(supers, d["name"]),
               into: %{},
-              do: {d["name"], Map.put(d, "name", "__super_" <> d["name"])}
+              # the copy's own `super` still goes past it, to the superclass's method
+              do: {d["name"], d |> Map.update("body", nil, &pin_super(&1, d["name"])) |> Map.put("name", "__super_" <> d["name"])}
 
         body =
           Enum.map(body, fn
@@ -477,24 +540,25 @@ defmodule Corundum.Compiler.Namespaces do
           end) ++ Map.values(super_copies)
 
         included =
-          for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} <- body,
+          for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc <- body,
               m <- mods,
-              full <- Enum.uniq(Enum.filter([builtin_mixin(path_name(m)), resolve_mixin(path_name(m), c["__lex"] || [], table)], & &1)),
+              full <- Enum.uniq(Enum.filter([builtin_mixin(path_name(m)), resolve_mixin(path_name(m), stmt_lex(inc, c), table)], & &1)),
               do: full
 
         body =
           Enum.flat_map(body, fn
             %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc ->
               {known, rest} =
-                Enum.split_with(mods, fn m -> resolve_mixin(path_name(m), c["__lex"] || [], table) != nil end)
+                Enum.split_with(mods, fn m -> resolve_mixin(path_name(m), stmt_lex(inc, c), table) != nil end)
 
               # Enumerable / Comparable with added methods: copied, and still included
               rest = rest ++ Enum.filter(known, &builtin_mixin(path_name(&1)))
 
               copied =
                 Enum.flat_map(known, fn m ->
-                  table[resolve_mixin(path_name(m), c["__lex"] || [], table)]
+                  table[resolve_mixin(path_name(m), stmt_lex(inc, c), table)]
                   |> Enum.reject(&MapSet.member?(own, &1["name"]))
+                  |> Enum.map(&Map.put(&1, "__copied", true))
                 end)
 
               if rest == [], do: copied, else: copied ++ [put_in(inc, ["arguments", "arguments"], rest)]
@@ -503,13 +567,13 @@ defmodule Corundum.Compiler.Namespaces do
               [st]
           end)
 
+        body = chain_copied_supers(body)
+
         # class methods from `extend M` in the class body and from included
         # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
-        lex = c["__lex"] || []
-
         extended =
-          (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} <- body,
-               m <- mods, full = resolve_mixin(path_name(m), lex, table), do: full) ++
+          (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} = ext <- body,
+               m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table), do: full) ++
             Enum.flat_map(included, &Map.get(hooks, &1, []))
 
         own_s = MapSet.new(for %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} <- body, do: n)
@@ -521,7 +585,8 @@ defmodule Corundum.Compiler.Namespaces do
         body =
           Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend"}, &1)) ++ class_methods
 
-        Map.merge(c, %{"body" => %{b | "body" => body}, "__includes" => Enum.reverse(included)})
+        all_included = included |> Enum.reverse() |> Enum.flat_map(&trans.(trans, &1, [])) |> Enum.uniq()
+        Map.merge(c, %{"body" => %{b | "body" => body}, "__includes" => all_included})
 
       other ->
         other
@@ -530,7 +595,7 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   # core modules: nothing to copy (the class defines the methods), but is_a? sees them
-  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "line" => st["line"]}
+  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
 
   defp builtin_mixin(name) when name in ["Enumerable", "Comparable"], do: name
   defp builtin_mixin(_), do: nil
@@ -554,12 +619,17 @@ defmodule Corundum.Compiler.Namespaces do
 
   defp resolve_mixin(nil, _, _), do: nil
 
+
   defp resolve_mixin(name, lex, table) do
     Enum.find_value(lex ++ [nil], fn
       nil -> if Map.has_key?(table, name), do: name
       scope -> if Map.has_key?(table, scope <> "::" <> name), do: scope <> "::" <> name
     end)
   end
+
+  # a statement spliced in from a concern's `included` block resolves names
+  # where it was written first (its "__clex"), then in the class
+  defp stmt_lex(st, c), do: (st["__clex"] || []) ++ (c["__lex"] || [])
 
   # A namespace can be reopened to add members (each file of a gem opens
   # `module Text`); redefining a module function is still an error.
@@ -635,6 +705,13 @@ defmodule Corundum.Compiler.Namespaces do
   defp top(%{"type" => "unless_node", "predicate" => %{"type" => "call_node", "name" => "respond_to?"}}, _lex), do: []
 
   defp top(%{"type" => "class_node"} = c, lex) do
+    # `class Mutable < self` in a class body: the enclosing class
+    c =
+      case {c["superclass"], lex} do
+        {%{"type" => "self_node"} = sn, [outer | _]} -> %{c | "superclass" => %{"type" => "constant_read_node", "name" => outer, "line" => sn["line"]}}
+        _ -> c
+      end
+
     full = qualify(path_name(c["constant_path"]) || c["name"], lex)
     {inner, body} = split_body(c["body"], [full | lex])
     [Map.merge(c, %{"name" => full, "__lex" => [full | lex], "body" => body}) | inner]
@@ -773,6 +850,11 @@ defmodule Corundum.Compiler.Namespaces do
           when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set or_node) ->
             {defs, hoisted ++ [module_stmt(st, lex)]}
 
+          # a module-level DSL call (`register(:integer, Integer)`): run at load
+          # time with self = the module
+          %{"type" => "call_node", "receiver" => nil, "name" => n} = call when n not in @class_declarations ->
+            {defs, hoisted ++ [module_stmt(call, lex)]}
+
           other ->
             raise Unsupported, message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]
         end
@@ -798,12 +880,27 @@ defmodule Corundum.Compiler.Namespaces do
   # Class bodies may contain constants and nested classes/modules: hoist them.
   defp split_body(nil, _lex), do: {[], nil}
 
+
+
   defp split_body(body, lex) do
     full = hd(lex)
+    stmts = body |> body_list() |> static_branches() |> locals_to_consts()
+
+    # the class's own singleton methods: a constant's value calling one
+    # (`SEPS = separator_regexps(".")`) calls it on the class
+    smeths =
+      MapSet.new(
+        ["new"] ++ for(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} <- stmts, do: n) ++
+          for(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}, "body" => %{"body" => b}} <- stmts,
+              %{"type" => "def_node", "name" => n} <- b, do: n)
+      )
+
+    self_ref = fn l -> %{"type" => "constant_read_node", "name" => full, "line" => l} end
 
     {inner, keep} =
-      Enum.reduce(body |> body_list() |> static_branches() |> locals_to_consts(), {[], []}, fn
+      Enum.reduce(stmts, {[], []}, fn
         %{"type" => "constant_write_node"} = cw, {inner, keep} ->
+          cw = %{cw | "value" => on_class(cw["value"], smeths, self_ref)}
           {inner ++ [Map.merge(cw, %{"name" => full <> "::" <> cw["name"], "__lex" => lex})], keep}
 
         %{"type" => t} = n, {inner, keep} when t in ["module_node", "class_node"] ->
@@ -830,7 +927,12 @@ defmodule Corundum.Compiler.Namespaces do
         when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set) ->
           {inner ++ [module_stmt(st, lex)], keep}
 
-        %{"type" => "call_node", "receiver" => %{"type" => "self_node"}} = st, {inner, keep} ->
+        %{"type" => "call_node", "receiver" => r} = st, {inner, keep} when r != nil ->
+          {inner ++ [module_stmt(st, lex)], keep}
+
+        # a class-level DSL call (`attribute :name`, `validates …`): a class
+        # method run at load time with self = the class (boot), see Runtime.define_method
+        %{"type" => "call_node", "receiver" => nil, "name" => n} = st, {inner, keep} when n not in @class_declarations ->
           {inner ++ [module_stmt(st, lex)], keep}
 
         %{"type" => "nil_node"}, acc ->
@@ -846,6 +948,16 @@ defmodule Corundum.Compiler.Namespaces do
 
     {inner, %{"type" => "statements_node", "body" => keep |> undefs(full) |> aliases(false), "line" => body["line"]}}
   end
+
+  defp on_class(%{"type" => "call_node", "receiver" => nil, "name" => n} = c, names, ref) do
+    c = Map.new(c, fn {k, v} -> {k, on_class(v, names, ref)} end)
+    if MapSet.member?(names, n), do: %{c | "receiver" => ref.(c["line"])}, else: c
+  end
+
+  defp on_class(%{"type" => t} = n, _names, _ref) when t in ~w(def_node class_node module_node block_node lambda_node), do: n
+  defp on_class(%{} = n, names, ref), do: Map.new(n, fn {k, v} -> {k, on_class(v, names, ref)} end)
+  defp on_class(l, names, ref) when is_list(l), do: Enum.map(l, &on_class(&1, names, ref))
+  defp on_class(x, _, _), do: x
 
   # A local variable in a class/module body (`ipv6 = Regexp.union(...)` used to
   # build constants below it) becomes a hidden constant of the namespace: it's
@@ -964,6 +1076,15 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => t} = st, {ds, cs} when t in ["__cvar_set", "__tvar_set"] ->
           {ds, cs ++ [module_stmt(st, lex)]}
 
+        # a class defined in `class << self` (`PendingType = Struct.new … do`):
+        # a constant of the enclosing namespace
+        %{"type" => t} = n, {ds, cs} when t in ["class_node", "module_node"] ->
+          {ds, cs ++ top(n, lex)}
+
+        # singleton-level DSL calls run at load time with self = the class
+        %{"type" => "call_node", "receiver" => nil, "name" => n} = st, {ds, cs} when n not in @class_declarations ->
+          {ds, cs ++ [module_stmt(st, lex)]}
+
         st, acc -> if declaration?(st), do: acc, else: raise(Unsupported, message: "class << body statement #{st["type"]} (line #{st["line"]})", line: st["line"])
       end)
 
@@ -1068,8 +1189,26 @@ defmodule Corundum.Compiler.Namespaces do
     {out, _} =
       Enum.reduce(stmts, {[], %{}}, fn st, {out, cur} ->
         case {st, alias_names(st)} do
+          # a concern's ClassMethods method overriding another concern's
+          # (`Attributes#attribute` calling super into
+          # `AttributeRegistration#attribute`): the earlier one stays as a
+          # hidden method, which the super calls
           {%{"type" => "def_node"} = d, _} ->
-            {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
+            case cur[key.(d)] do
+              %{"__mixin_cm" => true} = prev when d != prev ->
+                if calls_super?(d["body"]) do
+                  hidden = "__super_#{d["name"]}_#{System.unique_integer([:positive])}"
+                  prev2 = %{prev | "name" => hidden, "body" => pin_super(prev["body"], prev["name"])}
+                  d2 = %{d | "body" => rewrite_super(d["body"], hidden, forwarded_args(d["parameters"]))}
+                  out = Enum.map(out, &if(&1 === prev, do: prev2, else: &1))
+                  {[d2 | out], cur |> Map.put(key.(d), d2) |> Map.put(key.(prev2), prev2)}
+                else
+                  {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
+                end
+
+              _ ->
+                {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
+            end
 
           {_, nil} ->
             {[st | out], cur}

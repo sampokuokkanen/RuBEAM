@@ -79,6 +79,71 @@ defmodule Corundum.Desugar do
     end
   end
 
+  # `(@cache ||= {})[k] = v`, `(@list ||= []) << x`: the receiver is the
+  # variable just written, so the call goes through the variable (which a
+  # mutation then rebinds): `(@cache ||= {}; @cache[k] = v)`
+  def run(%{"type" => t, "receiver" => %{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => wt, "name" => var} = w]}}} = n)
+      when t in ["call_node", "index_or_write_node", "index_and_write_node", "index_operator_write_node"] and
+             wt in ["instance_variable_or_write_node", "local_variable_or_write_node", "instance_variable_write_node", "local_variable_write_node"] do
+    l = n["line"]
+    read_t = if String.starts_with?(wt, "instance"), do: "instance_variable_read_node", else: "local_variable_read_node"
+    read = %{"type" => read_t, "name" => var, "line" => l}
+    read = if read_t == "local_variable_read_node", do: Map.put(read, "depth", w["depth"] || 0), else: read
+
+    run(%{"type" => "parentheses_node", "line" => l,
+          "body" => %{"type" => "statements_node", "line" => l, "body" => [w, %{n | "receiver" => read}]}})
+  end
+
+  # a bare `public_send(:name=, v)` is a call on self that may update it: with
+  # the receiver explicit it takes the mutating path (self rebound)
+  def run(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => [_ | _]}} = c)
+      when n in ["send", "public_send", "__send__"] do
+    run(%{c | "receiver" => %{"type" => "self_node", "line" => c["line"]}})
+  end
+
+  # `def attribute(name, default: (no_default = true))`: a default that
+  # assigns other locals. The parameter defaults to a sentinel and the body
+  # starts by evaluating the default when it was used, so those locals are in
+  # the method's scope (nil when the argument was given)
+  def run(%{"type" => "def_node", "parameters" => %{} = ps} = d)
+      when is_map_key(ps, "optionals") and not is_map_key(d, "__defaults_hoisted") do
+    l = d["line"]
+    opts = ps["optionals"] || []
+    kws = ps["keywords"] || []
+
+    writes = fn v -> local_writes(v, []) end
+    hoist? = Enum.any?(opts ++ kws, fn p -> p["value"] != nil and writes.(p["value"]) != [] end)
+
+    if hoist? do
+      sentinel = %{"type" => "call_node", "name" => "__corundum_undef", "receiver" => nil, "arguments" => nil, "block" => nil, "line" => l}
+
+      {params, pre} =
+        Enum.map_reduce(opts ++ kws, [], fn p, pre ->
+          if p["value"] != nil and writes.(p["value"]) != [] do
+            n = p["name"]
+            rd = %{"type" => "local_variable_read_node", "name" => n, "line" => l}
+            test = %{"type" => "call_node", "name" => "__corundum_undef?", "receiver" => nil, "line" => l, "block" => nil,
+                     "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [rd]}}
+            nils = for w <- writes.(p["value"]), do: %{"type" => "local_variable_write_node", "name" => w, "line" => l, "value" => %{"type" => "nil_node", "line" => l}}
+            assign = %{"type" => "if_node", "line" => l, "predicate" => test, "subsequent" => nil,
+                       "statements" => %{"type" => "statements_node", "line" => l,
+                                         "body" => [%{"type" => "local_variable_write_node", "name" => n, "line" => l, "value" => p["value"]}]}}
+            {%{p | "value" => sentinel}, pre ++ nils ++ [assign]}
+          else
+            {p, pre}
+          end
+        end)
+
+      {opts2, kws2} = Enum.split(params, length(opts))
+      body = %{"type" => "statements_node", "line" => l, "body" => pre ++ ((d["body"] && d["body"]["body"]) || [])}
+      run(Map.put(%{d | "parameters" => %{ps | "optionals" => opts2, "keywords" => kws2}, "body" => body}, "__defaults_hoisted", true))
+    else
+      run2(Map.put(d, "__defaults_hoisted", true))
+    end
+  end
+
+  defp run2(d), do: run(d)
+
   # `def m(a, *r, x)`: parameters after the splat come off its end
   def run(%{"type" => "def_node", "parameters" => %{"posts" => [_ | _] = posts} = ps} = d) do
     l = d["line"]
@@ -249,4 +314,9 @@ defmodule Corundum.Desugar do
   defp next_with(%{"type" => _} = n, acc), do: Map.new(n, fn {k, v} -> {k, next_with(v, acc)} end)
   defp next_with(list, acc) when is_list(list), do: Enum.map(list, &next_with(&1, acc))
   defp next_with(other, _acc), do: other
+
+  defp local_writes(%{"type" => "local_variable_write_node", "name" => n} = w, acc), do: local_writes(w["value"], [n | acc])
+  defp local_writes(%{} = m, acc), do: Enum.reduce(Map.values(m), acc, &local_writes/2)
+  defp local_writes(l, acc) when is_list(l), do: Enum.reduce(l, acc, &local_writes/2)
+  defp local_writes(_, acc), do: Enum.uniq(acc)
 end

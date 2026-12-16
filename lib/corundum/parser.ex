@@ -700,7 +700,7 @@ defmodule Corundum.Parser do
   # Postfix: method calls, indexing, blocks
   # ===================================================================
 
-  @op_methods ~w(+ - * / % ** == != < > <= >= <=> === << >> ! [] & | ^ =~)
+  @op_methods ~w(+ - * / % ** == != < > <= >= <=> === << >> ! [] & | ^ =~ !~)
 
   defp postfix(e, st) do
     case peek(st) do
@@ -854,10 +854,10 @@ defmodule Corundum.Parser do
   defp arg_item(st, closer, pos, kw, blk) do
     case peek(st) do
       # bare `*` / `**` / `...`: the enclosing method's anonymous parameters
-      {:op, "*", l, _} when elem(hd(tl(st.toks)), 0) == :op and elem(hd(tl(st.toks)), 1) in [",", ")"] ->
+      {:op, "*", l, _} when elem(hd(tl(st.toks)), 0) == :op and elem(hd(tl(st.toks)), 1) in [",", ")", "]"] ->
         {[node("splat_node", l, %{"expression" => lvar("__anon_rest", l)}) | pos], kw, blk, skip1(st)}
 
-      {:op, "**", l, _} when elem(hd(tl(st.toks)), 0) == :op and elem(hd(tl(st.toks)), 1) in [",", ")"] ->
+      {:op, "**", l, _} when elem(hd(tl(st.toks)), 0) == :op and elem(hd(tl(st.toks)), 1) in [",", ")", "]"] ->
         {pos, [node("assoc_splat_node", l, %{"value" => lvar("__anon_kwrest", l)}) | kw], blk, skip1(st)}
 
       {:op, "...", l, _} when elem(hd(tl(st.toks)), 0) == :op and elem(hd(tl(st.toks)), 1) == ")" ->

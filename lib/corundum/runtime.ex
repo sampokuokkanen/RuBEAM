@@ -37,7 +37,13 @@ defmodule Corundum.Runtime do
 
   def mcall(env, {:class, _} = r, name, args, kw, blk, pos) do
     case I.user_method(r, name, env.program, true) do
-      {:compiled, mod, _, _} -> apply(mod, String.to_atom("rs_" <> name), [r, args, kw, blk])
+      {:compiled, mod, fun, _} ->
+        # a singleton method's mutating entry (rs_x), or Module's instance
+        # method (`class Module; def module_parent`) called on a class
+        rs = String.to_atom("rs_" <> name)
+        f = if function_exported?(mod, rs, 4), do: rs, else: fun
+        res = apply(mod, f, [r, args, kw, blk])
+        if f == rs, do: res, else: {res, r, Enum.map(pos, &Enum.at(args, &1))}
       _ -> {call(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
     end
   end
@@ -81,6 +87,68 @@ defmodule Corundum.Runtime do
     _ -> false
   end
 
+  @doc """
+  Methods defined at load time under a computed name (`define_method(name) { }`
+  in a class method run by a class-body DSL call): per class, name ->
+  {hidden static method, captured locals}. Written while the program boots,
+  read on dispatch misses (Interpreter.user_method).
+  """
+  def define_method(env, c, name, target, caps),
+    do: put_dyn(env.program.main, c, method_name(name, env), {:target, target, caps})
+
+  def method_name({:sym, n}, _env), do: n
+  def method_name(n, _env) when is_binary(n), do: n
+  def method_name(n, env), do: RubyError.raise!("TypeError", "#{I.inspect_value(n, env)} is not a symbol nor a string")
+
+  @doc """
+  A class's (or anonymous module's) methods defined while the program boots,
+  name -> entry:
+    * {:target, hidden, captured} — a computed-name define_method block,
+      compiled as the hidden method `hidden` taking `captured` first
+    * {:fn, mod, fun, mutating?} — compiled from source text (Corundum.Eval)
+  """
+  def put_dyn(main, c, name, entry) do
+    key = {:corundum_dm, main, c}
+    :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
+    {:sym, name}
+  end
+
+  # a class's singleton methods defined at boot: the table of "<c>.singleton"
+  def singleton_key(c), do: c <> ".singleton"
+
+  def dyn_table(main, c), do: :persistent_term.get({:corundum_dm, main, c}, %{})
+
+  # modules included at run time (`include Module.new`), latest first
+  def dyn_includes(main, c), do: :persistent_term.get({:corundum_dinc, main, c}, [])
+
+  def dyn_include(main, c, m) do
+    key = {:corundum_dinc, main, c}
+    :persistent_term.put(key, [m | List.delete(:persistent_term.get(key, []), m)])
+  end
+
+  def dyn_method(program, c, name) do
+    main = program.main
+
+    case :persistent_term.get({:corundum_dm, main, c}, nil) do
+      %{^name => e} -> {:dynamic, e}
+      _ -> Enum.find_value(dyn_includes(main, c), &dyn_method(program, &1, name))
+    end
+  end
+
+  # calling an entry: the plain value / the mutating form
+  def call_dyn(env, recv, {:target, t, caps}, args, kw, blk), do: I.call(recv, t, caps ++ args, kw, blk, env)
+  def call_dyn(_env, recv, {:fn, mod, fun, true}, args, kw, blk), do: elem(apply(mod, fun, [recv, args, kw, blk]), 0)
+  def call_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: apply(mod, fun, [recv, args, kw, blk])
+
+  def mutating_dyn(env, recv, {:target, t, caps}, args, kw, blk), do: mutating(env, recv, t, caps ++ args, kw, blk)
+
+  def mutating_dyn(_env, recv, {:fn, mod, fun, true}, args, kw, blk) do
+    {v, new, _} = apply(mod, fun, [recv, args, kw, blk])
+    {v, new, if(new === recv, do: :called, else: :mutated)}
+  end
+
+  def mutating_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: {apply(mod, fun, [recv, args, kw, blk]), recv, :called}
+
   def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, I.with_kw(args, kw), blk, env)
 
   @doc """
@@ -113,8 +181,15 @@ defmodule Corundum.Runtime do
             do: {binary_part(rest, 0, byte_size(rest) - 7), true},
             else: {rest, false}
 
-        case not plain? and Map.get(mut, name) do
-          inout when is_list(inout) ->
+        inout = not plain? and Map.get(mut, name)
+
+        case is_struct(s, Obj) and find_dyn(env.program, s, name) do
+          # defined while the program booted (define_method, module_eval)
+          {:dynamic, e} ->
+            {v, new, _} = mutating_dyn(env, s, e, a, k, b)
+            if is_list(inout), do: {v, new, Enum.map(inout, &Enum.at(a, &1))}, else: v
+
+          _ when is_list(inout) ->
             {v, s} = value_super(env, s, name, a, k, b)
             {v, s, Enum.map(inout, &Enum.at(a, &1))}
 
@@ -159,7 +234,33 @@ defmodule Corundum.Runtime do
 
   # a compiled class's own mutating method (`Headers#[]=`): keep the new self
   def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil do
+    case I.user_method(recv, name, env.program, false) do
+      {:dynamic, e} -> mutating_dyn(env, recv, e, args, kw, blk)
+      {:writer, iv} -> (v = hd(args); {v, %{recv | ivars: Map.put(recv.ivars, iv, v)}, :mutated})
+      found -> static_mutating(env, m, found, recv, name, args, kw, blk)
+    end
+  end
+
+  def mutating(env, recv, name, args, kw, blk) do
     if I.user_method(recv, name, env.program, false) do
+      {call(env, recv, name, args, kw, blk), recv, :called}
+    else
+      case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+        :none -> {call(env, recv, name, args, kw, blk), recv, :called}
+        {ret, new} -> {ret, new, :mutated}
+      end
+    end
+  end
+
+  def find_dyn(program, %Obj{} = s, name) do
+    case I.user_method(s, name, program, true) do
+      {:dynamic, _} = d -> d
+      _ -> nil
+    end
+  end
+
+  defp static_mutating(env, m, found, recv, name, args, kw, blk) do
+    if found do
       case Map.get(m.__mut__(), name) do
         nil ->
           {call(env, recv, name, args, kw, blk), recv, :called}
@@ -176,22 +277,106 @@ defmodule Corundum.Runtime do
     end
   end
 
-  def mutating(env, recv, name, args, kw, blk) do
-    if I.user_method(recv, name, env.program, false) do
-      {call(env, recv, name, args, kw, blk), recv, :called}
-    else
-      case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
-        :none -> {call(env, recv, name, args, kw, blk), recv, :called}
-        {ret, new} -> {ret, new, :mutated}
-      end
-    end
-  end
-
   defp builtin_mutating(env, recv, name, args, kw, blk) do
     case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
       :none -> {call(env, recv, name, args, kw, blk), recv, :called}
       {ret, new} -> {ret, new, :mutated}
     end
+  end
+
+  # `obj.public_send(m, record, ...)`: the method may update its arguments as
+  # well as obj (inout parameters, see Corundum.Mutation). Returns
+  # {value, new_obj, kind, new_args}, the args without the method name.
+  def send_inout(env, recv, [m | args], kw, blk) when is_binary(m) or (is_tuple(m) and elem(m, 0) == :sym) do
+    name = if is_binary(m), do: m, else: elem(m, 1)
+    inout = (is_struct(recv, Obj) and Map.get(apply(env.program.main, :__mut__, []), name)) || []
+
+    if inout != [] do
+      {v, new, outs} = mcall(env, recv, name, args, kw, blk, inout)
+      new_args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
+      {v, new, if(new !== recv, do: :mutated, else: :same), new_args}
+    else
+      {v, new, kind} = mutating(env, recv, name, args, kw, blk)
+      {v, new, kind, args}
+    end
+  end
+
+  def send_inout(env, recv, args, kw, blk) do
+    {v, new, kind} = mutating(env, recv, "send", args, kw, blk)
+    {v, new, kind, tl(args)}
+  end
+
+  # `coll[k].m(...)` changed the element: store it back (see write_through)
+  def write_index(_env, coll, _k, _new, kind) when kind not in [:mutated, :maybe], do: {nil, coll, kind}
+
+  def write_index(env, coll, k, new, :maybe) do
+    {cur, _, _} = mutating(env, coll, "[]", [k], nil, nil)
+    if cur === new, do: {nil, coll, :same}, else: write_index(env, coll, k, new, :mutated)
+  end
+
+  def write_index(env, coll, k, new, _kind) do
+    {_, c2, _} = mutating(env, coll, "[]=", [k, new], nil, nil)
+    {nil, c2, if(c2 === coll, do: :same, else: :mutated)}
+  end
+
+  # `x.r.m(...)` changed the value x.r returned: store it back into the
+  # attribute / memoized ivar behind the reader. (Not through an `r=` writer:
+  # a computed reader's writer may do something else entirely — Nokogiri's
+  # `children=` re-attaches nodes.)
+  # Returns {nil, new_x, kind} for rebinding x.
+  # (:maybe — a user method mutating by its name: nothing to write back to is fine)
+  def write_through(_env, outer, _r, _new, kind, _m) when kind not in [:mutated, :maybe], do: {nil, outer, kind}
+
+  def write_through(env, %Obj{} = outer, r, new, kind, m) do
+    iv = String.to_atom("@" <> r)
+    memo = :persistent_term.get({:corundum_memo_readers, env.program.main}, %{})
+
+    civ = memo_ivar(memo, outer, r, env)
+
+    cond do
+      # unchanged (a method guessed mutating by its name)
+      Map.get(outer.ivars, civ || iv, :__corundum_undef__) === new ->
+        {nil, outer, :same}
+
+      civ != nil ->
+        {nil, %{outer | ivars: Map.put(outer.ivars, civ, new)}, :mutated}
+
+      Map.has_key?(outer.ivars, iv) ->
+        {nil, %{outer | ivars: Map.put(outer.ivars, iv, new)}, :mutated}
+
+      kind == :maybe ->
+        {nil, outer, :same}
+
+      true ->
+        temp_mutation_error(m)
+    end
+  end
+
+  # class-level state (class_attribute, singleton readers): through the
+  # class's writer; the class value itself doesn't change
+  def write_through(env, {:class, c} = outer, r, new, kind, m) do
+    cond do
+      I.user_method(outer, r <> "=", env.program, true) != nil ->
+        I.call(outer, r <> "=", [new], nil, nil, env)
+        {nil, outer, :same}
+
+      :persistent_term.get({:corundum_civar, env.program.main, c, String.to_atom("@" <> r)}, :__corundum_undef__) != :__corundum_undef__ ->
+        set_civar(env.program.main, outer, String.to_atom("@" <> r), new)
+        {nil, outer, :same}
+
+      kind == :maybe ->
+        {nil, outer, :same}
+
+      true ->
+        temp_mutation_error(m)
+    end
+  end
+
+  def write_through(_env, outer, _r, _new, :maybe, _m), do: {nil, outer, :same}
+  def write_through(_env, _outer, _r, _new, _kind, m), do: temp_mutation_error(m)
+
+  defp memo_ivar(memo, %Obj{class: c}, r, env) do
+    Enum.find_value(Corundum.Values.ancestors(c, env.program), &memo[{&1, r}])
   end
 
   def temp_mutation_error(name),

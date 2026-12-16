@@ -127,7 +127,7 @@ defmodule Corundum.CLI do
         if Map.get(opts, :mode) == :compile, do: raise(Compiler.Unsupported, message: reason)
 
         if System.get_env("CORUNDUM_VERBOSE"),
-          do: IO.puts(:stderr, "corundum: interpreting (compiler: #{reason})")
+          do: IO.puts(:stderr, "corundum: interpreting (compiler: #{Corundum.Loader.locate_lines(reason)})")
 
         Interpreter.run(ast)
     end

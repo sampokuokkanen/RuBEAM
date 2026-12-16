@@ -616,10 +616,17 @@ defmodule Corundum.Loader do
 
 
 
+  # C-extension gems with no shim: as if not installed, so optional requires
+  # (`require "msgpack" rescue LoadError`) take their fallback
+  @c_extension_gems ~w(msgpack)
+
   defp resolve("require", name, file, load_path) do
     case Corundum.Native.shim(name) do
-      nil -> resolve_path(name, file, load_path)
-      src -> {:shim, src}
+      nil ->
+        if hd(String.split(name, "/")) in @c_extension_gems, do: nil, else: resolve_path(name, file, load_path)
+
+      src ->
+        {:shim, src}
     end
   end
 

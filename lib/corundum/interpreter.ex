@@ -963,7 +963,9 @@ defmodule Corundum.Interpreter do
   end
 
   def user_method({:class, c}, name, program, allow_private) do
-    find_in_chain(c, program, fn k -> Map.get(k.smethods, name) end) ||
+    find_in_chain(c, program, fn k ->
+      Map.get(k.smethods, name) || (is_map_key(program, :main) && Corundum.Runtime.dyn_method(program, Corundum.Runtime.singleton_key(k.name), name))
+    end) ||
       # a class is a Class and a Module: their reopenings (`class Module; def module_parent`)
       Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && public_method(Map.get(program.classes[k].methods, name), allow_private) end) ||
       (allow_private && find_in_chain("Object", program, fn k -> Map.get(k.methods, name) end)) ||
@@ -975,13 +977,23 @@ defmodule Corundum.Interpreter do
     found =
       find_in_chain(Values.class_of(recv), program, fn k ->
         Map.get(k.methods, name) ||
-          if(List.keymember?(k.attrs, name, 0), do: {:reader, String.to_atom("@" <> name)})
+          if(List.keymember?(k.attrs, name, 0), do: {:reader, String.to_atom("@" <> name)}) ||
+          writer(k.attrs, name) ||
+          (is_map_key(program, :main) && Corundum.Runtime.dyn_method(program, k.name, name))
       end)
 
     case found do
       %Method{private: true} when not allow_private -> nil
       {:compiled, _, _, true} when not allow_private -> nil
       other -> other
+    end
+  end
+
+  # `attr_accessor :x`'s x= (compiled inline at static call sites)
+  defp writer(attrs, name) do
+    if String.ends_with?(name, "=") do
+      a = String.trim_trailing(name, "=")
+      if Enum.any?(attrs, &match?({^a, :accessor}, &1)), do: {:writer, String.to_atom("@" <> a)}
     end
   end
 
@@ -999,7 +1011,10 @@ defmodule Corundum.Interpreter do
   end
 
   defp invoke_value({:compiled, mod, fun, _}, recv, args, kw, blk, _env), do: apply(mod, fun, [recv, args, kw, blk])
+  defp invoke_value({:dynamic, e}, recv, args, kw, blk, env), do: Corundum.Runtime.call_dyn(env, recv, e, args, kw, blk)
   defp invoke_value({:reader, iv}, %Obj{ivars: ivars}, [], nil, _blk, _env), do: Map.get(ivars, iv)
+
+  defp invoke_value({:writer, _}, _recv, [v], nil, _blk, _env), do: v
 
   defp invoke_value({:reader, iv}, _recv, args, _kw, _blk, _env),
     do: RubyError.raise!("ArgumentError", "wrong number of arguments (given #{length(args)}, expected 0) for #{iv}")
@@ -1036,7 +1051,7 @@ defmodule Corundum.Interpreter do
 
   def construct(c, args, kw, blk, env) do
     # a reopened Hash/Array/String is still built by the core
-    compiled = match?(%{mod: m} when m != nil, env.program.classes[c]) and c not in ["Array", "Hash", "String", "Object", "Regexp", "Range"]
+    compiled = match?(%{mod: m} when m != nil, env.program.classes[c]) and c not in ["Array", "Hash", "String", "Object", "Regexp", "Range", "Module"]
 
     cond do
       compiled ->
@@ -1046,7 +1061,7 @@ defmodule Corundum.Interpreter do
         Builtins.new_builtin(c, with_kw(args, kw), blk, env)
 
       # builtins whose `new` is a class method (Regexp.new(src, opts), Range.new(a, b))
-      c in ["Regexp", "Range"] ->
+      c in ["Regexp", "Range", "Module"] ->
         Builtins.call({:class, c}, "new", with_kw(args, kw), blk, env)
 
       Values.builtin?(c) and not Values.subclass?(c, "Exception", env.program) ->
