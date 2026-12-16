@@ -1,0 +1,168 @@
+"root" GET / {controller: "home", action: "index"} {}
+"avatar_user" GET /users/:id/avatar(.:format) {controller: "users", action: "avatar"} {}
+"ban_user" POST /users/:id/ban(.:format) {controller: "users", action: "ban"} {}
+"search_users" GET /users/search(.:format) {controller: "users", action: "search"} {}
+"post_comments" GET /posts/:post_id/comments(.:format) {controller: "comments", action: "index"} {}
+nil POST /posts/:post_id/comments(.:format) {controller: "comments", action: "create"} {}
+"user_posts" GET /users/:user_id/posts(.:format) {controller: "posts", action: "index"} {}
+nil POST /users/:user_id/posts(.:format) {controller: "posts", action: "create"} {}
+"new_user_post" GET /users/:user_id/posts/new(.:format) {controller: "posts", action: "new"} {}
+"edit_post" GET /posts/:id/edit(.:format) {controller: "posts", action: "edit"} {}
+"post" GET /posts/:id(.:format) {controller: "posts", action: "show"} {}
+nil PATCH /posts/:id(.:format) {controller: "posts", action: "update"} {}
+nil PUT /posts/:id(.:format) {controller: "posts", action: "update"} {}
+nil DELETE /posts/:id(.:format) {controller: "posts", action: "destroy"} {}
+"stats_user" GET /users/:id/stats(.:format) {controller: "users", action: "stats"} {}
+"users" GET /users(.:format) {controller: "users", action: "index"} {}
+nil POST /users(.:format) {controller: "users", action: "create"} {}
+"new_user" GET /users/new(.:format) {controller: "users", action: "new"} {}
+"edit_user" GET /users/:id/edit(.:format) {controller: "users", action: "edit"} {}
+"user" GET /users/:id(.:format) {controller: "users", action: "show"} {}
+nil PATCH /users/:id(.:format) {controller: "users", action: "update"} {}
+nil PUT /users/:id(.:format) {controller: "users", action: "update"} {}
+nil DELETE /users/:id(.:format) {controller: "users", action: "destroy"} {}
+"new_session" GET /session/new(.:format) {controller: "sessions", action: "new"} {}
+"session" DELETE /session(.:format) {controller: "sessions", action: "destroy"} {}
+nil POST /session(.:format) {controller: "sessions", action: "create"} {}
+"photos" GET /pics(.:format) {controller: "photos", action: "index"} {}
+nil POST /pics(.:format) {controller: "photos", action: "create"} {}
+"new_photo" GET /pics/new(.:format) {controller: "photos", action: "new"} {}
+"edit_photo" GET /pics/:slug/edit(.:format) {controller: "photos", action: "edit"} {slug: /[a-z-]+/}
+"photo" GET /pics/:slug(.:format) {controller: "photos", action: "show"} {slug: /[a-z-]+/}
+nil PATCH /pics/:slug(.:format) {controller: "photos", action: "update"} {slug: /[a-z-]+/}
+nil PUT /pics/:slug(.:format) {controller: "photos", action: "update"} {slug: /[a-z-]+/}
+"tag" GET /tags/:id(.:format) {controller: "tags", action: "show"} {}
+"label" GET /labels/:id(.:format) {controller: "labels", action: "show"} {}
+"admin_root" GET /admin(.:format) {controller: "admin/dashboard", action: "show"} {}
+"admin_users" GET /admin/users(.:format) {controller: "admin/users", action: "index"} {}
+"admin_user" GET /admin/users/:id(.:format) {controller: "admin/users", action: "show"} {}
+"admin_reports" GET /admin/r/daily/:year-:month(.:format) {controller: "admin/reports/sales", action: "daily"} {year: /\d{4}/}
+"about" GET (/:locale)/about(.:format) {controller: "pages", action: "about"} {locale: /en|fi/}
+"api_things" GET /api/things(.:format) {format: :json, controller: "api/things", action: "index"} {}
+"api_thing" GET /api/things/:id(.:format) {format: :json, controller: "api/things", action: "show"} {}
+"new_car" GET /cars/uusi(.:format) {controller: "cars", action: "new"} {}
+"edit_car" GET /cars/:id/muokkaa(.:format) {controller: "cars", action: "edit"} {}
+"tablet" GET /tablet(.:format) {} {}
+nil GET /tablet(.:format) {} {}
+"sub" GET /sub(.:format) {subdomain: "api"} {}
+nil GET /pass/:x(.:format) {} {}
+nil GET /pass/*rest {} {}
+"both" GET|POST /both(.:format) {} {}
+"any"  /any(.:format) {} {}
+nil GET /v:major.:minor/:file.txt(.:format) {} {}
+"opt" GET /opt(/:a(/:b))(.:format) {} {}
+"lam" GET /lam(.:format) {} {}
+nil GET /old/:id(.:format) {} {}
+"older" GET /older(.:format) {status: 302} {}
+"blog"  /blog {} {}
+"other_blog"  /other {} {}
+GET / [["/", {controller: "home", action: "index"}]]
+GET /users [["/users(.:format)", {controller: "users", action: "index"}]]
+GET /users/new [["/users/new(.:format)", {controller: "users", action: "new"}], ["/users/:id(.:format)", {controller: "users", action: "show", id: "new"}]]
+GET /users/7 [["/users/:id(.:format)", {controller: "users", action: "show", id: "7"}]]
+GET /users/7.xml [["/users/:id(.:format)", {controller: "users", action: "show", id: "7", format: "xml"}]]
+GET /users/7/edit [["/users/:id/edit(.:format)", {controller: "users", action: "edit", id: "7"}]]
+GET /users/7/avatar [["/users/:id/avatar(.:format)", {controller: "users", action: "avatar", id: "7"}]]
+GET /users/search [["/users/search(.:format)", {controller: "users", action: "search"}], ["/users/:id(.:format)", {controller: "users", action: "show", id: "search"}]]
+GET /users/7/stats [["/users/:id/stats(.:format)", {controller: "users", action: "stats", id: "7"}]]
+GET /users/7/posts [["/users/:user_id/posts(.:format)", {controller: "posts", action: "index", user_id: "7"}]]
+GET /posts/3 [["/posts/:id(.:format)", {controller: "posts", action: "show", id: "3"}]]
+GET /posts/3/comments [["/posts/:post_id/comments(.:format)", {controller: "comments", action: "index", post_id: "3"}]]
+GET /session/new [["/session/new(.:format)", {controller: "sessions", action: "new"}]]
+GET /pics/blue-sky [["/pics/:slug(.:format)", {controller: "photos", action: "show", slug: "blue-sky"}]]
+GET /pics/Blue []
+GET /pics/blue-sky/edit [["/pics/:slug/edit(.:format)", {controller: "photos", action: "edit", slug: "blue-sky"}]]
+GET /tags/4 [["/tags/:id(.:format)", {controller: "tags", action: "show", id: "4"}]]
+GET /labels/4 [["/labels/:id(.:format)", {controller: "labels", action: "show", id: "4"}]]
+GET /admin [["/admin(.:format)", {controller: "admin/dashboard", action: "show"}]]
+GET /admin/users [["/admin/users(.:format)", {controller: "admin/users", action: "index"}]]
+GET /admin/users/2 [["/admin/users/:id(.:format)", {controller: "admin/users", action: "show", id: "2"}]]
+GET /admin/r/daily/2026-12 [["/admin/r/daily/:year-:month(.:format)", {controller: "admin/reports/sales", action: "daily", year: "2026", month: "12"}]]
+GET /admin/r/daily/26-12 []
+GET /about [["(/:locale)/about(.:format)", {controller: "pages", action: "about"}]]
+GET /en/about [["(/:locale)/about(.:format)", {controller: "pages", action: "about", locale: "en"}]]
+GET /fi/about [["(/:locale)/about(.:format)", {controller: "pages", action: "about", locale: "fi"}]]
+GET /sv/about []
+GET /api/things [["/api/things(.:format)", {format: :json, controller: "api/things", action: "index"}]]
+GET /api/things/1.xml [["/api/things/:id(.:format)", {format: "xml", controller: "api/things", action: "show", id: "1"}]]
+GET /cars/uusi [["/cars/uusi(.:format)", {controller: "cars", action: "new"}]]
+GET /cars/1/muokkaa [["/cars/:id/muokkaa(.:format)", {controller: "cars", action: "edit", id: "1"}]]
+GET /both [["/both(.:format)", {}]]
+GET /any [["/any(.:format)", {}]]
+GET /v1.2/read.txt [["/v:major.:minor/:file.txt(.:format)", {major: "1", minor: "2", file: "read"}]]
+GET /v1/read.txt []
+GET /opt [["/opt(/:a(/:b))(.:format)", {}]]
+GET /opt/1 [["/opt(/:a(/:b))(.:format)", {a: "1"}]]
+GET /opt/1/2 [["/opt(/:a(/:b))(.:format)", {a: "1", b: "2"}]]
+GET /opt/1/2/3 []
+GET /opt/1.json [["/opt(/:a(/:b))(.:format)", {a: "1", format: "json"}]]
+GET /blog [["/blog", {}]]
+GET /blog/a/b.c [["/blog", {}]]
+GET /blogger []
+GET /blog.rss [["/blog", {}]]
+GET /other/ [["/other", {}]]
+GET /users/7/ []
+GET /users//7 []
+GET /users/a.b.c []
+GET /users/%2F [["/users/:id(.:format)", {controller: "users", action: "show", id: "/"}]]
+GET /users/%C3%A4 [["/users/:id(.:format)", {controller: "users", action: "show", id: "ä"}]]
+POST /users [["/users(.:format)", {controller: "users", action: "create"}]]
+POST /session [["/session(.:format)", {controller: "sessions", action: "create"}]]
+POST /both [["/both(.:format)", {}]]
+POST /any [["/any(.:format)", {}]]
+POST /users/7/ban [["/users/:id/ban(.:format)", {controller: "users", action: "ban", id: "7"}]]
+POST /users/7 []
+PATCH /users/7 [["/users/:id(.:format)", {controller: "users", action: "update", id: "7"}]]
+PUT /users/7 [["/users/:id(.:format)", {controller: "users", action: "update", id: "7"}]]
+DELETE /users/7 [["/users/:id(.:format)", {controller: "users", action: "destroy", id: "7"}]]
+DELETE /session [["/session(.:format)", {controller: "sessions", action: "destroy"}]]
+HEAD /users/7 [["/users/:id(.:format)", {controller: "users", action: "show", id: "7"}]]
+OPTIONS /any [["/any(.:format)", {}]]
+/tablet -> 200  desktop
+/tablet -> 200  {}
+http://api.example.org/sub -> 200  {subdomain: "api"}
+http://www.example.org/sub -> 404  Not Found
+/pass/a -> 200  {rest: "a"}
+/pass/a/b.c -> 200  {rest: "a/b.c"}
+/lam?ok=1 -> 200  {}
+/lam -> 404  Not Found
+/old/5 -> 301 http://example.org/users/5 
+/older -> 301 http://example.org/new?from=/older 
+/blog/x/y -> 200  blog script=/blog path=/x/y
+/other -> 200  blog script=/other path=/
+/nothing -> 404  Not Found
+"/users"
+"/users/5"
+"/users/5/edit"
+"/users/5/posts?page=2"
+"/posts/1"
+"/posts/1/comments#c"
+"/users/1/avatar"
+"/users/search?q=a+b"
+"/session/new"
+"/pics/sky"
+"/admin"
+"/admin/users/3"
+"/about"
+"/fi/about"
+"/api/things/4"
+"/cars/uusi"
+"/opt"
+"/opt/1"
+"/opt/1/2"
+"/"
+"https://x.org/"
+"https://example.org/home"
+"/home"
+"https://cdn.example.org/a.js"
+"/both.xml"
+"http://h.org:3000/users/1/"
+ActionController::UrlGenerationError: No route matches {action: "show", controller: "users"}, missing required keys: [:id]
+ActionController::UrlGenerationError: No route matches {action: "show", controller: "photos", slug: "UPPER"}, possible unmatched constraints: [:slug]
+NoMethodError
+true
+false
+["/users/3", [:x]]
+"/admin/users"
+Using a dynamic :controller segment in a route is not supported: /x/:controller(.:format). Specify the controller and action explicitly, e.g. `get "/photos/:id", to: "photos#show"`.
+Route `resources :a` - :only and :except must include only [:index, :create, :new, :show, :update, :destroy, :edit], but also included [:bogus]

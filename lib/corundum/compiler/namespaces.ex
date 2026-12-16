@@ -709,7 +709,7 @@ defmodule Corundum.Compiler.Namespaces do
               [st]
           end)
 
-        body = body |> chain_copied_supers() |> apply_links(links)
+        body = body |> chain_copied_supers() |> apply_links(links) |> comparable_eq()
 
         # class methods from `extend M` in the class body and from included
         # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
@@ -738,6 +738,25 @@ defmodule Corundum.Compiler.Namespaces do
 
   # core modules: nothing to copy (the class defines the methods), but is_a? sees them
   defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
+
+  # Comparable#== goes by `<=>`
+  defp comparable_eq(body) do
+    includes? =
+      Enum.any?(body, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => ms}} -> Enum.any?(ms, &(path_name(&1) == "Comparable"))
+        _ -> false
+      end)
+
+    defines? = fn m -> Enum.any?(body, &match?(%{"type" => "def_node", "receiver" => nil, "name" => ^m}, &1)) end
+
+    if includes? and defines?.("<=>") and not defines?.("==") do
+      src = "def ==(other)\n  return true if equal?(other)\n  r = (self <=> other)\n  r ? r == 0 : false\nend"
+      [d] = Corundum.Parser.parse_string!(src, "(Comparable)")["statements"]["body"]
+      body ++ [d]
+    else
+      body
+    end
+  end
 
   defp builtin_mixin(name) when name in ["Enumerable", "Comparable"], do: name
   defp builtin_mixin(_), do: nil
@@ -1300,6 +1319,8 @@ defmodule Corundum.Compiler.Namespaces do
        when n in ~w(private public protected private_constant deprecate_constant module_function private_class_method public_class_method ruby2_keywords),
        do: true
 
+  # (the methods work without their deprecation warning)
+  defp declaration?(%{"type" => "call_node", "name" => "deprecate_methods"}), do: true
   defp declaration?(_), do: false
 
   # `undef :x` hides an inherited method: a method that raises NoMethodError

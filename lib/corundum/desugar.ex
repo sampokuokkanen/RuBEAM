@@ -40,6 +40,35 @@ defmodule Corundum.Desugar do
     run(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node", "line" => l}, "body" => body, "line" => l})
   end
 
+  # `singleton_class.attr_accessor :a`, `singleton_class.delegate …`: the same in
+  # `class << self`
+  def run(%{"type" => "call_node", "name" => m, "block" => nil, "arguments" => %{"arguments" => [%{"type" => "symbol_node"} | _]},
+            "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil, "arguments" => nil}} = n)
+      when m in ["attr_accessor", "attr_reader", "attr_writer", "delegate"] do
+    l = n["line"]
+    run(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node", "line" => l}, "line" => l,
+          "body" => %{"type" => "statements_node", "body" => [%{n | "receiver" => nil}], "line" => l}})
+  end
+
+  # `names = singleton_class.attr_accessor :a, :b` and later `*names` in the same
+  # module body: the method names themselves
+  def run(%{"type" => "statements_node", "body" => [_ | _] = body} = s) when not is_map_key(s, "__acc") do
+    s = Map.put(s, "__acc", true)
+
+    case Enum.split_while(body, &(accessor_names(&1) == nil)) do
+      {_, []} ->
+        run(s)
+
+      {before, [w | rest]} ->
+        syms = Enum.map(accessor_names(w), &%{"type" => "symbol_node", "unescaped" => &1, "line" => w["line"]})
+        run(%{s | "body" => before ++ [w["value"] | splice(rest, w["name"], syms)]})
+    end
+  end
+
+  # `xs.each.with_object(memo) { … }`
+  def run(%{"type" => "call_node", "name" => "with_object", "receiver" => %{"type" => "call_node"}, "block" => %{"type" => "block_node"}} = n),
+    do: run(%{n | "name" => "each_with_object"})
+
   # `binding.local_variable_get(:if)` (a keyword parameter named like a
   # keyword): the local itself
   def run(%{"type" => "call_node", "name" => "local_variable_get", "block" => nil,
@@ -98,11 +127,37 @@ defmodule Corundum.Desugar do
   # `h[a][b] ||= v` -> `h[a][b] || (h[a][b] = v)` (and &&=, op=) when the
   # receiver is itself an index: the assignment then goes through the index
   # chain, which rebinds h (keys must be side-effect free: they're read twice)
-  def run(%{"type" => t, "receiver" => %{"type" => "call_node", "name" => "[]"} = r} = n)
-      when t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node"] do
+  # The same for a bare reader (`options[k] ||= v`), and for `x[k] &&= v`.
+  def run(%{"type" => t, "receiver" => %{"type" => rt} = r} = n)
+      when (t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node"] and rt == "call_node" and
+              (:erlang.map_get("name", r) == "[]" or
+                 (:erlang.map_get("receiver", r) == nil and :erlang.map_get("arguments", r) == nil and :erlang.map_get("block", r) == nil))) or
+             (t == "index_and_write_node" and rt in ["local_variable_read_node", "instance_variable_read_node"]) do
     args = (n["arguments"] && n["arguments"]["arguments"]) || []
 
-    if Enum.all?([r | args], &pure?/1) do
+    bare? = rt == "call_node" and r["name"] != "[]"
+    plain_args? = Enum.all?(args, &(&1["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"]))
+
+    if plain_args? and not Enum.all?(args, &pure?/1) and (bare? or pure?(r)) do
+      # the key is worked out once: `options[node.name.to_sym] ||= v`
+      l = n["line"]
+
+      {writes, reads} =
+        args
+        |> Enum.map(fn a ->
+          if pure?(a) do
+            {nil, a}
+          else
+            t = "__key_#{System.unique_integer([:positive])}"
+            {%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => l}, %{"type" => "local_variable_read_node", "name" => t, "line" => l}}
+          end
+        end)
+        |> Enum.unzip()
+
+      body = Enum.reject(writes, &is_nil/1) ++ [put_in(n, ["arguments", "arguments"], reads)]
+      run(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => body, "line" => l}})
+    else
+    if Enum.all?(if(bare?, do: args, else: [r | args]), &pure?/1) do
       l = n["line"]
       read = %{"type" => "call_node", "name" => "[]", "receiver" => r, "block" => nil, "line" => l,
                "arguments" => %{"type" => "arguments_node", "arguments" => args, "line" => l}}
@@ -120,6 +175,7 @@ defmodule Corundum.Desugar do
       |> run()
     else
       Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
     end
   end
 
@@ -356,6 +412,30 @@ defmodule Corundum.Desugar do
   defp pure?(_), do: false
 
   defp has_next?(%{"type" => "next_node"}), do: true
+  defp accessor_names(%{"type" => "local_variable_write_node",
+                        "value" => %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil},
+                                     "arguments" => %{"arguments" => args}}}) when m in ["attr_accessor", "attr_reader", "attr_writer"] do
+    if Enum.all?(args, &(&1["type"] == "symbol_node")) do
+      for %{"unescaped" => a} <- args, n <- %{"attr_accessor" => [a, a <> "="], "attr_reader" => [a], "attr_writer" => [a <> "="]}[m], do: n
+    end
+  end
+
+  defp accessor_names(_), do: nil
+
+  # the list's elements in place of `*name`
+  defp splice(l, name, syms) when is_list(l) do
+    Enum.flat_map(l, fn
+      %{"type" => "splat_node", "expression" => %{"type" => "local_variable_read_node", "name" => ^name}} -> syms
+      x -> [splice(x, name, syms)]
+    end)
+  end
+
+  defp splice(%{"type" => "local_variable_read_node", "name" => name} = r, name, syms),
+    do: %{"type" => "array_node", "elements" => syms, "line" => r["line"]}
+
+  defp splice(%{} = m, name, syms), do: Map.new(m, fn {k, v} -> {k, splice(v, name, syms)} end)
+  defp splice(x, _, _), do: x
+
   defp own_name(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => nil} = c, n) when m in ["__method__", "__callee__"],
     do: %{"type" => "symbol_node", "unescaped" => n, "line" => c["line"], "__name" => m}
 

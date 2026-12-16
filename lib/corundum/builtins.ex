@@ -462,6 +462,12 @@ defmodule Corundum.Builtins do
     do: (k = max(length(a) - n, 0); {Enum.drop(a, k), Enum.take(a, k)})
   def mutate(a, op, [n], _, _) when is_list(a) and op in ["shift", "pop"] and is_integer(n), do: err("ArgumentError", "negative array size")
 
+  # with a block: its value when there's nothing to delete
+  def mutate(v, "delete", [x], blk, env) when blk != nil and (is_list(v) or (is_tuple(v) and elem(v, 0) == :hash)) do
+    found? = if is_list(v), do: Enum.any?(v, &(&1 == x)), else: I.call(v, "key?", [x], nil, nil, env)
+    if found?, do: mutate(v, "delete", [x], nil, env), else: {I.call_block(blk, [x], env), v}
+  end
+
   def mutate(a, "delete", [x], _, _) when is_list(a),
     do: if(Enum.any?(a, &(&1 == x)), do: {x, Enum.reject(a, &(&1 == x))}, else: {nil, a})
 
@@ -1149,9 +1155,10 @@ defmodule Corundum.Builtins do
     |> Enum.flat_map(fn {:class, n} = k -> [k | klass(n, "descendants", [], blk, env)] end)
   end
 
-  defp klass(c, "respond_to?", [m | _], _, env) do
-    name = elem(m, 1)
-    I.user_method({:class, c}, name, env.program, true) != nil or name in ~w(new name to_s inspect class superclass ancestors instance_methods method_defined? const_get === == allocate)
+  defp klass(c, "respond_to?", [m | rest], _, env) do
+    name = const_str(m)
+    # (a top-level method is a private one of every object)
+    I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or name in ~w(new name to_s inspect class superclass ancestors instance_methods method_defined? const_get === == allocate)
   end
 
   defp klass("Dir", n, [p | _], blk, env) when n in ["foreach", "each_child"] do
@@ -2537,6 +2544,7 @@ defmodule Corundum.Builtins do
 
   defp generic(%Obj{} = r, "respond_to?", [{:sym, m} | rest], _, env) do
     (I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))) or
+      (t?(List.first(rest)) and I.user_method(r, m, env.program, true) != nil) or
       (I.user_method(r, "respond_to_missing?", env.program, false) != nil and
          t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
   end
@@ -2626,7 +2634,30 @@ defmodule Corundum.Builtins do
   @spec_re ~r/%[-+0 #]*\d*(?:\.\d+)?[sdifxXobepcg%]/
   @spec_parts ~r/^%([-+0 #]*)(\d*)(?:\.(\d+))?(.)$/
 
-  def format(fmt, args, env) do
+  # `%{name}` and `%<name>05.2f`, from a hash
+  @named_re ~r/%%|%([-+0 #]*\d*)(?:<(\w+)>([-+0 #]*\d*(?:\.\d+)?[a-zA-Z])|\{(\w*)\})/
+
+  def format(fmt, [{:hash, _} = h] = args, env) do
+    if Regex.match?(~r/%[-+0 #]*\d*[<{]/, fmt) do
+      get = fn name, ref ->
+        k = {:sym, name}
+        if not I.call(h, "key?", [k], nil, nil, env), do: err("KeyError", "key#{ref} not found")
+        I.call(h, "[]", [k], nil, nil, env)
+      end
+
+      Regex.replace(@named_re, fmt, fn
+        "%%", _, _, _, _ -> "%"
+        _, flags, name, conv, "" when name != "" -> fmt_one("%" <> flags <> conv, get.(name, "<#{name}>"), env)
+        _, flags, _, _, name -> v = str(get.(name, "{#{name}}"), env); if(flags == "", do: v, else: fmt_one("%" <> flags <> "s", v, env))
+      end)
+    else
+      format_args(fmt, args, env)
+    end
+  end
+
+  def format(fmt, args, env), do: format_args(fmt, args, env)
+
+  defp format_args(fmt, args, env) do
     {out, _} =
       Regex.split(@spec_re, fmt, include_captures: true)
       |> Enum.map_reduce(args, fn
@@ -2644,6 +2675,22 @@ defmodule Corundum.Builtins do
 
     IO.iodata_to_binary(out)
   end
+
+  # %f rounds the exact value, and an exact half to even (2.25 -> "2.2")
+  defp fmt_f(v, p) when is_number(v) do
+    {n, d} = if is_integer(v), do: {v, 1}, else: Float.ratio(v)
+    neg? = n < 0 or (is_float(v) and <<v::float>> == <<-0.0::float>>)
+    n = abs(n) * Integer.pow(10, p)
+    q = div(n, d)
+    r2 = 2 * rem(n, d)
+    q = if r2 > d or (r2 == d and rem(q, 2) == 1), do: q + 1, else: q
+    s = q |> Integer.to_string() |> String.pad_leading(p + 1, "0")
+    {i, f} = String.split_at(s, -p)
+    s = if p == 0, do: s, else: i <> "." <> f
+    if neg?, do: "-" <> s, else: s
+  end
+
+  defp fmt_f(v, p), do: :erlang.float_to_binary(v * 1.0, decimals: p)
 
   # %g: %e when the exponent is < -4 or >= precision, else %f; trailing zeros dropped
   defp fmt_g(v, p) do
@@ -2677,7 +2724,7 @@ defmodule Corundum.Builtins do
         "s" -> (s = str(v, env); if prec, do: String.slice(s, 0, prec), else: s)
         "p" -> insp(v, env)
         c when c in ["d", "i"] -> Integer.to_string(trunc(v))
-        "f" -> :erlang.float_to_binary(v * 1.0, decimals: prec || 6)
+        "f" -> fmt_f(v, prec || 6)
         "e" -> :io_lib.format(~c"~.#{(prec || 6) + 1}e", [v * 1.0]) |> to_string()
         "x" -> String.downcase(Integer.to_string(trunc(v), 16))
         "X" -> Integer.to_string(trunc(v), 16)

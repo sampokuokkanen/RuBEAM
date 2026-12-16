@@ -1806,7 +1806,7 @@ defmodule Corundum.Compiler do
 
   defp c_stmt(%{"type" => "if_node"} = n, ctx), do: c_if(n["predicate"], n["statements"], n["subsequent"], ctx, :discard)
   defp c_stmt(%{"type" => "unless_node"} = n, ctx), do: c_if(n["predicate"], n["else_clause"], n["statements"], ctx, :discard)
-  defp c_stmt(%{"type" => "case_node"} = n, ctx), do: c_case(n, ctx, :discard)
+  defp c_stmt(%{"type" => "case_node"} = n, ctx), do: if(n2 = case_as_if(n), do: c_stmt(n2, ctx), else: c_case(n, ctx, :discard))
   defp c_stmt(n, ctx), do: c(n, ctx)
 
   # --- vec-mode locals (spike) ---------------------------------------------
@@ -2085,7 +2085,7 @@ defmodule Corundum.Compiler do
     {quote(do: if(unquote(pq), do: unquote(b2), else: unquote(b1))), ctx}
   end
 
-  defp c_tail(%{"type" => "case_node"} = n, ctx, tail), do: c_case(n, ctx, tail)
+  defp c_tail(%{"type" => "case_node"} = n, ctx, tail), do: if(n2 = case_as_if(n), do: c_tail(n2, ctx, tail), else: c_case(n, ctx, tail))
 
   defp c_tail(n, ctx, :mut) do
     # bindings made by the value (e.g. a mutating call on self) flow into the tuple
@@ -2432,10 +2432,50 @@ defmodule Corundum.Compiler do
   # --- control flow -------------------------------------------------------
   defp node("if_node", n, ctx), do: c_if(n["predicate"], n["statements"], n["subsequent"], ctx, false)
   defp node("unless_node", n, ctx), do: c_if(n["predicate"], n["else_clause"], n["statements"], ctx, false)
-  defp node("case_node", n, ctx), do: c_case(n, ctx, false)
+  defp node("case_node", n, ctx) do
+    case case_as_if(n) do
+      nil -> c_case(n, ctx, false)
+      n2 -> c(n2, ctx)
+    end
+  end
+
   defp node("while_node", n, ctx), do: c_while(n, ctx, false)
   defp node("until_node", n, ctx), do: c_while(n, ctx, true)
   defp node("for_node", n, ctx), do: c_for(n, ctx)
+
+  # `when (t = next_token) && …`, `when @s.skip(/x/)`: a condition that changes
+  # variables, which the later conditions and the bodies see. As `if`/`elsif`.
+  defp case_as_if(%{"conditions" => whens} = n) do
+    conds = Enum.flat_map(whens, &(&1["conditions"] || []))
+
+    if MapSet.size(assigned(conds)) > 0 and Enum.all?(conds, &(&1["type"] != "splat_node")) do
+      l = n["line"]
+      subj = "__case_#{System.unique_integer([:positive])}"
+
+      test = fn c ->
+        if n["predicate"],
+          do: %{"type" => "call_node", "receiver" => c, "name" => "===", "block" => nil, "line" => c["line"],
+                "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "local_variable_read_node", "name" => subj, "line" => l}]}},
+          else: c
+      end
+
+      chain =
+        Enum.reduce(Enum.reverse(whens), n["else_clause"], fn w, rest ->
+          [c | cs] = Enum.map(w["conditions"], test)
+          pred = Enum.reduce(cs, c, &%{"type" => "or_node", "left" => &2, "right" => &1, "line" => w["line"]})
+          %{"type" => "if_node", "predicate" => pred, "statements" => w["statements"], "subsequent" => rest, "line" => w["line"]}
+        end)
+
+      if n["predicate"] do
+        stmts = [%{"type" => "local_variable_write_node", "name" => subj, "value" => n["predicate"], "line" => l}, chain]
+        %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
+      else
+        chain
+      end
+    end
+  end
+
+  defp case_as_if(_), do: nil
 
   # `a && (x = …)` / `a || b.mutate!`: the right side rebinds variables, so it
   # compiles as the equivalent `if`, which threads them through both branches
@@ -2939,7 +2979,8 @@ defmodule Corundum.Compiler do
   # Ruby's lexical lookup: innermost namespace first, then outwards, then top level.
   # Ruby: lexical scopes first, then the ancestors of the innermost class.
   defp resolve_const(name, ctx) do
-    known = &(Map.has_key?(ctx.classes, &1) or MapSet.member?(ctx.consts, &1))
+    # (core constants too: MULTILINE in a reopened `class Regexp`)
+    known = &(Map.has_key?(ctx.classes, &1) or MapSet.member?(ctx.consts, &1) or Map.has_key?(Values.globals(), &1))
 
     Enum.find_value(ctx.lex, fn cref -> if known.(cref <> "::" <> name), do: cref <> "::" <> name end) ||
       ancestor_const(ctx.lex |> List.first() |> then(&(&1 && ctx.classes[&1])), name, known, ctx) ||

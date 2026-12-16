@@ -1,0 +1,27 @@
+GET / -> 200 root {}
+GET /about -> 200 about {}
+GET /about.json -> 200 about {format: "json"}
+GET /users/1 -> 200 user {id: "1"}
+GET /users/a.b -> 200 user {id: "a", format: "b"}
+GET /users/1.json -> 200 user {id: "1", format: "json"}
+GET /users/a%20b -> 200 user {id: "a b"}
+POST /users -> 200 create {}
+PUT /users -> 404 Not Found
+GET /users -> 404 Not Found
+GET /files/a/b/c.txt -> 200 files {path: "a/b/c", format: "txt"}
+GET /n/12 -> 200 number {id: "12"}
+GET /n/ab -> 200 word {id: "ab"}
+GET /help -> 200 help {}
+GET /fi/help -> 200 help {locale: "fi"}
+DELETE /admin/things/7 -> 200 thing {thing_id: "7"}
+GET /nope -> 404 Not Found
+HEAD /about -> 200 about {}
+GET /users/1/ -> 200 user {id: "1"}
+"/users/3"
+"/users/3.json"
+"/about?a=1"
+"/help"
+"/fi/help"
+"/admin/things/9"
+"/files/a/b"
+"http://example.com/users/3"

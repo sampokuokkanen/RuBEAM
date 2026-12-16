@@ -1,0 +1,13 @@
+[:first, :a]
+[:second, :b, 1]
+[:third, :b, 3]
+[:none, :b, nil]
+[:third, nil, 2]
+[:big, 9, nil]
+[:small, 2, nil]
+[:m, nil, 4]
+:big
+[:small, 2]
+[:q, 3]
+[1, :one]
+[1, :two]

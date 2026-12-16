@@ -25,12 +25,12 @@ defmodule Corundum.Holder do
     %{__holder__: id}
   end
 
-  def state(%{__holder__: id}), do: Process.get({:corundum_holder, id}, %{})
+  def state(%{__holder__: id}), do: state_of(id)
   def state(ivars), do: ivars
 
   @doc "An ivar the object's own map doesn't have: in its holder, or nil."
   def miss(%{__holder__: id}, key) do
-    case Process.get({:corundum_holder, id}) do
+    case state_of(id) do
       %{^key => v} -> v
       _ -> nil
     end
@@ -43,7 +43,7 @@ defmodule Corundum.Holder do
 
   def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
     k = {:corundum_holder, id}
-    Process.put(k, Map.put(Process.get(k, %{}), key, v))
+    Process.put(k, Map.put(state_of(id), key, v))
     o
   end
 
@@ -51,7 +51,7 @@ defmodule Corundum.Holder do
 
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
     k = {:corundum_holder, id}
-    Process.put(k, Map.delete(Process.get(k, %{}), key))
+    Process.put(k, Map.delete(state_of(id), key))
     o
   end
 
@@ -59,7 +59,7 @@ defmodule Corundum.Holder do
 
   def merge(%{__holder__: id} = iv, new) do
     k = {:corundum_holder, id}
-    Process.put(k, Map.merge(Process.get(k, %{}), new))
+    Process.put(k, Map.merge(state_of(id), new))
     iv
   end
 
@@ -73,6 +73,27 @@ defmodule Corundum.Holder do
   @doc "Forget an object's state (its handles read as empty)."
   def release(%Obj{ivars: %{__holder__: id}}), do: (Process.delete({:corundum_holder, id}); nil)
   def release(_), do: nil
+
+  defp state_of(id) do
+    case Process.get({:corundum_holder, id}) do
+      nil -> :persistent_term.get({:corundum_holder, id}, %{})
+      st -> st
+    end
+  end
+
+  @doc """
+  Make an object's state (and that of every holder reachable from it) readable
+  in every process: for what's set up at boot and then only read, like a route
+  set. A process that changes it changes its own copy.
+  """
+  def publish(v) do
+    for {id, st} <- collect(v, %{}) do
+      :persistent_term.put({:corundum_holder, id}, st)
+      Process.delete({:corundum_holder, id})
+    end
+
+    v
+  end
 
   # --- moving between processes -------------------------------------------
   @doc "The object with the state of every holder reachable from it."

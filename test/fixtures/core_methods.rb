@@ -34,3 +34,18 @@ class MoreVisible < Visible
 end
 p Visible.instance_methods(false), Visible.private_instance_methods(false).sort
 p MoreVisible.private_method_defined?(:b), MoreVisible.private_method_defined?(:a), MoreVisible.private_instance_methods.include?(:c), MoreVisible.instance_methods.include?(:c)
+h = { a: 1, n: nil }
+p h.delete(:b) { |k| [k] }, h.delete(:a) { 6 }, h.delete(:n) { 7 }, h
+a = [1, 2, 1]
+p a.delete(3) { :none }, a.delete(1) { :none }, a
+p(/a/.options, /a/i.options, /a/m.options, /a/mix.options, Regexp::MULTILINE, Regexp::IGNORECASE, Regexp::EXTENDED)
+p (/a/m.options & Regexp::MULTILINE) == Regexp::MULTILINE, Regexp.union("a.b", /c/i), Regexp.new("x", Regexp::IGNORECASE), /a/ == /a/i, /a/i.casefold?
+p(/(?<a>.)(?<b>.)/.names, Regexp.union(/a|b/), Regexp.union(["x", "y"]))
+p "/u/%{id}" % { id: 4 }, "%<a>05.1f|%-5<b>s|%%|%{c}" % { a: 2.25, b: "x", c: nil }, format("%{a}-%<b>d", a: 1, b: 2)
+begin
+  "%{zz}" % { a: 1 }
+rescue KeyError => e
+  p e.message
+end
+p "%s" % { a: 1 }
+p "%.1f %.0f %.0f %.2f %.3f %f %.2f %.1f %.10f" % [2.25, 0.5, 1.5, -0.005, 1234567.25, 1, 1e20, -0.04, 0.1]

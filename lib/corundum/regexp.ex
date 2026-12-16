@@ -459,6 +459,10 @@ defmodule Corundum.Regexp do
   end
 
   def re({:regex, src, _}, "source", [], _, _), do: src
+
+  def re({:regex, _, flags}, "options", [], _, _) do
+    Enum.sum(for {c, n} <- [{"i", 1}, {"x", 2}, {"m", 4}], String.contains?(flags, c), do: n)
+  end
   def re(re, "to_s", [], _, _), do: to_s(re)
   def re(re, "inspect", [], _, _), do: inspect(re)
   def re({:regex, _, flags}, "casefold?", [], _, _), do: String.contains?(flags, "i")
@@ -470,6 +474,9 @@ defmodule Corundum.Regexp do
   def klass("new", [src | rest]), do: new(src, opts(List.first(rest)))
   def klass("compile", args), do: klass("new", args)
   def klass(n, [s]) when n in ["escape", "quote"], do: escape(s)
+
+  def klass("union", [{:regex, _, _} = r]), do: r
+  def klass("union", [[{:regex, _, _} = r]]), do: r
 
   def klass("union", args) do
     items = if match?([l] when is_list(l), args), do: hd(args), else: args

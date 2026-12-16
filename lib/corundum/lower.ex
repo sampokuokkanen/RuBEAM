@@ -992,7 +992,20 @@ defmodule Corundum.Lower do
   defp body_stmt_plain(st, owner), do: body_stmt2(st, owner)
 
   defp delegate_defs(syms, opts, c, owner) do
-    with {:ok, target} <- literal_name(opts["to"]) do
+    # (a constant is looked up where the delegate is: `to: MimeNegotiation`)
+    to =
+      case opts["to"] do
+        %{"type" => t} = k when t in ["constant_read_node", "constant_path_node"] ->
+          case Corundum.Compiler.Namespaces.path_name(k) do
+            nil -> :error
+            n -> {:ok, n}
+          end
+
+        k ->
+          literal_name(k)
+      end
+
+    with {:ok, target} <- to do
       prefix =
         case opts["prefix"] do
           %{"type" => "true_node"} -> String.trim_leading(target, "@") <> "_"

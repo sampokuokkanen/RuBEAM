@@ -21,7 +21,7 @@ defmodule Corundum.Loader do
 
 
   # core classes that are shims: loaded when a program uses them without a require
-  @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
+  @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "to_set" => "set",
               "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal"}
@@ -249,6 +249,15 @@ defmodule Corundum.Loader do
   # they're used, so they go right before the file, ahead of everything else
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced \\ [])
 
+  # what a file uses, looked at again after loading some of it: `A::B::C` is
+  # found once the file of A has declared where B::C is
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{:uses, uses, pos} | forced]) do
+    case load_deps(uses, decls, pos, file, load_path, seen) do
+      [] -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
+      deps -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, deps ++ [{:uses, uses, pos} | forced])
+    end
+  end
+
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{{_, _, name} = d, pos} | forced]) do
     path = cached_resolve(name, file, load_path)
 
@@ -289,21 +298,37 @@ defmodule Corundum.Loader do
     # a normal splice: the declaring statement's next file goes after this one
     ends = if forced?, do: ends, else: Map.put(ends, idx, at + n)
     decls = shift.(decls) ++ more
-    forced = Enum.map(forced, fn {{i, c, p}, pos} -> {{if(i >= at, do: i + n, else: i), c, p}, if(pos > at, do: pos + n, else: pos)} end)
+    forced =
+      Enum.map(forced, fn
+        # (right before the file that uses it: after what was just put there)
+        {:uses, uses, pos} -> {:uses, uses, if(pos >= at, do: pos + n, else: pos)}
+        {{i, c, p}, pos} -> {{if(i >= at, do: i + n, else: i), c, p}, if(pos > at, do: pos + n, else: pos)}
+      end)
 
     # declared earlier and used by this file as it loads: before it
     # last segment -> underscored full names
     uses =
       load_time_consts(loaded, [])
+      |> Enum.flat_map(&const_prefixes/1)
       |> Enum.uniq()
       |> Enum.group_by(&(&1 |> String.split("::") |> List.last()), &underscore(String.trim_leading(&1, "::")))
 
-    deps =
-      for {i, c, p} = d <- decls, i < at, Enum.any?(Map.get(uses, c, []), &(p == &1 or String.ends_with?(p, "/" <> &1))),
-          dpath = cached_resolve(p, file, load_path), dpath != nil, not MapSet.member?(seen, seen_key(dpath, p)),
-          do: {d, at}
+    autoload_fix(before ++ loaded ++ rest, decls, ends, file, load_path, seen, mentioned_consts(loaded, mentioned), [{:uses, uses, at} | forced])
+  end
 
-    autoload_fix(before ++ loaded ++ rest, decls, ends, file, load_path, seen, mentioned_consts(loaded, mentioned), deps ++ forced)
+  # A::B::C -> A, A::B, A::B::C
+  defp const_prefixes("::" <> name), do: const_prefixes(name)
+  defp const_prefixes(name), do: name |> String.split("::") |> Enum.scan(&(&2 <> "::" <> &1))
+
+  defp load_deps(uses, decls, at, file, load_path, seen) do
+    for {i, c, p} = d <- decls,
+        # `autoload :Mime, "action_dispatch/http/mime_type"` at the top level
+        # needs no module around it, so it may even be declared further down
+        top? <- [MapSet.member?(Process.get(:corundum_top_autoloads, MapSet.new()), {c, p})],
+        i < at or top?,
+        Enum.any?(Map.get(uses, c, []), &(p == &1 or String.ends_with?(p, "/" <> &1) or (top? and &1 == underscore(c)))),
+        dpath = cached_resolve(p, file, load_path), dpath != nil, not MapSet.member?(seen, seen_key(dpath, p)),
+        do: {d, at}
   end
 
   # constants named by code run as the file loads: not method bodies, nor
@@ -338,6 +363,7 @@ defmodule Corundum.Loader do
       case autoload_decl(st, {[], nil, nil}) do
         # a top-level `autoload :I18n, "active_support/i18n"`
         {c, p} when is_binary(c) ->
+          Process.put(:corundum_top_autoloads, MapSet.put(Process.get(:corundum_top_autoloads, MapSet.new()), {c, p}))
           {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{i, c, p}]}
 
         _ ->
