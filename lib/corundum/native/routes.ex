@@ -5,11 +5,12 @@ defmodule Corundum.Native.Routes do
 
       get "/users/:id(.:format)", …   # route 3
 
-      def match(from, "GET", ["users", id]) when from <= 3 and id != "", do: [3, [["id", id]]]
-      def match(from, "GET", ["users", [id, format]]) when …, do: [3, [["id", id], ["format", format]]]
+      def match(from, "GET", [{"users"}, {id}]) when from <= 3, do: [3, [["id", id]]]
+      def match(from, "GET", [{"users"}, [{id}, {format}]]) when …, do: [3, [["id", id], ["format", format]]]
 
-  The path is split on "/", and a segment with dots is the list of its parts,
-  so a `:param` (which takes no dots) and a trailing `.:format` need no regexp.
+  The path is split on "/": a segment is `{text}`, `{}` when empty, and the list
+  of its parts when it has dots. So a `:param` (which takes no dots and isn't
+  empty) and a trailing `.:format` need neither a regexp nor a guard.
 
   Rails routes can ask for more than patterns express: a requirement
   (`id: /\\d+/`), a glob, a parameter next to a literal. Such a route's clause
@@ -39,6 +40,9 @@ defmodule Corundum.Native.Routes do
         quote do
           defmodule unquote(mod) do
             @moduledoc false
+            # routes are compiled when the program boots, and these passes take
+            # most of that time without making the match faster
+            @compile [:no_copt, :no_ssa_opt, :no_bool_opt, :no_type_opt, :no_bsm_opt, :no_postopt]
             unquote_splicing(clauses)
             def match(_, _, _), do: nil
           end
@@ -76,11 +80,14 @@ defmodule Corundum.Native.Routes do
   def split(path) do
     for s <- :binary.split(path, "/", [:global]) do
       case :binary.split(s, ".", [:global]) do
-        [_] -> s
-        parts -> parts
+        [_] -> part(s)
+        parts -> Enum.map(parts, &part/1)
       end
     end
   end
+
+  defp part(""), do: {}
+  defp part(s), do: {s}
 
   # --- one route -------------------------------------------------------------
   defp clauses([verbs, parts, anchored], i) do
@@ -191,16 +198,16 @@ defmodule Corundum.Native.Routes do
     end)
   end
 
-  defp loose(1, n), do: (v = var(n); {:check, v, [quote(do: is_binary(unquote(v)))], n + 1})
+  defp loose(1, n), do: {:check, quote(do: {_}), [], n}
   defp loose(k, n), do: {:check, List.duplicate(quote(do: _), k), [], n}
 
   defp strict(pieces, n) do
     {pats, {guards, params, check?, n}} =
       Enum.map_reduce(pieces, {[], [], false, n}, fn
-        [["lit", s]], acc -> {s, acc}
+        [["lit", s]], acc -> {quote(do: {unquote(s)}), acc}
         [["sym", name, req]], {gs, ps, c, n} ->
           v = var(n)
-          {v, {gs ++ [quote(do: is_binary(unquote(v)) and unquote(v) != "")], ps ++ [{name, v}], c or req != nil, n + 1}}
+          {quote(do: {unquote(v)}), {gs, ps ++ [{name, v}], c or req != nil, n + 1}}
       end)
 
     pat = if match?([_], pats), do: hd(pats), else: pats
