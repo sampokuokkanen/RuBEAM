@@ -23,7 +23,7 @@ defmodule Corundum.Loader do
   # core classes that are shims: loaded when a program uses them without a require
   @autoload %{"Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
-              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational",
+              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "to_set" => "set",
               "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal"}
 
   def expand(ast, file, load_path \\ []) do
@@ -701,6 +701,9 @@ defmodule Corundum.Loader do
   # constant names, plus receiver-less calls with a constant-like name
   defp mentioned_names(%{"type" => "call_node", "receiver" => nil, "name" => <<c, _::binary>> = n} = node, acc) when c in ?A..?Z,
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, n))
+
+  defp mentioned_names(%{"type" => "call_node", "name" => "to_set"} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "to_set"))
 
   defp mentioned_names(%{"type" => "constant_read_node", "name" => c} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, c))

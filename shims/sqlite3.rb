@@ -145,7 +145,7 @@ module SQLite3
       must_be_open!
       __native__(:SQLite, :finalize, @__db, @__stmt)
       @__closed = true
-      nil
+      self
     end
 
     def closed? = @__closed == true
@@ -160,6 +160,7 @@ module SQLite3
     def reset!
       must_be_open!
       __native__(:SQLite, :reset, @__stmt)
+      self
     end
 
     def clear_bindings! = reset!
@@ -168,6 +169,7 @@ module SQLite3
       must_be_open!
       value = __native__(:SQLite, :blob, value.to_s) if SQLite3::Blob === value
       __native__(:SQLite, :bind, @__stmt, key, value)
+      self
     end
 
     def bind_parameter_count = __native__(:SQLite, :bind_parameter_count, @__stmt)

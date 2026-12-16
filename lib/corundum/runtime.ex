@@ -284,6 +284,17 @@ defmodule Corundum.Runtime do
     end
   end
 
+  # `klass.allocate.send(:initialize, …)`: compiled, it returns the object
+  def mutating(env, %Obj{mod: m} = recv, "initialize", args, kw, blk) when m != nil do
+    new =
+      case I.user_method(recv, "initialize", env.program, true) do
+        {:compiled, owner, _, _} -> owner.rb_initialize(recv, args, kw, blk)
+        _ -> recv
+      end
+
+    {nil, new, if(new === recv, do: :same, else: :mutated)}
+  end
+
   # a compiled class's own mutating method (`Headers#[]=`): keep the new self
   def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil do
     case I.user_method(recv, name, env.program, false) do

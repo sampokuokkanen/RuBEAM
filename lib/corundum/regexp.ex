@@ -494,6 +494,7 @@ defmodule Corundum.Regexp do
   def md(m, "match_length", [n], _, _), do: (g = group(m, n); g && String.length(g))
   def md(m, "string", [], _, _), do: elem(m, 1)
   def md(m, "pre_match", [], _, _), do: pre_match(m)
+  def md(m, "offset", [n], blk, env), do: [md(m, "begin", [n], blk, env), md(m, "end", [n], blk, env)]
   def md(m, "post_match", [], _, _), do: post_match(m)
   def md(m, "to_s", [], _, _), do: group(m, 0)
   def md({:match, _, idxs, _}, n, [], _, _) when n in ["size", "length"], do: length(idxs)

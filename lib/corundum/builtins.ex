@@ -409,6 +409,42 @@ defmodule Corundum.Builtins do
   def mutate(a, op, xs, _, _) when is_list(a) and op in ["push", "append"], do: (n = a ++ xs; {n, n})
   def mutate(a, op, xs, _, _) when is_list(a) and op in ["unshift", "prepend"], do: (n = xs ++ a; {n, n})
   def mutate(a, "concat", ls, _, _) when is_list(a), do: (n = a ++ Enum.concat(ls); {n, n})
+  # a[1, 2] = [9] / a[0..1] = x: the span is replaced by v's elements
+  def mutate(a, "[]=", [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, span(length(a), i, n), v)}
+  def mutate(a, "[]=", [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
+
+  def mutate(a, "slice!", args, _, env) when is_list(a) do
+    got = arr(a, "[]", args, nil, env)
+
+    sp =
+      case args do
+        [{:range, _, _, _} = r] -> span(length(a), r)
+        [i, n] -> span(length(a), i, n)
+        [i] -> span(length(a), i, 1)
+      end
+
+    if got == nil or sp == nil, do: {got, a}, else: {got, put_span(a, sp, [])}
+  end
+
+  # s[0] = x, s[1, 2] = x, s[1..] = x, s["sub"] = x, s[/re/] = x
+  def mutate(s, "[]=", args, _, env) when is_binary(s) and length(args) in [2, 3] do
+    {at, [v]} = Enum.split(args, -1)
+
+    case str_span(s, at, env) do
+      nil -> err("IndexError", "#{if(match?([i] when is_binary(i), at), do: "string not matched", else: "index out of string")}")
+      {i, n} -> {v, String.slice(s, 0, i) <> v <> String.slice(s, i + n, String.length(s))}
+    end
+  end
+
+  def mutate(s, "slice!", args, _, env) when is_binary(s) do
+    case str_span(s, args, env) do
+      nil -> {nil, s}
+      {i, n} -> {String.slice(s, i, n), String.slice(s, 0, i) <> String.slice(s, i + n, String.length(s))}
+    end
+  end
+
+  def mutate(s, "prepend", xs, _, _) when is_binary(s), do: (n = Enum.join(xs) <> s; {n, n})
+
   def mutate(a, "[]=", [i, v], _, _) when is_list(a) and is_integer(i), do: {v, set_at(a, i, v)}
   def mutate(a, "pop", [], _, _) when is_list(a), do: {List.last(a), Enum.drop(a, -1)}
   def mutate([], "shift", [], _, _), do: {nil, []}
@@ -532,6 +568,51 @@ defmodule Corundum.Builtins do
   end
 
   def mutate(recv, op, args, blk, env), do: bang(recv, op, args, blk, env)
+
+  # {start, count} of an index, start+length or range in n elements; nil outside
+  defp span(n, {:range, a, b, ex}) do
+    s = if (a || 0) < 0, do: a + n, else: a || 0
+    e = cond do
+      b == nil -> n - 1
+      b < 0 -> b + n
+      true -> b
+    end
+    span(n, s, max(0, e - s + if(ex and b != nil, do: 0, else: 1)))
+  end
+
+  defp span(n, i, c) do
+    i = if i < 0, do: i + n, else: i
+    if i < 0 or c < 0, do: nil, else: {i, c}
+  end
+
+  defp put_span(_a, nil, _v), do: err("IndexError", "index out of range")
+
+  defp put_span(a, {i, c}, v) do
+    v = if is_list(v), do: v, else: [v]
+    pad = List.duplicate(nil, max(0, i - length(a)))
+    Enum.take(a, i) ++ pad ++ v ++ Enum.drop(a, i + c)
+  end
+
+  defp str_span(s, [x | _] = at, env) when is_binary(x) or (is_tuple(x) and elem(x, 0) == :regex) do
+    with got when is_binary(got) <- call(s, "[]", at, nil, env),
+         i when is_integer(i) <- call(s, "index", [x], nil, env),
+         do: {i, String.length(got)}
+  end
+
+  defp str_span(s, at, _env) do
+    len = String.length(s)
+
+    sp =
+      case at do
+        [{:range, _, _, _} = r] -> span(len, r)
+        [i, n] -> span(len, i, n)
+        [i] -> if i < len and i >= -len, do: span(len, i, 1)
+      end
+
+    with {i, n} <- sp, do: if(i <= len, do: {i, n})
+  end
+
+  defp split3(s, i, m), do: [String.slice(s, 0, i), m, String.slice(s, i + String.length(m), String.length(s))]
 
   defp bang(recv, op, args, blk, env) do
     if String.ends_with?(op, "!") do
@@ -728,6 +809,17 @@ defmodule Corundum.Builtins do
   def call({:dhash, _, {:block, b}} = h, "default", [k], _, env), do: I.call_block(b, [h, k], env)
   def call({:dhash, _, {:block, b}}, "default_proc", [], _, _), do: b
   def call({:dhash, _, _}, "default_proc", [], _, _), do: nil
+
+  # these return the hash itself or a copy, with its default
+  def call({:dhash, p, d} = h, name, args, blk, env)
+      when name in ~w(dup clone freeze itself to_h to_hash compare_by_identity merge update each each_pair each_key each_value each_entry) do
+    case hsh({:hash, p}, name, args, blk, env) do
+      {:hash, ^p} -> h
+      {:hash, p2} when name != "to_h" or blk == nil -> {:dhash, p2, d}
+      other -> other
+    end
+  end
+
   def call({:dhash, p, _}, name, args, blk, env), do: hsh({:hash, p}, name, args, blk, env)
   def call({:range, _, _, _} = r, name, args, blk, env), do: rng(r, name, args, blk, env)
   def call({:future, _} = r, name, args, blk, env), do: future(r, name, args, blk, env)
@@ -776,6 +868,19 @@ defmodule Corundum.Builtins do
   defp klass(c, n, [], _, _) when n in ["name", "to_s", "inspect"], do: c
 
   defp klass("Module", "new", [], nil, _), do: {:class, "#<Module:0x#{String.pad_leading(Integer.to_string(System.unique_integer([:positive]), 16), 16, "0")}>"}
+
+  # a class's own instance variables
+  defp klass(c, "instance_variable_set", [n, v], nil, env), do: Corundum.Runtime.set_civar(env.program.main, {:class, c}, String.to_atom(const_str(n)), v)
+  defp klass(c, "instance_variable_get", [n], nil, env), do: Corundum.Runtime.civar(env.program.main, {:class, c}, String.to_atom(const_str(n)))
+
+  defp klass(c, "instance_variable_defined?", [n], nil, env),
+    do: :persistent_term.get({:corundum_civar, env.program.main, c, String.to_atom(const_str(n))}, :__undef) != :__undef
+
+  # an object without initialize
+  defp klass(c, "allocate", [], nil, env) when is_map_key(env.program.classes, c) do
+    ivars = if "Corundum::Holder" in Values.ancestors(c, env.program), do: Corundum.Holder.new(), else: %{}
+    %Obj{class: c, mod: env.program.classes[c].mod, ivars: ivars}
+  end
 
   # only methods made at run time (a model's generated attribute methods):
   # compiled classes are fixed
@@ -1182,6 +1287,13 @@ defmodule Corundum.Builtins do
   defp num(a, "modulo", [b], _, env), do: num(a, "%", [b], nil, env)
   defp num(a, "divmod", [b], _, env), do: [num(a, "/", [b], nil, env) |> floor(), num(a, "%", [b], nil, env)]
   defp num(a, "gcd", [b], _, _), do: Integer.gcd(a, b)
+  defp num(a, "anybits?", [m], _, _) when is_integer(a), do: Bitwise.band(a, m) != 0
+  defp num(a, "allbits?", [m], _, _) when is_integer(a), do: Bitwise.band(a, m) == m
+  defp num(a, "nobits?", [m], _, _) when is_integer(a), do: Bitwise.band(a, m) == 0
+  defp num(a, n, [], _, _) when is_integer(a) and n in ["numerator", "ord"], do: a
+  defp num(a, "denominator", [], _, _) when is_integer(a), do: 1
+  defp num(a, "real", [], _, _), do: a
+  defp num(a, "size", [], _, _) when is_integer(a), do: max(8, length(Integer.digits(abs(a), 256)))
   # bits needed in two's complement, sign excluded: (-1).bit_length == 0
   # Integer#[]: the bit at a position (two's complement, so -1[100] is 1)
   defp num(a, "[]", [i], _, _) when is_integer(a) and is_integer(i), do: if(i < 0, do: 0, else: Bitwise.band(Bitwise.bsr(a, i), 1))
@@ -1373,6 +1485,35 @@ defmodule Corundum.Builtins do
     end
   end
   defp string(s, "include?", [o], _, _) when is_binary(o), do: String.contains?(s, o)
+  # the last position the pattern matches at
+  defp string(s, "rindex", [pat | rest], _, env) do
+    len = String.length(s)
+    from = case rest do
+      [] -> len
+      [i] when i < 0 -> i + len
+      [i] -> min(i, len)
+    end
+
+    Enum.find(from..0//-1, fn i ->
+      if is_binary(pat), do: String.starts_with?(String.slice(s, i, len), pat), else: call(s, "index", [pat, i], nil, env) == i
+    end)
+  end
+
+  defp string(s, "partition", [sep], _, env) do
+    case call(s, "index", [sep], nil, env) do
+      nil -> [s, "", ""]
+      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(s, "[]", [sep], nil, env)))
+    end
+  end
+
+  defp string(s, "rpartition", [sep], _, env) do
+    case call(s, "rindex", [sep], nil, env) do
+      nil -> ["", "", s]
+      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(String.slice(s, i, String.length(s)), "[]", [sep], nil, env)))
+    end
+  end
+
+  defp string(s, "between?", [lo, hi], _, env), do: I.compare(s, lo, env) >= 0 and I.compare(s, hi, env) <= 0
   defp string(s, "start_with?", os, _, _), do: String.starts_with?(s, os)
   defp string(s, "delete_prefix", [p], _, _), do: (if String.starts_with?(s, p), do: binary_part(s, byte_size(p), byte_size(s) - byte_size(p)), else: s)
   defp string(s, "delete_suffix", [p], _, _), do: (if String.ends_with?(s, p), do: binary_part(s, 0, byte_size(s) - byte_size(p)), else: s)
@@ -1400,13 +1541,6 @@ defmodule Corundum.Builtins do
         {i, _} -> String.length(binary_part(s, 0, i))
         :nomatch -> nil
       end
-    end
-  end
-
-  defp string(s, "rindex", [o], _, _) when is_binary(o) do
-    case :binary.matches(s, o) do
-      [] -> nil
-      ms -> ms |> List.last() |> elem(0) |> then(&String.length(binary_part(s, 0, &1)))
     end
   end
 
@@ -1607,7 +1741,9 @@ defmodule Corundum.Builtins do
   defp sym({:sym, s}, "inspect", [], _, _), do: ":" <> s
   defp sym({:sym, s}, n, [], _, _) when n in ["length", "size"], do: String.length(s)
   defp sym({:sym, s}, "upcase", [], _, _), do: {:sym, String.upcase(s)}
-  defp sym(a, "<=>", [b], _, env), do: I.compare(a, b, env)
+  defp sym({:sym, a}, "<=>", [{:sym, b}], _, env), do: I.compare(a, b, env)
+  defp sym(_, "<=>", [_], _, _), do: nil
+  defp sym(a, "between?", [lo, hi], _, env), do: I.compare(a, lo, env) >= 0 and I.compare(a, hi, env) <= 0
   defp sym({:sym, s}, n, [{:regex, _, _} | _] = args, blk, env) when n in ["=~", "!~", "match", "match?"],
     do: string(s, n, args, blk, env)
 
@@ -1691,6 +1827,15 @@ defmodule Corundum.Builtins do
   defp arr(a, "none?", args, blk, env), do: not arr(a, "any?", args, blk, env)
   defp arr(a, "one?", [], blk, env), do: Enum.count(a, &t?(if blk, do: yield1(blk, &1, env), else: &1)) == 1
   defp arr(a, n, [x], _, _) when n in ["include?", "member?"], do: Enum.any?(a, &(&1 == x))
+  defp arr(a, "intersect?", [b], _, env), do: arr(a, "&", [b], nil, env) != []
+  defp arr(a, "each_index", [], nil, _), do: Enum.to_list(0..(length(a) - 1)//1)
+  defp arr(a, "chain", os, _, _), do: a ++ Enum.flat_map(os, &Values.to_list/1)
+
+  defp arr(a, "transpose", [], _, _) do
+    if Enum.uniq_by(a, &length/1) |> length() > 1, do: err("IndexError", "element size differs")
+    Enum.zip_with(a, & &1)
+  end
+
   defp arr(a, "first", [], _, _), do: List.first(a)
   defp arr(a, "first", [n], _, _), do: Enum.take(a, n)
   defp arr(a, "last", [], _, _), do: List.last(a)
@@ -1991,7 +2136,7 @@ defmodule Corundum.Builtins do
   defp range_to_elixir(a, b, false), do: a..b//1
 
   # --- Hash --------------------------------------------------------------
-  @hash_enum ~w(grep grep_v map collect flat_map filter_map find detect sort_by min_by max_by sum reduce inject group_by
+  @hash_enum ~w(grep grep_v chain to_set map collect flat_map filter_map find detect sort_by min_by max_by sum reduce inject group_by
                 partition each_with_index to_a sort first any? all? none? count find_all zip each_slice uniq take drop
                 find_index max min minmax one? tally take_while drop_while entries reverse_each each_entry minmax_by
                 each_cons chunk_while slice_when cycle chunk collect_concat)
@@ -2161,7 +2306,7 @@ defmodule Corundum.Builtins do
 
   defp rng(r, "each", [], blk, env) when blk != nil, do: (arr(Values.to_list(r), "each", [], blk, env); r)
   defp rng(r, n, [], _, _) when n in ["to_a", "entries"], do: Values.to_list(r)
-  defp rng(r, n, args, blk, env) when n in ["==", "!=", "class", "is_a?", "nil?", "hash", "frozen?", "then", "tap", "send", "!"],
+  defp rng(r, n, args, blk, env) when n in ["==", "!=", "class", "is_a?", "nil?", "hash", "frozen?", "then", "tap", "send", "public_send", "__send__", "method", "instance_of?", "kind_of?", "respond_to?", "!"],
     do: generic(r, n, args, blk, env)
 
   defp rng(r, n, args, blk, env), do: arr(Values.to_list(r), n, args, blk, env)
@@ -2171,6 +2316,8 @@ defmodule Corundum.Builtins do
   defp prc(f, ">>", [g], _, _), do: {:compose, f, g}
   defp prc(f, "<<", [g], _, _), do: {:compose, g, f}
   defp prc(pr, "to_proc", [], _, _), do: pr
+  defp prc(f, "lambda?", [], _, _) when not is_struct(f), do: match?({:symproc, _}, f)
+  defp prc(_, "source_location", [], _, _), do: nil
   defp prc(%Proc{lambda: l}, "lambda?", [], _, _), do: l
   defp prc(%Proc{params: ps}, "arity", [], _, _), do: length(ps.req)
   # a compiled block doesn't keep its parameter list: arity unknown, as for |*a|
@@ -2240,6 +2387,14 @@ defmodule Corundum.Builtins do
   end
 
   defp obj(%Obj{ivars: iv}, n, [], _, _) when n in ["backtrace", "backtrace_locations"] and is_map_key(iv, :__backtrace), do: iv.__backtrace
+  defp obj(%Obj{} = o, "exception", args, _, env) when length(args) < 2 do
+    cond do
+      not Values.is_a?(o, "Exception", env.program) -> generic(o, "exception", args, nil, env)
+      args == [] -> o
+      true -> exc_put(o, :"@message", hd(args))
+    end
+  end
+
   # frames aren't kept as Ruby lines: none, until set_backtrace gives some
   defp obj(%Obj{} = o, n, [], _, env) when n in ["backtrace", "backtrace_locations"] do
     if Values.is_a?(o, "Exception", env.program), do: [], else: generic(o, n, [], nil, env)

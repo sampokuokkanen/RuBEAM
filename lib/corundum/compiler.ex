@@ -2314,7 +2314,12 @@ defmodule Corundum.Compiler do
       # an encoding is its canonical name: Encoding::SJIS -> :"Shift_JIS" (prints as Shift_JIS)
       {%{"name" => "Encoding"}, enc} -> {Macro.escape(Corundum.Encoding.constant(enc)), ctx}
       {parent, name} ->
-        case const_path(n, ctx) do
+        # `Type::Binary::Data` where `Binary = ActiveModel::Type::Binary`: a
+        # constant holding a class, whose constants are looked up in that class
+        via = parent && const_path(parent, ctx)
+        alias? = via != nil and not Map.has_key?(ctx.classes, via) and MapSet.member?(ctx.consts, via)
+
+        case if(alias?, do: nil, else: const_path(n, ctx)) do
           # `self.class::LOCK_CLAUSES`: looked up at run time, in the class and its ancestors
           nil when parent != nil ->
             {pq, ctx} = c(parent, ctx)
