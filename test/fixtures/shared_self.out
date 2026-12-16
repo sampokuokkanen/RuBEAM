@@ -1,0 +1,14 @@
+true
+7
+false
+true
+go: [:before, :block, :middle, :block] [:before, :block, :middle, :block, :after]
+go2: [:in, :before, :p, :middle, :p, :after, :out] [:in, :before, :p, :middle, :p, :after, :out]
+go3: [:c1, :k, :c2] [:c1, :k, :c2]
+go4: [:e1, :x, :x, :e2] [:e1, :x, :x, :e2]
+go5: 1 [:y]
+go6: [:w, 1] [:w, 1]
+go7: 2 [:before, 1, :middle, 2, :after]
+go8: 5 [:before, :nx, :middle, :nx, :after]
+["a", "by a", :done]
+["a", "by a", :done]

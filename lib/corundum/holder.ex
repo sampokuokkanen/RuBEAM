@@ -49,6 +49,14 @@ defmodule Corundum.Holder do
 
   def put(%Obj{ivars: iv} = o, key, v), do: %{o | ivars: Map.put(iv, key, v)}
 
+  def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
+    k = {:corundum_holder, id}
+    Process.put(k, Map.delete(Process.get(k, %{}), key))
+    o
+  end
+
+  def drop(%Obj{ivars: iv} = o, key), do: %{o | ivars: Map.delete(iv, key)}
+
   def merge(%{__holder__: id} = iv, new) do
     k = {:corundum_holder, id}
     Process.put(k, Map.merge(Process.get(k, %{}), new))

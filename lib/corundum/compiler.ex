@@ -50,7 +50,7 @@ defmodule Corundum.Compiler do
               box: nil,
               self_boxed: false,
               # the enclosing block's box {ref, names}: break/next store it first
-              block_box: nil,
+              block_box: nil, block_yb: nil,
               # enclosing begin/rescue bodies [{slot_var, names, self?}]: their
               # writes are saved so the rescue clause sees them (see c_begin)
               rbox: [],
@@ -69,7 +69,7 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load gem)
-  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
+  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(gem __corundum_undef __corundum_undef? puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
@@ -297,6 +297,14 @@ defmodule Corundum.Compiler do
   defp mutates_params?(stmts, params, ctx) do
     ps = MapSet.new(params)
 
+    # `build(x)`, and build changes its argument
+    passed = fn c ->
+      Enum.any?((ctx.mut[c["name"]] || %{inout: []}).inout, fn i ->
+        a = Corundum.Mutation.arg_at(c, i)
+        is_map(a) and a["type"] == "local_variable_read_node" and MapSet.member?(ps, a["name"])
+      end)
+    end
+
     walk = fn walk, node ->
       case node do
         %{"type" => "call_node", "name" => m, "receiver" => r} = c when r != nil ->
@@ -307,7 +315,10 @@ defmodule Corundum.Compiler do
               ((String.ends_with?(m, "=") and m not in ["==", "!=", "<=", ">=", "==="]) or
                  Corundum.Mutation.mutator?(m) or Map.has_key?(ctx.mut, m))
 
-          hit or Enum.any?(Map.values(c), &walk.(walk, &1))
+          hit or passed.(c) or Enum.any?(Map.values(c), &walk.(walk, &1))
+
+        %{"type" => "call_node"} = c ->
+          passed.(c) or Enum.any?(Map.values(c), &walk.(walk, &1))
 
         %{"type" => t, "receiver" => r} when t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node",
                                                     "call_or_write_node", "call_and_write_node", "call_operator_write_node"] ->
@@ -935,7 +946,7 @@ defmodule Corundum.Compiler do
     {after_sets, _} =
       infos
       |> Enum.reverse()
-      |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> (acc = MapSet.union(acc, ls)) |> then(&{&1, &1}) end)
+      |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> then(MapSet.union(acc, ls), &{&1, &1}) end)
 
     later = after_sets |> Enum.reverse() |> tl() |> Kernel.++([MapSet.new()])
 
@@ -1100,6 +1111,7 @@ defmodule Corundum.Compiler do
       |> Enum.zip(arg_types ++ List.duplicate(:any, length(ps.req)))
       |> Map.new(fn {p, t} -> {p, Types.scalar(t)} end)
 
+    {d, shares?} = if ctx.kind == :instance, do: share_self(d, ctx), else: {d, false}
     body_stmts = body_list(d["body"])
     types = Types.infer(body_stmts, param_types, ctx.rets)
     all_params = ps.req ++ Enum.map(ps.opt, &elem(&1, 0)) ++ List.wrap(ps.rest) ++ Enum.map(ps.kw, &elem(&1, 0)) ++ List.wrap(ps.kwrest) ++ List.wrap(ps.block)
@@ -1156,6 +1168,7 @@ defmodule Corundum.Compiler do
     body = block(Enum.map(vec_params, &quote(do: unquote(v(&1)) = RT.to_vec(unquote(v(&1))))) ++ [body])
 
     body = if ctx.init?, do: block([body, self_var()]), else: body
+    body = if shares?, do: block([quote(do: unquote(sbox()) = RT.take_sbox(rb_self)), body]), else: body
 
     # $~ / $1 are frame-local in Ruby: a method that can match restores its
     # caller's last match on exit. Methods without regexp code pay nothing.
@@ -1266,6 +1279,57 @@ defmodule Corundum.Compiler do
         do: optional_def(d, fun, ps, mctx, prelude, body),
         else: general_def(d, fun, ps, sig, mctx, prelude, body, subs)
     end
+  end
+
+  # A method called on self with a block that changes self (`with_transaction {
+  # @saved = true }`): the method's self and the block's are one object in two
+  # variables. The caller keeps the block's in a box (see with_break) and tells
+  # the method which (`:corundum_sbox`); the method stores its self there before
+  # each use of the block and takes the block's back after it. This marks the
+  # calls and uses; `Mutation` found the names.
+  defp share_self(d, ctx) do
+    b = Corundum.Mutation.block_param(d)
+    shares? = not ctx.init? and match?(%{blk: true}, ctx.mut[d["name"]]) and Corundum.Mutation.uses_block?(d["body"], b)
+    {Map.update!(d, "body", &mark_shared(&1, {d["name"], b, shares?}, ctx)), shares?}
+  end
+
+  defp mark_shared(%{"type" => t} = n, _, _) when t in ~w(def_node class_node module_node singleton_class_node), do: n
+
+  defp mark_shared(%{"type" => _} = n, {m, b, shares?} = how, ctx) do
+    name = Corundum.Mutation.self_call_name(n, m)
+    n = Map.new(n, fn {k, v} -> {k, mark_shared(v, how, ctx)} end)
+
+    cond do
+      name != nil and match?(%{"type" => "block_node"}, n["block"]) and match?(%{blk: true}, ctx.mut[name]) ->
+        put_in(n, ["block", "__self_call"], true)
+
+      shares? and Corundum.Mutation.own_block_use?(n, b) ->
+        Map.put(n, "__sync", %{self_call: name != nil and match?(%{self: true}, ctx.mut[name]), pass: name != nil})
+
+      true ->
+        n
+    end
+  end
+
+  defp mark_shared(l, how, ctx) when is_list(l), do: Enum.map(l, &mark_shared(&1, how, ctx))
+  defp mark_shared(x, _, _), do: x
+
+  defp sbox, do: Macro.var(:rb_sbox, nil)
+
+  # `q`, which runs the method's own block, with self in step with the block's
+  defp synced(q, sync, ctx) do
+    r = tmp()
+    rebind? = (ctx.mut? or ctx.init?) and not (ctx.in_block and not ctx.self_boxed)
+
+    back =
+      cond do
+        # a call on self returns the newer self (it's in step itself)
+        sync.self_call -> []
+        rebind? -> [quote(do: rb_self = RT.sbox_in(unquote(sbox()), rb_self))]
+        true -> []
+      end
+
+    block([quote(do: RT.sbox_out(unquote(sbox()), rb_self, unquote(sync.pass))), quote(do: unquote(r) = unquote(q))] ++ back ++ [r])
   end
 
   # Optional positional params (`def f(a, b = nil)`): one clause per arity fills in
@@ -1488,6 +1552,8 @@ defmodule Corundum.Compiler do
        when n in ["times", "upto", "downto", "each", "each_with_index", "each_char", "each_index", "reverse_each", "each_key", "each_value", "each_pair"],
        do: MapSet.union(assigned_children(Map.delete(node, "block")), assigned(body))
   # a block's writes to outer variables come back after the call (boxed; see with_break)
+  defp assigned(%{"__sync" => %{}} = n), do: MapSet.put(assigned(Map.delete(n, "__sync")), "__self__")
+
   defp assigned(%{"type" => "block_node"} = b) do
     ps = Corundum.Interpreter.params(b["parameters"])
     own = MapSet.new(ps.req ++ List.wrap(ps.rest) ++ destructured_names(b["parameters"]))
@@ -1495,6 +1561,12 @@ defmodule Corundum.Compiler do
   end
 
   defp assigned(%{"type" => t}) when t in ~w(def_node class_node module_node lambda_node), do: MapSet.new()
+
+  # `yield x`: the block may change x (see the yield_node compilation)
+  defp assigned(%{"type" => "yield_node", "arguments" => %{"arguments" => args}} = node) do
+    for %{"type" => t} = a <- args, t in ["local_variable_read_node", "instance_variable_read_node"], into: assigned_children(node),
+      do: if(t == "local_variable_read_node", do: a["name"], else: "__self__")
+  end
 
   defp assigned(%{"type" => t, "name" => n} = node)
        when t in ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
@@ -1587,7 +1659,7 @@ defmodule Corundum.Compiler do
     if mutator?(name), do: MapSet.put(s, if(rt == "local_variable_read_node", do: r["name"], else: "__self__")), else: s
   end
 
-  defp assigned_call(%{"receiver" => nil, "name" => name} = node) when name in ["instance_eval", "instance_exec"],
+  defp assigned_call(%{"receiver" => nil, "name" => name} = node) when name in ["instance_eval", "instance_exec", "instance_variable_set", "remove_instance_variable"],
     do: MapSet.put(assigned_children(node), "__self__")
 
   defp assigned_call(%{"receiver" => %{"type" => "self_node"}, "name" => name} = node) do
@@ -1655,10 +1727,24 @@ defmodule Corundum.Compiler do
 
   # Value unused (loop bodies): every statement is compiled as a statement.
   defp c_list(stmts, ctx, :discard) do
-    {qs, ctx} = Enum.map_reduce(stmts, ctx, &c_stmt/2)
+    {qs, ctx} =
+      Enum.map_reduce(stmts, ctx, fn s, ctx ->
+        {q, ctx} = c_stmt(s, ctx)
+        {block([q | call_stores(s, ctx)]), ctx}
+      end)
+
     {block(qs ++ [nil]), ctx}
   end
-  defp c_list([s], ctx, false), do: c(s, ctx)
+
+  defp c_list([s], ctx, false) do
+    {q, ctx} = c(s, ctx)
+
+    case call_stores(s, ctx) do
+      [] -> {q, ctx}
+      stores -> (t = tmp(); {block([quote(do: unquote(t) = unquote(q)) | stores] ++ [t]), ctx})
+    end
+  end
+
   defp c_list([s], ctx, mode) when mode in [:method, :mut] and not ctx.in_block do
     if early_loop?(s), do: c_while(s, ctx, s["type"] == "until_node", {mode, []}), else: c_tail(s, ctx, mode)
   end
@@ -1693,6 +1779,7 @@ defmodule Corundum.Compiler do
 
   defp seq(s, rest, ctx, tail) do
     {q, ctx} = c_stmt(s, ctx)
+    q = block([q | call_stores(s, ctx)])
     {rq, ctx} = c_list(rest, ctx, tail)
 
     rest_list =
@@ -2023,6 +2110,14 @@ defmodule Corundum.Compiler do
   # ===================================================================
 
   defp c(nil, ctx), do: {nil, ctx}
+
+  # (a yield passing variables is wrapped further in, see __yb_yield)
+  defp c(%{"__sync" => %{} = sync} = n, ctx)
+       when not (:erlang.map_get("type", n) == "yield_node" and is_map(:erlang.map_get("arguments", n)) and not is_map_key(n, "__yb")) do
+    {q, ctx} = c(Map.delete(n, "__sync"), ctx)
+    {synced(q, sync, ctx), ctx}
+  end
+
 
   defp c(%{"type" => t, "line" => line} = n, ctx) do
     {q, ctx} = node(t, n, ctx)
@@ -2385,7 +2480,9 @@ defmodule Corundum.Compiler do
     cond do
       ctx.in_block and ctx.loop == nil ->
         flag({:next, ctx.block_tag})
-        {block(store_box(ctx) ++ [quote(do: throw({:corundum_next, unquote(q), nil}))]), ctx}
+        # (the value first: it may change what's stored)
+        t = tmp()
+        {block([quote(do: unquote(t) = unquote(q))] ++ store_box(ctx) ++ [quote(do: throw({:corundum_next, unquote(t), nil}))]), ctx}
 
       ctx.self_block and ctx.loop == nil ->
         flag({:snext, ctx.block_tag})
@@ -2410,7 +2507,8 @@ defmodule Corundum.Compiler do
 
       ctx.in_block ->
         flag({:break, ctx.block_tag})
-        {block(store_box(ctx) ++ [quote(do: throw({:corundum_break, unquote(ctx.block_tag), unquote(q), nil}))]), ctx}
+        t = tmp()
+        {block([quote(do: unquote(t) = unquote(q))] ++ store_box(ctx) ++ [quote(do: throw({:corundum_break, unquote(ctx.block_tag), unquote(t), nil}))]), ctx}
 
       true ->
         unsupported(n, "break outside a block or loop")
@@ -2488,7 +2586,7 @@ defmodule Corundum.Compiler do
   end
 
   # bare instance_eval/instance_exec act on self (and may rebind it)
-  defp node("call_node", %{"receiver" => nil, "name" => n} = call, ctx) when n in ["instance_eval", "instance_exec"],
+  defp node("call_node", %{"receiver" => nil, "name" => n} = call, ctx) when n in ["instance_eval", "instance_exec", "instance_variable_set", "remove_instance_variable"],
     do: node("call_node", %{call | "receiver" => %{"type" => "self_node", "line" => call["line"]}}, ctx)
 
   # `a << x << y` -> `a << x; a << y; a` (see Mutation.append_chain)
@@ -2733,12 +2831,12 @@ defmodule Corundum.Compiler do
         end
 
       stmts =
-        [%{"type" => "local_variable_write_node", "name" => res, "line" => l, "value" => %{"type" => "__yb_yield", "id" => id, "yield" => n, "line" => l}}] ++
+        [%{"type" => "local_variable_write_node", "name" => res, "line" => l, "value" => %{"type" => "__yb_yield", "id" => id, "yield" => Map.delete(n, "__sync"), "__sync" => n["__sync"], "line" => l}}] ++
           writes ++ [%{"type" => "local_variable_read_node", "name" => res, "line" => l}]
 
       c(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}}, ctx)
     else
-      node("yield_node", Map.put(n, "__yb", true), ctx)
+      c(Map.put(n, "__yb", true), ctx)
     end
   end
 
@@ -3457,12 +3555,96 @@ defmodule Corundum.Compiler do
     resc = n["rescue_clause"]
     ens = n["ensure_clause"]
 
-    if resc == nil and ens == nil do
-      c_seq(n["statements"], ctx, false)
-    else
-      clauses = rescue_chain(resc)
+    cond do
+      resc == nil and ens == nil -> c_seq(n["statements"], ctx, false)
+      ens != nil and ens["statements"] != nil -> c_ensure(n, ens["statements"], ctx)
+      true -> c_rescue(n, rescue_chain(resc), ctx)
+    end
+  end
 
-      names =
+  # `ensure` sees what the body (and the rescue clauses) assigned, however they
+  # ended, and what it assigns itself stays: so it isn't an `after` (whose
+  # variables are the ones from before the `try`). The body's outcome is caught,
+  # the clause runs as the statements following it, then the outcome goes on.
+  defp c_ensure(n, ens, ctx) do
+    main = Map.put(n, "ensure_clause", nil)
+    written = assigned([main["statements"], main["else_clause"], main["rescue_clause"] && rescue_parts(main["rescue_clause"])])
+    names = written |> MapSet.union(assigned(ens)) |> threadable(ctx)
+    {pre, ctx} = prebind(names, ctx)
+    saved = written |> threadable(ctx)
+    slot = if saved != [], do: Macro.var(:"eslot_#{System.unique_integer([:positive])}", nil)
+    bctx = if slot, do: %{ctx | rbox: [{slot, saved, false} | ctx.rbox]}, else: ctx
+    {body, _} = c_begin(main, bctx)
+
+    {t, res, k, r, st} = {tmp(), tmp(), tmp(), tmp(), tmp()}
+    vars = rbox_tuple(saved, false)
+
+    at_exit =
+      if slot,
+        do: quote(do: (case Process.get(unquote(slot)) do nil -> unquote(vars); s -> s end)),
+        else: vars
+
+    try_q =
+      quote do
+        {unquote(res), unquote(vars)} =
+          try do
+            unquote(t) = unquote(body)
+            {{:ok, unquote(t)}, unquote(vars)}
+          catch
+            unquote(k), unquote(r) -> {{unquote(k), unquote(r), __STACKTRACE__}, unquote(at_exit)}
+          end
+      end
+
+    {ens_q, ectx} = c_seq(ens, ctx, :discard)
+
+    go_on =
+      quote do
+        case unquote(res) do
+          {:ok, unquote(t)} -> unquote(t)
+          {unquote(k), unquote(r), unquote(st)} -> :erlang.raise(unquote(k), unquote(exit_vars(r, ens, ctx)), unquote(st))
+        end
+      end
+
+    slot_in = if slot, do: [quote(do: unquote(slot) = make_ref())], else: []
+    slot_out = if slot, do: [quote(do: Process.delete(unquote(slot)))], else: []
+    {block(pre ++ slot_in ++ [try_q] ++ slot_out ++ [ens_q, go_on]), %{ectx | rbox: ctx.rbox}}
+  end
+
+  defp rescue_parts(r), do: Enum.flat_map(rescue_chain(r), &[&1["reference"], &1["statements"]])
+
+  # a `return`, `break` or `next` on its way out carries variables (a mutating
+  # method's self, a loop's): as the ensure clause left them
+  defp exit_vars(r, ens, ctx) do
+    if MapSet.size(assigned(ens)) == 0 do
+      r
+    else
+      ret =
+        if ctx.mconv && not ctx.in_block,
+          do: quote(do: ({:rb_ret, unquote(ctx.ret_tag), {v, _, _}} -> {:rb_ret, unquote(ctx.ret_tag), {v, rb_self, unquote(ctx.mconv)}})),
+          else: []
+
+      loop =
+        if ctx.loop do
+          vars = tup_vars(ctx.loop.names)
+
+          quote do
+            {:rb_wnext, unquote(ctx.loop.tag), _} -> {:rb_wnext, unquote(ctx.loop.tag), unquote(vars)}
+            {:rb_wbreak, unquote(ctx.loop.tag), v, _} -> {:rb_wbreak, unquote(ctx.loop.tag), v, unquote(vars)}
+          end
+        else
+          []
+        end
+
+      case ret ++ loop do
+        [] -> r
+        clauses -> {:case, [], [r, [do: clauses ++ quote(do: (other -> other))]]}
+      end
+    end
+  end
+
+  defp c_rescue(n, clauses, ctx) do
+
+    names =
         [n["statements"], n["else_clause"] | Enum.flat_map(clauses, &[&1["statements"], &1["reference"]])]
         |> Enum.reduce(MapSet.new(), &MapSet.union(assigned(&1), &2))
         |> threadable(ctx)
@@ -3472,7 +3654,7 @@ defmodule Corundum.Compiler do
       # locals (and, in a mutating method, self) the body writes before raising
       # are what the rescue clause sees, as in Ruby: saved at each write
       body_names = MapSet.intersection(assigned(n["statements"]), MapSet.new(names)) |> MapSet.to_list() |> Enum.sort()
-      self? = ctx.mut? and ctx.kind == :instance and writes_ivar?(n["statements"])
+      self? = (ctx.mut? or ctx.init?) and ctx.kind == :instance and MapSet.member?(assigned(n["statements"]), "__self__")
       slot = if clauses != [] and (body_names != [] or self?), do: Macro.var(:"rslot_#{System.unique_integer([:positive])}", nil)
       bctx0 = if slot, do: %{ctx | rbox: [{slot, body_names, self?} | ctx.rbox]}, else: ctx
 
@@ -3486,8 +3668,6 @@ defmodule Corundum.Compiler do
         else
           body
         end
-
-      {ens_q, _} = c_seq(ens && ens["statements"], ctx, false)
 
       q =
         thread(pre, names, fn wrap ->
@@ -3552,25 +3732,23 @@ defmodule Corundum.Compiler do
               ]
             end
 
-          after_part = if ens, do: [after: ens_q], else: []
-          try = {:try, [], [[do: wrap.(if slot, do: block([body_with_cleanup(body, slot)]), else: body)] ++ rescue_part ++ after_part]}
+          # a `return` or `break` out of the body: the saved variables go too
+          leave =
+            if slot,
+              do: [catch: quote(do: (:throw, x -> (Process.delete(unquote(slot)); :erlang.raise(:throw, x, __STACKTRACE__))))],
+              else: []
+
+          try = {:try, [], [[do: wrap.(if slot, do: block([body_with_cleanup(body, slot)]), else: body)] ++ rescue_part ++ leave]}
           if slot, do: block([quote(do: unquote(slot) = make_ref()), try]), else: try
         end)
 
       {q, ctx}
-    end
   end
 
   defp body_with_cleanup(body, slot) do
     r = tmp()
     block([quote(do: unquote(r) = unquote(body)), quote(do: Process.delete(unquote(slot))), r])
   end
-
-  defp writes_ivar?(%{"type" => t}) when t in ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node instance_variable_and_write_node), do: true
-  defp writes_ivar?(%{"type" => t}) when t in ~w(def_node block_node lambda_node), do: false
-  defp writes_ivar?(%{} = n), do: Enum.any?(Map.values(n), &writes_ivar?/1)
-  defp writes_ivar?(l) when is_list(l), do: Enum.any?(l, &writes_ivar?/1)
-  defp writes_ivar?(_), do: false
 
   defp attr_setter?(ctx, attr) do
     not MapSet.member?(ctx.user_names, attr <> "=") and
@@ -3582,6 +3760,7 @@ defmodule Corundum.Compiler do
     if (rr == nil or rr["type"] == "self_node") and ctx.kind == :instance and is_map_key(ctx.classes, ctx.class) do
       case find_method(ctx, ctx.class, attr) do
         {:method, _} -> false
+        {:attr, info} -> Enum.any?(info.attrs, &match?({^attr, kind} when kind in [:accessor, :writer], &1))
         _ -> true
       end
     else
@@ -3603,6 +3782,23 @@ defmodule Corundum.Compiler do
     for {slot, names, self?} <- ctx.rbox, name in names or (name == "__self__" and self?) do
       quote(do: Process.put(unquote(slot), unquote(rbox_tuple(names, self?))))
     end
+  end
+
+  # after a statement: what calls in it changed (`list << x`, `bump`), for the
+  # enclosing begin's rescue and ensure. (Assignments are saved as they happen.)
+  defp call_stores(_s, %{rbox: []}), do: []
+
+  defp call_stores(s, ctx) do
+    written = assigned(s)
+
+    written =
+      case s["type"] do
+        "local_variable_write_node" -> MapSet.union(MapSet.delete(written, s["name"]), assigned(s["value"]))
+        "instance_variable_write_node" -> assigned(s["value"])
+        _ -> written
+      end
+
+    written |> Enum.flat_map(&rbox_stores(ctx, &1)) |> Enum.uniq()
   end
 
   defp rbox_tuple(names, self?),
@@ -3768,6 +3964,7 @@ defmodule Corundum.Compiler do
     box = if names != [], do: {Macro.var(:"box_#{System.unique_integer([:positive])}", nil), names}
 
     if box, do: Process.put({:corundum_box, tag}, box)
+    if box != nil and b["__self_call"] == true and "__self__" in names, do: Process.put({:corundum_box_self, tag}, true)
     {q, _} = c_block(b, %{ctx | block_tag: tag, box: box}, false)
     {q, tag, ctx}
   end
@@ -3799,13 +3996,23 @@ defmodule Corundum.Compiler do
     Enum.sort(locals) ++ if(self?, do: ["__self__"], else: [])
   end
 
-  # leaving a boxed block early: its variables go back to the caller first
-  defp store_box(%{block_box: {ref, names}}) do
-    vars = tup(Enum.map(names, &v/1))
-    [quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars))))]
-  end
+  defp yb_put(names), do: quote(do: Process.put(:corundum_yb, {unquote(Macro.var(:args, nil)), unquote(Enum.map(names, &v/1))}))
 
-  defp store_box(_ctx), do: []
+  # leaving a block early: the variables of a boxed one, and parameters it
+  # changed, go back to the caller first
+  defp store_box(ctx) do
+    box =
+      case ctx.block_box do
+        {ref, names} ->
+          vars = tup(Enum.map(names, &v/1))
+          [quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars))))]
+
+        _ ->
+          []
+      end
+
+    box ++ if(ctx.block_yb, do: [yb_put(ctx.block_yb)], else: [])
+  end
 
   defp with_break(call, nil), do: call
 
@@ -3824,10 +4031,17 @@ defmodule Corundum.Compiler do
         vars = Enum.map(names, &v/1)
         r = tmp()
 
+        {tell, told} =
+          if Process.get({:corundum_box_self, tag}),
+            do: {[quote(do: Process.put(:corundum_sbox, {unquote(ref), rb_self}))], [quote(do: Process.delete(:corundum_sbox))]},
+            else: {[], []}
+
         block([
           quote(do: unquote(ref) = make_ref()),
-          quote(do: Process.put(unquote(ref), unquote(tup(vars)))),
-          quote(do: unquote(r) = unquote(with_break_only(call, tag))),
+          quote(do: Process.put(unquote(ref), unquote(tup(vars))))
+        ] ++ tell ++ [
+          quote(do: unquote(r) = unquote(with_break_only(call, tag)))
+        ] ++ told ++ [
           quote(do: unquote(tup(vars)) = Process.delete(unquote(ref))),
           r
         ])
@@ -4053,7 +4267,8 @@ defmodule Corundum.Compiler do
 
     # variables handed back after the body (the box, mutated parameters) must see
     # writes in a trailing `if`'s branches, which tail position drops
-    yb? = box == nil and ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx)
+    yb? = ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx)
+    bctx = %{bctx | block_yb: if(yb?, do: ps.req)}
 
     {body, _} =
       case b["body"] do
@@ -4086,7 +4301,7 @@ defmodule Corundum.Compiler do
 
         block([
           quote(do: unquote(r) = unquote(body)),
-          quote(do: Process.put(:corundum_yb, {unquote(Macro.var(:args, nil)), unquote(Enum.map(ps.req, &v/1))})),
+          yb_put(ps.req),
           r
         ])
       else
@@ -5128,6 +5343,10 @@ defmodule Corundum.Compiler do
             {block([quote(do: {unquote(r), _, _} = unquote(call)), r]), ctx}
 
           {_, owner} -> {dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq]), ctx}
+          # `def self.new(...) = super.deduplicate`: allocate and initialize
+          nil when name == "new" ->
+            {quote(do: Corundum.Interpreter.construct(elem(rb_self, 1), unquote(aq), unquote(kw), unquote(bq), env())), ctx}
+
           # into Class/Module's own method (`def self.===(o) = super || …`)
           nil -> {quote(do: Corundum.Builtins.call(rb_self, unquote(name), Corundum.Interpreter.with_kw(unquote(aq), unquote(kw)), unquote(bq), env())), ctx}
         end

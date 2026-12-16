@@ -17,12 +17,18 @@ defmodule Corundum.Mutation do
   `%{name => %{self: boolean, inout: [positional index]}}`, holding only the
   names that mutate something. Every method with such a name uses the
   mutating calling convention.
+
+  `blk: true` on a name: some object calls it on itself with a block that
+  changes that object (`def save = with_transaction { @saved = true }`). The
+  method and its block then work on one object through two variables, so the
+  method keeps its self in step with the block's around every use of the block
+  (see Compiler.share_self).
   """
 
   @sends ~w(send public_send __send__)
   @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace
                insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
-               transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace send public_send __send__)
+               transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   @ivar_writes ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
                   instance_variable_and_write_node instance_variable_target_node)
@@ -46,7 +52,7 @@ defmodule Corundum.Mutation do
   def analyze(stmts) do
     defs = collect(stmts, [])
     base = dynamic_mutators(stmts)
-    fix(defs, base, base)
+    fix(defs, base, base, block_uses(defs))
   end
 
   # Methods that exist only once the program boots, compiled from source text,
@@ -59,7 +65,7 @@ defmodule Corundum.Mutation do
     stmts
     |> call_names(MapSet.new())
     |> Enum.filter(&Regex.match?(@dynamic_mutator, &1))
-    |> Map.new(&{&1, %{self: true, inout: []}})
+    |> Map.new(&{&1, %{self: true, inout: [], blk: true}})
   end
 
   defp call_names(%{"type" => "call_node", "name" => n} = c, acc), do: c |> children() |> call_names(MapSet.put(acc, n))
@@ -70,7 +76,7 @@ defmodule Corundum.Mutation do
   @doc "Methods compiled later (a runtime module_eval), on top of the program's table."
   def analyze_more(stmts, known) do
     defs = collect(stmts, [])
-    fix(defs, known, known)
+    fix(defs, known, known, block_uses(defs))
   end
 
   # Equality, hashing and printing are queries: never treated as mutating, even
@@ -78,7 +84,68 @@ defmodule Corundum.Mutation do
   # `a == b` in the program a mutating call)
   @queries ~w(== != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
 
-  defp fix(defs, info, base) do
+  # per instance method: {name, does it use its block, its calls on self that get
+  # a block: {name, the block's body, or :own for the method's own block}}
+  defp block_uses(defs) do
+    for %{"receiver" => nil, "name" => n} = d <- defs, n not in @queries do
+      b = block_param(d)
+      {n, uses_block?(d["body"], b), self_block_calls(d["body"], n, b, [])}
+    end
+  end
+
+  def block_param(d), do: get_in(d, ["parameters", "block", "name"])
+
+  def uses_block?(body, b), do: any?(body, &own_block_use?(&1, b))
+
+  @doc "a node that runs (or passes on) the method's own block"
+  def own_block_use?(%{"type" => "yield_node"}, _), do: true
+  def own_block_use?(%{"type" => t, "block" => nil}, _) when t in ["super_node", "forwarding_super_node"], do: true
+  def own_block_use?(%{"block" => %{"type" => "block_argument_node", "expression" => e}}, b), do: e == nil or own_block?(e, b)
+  def own_block_use?(%{"type" => "call_node", "receiver" => r, "name" => n}, b) when n in ["call", "()", "yield", "[]"], do: own_block?(r, b)
+  def own_block_use?(_, _), do: false
+
+  defp own_block?(%{"type" => "local_variable_read_node", "name" => b}, b) when b != nil, do: true
+  defp own_block?(_, _), do: false
+
+  defp self_block_calls(%{"type" => t}, _, _, acc) when t in ~w(def_node class_node module_node singleton_class_node), do: acc
+
+  defp self_block_calls(%{"type" => _} = n, m, b, acc) do
+    acc =
+      case self_call_name(n, m) do
+        nil -> acc
+        name ->
+          case n["block"] do
+            %{"type" => "block_node", "body" => body} -> [{name, body} | acc]
+            _ -> if own_block_use?(n, b), do: [{name, :own} | acc], else: acc
+          end
+      end
+
+    n |> children() |> Enum.reduce(acc, &self_block_calls(&1, m, b, &2))
+  end
+
+  defp self_block_calls(_, _, _, acc), do: acc
+
+  @doc "the method a node calls on self (`super` in method `m`: m), or nil"
+  def self_call_name(%{"type" => "call_node", "name" => n, "receiver" => r}, _) when r == nil or :erlang.map_get("type", r) == "self_node", do: n
+  def self_call_name(%{"type" => t} = n, m) when t in ["super_node", "forwarding_super_node"], do: n["__super_name"] || m
+  def self_call_name(_, _), do: nil
+
+  # names called on self with a block that changes self, and the methods of those
+  # names that use their block
+  defp share(info, uses) do
+    shared? = fn n -> match?(%{blk: true}, info[n]) end
+
+    targets =
+      for {n, uses?, calls} <- uses, {name, body} <- calls, not shared?.(name),
+          (if body == :own, do: uses? and shared?.(n), else: mutates_self?(body, info) or (shared?.(n) and any?(body, &match?(%{"type" => "yield_node"}, &1)))),
+          into: MapSet.new(), do: name
+
+    for {n, true, _} <- uses, MapSet.member?(targets, n), reduce: info do
+      acc -> Map.update(acc, n, %{self: true, inout: [], blk: true}, &Map.merge(&1, %{self: true, blk: true}))
+    end
+  end
+
+  defp fix(defs, info, base, uses) do
     new =
       Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), base, fn d, acc ->
         {self?, inout} = scan(d, info)
@@ -88,14 +155,20 @@ defmodule Corundum.Mutation do
 
         if self? or inout != [] do
           Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
-            %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))}
+            Map.merge(old, %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))})
           end)
         else
           acc
         end
       end)
 
-    if new == info, do: info, else: fix(defs, new, base)
+    # (what's shared stays so: each round starts from the base again)
+    shared = for {n, %{blk: true}} <- info, reduce: new do
+      acc -> Map.update(acc, n, %{self: true, inout: [], blk: true}, &Map.merge(&1, %{self: true, blk: true}))
+    end
+
+    new = share(shared, uses)
+    if new == info, do: info, else: fix(defs, new, base, uses)
   end
 
   defp collect(%{"type" => "def_node", "name" => "initialize"} = d, acc), do: collect_children(d, acc)

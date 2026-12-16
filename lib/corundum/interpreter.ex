@@ -8,7 +8,7 @@ defmodule Corundum.Interpreter do
   """
   alias Corundum.{Env, Obj, Proc, Method, RubyError, Builtins, Values}
 
-  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if)
+  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if)
   @not_setters ~w(== != <= >= === =~ !)
   @class_macros ~w(attr_reader attr_accessor attr_writer private public protected include alias_method)
 
@@ -38,7 +38,9 @@ defmodule Corundum.Interpreter do
   defp node("statements_node", %{"body" => body}, env) do
     Enum.reduce(body, {nil, env}, fn stmt, {_, env} ->
       Process.put(:corundum_line, stmt["line"])
-      ev(stmt, env)
+      {v, env} = ev(stmt, env)
+      for slot <- env.ens, do: Process.put(slot, env)
+      {v, env}
     end)
   end
 
@@ -305,16 +307,17 @@ defmodule Corundum.Interpreter do
           stmts = (n["statements"] && n["statements"]["body"]) || []
 
           {v, env2} =
-            Enum.reduce(stmts, {nil, env}, fn st, {_, env} ->
+            Enum.reduce(stmts, {nil, %{env | ens: [slot | env.ens]}}, fn st, {_, env} ->
               {v, env} = ev(st, env)
-              Process.put(slot, env)
+              for slot <- env.ens, do: Process.put(slot, env)
               {v, env}
             end)
 
+          env2 = %{env2 | ens: env.ens}
           Process.delete(slot)
           if n["else_clause"], do: ev(n["else_clause"], env2), else: {v, env2}
         rescue
-          e -> rescue_with(n["rescue_clause"], e, __STACKTRACE__, Process.delete(slot) || env)
+          e -> rescue_with(n["rescue_clause"], e, __STACKTRACE__, %{(Process.delete(slot) || env) | ens: env.ens})
         end
       else
         ev(n["statements"], env)
@@ -322,10 +325,26 @@ defmodule Corundum.Interpreter do
     end
 
     if n["ensure_clause"] do
-      try do
-        body.(env)
-      after
-        ev(n["ensure_clause"], env)
+      # the clause sees the variables as the body left them, however it ended
+      slot = make_ref()
+      outer = env.ens
+
+      {res, env} =
+        try do
+          {v, env} = body.(%{env | ens: [slot | outer]})
+          {{:ok, v}, env}
+        catch
+          k, r -> {{k, r, __STACKTRACE__}, Process.get(slot, env)}
+        end
+
+      Process.delete(slot)
+      {_, env} = ev(n["ensure_clause"], %{env | ens: outer})
+
+      case res do
+        {:ok, v} -> {v, env}
+        {:throw, {tag, f, v, %Corundum.Env{}}, st} -> :erlang.raise(:throw, {tag, f, v, env}, st)
+        {:throw, {tag, v, %Corundum.Env{}}, st} -> :erlang.raise(:throw, {tag, v, env}, st)
+        {k, r, st} -> :erlang.raise(k, r, st)
       end
     else
       body.(env)
@@ -1237,6 +1256,7 @@ defmodule Corundum.Interpreter do
     benv = %{
       outer
       | program: env.program,
+        ens: [],
         init?: false,
         mut?: false,
         captured: captured,

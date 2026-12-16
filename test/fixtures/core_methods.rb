@@ -22,3 +22,15 @@ k = Alo2; r = k.allocate; p r.a
 r.send(:initialize, 5); p r.a
 Alo.instance_variable_set(:@z, 5)
 p Alo.instance_variable_get(:@z), Alo2.instance_variable_defined?(:@z)
+
+class Visible
+  def a = 1
+  private def b = 2
+  private
+    def c = 3
+end
+class MoreVisible < Visible
+  def d = 4
+end
+p Visible.instance_methods(false), Visible.private_instance_methods(false).sort
+p MoreVisible.private_method_defined?(:b), MoreVisible.private_method_defined?(:a), MoreVisible.private_instance_methods.include?(:c), MoreVisible.instance_methods.include?(:c)

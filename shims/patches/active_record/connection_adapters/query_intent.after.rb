@@ -6,6 +6,7 @@ module ActiveRecord
   module ConnectionAdapters
     class QueryIntent
       include Corundum::Holder
+      attr_writer :arel
     end
   end
 end

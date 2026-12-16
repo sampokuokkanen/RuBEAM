@@ -1,0 +1,22 @@
+work
+committed
+rolled back
+bad
+done
+rescued
+again x
+1
+y
+used closed
+5
+"used closed"
+[1, 2, 3, :end]
+[1, 2, :rescued, :end]
+[1, :e, :e, 3, :e, :e]
+["a", "b", "inner", "c"]
+2
+:kept
+[1, -1, 2, -2]
+4
+["init", "made", "in", "saw 3", "end 4"]
+2

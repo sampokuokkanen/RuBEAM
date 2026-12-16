@@ -15,6 +15,11 @@ module Arel
       @ctx.source.right = joins
     end
 
+    # (`arel.projections << x`)
+    def __back_projections=(list)
+      @ctx.projections = list
+    end
+
     def on(*exprs)
       joins = @ctx.source.right
       join = joins.last

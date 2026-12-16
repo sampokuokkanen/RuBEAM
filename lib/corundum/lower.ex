@@ -28,6 +28,7 @@ defmodule Corundum.Lower do
     Process.put({__MODULE__, :path_lits}, path_lits(ast, "Object", %{}))
     ast = update_in(ast, ["statements"], &(&1 && reopen_loops(&1)))
     Process.put({__MODULE__, :dm_defs}, [])
+    Process.put({__MODULE__, :class_defs}, class_defs(ast))
     ast = walk(ast, "Object")
 
     # hidden methods of computed-name define_methods (see walk/2): on Object, so
@@ -379,7 +380,7 @@ defmodule Corundum.Lower do
 
   defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
     inner = scoped(owner, Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
-    body = n["body"] && n["body"] |> through_readers() |> walk_body(inner)
+    body = n["body"] && n["body"] |> through_readers(last_name(n["constant_path"]) || n["name"]) |> walk_body(inner)
     Map.put(n, "body", body)
   end
 
@@ -575,7 +576,7 @@ defmodule Corundum.Lower do
   # `attr_reader :registrations`; `registry.register(…)` with a class-level
   # `attr_accessor :registry`): the receiver is the ivar, so the mutation is
   # the method's own (rebinding self) instead of a lost temporary's.
-  defp through_readers(%{"type" => "statements_node", "body" => stmts} = b) when is_list(stmts) do
+  defp through_readers(%{"type" => "statements_node", "body" => stmts} = b, cname) when is_list(stmts) do
     readers = fn list ->
       for %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => args}} <- list,
           k in ~w(attr_reader attr_accessor),
@@ -590,7 +591,9 @@ defmodule Corundum.Lower do
         st -> [st]
       end)
 
-    inst = readers.(unwrapped)
+    # (not one a subclass overrides with a method: the call has to reach that.
+    # Those changes go back through the reader.)
+    inst = MapSet.difference(readers.(unwrapped), defined_below(cname))
 
     # memoizing readers (`def context_for_validation = @x ||= Ctx.new`): name -> the `||=`
     memo =
@@ -613,7 +616,46 @@ defmodule Corundum.Lower do
     end
   end
 
-  defp through_readers(other), do: other
+  defp through_readers(other, _), do: other
+
+  # every class's and module's (by last name) parameterless methods, the
+  # modules it includes, and its subclasses
+  defp class_defs(ast) do
+    nodes = collect(ast, fn %{"type" => t} = n when t in ["class_node", "module_node"] -> n; _ -> nil end)
+
+    Enum.reduce(nodes, {%{}, %{}}, fn n, {defs, below} ->
+      name = last_name(n["constant_path"]) || n["name"]
+      stmts = case n["body"] do %{"body" => b} when is_list(b) -> Enum.flat_map(b, &unwrap_visibility/1); _ -> [] end
+      own = for %{"type" => "def_node", "receiver" => nil, "name" => m, "parameters" => nil} <- stmts, do: m
+      mods = for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => as}} <- stmts, a <- as, m = last_name(a), do: m
+      defs = Map.update(defs, name, {MapSet.new(own), mods}, fn {o, ms} -> {MapSet.union(o, MapSet.new(own)), mods ++ ms} end)
+      below = if s = last_name(n["superclass"]), do: Map.update(below, s, [name], &[name | &1]), else: below
+      {defs, below}
+    end)
+  end
+
+  defp unwrap_visibility(%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]}})
+       when v in ~w(private protected public), do: [d]
+
+  defp unwrap_visibility(st), do: [st]
+
+  defp last_name(%{"type" => t, "name" => n}) when t in ["constant_read_node", "constant_path_node"], do: n
+  defp last_name(_), do: nil
+
+  # methods of the class itself and of everything that inherits from it
+  defp defined_below(cname) do
+    {defs, below} = Process.get({__MODULE__, :class_defs}, {%{}, %{}})
+    below |> descend([cname], MapSet.new()) |> Enum.reduce(MapSet.new(), fn c, acc ->
+      {own, mods} = Map.get(defs, c, {MapSet.new(), []})
+      mods = if c == cname, do: [], else: mods
+      Enum.reduce(mods, MapSet.union(acc, own), fn m, acc -> MapSet.union(acc, elem(Map.get(defs, m, {MapSet.new(), []}), 0)) end)
+    end)
+  end
+
+  defp descend(_below, [], seen), do: seen
+
+  defp descend(below, [c | rest], seen),
+    do: if(c in seen, do: descend(below, rest, seen), else: descend(below, Map.get(below, c, []) ++ rest, MapSet.put(seen, c)))
 
   defp reader_defs(%{"type" => "def_node", "receiver" => nil} = d, inst, _sing), do: %{d | "body" => mut_recv(d["body"], inst)}
   defp reader_defs(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d, _inst, sing), do: %{d | "body" => mut_recv(d["body"], sing)}

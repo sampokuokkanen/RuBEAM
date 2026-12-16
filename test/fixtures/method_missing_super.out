@@ -1,0 +1,12 @@
+[:get_x, [1]]
+undefined method 'other' for an instance of Ghost
+true
+false
+"t3"
+#<Class:Finder>
+#<Class:Own>
+true
+false
+false
+[[:a, 1], [:b, 2]]
+4

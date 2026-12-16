@@ -1,0 +1,7 @@
+"red"
+{"color" => "red", "size" => 3}
+{"color" => "red"}
+9
+{"color" => "red", "weight" => 9}
+{"top" => 1}
+undefined method 'nothing' for an instance of Bag

@@ -21,7 +21,10 @@ defmodule Corundum.Compiler.Types do
   def parse_sig(nil), do: nil
 
   def parse_sig(raw) do
-    case Regex.run(~r/^\((.*)\)\s*->\s*(.+)$/s, String.trim(raw)) do
+    # (a block's own signature, `(String) ?{ () -> void } -> bool`, isn't checked)
+    plain = raw |> String.trim() |> then(&Regex.replace(~r/\)\s*\??\{[^{}]*\}\s*->/, &1, ") ->", global: false))
+
+    case Regex.run(~r/^\((.*)\)\s*->\s*(.+)$/s, plain) do
       [_, args, ret] ->
         params = args |> split_top() |> Enum.reject(&(&1 == "")) |> Enum.map(&param_type/1)
         {params, parse_type(ret), String.trim(raw)}

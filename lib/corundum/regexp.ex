@@ -344,18 +344,24 @@ defmodule Corundum.Regexp do
   def str(s, "scan", [re], blk, env) do
     all = run_all(cached(re), s)
 
-    items =
-      Enum.map(all, fn idxs ->
-        m = {:match, s, idxs, []}
-        set_last(m)
+    item = fn idxs ->
+      m = {:match, s, idxs, []}
+      set_last(m)
 
-        case idxs do
-          [_] -> group(m, 0)
-          [_ | groups] -> Enum.map(1..length(groups), &group(m, &1))
-        end
-      end)
+      case idxs do
+        [_] -> group(m, 0)
+        [_ | groups] -> Enum.map(1..length(groups), &group(m, &1))
+      end
+    end
 
-    if blk, do: (Enum.each(items, &Interpreter.call_block(blk, [&1], env)); s), else: items
+    if blk do
+      # ($1 in the block is about the match it was called with)
+      Enum.each(all, &Interpreter.call_block(blk, [item.(&1)], env))
+      if all != [], do: set_last({:match, s, List.last(all), []})
+      s
+    else
+      Enum.map(all, item)
+    end
   end
 
   def str(s, "split", [re | rest], _, _) do

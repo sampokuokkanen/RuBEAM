@@ -270,30 +270,106 @@ defmodule Corundum.Compiler.Namespaces do
   # Attributes#initialize calling super): the later copy wins, and its super
   # reaches the earlier one, kept as a hidden method
   defp chain_copied_supers(body) do
-    {out, _} =
-      Enum.reduce(body, {[], %{}}, fn
-        %{"type" => "def_node", "receiver" => nil, "__copied" => true, "name" => n} = d, {out, cur} ->
-          case cur[n] do
-            %{} = prev ->
-              if calls_super?(d["body"]) do
-                hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
-                prev2 = %{prev | "name" => hidden, "body" => pin_super(prev["body"], n)}
-                d2 = %{d | "body" => rewrite_super(d["body"], hidden, forwarded_args(d["parameters"]))}
-                {[d2 | Enum.map(out, &if(&1 === prev, do: prev2, else: &1))], Map.put(cur, n, d2)}
-              else
-                {[d | Enum.reject(out, &(&1 === prev))], Map.put(cur, n, d)}
-              end
+    pool = hidden_versions(body)
 
-            nil ->
-              {[d | out], Map.put(cur, n, d)}
+    {out, _, links, _} =
+      Enum.reduce(body, {[], %{}, %{}, %{}}, fn
+        %{"type" => "def_node", "receiver" => nil, "__copied" => true, "name" => n} = d, {out, cur, links, seen} ->
+          prev = cur[n]
+
+          cond do
+            # the same module's again (included by two others): already there
+            is_map_key(seen, method_id(d)) ->
+              {out, cur, links, seen}
+
+            prev == nil ->
+              {[d | out], Map.put(cur, n, d), links, Map.put(seen, method_id(d), n)}
+
+            true ->
+              hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
+
+              case link_super(d, hidden, pool, seen) do
+                {d2, link} ->
+                  prev2 = %{prev | "name" => hidden, "body" => pin_super(prev["body"], n)}
+                  {[d2 | Enum.map(out, &if(&1 === prev, do: prev2, else: &1))], Map.put(cur, n, d2), Map.merge(links, link), Map.put(seen, method_id(d), n)}
+
+                nil ->
+                  {[d | Enum.reject(out, &(&1 === prev))], Map.put(cur, n, d), links, Map.put(seen, method_id(d), n)}
+              end
           end
 
-        st, {out, cur} ->
-          {[st | out], cur}
+        st, {out, cur, links, seen} ->
+          {[st | out], cur, links, seen}
       end)
 
-    Enum.reverse(out)
+    out |> Enum.reverse() |> apply_links(links)
   end
+
+  # which method in the source it is, whatever it's been renamed to
+  defp method_id(d), do: {Regex.replace(~r/^__super_(.+)_\d+$/, d["name"], "\\1"), d["line"], d["__lex"]}
+
+  # included versions that were hidden behind a newer one, by name
+  defp hidden_versions(defs), do: for(%{"type" => "def_node", "receiver" => nil, "name" => "__super_" <> _ = n} = d <- defs, into: %{}, do: {n, d})
+
+  # `super` in `d` goes to the method `target`: {d, links}, or nil when nothing
+  # here calls super. A method whose super was already directed to a hidden
+  # version (its module includes another one that has the method too) passes it
+  # on from the oldest of those: links is %{that one's name => target}. If the
+  # chain gets to a module that's already further back (`seen`: method => the name
+  # it has there), as in Ruby it isn't there twice: what called it here calls
+  # `target`, links being %{{:call, name} => target}
+  defp link_super(d, target, pool, seen) do
+    if calls_super?(d["body"]) do
+      {super_to_call(d, target), %{}}
+    else
+      case hidden_tail(d, pool, [], seen) do
+        nil -> nil
+        key -> {d, %{key => target}}
+      end
+    end
+  end
+
+  defp hidden_tail(d, pool, walked, seen) do
+    Enum.find_value(hidden_calls(d["body"]), fn n ->
+      case pool[n] do
+        nil -> nil
+        h -> cond do
+          n in walked -> nil
+          Map.get(seen, method_id(h), n) != n -> {:call, n}
+          calls_super?(h["body"]) -> n
+          true -> hidden_tail(h, pool, [n | walked], seen)
+        end
+      end
+    end)
+  end
+
+  defp hidden_calls(%{"type" => t}) when t in ~w(def_node class_node module_node), do: []
+  defp hidden_calls(%{"type" => "call_node", "receiver" => nil, "name" => "__super_" <> _ = n} = c), do: [n | hidden_calls(Map.delete(c, "type"))]
+  defp hidden_calls(%{} = n), do: Enum.flat_map(Map.values(n), &hidden_calls/1)
+  defp hidden_calls(l) when is_list(l), do: Enum.flat_map(l, &hidden_calls/1)
+  defp hidden_calls(_), do: []
+
+  defp apply_links(defs, links) when links == %{}, do: defs
+
+  defp apply_links(defs, links) do
+    calls = for {{:call, n}, target} <- links, into: %{}, do: {n, target}
+
+    Enum.map(defs, fn
+      %{"type" => "def_node", "receiver" => nil, "name" => n} = d ->
+        d = if t = links[n], do: super_to_call(d, t), else: d
+        if calls == %{}, do: d, else: Map.update!(d, "body", &retarget(&1, calls))
+
+      d ->
+        d
+    end)
+  end
+
+  defp retarget(%{"type" => "call_node", "receiver" => nil, "name" => n} = c, calls) when is_map_key(calls, n),
+    do: retarget(%{c | "name" => calls[n]}, Map.delete(calls, n))
+
+  defp retarget(%{} = n, calls), do: Map.new(n, fn {k, v} -> {k, retarget(v, calls)} end)
+  defp retarget(l, calls) when is_list(l), do: Enum.map(l, &retarget(&1, calls))
+  defp retarget(x, _), do: x
 
   defp calls_super?(%{"type" => t}) when t in ["super_node", "forwarding_super_node"], do: true
   defp calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
@@ -304,24 +380,39 @@ defmodule Corundum.Compiler.Namespaces do
   # included versions of one method, oldest first -> the newest under the name
   # `final`, its super calling the one before (kept hidden), and so on; the
   # oldest one's super goes past them all, to the superclass
-  defp chain_versions(defs, final) do
-    [top | rest] =
+  # -> {defs, links} (see link_super)
+  defp chain_versions(defs, final, pool) do
+    {[top | rest], links, _} =
       defs
-      |> Enum.uniq()
-      |> Enum.reduce([], fn
-        %{"name" => n} = d, [prev | rest] ->
-          if calls_super?(d["body"]) do
-            hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
-            [super_to_call(d, hidden), %{prev | "name" => hidden} | rest]
-          else
-            [d]
+      |> Enum.uniq_by(&method_id/1)
+      |> Enum.reduce({[], %{}, %{}}, fn
+        %{"name" => n} = d, {[prev | rest], links, seen} ->
+          hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
+
+          seen2 = seen_with(seen, d, n, pool)
+
+          case link_super(d, hidden, pool, seen) do
+            {d, link} -> {[d, %{prev | "name" => hidden} | rest], Map.merge(links, link), seen2}
+            nil -> {[d], links, seen2}
           end
 
-        %{"name" => n} = d, [] ->
-          [Map.update(d, "body", nil, &pin_super(&1, n))]
+        %{"name" => n} = d, {[], links, seen} ->
+          {[Map.update(d, "body", nil, &pin_super(&1, n))], links, seen_with(seen, d, n, pool)}
       end)
 
-    [%{top | "name" => final} | rest]
+    {[%{top | "name" => final} | rest], links}
+  end
+
+  # `d` and the versions hidden behind it
+  defp seen_with(seen, d, n, pool) do
+    seen = Map.put_new(seen, method_id(d), n)
+
+    Enum.reduce(hidden_calls(d["body"]), seen, fn h, seen ->
+      case pool[h] do
+        nil -> seen
+        hd -> if is_map_key(seen, method_id(hd)), do: seen, else: seen_with(seen, hd, h, pool)
+      end
+    end)
   end
 
   defp super_to_call(%{"parameters" => ps} = d, target) do
@@ -331,8 +422,9 @@ defmodule Corundum.Compiler.Namespaces do
   defp rewrite_super(%{"type" => "forwarding_super_node"} = n, target, {args, blk}),
     do: super_call(n, target, args, n["block"] || blk)
 
-  defp rewrite_super(%{"type" => "super_node"} = n, target, _fwd),
-    do: super_call(n, target, (n["arguments"] && n["arguments"]["arguments"]) || [], n["block"])
+  # (the method's block goes along, named or not)
+  defp rewrite_super(%{"type" => "super_node"} = n, target, {_, blk}),
+    do: super_call(n, target, (n["arguments"] && n["arguments"]["arguments"]) || [], n["block"] || blk)
 
   defp rewrite_super(%{"type" => t} = n, _target, _fwd) when t in ~w(def_node class_node module_node), do: n
   defp rewrite_super(%{} = n, target, fwd), do: Map.new(n, fn {k, v} -> {k, rewrite_super(v, target, fwd)} end)
@@ -347,13 +439,14 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   # bare `super`: the method's own parameters, passed on
-  def forwarded_args(nil), do: {[], nil}
+  @own_block %{"type" => "block_argument_node", "expression" => nil, "line" => 0}
+  def forwarded_args(nil), do: {[], @own_block}
 
   def forwarded_args(ps) do
     read = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => 0} end
     pos = for(%{"name" => n} <- ps["requireds"] || [], do: read.(n)) ++ for(%{"name" => n} <- ps["optionals"] || [], do: read.(n))
     rest = if (r = ps["rest"]) && r["name"], do: [%{"type" => "splat_node", "expression" => read.(r["name"]), "line" => 0}], else: []
-    blk = if (b = ps["block"]) && b["name"], do: %{"type" => "block_argument_node", "expression" => read.(b["name"]), "line" => 0}
+    blk = if (b = ps["block"]) && b["name"], do: %{"type" => "block_argument_node", "expression" => read.(b["name"]), "line" => 0}, else: @own_block
 
     kws =
       for(%{"name" => n} <- ps["keywords"] || [],
@@ -482,19 +575,23 @@ defmodule Corundum.Compiler.Namespaces do
       targets = Map.new(supering, &{&1, "__super_#{&1}_#{System.unique_integer([:positive])}"})
       versions = Enum.group_by(for(%{"type" => "def_node"} = d <- incl, do: d), & &1["name"])
 
-      {incl, _} =
-        Enum.flat_map_reduce(incl, MapSet.new(), fn
-          %{"type" => "def_node", "name" => n}, seen ->
-            cond do
-              MapSet.member?(seen, n) -> {[], seen}
-              is_map_key(targets, n) -> {chain_versions(versions[n], targets[n]), MapSet.put(seen, n)}
-              MapSet.member?(own, n) -> {[], seen}
-              true -> {chain_versions(versions[n], n), MapSet.put(seen, n)}
+      pool = hidden_versions(incl)
+
+      {incl, {_, links}} =
+        Enum.flat_map_reduce(incl, {MapSet.new(), %{}}, fn
+          %{"type" => "def_node", "name" => n}, {seen, links} ->
+            if MapSet.member?(seen, n) or (MapSet.member?(own, n) and not is_map_key(targets, n)) do
+              {[], {seen, links}}
+            else
+              {ds, more} = chain_versions(versions[n], Map.get(targets, n, n), pool)
+              {ds, {MapSet.put(seen, n), Map.merge(links, more)}}
             end
 
-          d, seen ->
-            {[d], seen}
+          d, acc ->
+            {[d], acc}
         end)
+
+      incl = apply_links(incl, links)
 
       mine = Enum.map(mine, fn
         %{"type" => "def_node", "name" => n} = d when is_map_key(targets, n) -> super_to_call(d, targets[n])
@@ -557,17 +654,26 @@ defmodule Corundum.Compiler.Namespaces do
         supers =
           for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- body, calls_super?(d["body"]), into: MapSet.new(), do: n
 
-        super_copies =
+        super_mods =
           for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc <- body,
               m <- Enum.reverse(mods),
               full = resolve_mixin(path_name(m), stmt_lex(inc, c), table),
-              d <- table[full],
-              MapSet.member?(supers, d["name"]),
-              do: d
+              do: full
+
+        super_copies = for full <- super_mods, d <- table[full], MapSet.member?(supers, d["name"]), do: d
 
         # (several modules' versions: each one's super reaches the one before)
-        super_copies =
-          for {n, ds} <- Enum.group_by(super_copies, & &1["name"]), into: %{}, do: {n, chain_versions(ds, "__super_" <> n)}
+        pool = for full <- super_mods, {n, d} <- hidden_versions(table[full]), into: %{}, do: {n, d}
+
+        {super_copies, links} =
+          super_copies
+          |> Enum.group_by(& &1["name"])
+          |> Enum.map_reduce(%{}, fn {n, ds}, links ->
+            {ds, more} = chain_versions(ds, "__super_" <> n, pool)
+            {{n, ds}, Map.merge(links, more)}
+          end)
+
+        super_copies = Map.new(super_copies)
 
         body =
           Enum.map(body, fn
@@ -603,7 +709,7 @@ defmodule Corundum.Compiler.Namespaces do
               [st]
           end)
 
-        body = chain_copied_supers(body)
+        body = body |> chain_copied_supers() |> apply_links(links)
 
         # class methods from `extend M` in the class body and from included
         # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
@@ -1258,6 +1364,13 @@ defmodule Corundum.Compiler.Namespaces do
     key = fn d -> {d["receiver"] != nil, d["name"]} end
     drop = fn out, k -> Enum.reject(out, &(match?(%{"type" => "def_node"}, &1) and key.(&1) == k)) end
 
+    # the ClassMethods of a concern that two others depend on count once, where
+    # they came first
+    stmts = Enum.uniq_by(stmts, fn
+      %{"type" => "def_node", "__mixin_cm" => true} = d -> {:cm, method_id(d)}
+      _ -> make_ref()
+    end)
+
     {out, _} =
       Enum.reduce(stmts, {[], %{}}, fn st, {out, cur} ->
         case {st, alias_names(st)} do
@@ -1344,7 +1457,7 @@ defmodule Corundum.Compiler.Namespaces do
 
                 # the copy's `super` still means the original's
                 d ->
-                  %{d | "name" => new, "body" => pin_super(d["body"], old)}
+                  %{d | "name" => new, "body" => d["body"] |> Corundum.Desugar.callee(new) |> pin_super(old)}
               end
 
             if d == nil,

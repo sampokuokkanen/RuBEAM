@@ -27,6 +27,36 @@ defmodule Corundum.Runtime do
 
   def ext(_env, _r, _name), do: nil
 
+  # --- one object, two variables: a method and the block it was called with on
+  # self (see Compiler.share_self). The box is the block's tuple of variables,
+  # self last.
+  def take_sbox(s) do
+    case Process.delete(:corundum_sbox) do
+      {ref, ^s} -> ref
+      _ -> nil
+    end
+  end
+
+  def sbox_out(nil, _, _), do: nil
+
+  def sbox_out(ref, s, pass?) do
+    case Process.get(ref) do
+      nil -> nil
+      t ->
+        Process.put(ref, put_elem(t, tuple_size(t) - 1, s))
+        if pass?, do: Process.put(:corundum_sbox, {ref, s})
+    end
+  end
+
+  def sbox_in(nil, s), do: s
+
+  def sbox_in(ref, s) do
+    case Process.get(ref) do
+      nil -> s
+      t -> elem(t, tuple_size(t) - 1)
+    end
+  end
+
   def op(env, op, a, b), do: call(env, a, op, [b], nil, nil)
 
   # Call of a mutating method name (see Corundum.Mutation): returns
@@ -242,7 +272,7 @@ defmodule Corundum.Runtime do
             if is_list(inout), do: {v, s, Enum.map(inout, &Enum.at(a, &1))}, else: v
 
           _ when is_list(inout) ->
-            {v, s} = value_super(env, s, name, a, k, b)
+            {v, s} = via_missing(env, s, name, a, k, b) || value_super(env, s, name, a, k, b)
             {v, s, Enum.map(inout, &Enum.at(a, &1))}
 
           _ ->
@@ -338,12 +368,25 @@ defmodule Corundum.Runtime do
           {v, new, if(new === recv, do: :same, else: :mutated)}
       end
     else
-      case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+      case via_missing(env, recv, name, args, kw, blk) || Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
         :none -> {call(env, recv, name, args, kw, blk), recv, :called}
         {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
       end
     end
   end
+
+  # a name the object doesn't have, for a method_missing that may change self
+  # (`bag.color = "red"`): {value, new self}
+  defp via_missing(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil and name != "method_missing" do
+    if is_map_key(m.__mut__(), "method_missing") and I.user_method(r, "method_missing", env.program, true) != nil and
+         not Corundum.MethodTables.object?(name) and not is_map_key(r.ivars, :__value__) and
+         not (Corundum.MethodTables.responds?("Enumerable", name) and Corundum.Values.is_a?(r, "Enumerable", env.program)) do
+      {v, new, _} = apply(m, :rb_method_missing, [r, [{:sym, name} | args], kw, blk])
+      {v, new}
+    end
+  end
+
+  defp via_missing(_, _, _, _, _, _), do: nil
 
   defp builtin_mutating(env, recv, name, args, kw, blk) do
     case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do

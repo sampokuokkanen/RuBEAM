@@ -7,6 +7,11 @@ defmodule Corundum.Desugar do
     * `each_with_object(memo) { |x, acc| }` -> `reduce(memo) { |acc, x| ...; acc }`
   """
 
+  # `__method__` and `__callee__`: the method's name (an alias's copy gets its
+  # own `__callee__`, see Namespaces.aliases)
+  def run(%{"type" => "def_node", "name" => n} = d) when not is_map_key(d, "__named"),
+    do: run(d |> Map.put("__named", true) |> Map.update!("body", &own_name(&1, n)))
+
   # `conn.query_cache ||= v` -> `conn.query_cache || (conn.query_cache = v)`
   # (and `&&=`), for a receiver that's safe to evaluate twice (a variable, or a
   # reader: `relation.lock_value ||= v`)
@@ -351,6 +356,21 @@ defmodule Corundum.Desugar do
   defp pure?(_), do: false
 
   defp has_next?(%{"type" => "next_node"}), do: true
+  defp own_name(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => nil} = c, n) when m in ["__method__", "__callee__"],
+    do: %{"type" => "symbol_node", "unescaped" => n, "line" => c["line"], "__name" => m}
+
+  defp own_name(%{"type" => "def_node"} = d, _), do: d
+  defp own_name(%{} = m, n), do: Map.new(m, fn {k, v} -> {k, own_name(v, n)} end)
+  defp own_name(l, n) when is_list(l), do: Enum.map(l, &own_name(&1, n))
+  defp own_name(x, _), do: x
+
+  @doc "a copied method body under an alias: what `__callee__` is there"
+  def callee(%{"type" => "symbol_node", "__name" => "__callee__"} = s, n), do: %{s | "unescaped" => n}
+  def callee(%{"type" => "def_node"} = d, _), do: d
+  def callee(%{} = m, n), do: Map.new(m, fn {k, v} -> {k, callee(v, n)} end)
+  def callee(l, n) when is_list(l), do: Enum.map(l, &callee(&1, n))
+  def callee(x, _), do: x
+
   defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
   defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
   defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)

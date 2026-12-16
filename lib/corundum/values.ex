@@ -35,7 +35,9 @@ defmodule Corundum.Env do
             mut?: false,
             break_tag: nil,
             # the slot (see Interpreter.make_block) a block writes captured variables to
-            box: nil
+            box: nil,
+            # slots the env goes to after each statement, for `ensure`
+            ens: []
 end
 
 defmodule Corundum.RubyError do

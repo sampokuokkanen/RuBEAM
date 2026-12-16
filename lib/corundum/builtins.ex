@@ -400,6 +400,14 @@ defmodule Corundum.Builtins do
     {v, new}
   end
 
+  def mutate(%Obj{} = o, "instance_variable_set", [n, v], _, _), do: {v, Corundum.Holder.put(o, String.to_atom(const_str(n)), v)}
+
+  def mutate(%Obj{} = o, "remove_instance_variable", [n], _, _) do
+    k = String.to_atom(const_str(n))
+    if not Corundum.Holder.key?(o.ivars, k), do: err("NameError", "instance variable #{k} not defined for #{o.class}")
+    {Corundum.Holder.get(o.ivars, k), Corundum.Holder.drop(o, k)}
+  end
+
   def mutate(%Obj{} = e, "set_backtrace", [bt], _, _), do: {bt, %{e | ivars: Map.put(e.ivars, :__backtrace, bt)}}
   def mutate(a, "replace", [o], _, _) when is_list(a) and is_list(o), do: {o, o}
   def mutate({:hash, _}, "replace", [{:hash, _} = o], _, _), do: {o, o}
@@ -670,7 +678,20 @@ defmodule Corundum.Builtins do
   defp meth(m, "to_proc", [], _, _), do: m
   defp meth({:method, _, n}, "name", [], _, _), do: {:sym, n}
   defp meth({:method, r, _}, "receiver", [], _, _), do: r
-  defp meth({:method, r, _}, "owner", [], _, _), do: {:class, Values.class_of(r)}
+  defp meth({:unbound_method, c, n, _}, "owner", [], blk, env), do: meth({:method, %Obj{class: c}, n}, "owner", [], blk, env)
+
+  # the class whose body (or included module's copy) defines it; a class's own
+  # method is its singleton class's
+  defp meth({:method, {:class, c}, n}, "owner", [], _, env) do
+    case defining(c, env, &(is_map_key(&1.smethods, n) or is_map_key(Corundum.Runtime.dyn_table(env.program.main, Corundum.Runtime.singleton_key(&1.name)), n))) do
+      nil -> {:class, "Class"}
+      k -> {:class, "#<Class:#{k}>"}
+    end
+  end
+
+  defp meth({:method, r, n}, "owner", [], _, env) do
+    {:class, defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or is_map_key(Corundum.Runtime.dyn_table(env.program.main, &1.name), n) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)}
+  end
   defp meth({:method, r, n}, "arity", [], _, env) do
     case I.user_method(r, n, env.program, false) do
       nil -> -1
@@ -1059,7 +1080,8 @@ defmodule Corundum.Builtins do
 
   # `String.method_defined?(:encode)`: user methods, then the core method tables
   # (visibility isn't tracked: every method counts as public)
-  defp klass(_c, n, [_ | _], _, _env) when n in ["private_method_defined?", "protected_method_defined?"], do: false
+  defp klass(_c, "protected_method_defined?", [_ | _], _, _env), do: false
+  defp klass(c, "private_method_defined?", [m | _], _, env), do: {:sym, const_str(m)} in klass(c, "private_instance_methods", [], nil, env)
 
   defp klass(c, n, [m | _], _, env) when n in ["method_defined?", "public_method_defined?", "instance_method_defined?"] do
     name = case m do
@@ -1074,16 +1096,18 @@ defmodule Corundum.Builtins do
       end)
   end
 
-  # (visibility isn't tracked per method: every method counts as public)
   defp klass(c, "public_instance_methods", args, blk, env), do: klass(c, "instance_methods", args, blk, env)
 
-  defp klass(c, "instance_methods", args, _, env) do
+  # (protected methods count as private ones: the two aren't told apart)
+  defp klass(c, n, args, _, env) when n in ["instance_methods", "private_instance_methods"] do
+    private? = fn k, m -> match?(%{privates: %MapSet{}}, env.program.classes[k]) and MapSet.member?(env.program.classes[k].privates, m) end
+
     own = fn k ->
       klass = env.program.classes[k]
       dyn = :persistent_term.get({:corundum_dm, env.program[:main], k}, %{})
       static = (klass && (if args == [false] and klass.own, do: klass.own, else: Enum.uniq(Map.keys(klass.methods) ++ (klass.own || [])))) || []
       attrs = (klass && Enum.flat_map(klass.attrs, fn {a, kind} -> if kind == :accessor, do: [a, a <> "="], else: [a] end)) || []
-      static ++ Map.keys(dyn) ++ attrs
+      Enum.filter(static ++ Map.keys(dyn) ++ attrs, &(private?.(k, &1) == (n == "private_instance_methods")))
     end
 
     classes = if args == [false], do: [c], else: Enum.take_while(Values.ancestors(c, env.program), &(&1 not in ["Object", "Kernel", "BasicObject"]))
@@ -2188,6 +2212,8 @@ defmodule Corundum.Builtins do
   # without a block: an enumerator over the [key, value] pairs
   defp hsh({:hash, p}, n, [], nil, _) when n in ["each", "each_pair"], do: {:enum, Enum.map(p, fn {k, v} -> [k, v] end), "map"}
 
+  defp hsh({:hash, p}, "each_key", [], nil, _), do: Enum.map(p, &elem(&1, 0))
+  defp hsh({:hash, p}, "each_value", [], nil, _), do: Enum.map(p, &elem(&1, 1))
   defp hsh({:hash, p} = h, "each_key", [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 0), env)); h)
   defp hsh({:hash, p} = h, "each_value", [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 1), env)); h)
 
@@ -2377,7 +2403,7 @@ defmodule Corundum.Builtins do
     do: {:hash, Enum.map(iv, fn {k, v} -> {{:sym, String.trim_leading(Atom.to_string(k), "@")}, v} end)}
 
   defp obj(%Obj{ivars: iv}, "instance_variables", [], _, _), do: iv |> Corundum.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
-  defp obj(%Obj{ivars: iv}, "instance_variable_get", [{:sym, n}], _, _), do: Corundum.Holder.get(iv, String.to_atom(n))
+  defp obj(%Obj{ivars: iv}, "instance_variable_get", [n], _, _), do: Corundum.Holder.get(iv, String.to_atom(const_str(n)))
 
   # Module.new / Class.new without a constant: anonymous
   defp obj(%Obj{class: c}, "name", [], _, _) when c in ["Module", "Class"], do: nil
@@ -2491,6 +2517,10 @@ defmodule Corundum.Builtins do
   defp generic(r, "===", [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
   defp generic(r, "=~", [_], _, _), do: (_ = r; nil)
   defp generic(r, "class", [], _, _), do: {:class, Values.class_of(r)}
+  # a class is an instance of its own and its superclasses' singleton classes
+  defp generic({:class, k}, n, [{:class, "#<Class:" <> c}], _, env) when n in ["is_a?", "kind_of?"],
+    do: defining(k, env, &(&1.name <> ">" == c)) != nil
+
   defp generic(r, n, [{:class, c}], _, env) when n in ["is_a?", "kind_of?"], do: Values.is_a?(r, c, env.program)
   defp generic(r, "instance_of?", [{:class, c}], _, _), do: Values.class_of(r) == c
   defp generic(r, "nil?", [], _, _), do: r == nil
@@ -2502,7 +2532,7 @@ defmodule Corundum.Builtins do
   defp generic(r, n, [], _, _) when n in ["freeze", "dup", "clone", "itself"], do: r
   defp generic(r, n, [], blk, env) when n in ["then", "yield_self"] and blk != nil, do: yield1(blk, r, env)
   defp generic(r, "tap", [], blk, env) when blk != nil, do: (yield1(blk, r, env); r)
-  defp generic(r, n, [], _, _) when n in ["hash", "object_id"], do: :erlang.phash2(r)
+  defp generic(r, n, [], _, _) when n in ["hash", "object_id", "__id__"], do: :erlang.phash2(r)
   defp generic(r, "respond_to?", [m | rest], blk, env) when is_binary(m), do: generic(r, "respond_to?", [{:sym, m} | rest], blk, env)
 
   defp generic(%Obj{} = r, "respond_to?", [{:sym, m} | rest], _, env) do
@@ -2512,6 +2542,25 @@ defmodule Corundum.Builtins do
   end
 
   defp generic(r, "respond_to?", [{:sym, m} | _], _, env), do: I.responds?(r, m, env)
+  # enum_for(:each_pair, …): what the method yields, collected (so it must end)
+  defp generic(r, n, args, _, env) when n in ["enum_for", "to_enum"] do
+    {m, rest} = case args do
+      [] -> {"each", []}
+      [m | rest] -> {const_str(m), rest}
+    end
+
+    slot = {:corundum_enum_for, make_ref()}
+    Process.put(slot, [])
+
+    collect = fn args ->
+      Process.put(slot, [if(match?([_], args), do: hd(args), else: args) | Process.get(slot)])
+      nil
+    end
+
+    I.call(r, m, rest, nil, collect, env)
+    slot |> Process.delete() |> Enum.reverse()
+  end
+
   # obj.method(:name): a Method object. Objects are values, so it holds a copy of
   # obj: calling a mutating method through it doesn't change the original.
   defp generic(r, "method", [m], _, _) when is_binary(m) or is_tuple(m), do: {:method, r, if(is_binary(m), do: m, else: elem(m, 1))}
@@ -2555,11 +2604,17 @@ defmodule Corundum.Builtins do
   defp generic(_, "__corundum_undef?", [x], _, _), do: x === :__corundum_undef__
 
   # method_missing / respond_to_missing? in a user class
+  defp generic(_, "respond_to_missing?", [_ | _], _, _), do: false
+
   defp generic(%Obj{} = r, n, args, blk, env) when n != "method_missing" do
     if I.user_method(r, "method_missing", env.program, false),
       do: I.call(r, "method_missing", [{:sym, n} | args], nil, blk, env),
       else: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
   end
+
+  # `super` from a class's own method_missing: the method that was missing
+  defp generic(r, "method_missing", [{:sym, n} | _], _, _),
+    do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
 
   defp generic(r, n, _args, _blk, _env),
     do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
@@ -2688,6 +2743,15 @@ defmodule Corundum.Builtins do
       {if(rest == [], do: init, else: init ++ [{:hash, rest}]), %{cause: c}}
     else
       _ -> {args, %{}}
+    end
+  end
+
+  defp defining(nil, _env, _f), do: nil
+
+  defp defining(c, env, f) do
+    case env.program.classes[c] do
+      nil -> nil
+      k -> if f.(k), do: c, else: defining(k.superclass, env, f)
     end
   end
 

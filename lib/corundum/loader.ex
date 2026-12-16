@@ -156,9 +156,18 @@ defmodule Corundum.Loader do
           do: update_in(ast, ["statements", "body"], &(&1 ++ (Parser.parse_string!(appended, path <> " (corundum patch)") |> body() |> mark_patch()))),
           else: ast
 
+      ast = if library?(path, load_path), do: drop_signatures(ast), else: ast
       expand_stmts(body(relines(ast, path)), path, load_path, MapSet.put(seen, path))
     end
   end
+
+  # `#: (Integer) -> String` comments are checked in the program's own code; a
+  # library's are documentation (Rails has them, and its tests don't run them)
+  defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/")
+
+  defp drop_signatures(%{} = n), do: n |> Map.delete("signature") |> Map.new(fn {k, v} -> {k, drop_signatures(v)} end)
+  defp drop_signatures(l) when is_list(l), do: Enum.map(l, &drop_signatures/1)
+  defp drop_signatures(x), do: x
 
   # defs in a patch's appended code replace the gem's (see Namespaces.merge_classes)
   defp mark_patch(%{"type" => "def_node"} = d), do: Map.put(d, "__patch", true)
