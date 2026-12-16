@@ -897,34 +897,15 @@ defmodule Corundum.Builtins do
   # Ruby's const_get looks in the class, its ancestors (included modules:
   # `Person.const_get("PresenceValidator")` finds Validations::PresenceValidator),
   # then Object
-  defp klass(c, "const_get", [name | _], _, env) do
-    n = const_str(name)
-    scopes = if c == "Object" or String.contains?(n, "::"), do: [c], else: Values.ancestors(c, env.program) ++ ["Object"]
-
-    found =
-      Enum.find_value(scopes, fn sc ->
-        full = if(sc == "Object", do: n, else: sc <> "::" <> n)
-
-        cond do
-          Map.has_key?(env.program.classes, full) -> {:ok, {:class, full}}
-          sc == "Object" and Values.builtin?(n) -> {:ok, {:class, n}}
-          true ->
-            try do
-              {:ok, Corundum.Runtime.const_get(env.program.main, full)}
-            rescue
-              e in RubyError -> if e.value.class == "NameError", do: nil, else: reraise(e, __STACKTRACE__)
-            end
-        end
-      end)
-
-    case found do
+  defp klass(c, "const_get", [name | rest], _, env) do
+    case find_const(c, const_str(name), rest != [false], env) do
       {:ok, v} -> v
-      nil -> err("NameError", "uninitialized constant #{if c == "Object", do: n, else: c <> "::" <> n}")
+      nil -> err("NameError", "uninitialized constant #{if c == "Object", do: const_str(name), else: c <> "::" <> const_str(name)}")
     end
   end
 
-  defp klass(c, "const_defined?", [name | _], _, env),
-    do: const_str(name) in Enum.map(klass(c, "constants", [], nil, env), &elem(&1, 1))
+  defp klass(c, "const_defined?", [name | rest], _, env),
+    do: find_const(c, const_str(name), rest != [false], env) != nil
 
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
@@ -1959,6 +1940,7 @@ defmodule Corundum.Builtins do
   defp reduce_list([], _blk, _env), do: nil
   defp reduce_list([h | t], blk, env), do: Enum.reduce(t, h, &I.call_block(blk, [&2, &1], env))
 
+  defp range_to_elixir(nil, b, ex), do: range_to_elixir(0, b, ex)
   defp range_to_elixir(a, nil, _), do: a..-1//1
   defp range_to_elixir(a, b, true), do: a..(b - 1)//1
   defp range_to_elixir(a, b, false), do: a..b//1
@@ -2109,7 +2091,7 @@ defmodule Corundum.Builtins do
   defp rng({:range, _, _, ex}, "exclude_end?", [], _, _), do: ex
 
   defp rng({:range, a, b, ex}, n, [x], _, env) when n in ["include?", "member?", "cover?", "==="] do
-    (is_number(x) or is_binary(x)) and I.compare(a, x, env) <= 0 and
+    (is_number(x) or is_binary(x)) and (a == nil or I.compare(a, x, env) <= 0) and
       (b == nil or if(ex, do: I.compare(x, b, env) < 0, else: I.compare(x, b, env) <= 0))
   end
 
@@ -2127,7 +2109,7 @@ defmodule Corundum.Builtins do
   end
 
   defp rng({:range, a, b, ex}, "inspect", [], _, env),
-    do: insp(a, env) <> if(ex, do: "...", else: "..") <> if(b == nil, do: "", else: insp(b, env))
+    do: if(a == nil, do: "", else: insp(a, env)) <> if(ex, do: "...", else: "..") <> if(b == nil, do: "", else: insp(b, env))
 
   defp rng({:range, a, b, ex}, "to_s", [], _, env),
     do: str(a, env) <> if(ex, do: "...", else: "..") <> if(b == nil, do: "", else: str(b, env))
@@ -2469,6 +2451,26 @@ defmodule Corundum.Builtins do
     end
   end
 
+
+  defp find_const(c, n, inherit?, env) do
+    scopes =
+      if c == "Object" or not inherit? or String.contains?(n, "::"), do: [c], else: Values.ancestors(c, env.program) ++ ["Object"]
+
+    Enum.find_value(scopes, fn sc ->
+      full = if(sc == "Object", do: n, else: sc <> "::" <> n)
+
+      cond do
+        Map.has_key?(env.program.classes, full) -> {:ok, {:class, full}}
+        sc == "Object" and Values.builtin?(n) -> {:ok, {:class, n}}
+        true ->
+          try do
+            {:ok, Corundum.Runtime.const_get(env.program.main, full)}
+          rescue
+            e in RubyError -> if e.value.class == "NameError", do: nil, else: reraise(e, __STACKTRACE__)
+          end
+      end
+    end)
+  end
 
   defp const_str({:sym, s}), do: s
   defp const_str(s) when is_binary(s), do: s

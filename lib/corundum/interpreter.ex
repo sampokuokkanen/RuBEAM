@@ -140,8 +140,14 @@ defmodule Corundum.Interpreter do
 
   defp node("multi_write_node", n, env) do
     {v, env} = ev(n["value"], env)
-    vals = if is_list(v), do: v, else: [v]
     lefts = n["lefts"]
+
+    vals =
+      case n do
+        %{"after_rest" => k} -> Corundum.Values.mlhs_order(v, length(lefts) - k, k)
+        _ -> if is_list(v), do: v, else: [v]
+      end
+
     {heads, tail} = Enum.split(vals, length(lefts))
     heads = heads ++ List.duplicate(nil, length(lefts) - length(heads))
 

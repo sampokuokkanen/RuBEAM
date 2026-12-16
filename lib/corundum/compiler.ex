@@ -2109,20 +2109,39 @@ defmodule Corundum.Compiler do
     assign(n["name"], quote(do: unquote(cur) && unquote(q)), ctx)
   end
 
+  defp node("multi_write_node", %{"after_rest" => k} = n, ctx) do
+    {q, ctx} = c(n["value"], ctx)
+    r = tmp()
+    ordered = quote(do: Corundum.Values.mlhs_order(unquote(r), unquote(length(n["lefts"]) - k), unquote(k)))
+    {w, ctx} = node("multi_write_node", n |> Map.delete("after_rest") |> Map.put("value", %{"type" => "__q__", "q" => ordered}), ctx)
+    {block([quote(do: unquote(r) = unquote(q)), w, r]), ctx}
+  end
+
   defp node("multi_write_node", n, ctx) do
     # `@a, @b = *args`: destructure into hidden locals, then assign the ivars
-    {lefts, ivs} =
-      Enum.map_reduce(n["lefts"], [], fn
-        %{"type" => "instance_variable_target_node", "name" => iv} = t, acc ->
-          h = "__mw#{System.unique_integer([:positive])}"
-          {%{t | "type" => "local_variable_target_node", "name" => h}, acc ++ [{iv, h}]}
+    hide = fn
+      %{"type" => "instance_variable_target_node", "name" => iv} = t, acc ->
+        h = "__mw#{System.unique_integer([:positive])}"
+        {%{t | "type" => "local_variable_target_node", "name" => h}, acc ++ [{iv, h}]}
 
-        t, acc ->
-          {t, acc}
-      end)
+      t, acc ->
+        {t, acc}
+    end
+
+    {lefts, ivs} = Enum.map_reduce(n["lefts"], [], hide)
+
+    {rest, ivs} =
+      case n["rest"] do
+        %{"expression" => %{} = t} = splat ->
+          {t, ivs} = hide.(t, ivs)
+          {%{splat | "expression" => t}, ivs}
+
+        other ->
+          {other, ivs}
+      end
 
     if ivs != [] do
-      {q, ctx} = node("multi_write_node", %{n | "lefts" => lefts}, ctx)
+      {q, ctx} = node("multi_write_node", %{n | "lefts" => lefts, "rest" => rest}, ctx)
       {sets, ctx} = Enum.map_reduce(ivs, ctx, fn {iv, h}, ctx -> set_ivar(iv, v(h), ctx) end)
       r = tmp()
       {block([quote(do: unquote(r) = unquote(q))] ++ sets ++ [r]), ctx}

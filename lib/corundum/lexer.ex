@@ -608,6 +608,8 @@ defmodule Corundum.Lexer do
 
   defp cleanup([], acc), do: Enum.reverse(acc)
 
+  # (runs collapse first: comment lines inside a `.method` chain leave several)
+  defp cleanup([{:nl, _, _, _} = nl, {:nl, _, _, _} | rest], acc), do: cleanup([nl | rest], acc)
   defp cleanup([{:nl, _, _, _} | rest], [{:nl, _, _, _} | _] = acc), do: cleanup(rest, acc)
   defp cleanup([{:nl, _, _, _} | rest], []), do: cleanup(rest, [])
 

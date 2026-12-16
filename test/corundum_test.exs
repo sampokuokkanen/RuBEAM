@@ -220,7 +220,7 @@ defmodule CorundumTest do
   # core_ext: reopened String/Hash/Integer/Enumerable/Comparable, prepend, method_missing;
   # stdlib_shims: json, date, digest, openssl, delegate, singleton, securerandom, pack;
   # writeback: changes through readers / send / inout self reach the owner
-  for fixture <- ~w(collections2 mixins core_ext stdlib_shims yaml_pack lowering writeback block_writeback) do
+  for fixture <- ~w(collections2 syntax_more mixins core_ext stdlib_shims yaml_pack lowering writeback block_writeback) do
     test "fixture #{fixture}.rb matches CRuby's recorded output on both backends" do
       expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
 

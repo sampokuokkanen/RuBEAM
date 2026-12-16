@@ -275,7 +275,7 @@ defmodule Corundum.Parser do
           [h | _] -> node("array_node", h["line"], %{"elements" => vals})
         end
 
-      write = node("multi_write_node", l, %{"lefts" => [t0 | targets], "rest" => rest, "rights" => [], "value" => value})
+      write = multi_write(l, [t0 | targets], rest, 1, value)
       {node("parentheses_node", l, %{"body" => node("statements_node", l, %{"body" => [write, set0 | sets]})}), st}
     else
       expr(st0, 0)
@@ -285,9 +285,15 @@ defmodule Corundum.Parser do
   defp setter_targets(st, acc, rest, sets) do
     {acc, rest, sets, st} =
       case st.toks do
+        # `a, *, b = xs`: the unnamed rest goes to a hidden local
+        [{:op, "*", l, _}, {:op, o, _, _} | _] when o in [",", "="] ->
+          tmp = "__mlhs_#{System.unique_integer([:positive])}"
+          t = node("local_variable_target_node", l, %{"name" => tmp})
+          {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets, declare(skip1(st), tmp)}
+
         [{:op, "*", l, _} | _] ->
           {t, st} = mlhs_target(skip1(st))
-          {acc, node("splat_node", l, %{"expression" => t}), sets, st}
+          {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets, st}
 
         [{:const, name, l, _}, {:op, o, _, _} | _] when o in [",", "="] ->
           tmp = "__mlhs_#{System.unique_integer([:positive])}"
@@ -366,6 +372,7 @@ defmodule Corundum.Parser do
 
   defp mlhs?([{t, _, _, _} | rest], n) when t in [:ident, :ivar, :gvar, :cvar], do: mlhs_after(rest, n + 1)
   defp mlhs?([{:op, "*", _, _}, {t, _, _, _} | rest], n) when t in [:ident, :ivar], do: mlhs_after(rest, n + 1)
+  defp mlhs?([{:op, "*", _, _}, {:op, o, _, _} | _] = toks, n) when o in [",", "="], do: mlhs_after(tl(toks), n + 1)
   defp mlhs?(_, _), do: false
 
   defp setter_start?([{t, _, _, _}, {:op, o, _, _} | _]) when t in [:ident, :ivar, :kw, :const] and o in ["[", ".", "&."], do: true
@@ -407,12 +414,26 @@ defmodule Corundum.Parser do
         [h | _] -> node("array_node", h["line"], %{"elements" => vals})
       end
 
-    write = node("multi_write_node", l, %{"lefts" => lefts, "rest" => rest, "rights" => [], "value" => value})
+    write = multi_write(l, lefts, rest, 0, value)
 
     case sets do
       [] -> {write, st}
       _ -> {node("parentheses_node", l, %{"body" => node("statements_node", l, %{"body" => [write | sets]})}), st}
     end
+  end
+
+  # `rest` comes with the number of targets before it. Targets after the splat
+  # (`a, *b, c = …`) follow the others in "lefts"; "after_rest" counts them, and
+  # the values are reordered to match (Values.mlhs_order).
+  defp multi_write(l, lefts, rest, offset, value) do
+    {rest, after_rest} =
+      case rest do
+        nil -> {nil, 0}
+        {splat, at} -> {splat, length(lefts) - at - offset}
+      end
+
+    n = node("multi_write_node", l, %{"lefts" => lefts, "rest" => rest, "rights" => [], "value" => value})
+    if after_rest > 0, do: Map.put(n, "after_rest", after_rest), else: n
   end
 
   defp mlhs_target(st) do
@@ -523,6 +544,11 @@ defmodule Corundum.Parser do
             {e, st} = expr(skip1(st), 130)
             {call(e, sign <> "@", nil, nil, l), st}
         end
+
+      # beginless: `..7`
+      {:op, r, l, _} when r in ["..", "..."] ->
+        {right, st} = expr(skip1(st), 30)
+        {node("range_node", l, %{"left" => nil, "right" => right, "exclude_end" => r == "..."}), st}
 
       {:op, "~", l, _} ->
         {e, st} = expr(skip1(st), 150)
@@ -890,7 +916,7 @@ defmodule Corundum.Parser do
         {value, st} =
           if implicit_value?(st, closer),
             do: {node("implicit_node", l, %{"value" => var_ref(st, k, l)}), st},
-            else: expr(st, 0)
+            else: expr(skip_nl(st), 0)
 
         {pos, [node("assoc_node", l, %{"key" => key, "value" => value}) | kw], blk, st}
 
@@ -909,7 +935,8 @@ defmodule Corundum.Parser do
   defp implicit_value?(st, closer) do
     case peek(st) do
       {:op, ",", _, _} -> true
-      {:nl, _, _, _} -> true
+      # `key:` at the end of a line takes the next line's expression, if any
+      {:nl, _, _, _} -> not starts_expr?(peek(skip_nl(st)))
       {:eof, _, _, _} -> true
       {:op, c, _, _} when c in [")", "]", "}"] -> closer != :command or true
       _ -> false
@@ -1494,7 +1521,7 @@ defmodule Corundum.Parser do
     {lefts, rest, nested, st} = destructure_targets(skip_nl(st), [], nil, [])
     st = expect(skip_nl(st), :op, ")")
     value = node("local_variable_read_node", l, %{"name" => tmp})
-    write = node("multi_write_node", l, %{"lefts" => lefts, "rest" => rest, "rights" => [], "value" => value})
+    write = multi_write(l, lefts, rest, 0, value)
     {tmp, [write | nested], st}
   end
 
@@ -1507,7 +1534,7 @@ defmodule Corundum.Parser do
         {:op, "*", l, _} ->
           {n, st} = opt_name(skip1(st))
           target = if n, do: node("local_variable_target_node", l, %{"name" => n})
-          {acc, node("splat_node", l, %{"expression" => target}), nested, st}
+          {acc, {node("splat_node", l, %{"expression" => target}), length(acc)}, nested, st}
 
         {:op, "(", l, _} ->
           {tmp, writes, st} = destructure_param(st, l)

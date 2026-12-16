@@ -366,4 +366,14 @@ defmodule Corundum.Values do
   def describe({:class, c}), do: "class #{c}"
   def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main:Object"
   def describe(v), do: "an instance of #{class_of(v)}"
+
+  @doc "The values of `a, *b, c = v` with those for targets after the splat moved before its own."
+  def mlhs_order(v, nlefts, nafter) do
+    l = if is_list(v), do: v, else: [v]
+    {heads, rest} = Enum.split(l, nlefts)
+    {mid, last} = Enum.split(rest, max(length(rest) - nafter, 0))
+    pad(heads, nlefts) ++ pad(last, nafter) ++ mid
+  end
+
+  defp pad(l, n), do: l ++ List.duplicate(nil, n - length(l))
 end
