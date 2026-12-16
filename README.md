@@ -287,6 +287,38 @@ only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `concurrent-ruby`
 Not there yet: `class_attribute`, `ActiveSupport::Concern`'s `included do`/`class_methods`, TimeWithZone
 (`super` into builtin class methods, `SafeBuffer`'s loops over `String` methods), BigDecimal.
 
+## ActiveRecord on SQLite
+
+ActiveRecord (Rails master) creates tables, saves, queries, updates and destroys on SQLite through
+exqlite (`test/rails/ar_basics.rb`). Its connection pool sits on Ecto's `DBConnection`, which owns
+the connections and replaces one whose process died; callers wait in order of arrival, up to
+`checkout_timeout`. `Thread` is a BEAM process (`test/rails/ar_pool.rb` runs several against one
+pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so pushes from another
+thread aren't seen.
+
+**Objects with identity.** A few Rails objects (a connection, a request, a route set) are shared by
+everyone who holds them. `include Corundum::Holder` keeps such an object's state in the process
+instead of in the value; `publish` makes it readable from every process.
+
+## Routes, compiled as Phoenix compiles them
+
+ActionDispatch's routing DSL runs as it is (`resources`, `namespace`, `constraints`, `concern`,
+`direct`, `mount`, `redirect`, …). Journey's automaton is replaced: when a route set is drawn, each
+route becomes function clauses, and the BEAM's pattern matching finds the route.
+
+```elixir
+def match(from, "GET", [{"users"}, {id}]) when from <= 3, do: [3, [["id", id]]]
+```
+
+What a pattern can't say (a requirement like `/\d+/`, a glob) is checked by the route's regexp
+afterwards. `routes.set.clause_source` prints the clauses. Phoenix does this when the application
+compiles; here it happens at boot, about 1.5 ms per route (drawing it included). Splitting and
+matching a path takes about 0.5 µs, with 400 routes as with 1,600.
+
+`test/rails/routes_basics.rb` and `routes_dsl.rb` (195 lines of routes, matches, redirects and URL
+helpers) print what CRuby prints. URL helpers are methods of `routes.url_helpers`; including that
+module into a class isn't supported yet, and dispatch to controllers is untested.
+
 ## Native shims: gems with C extensions
 
 A Ruby C extension is written against libruby (mutable objects with identity, Ruby's GC, calls
@@ -438,5 +470,5 @@ Persistent vectors for every `Array` (only vec-mode locals have them) and a map-
 time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
 inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
 an app server that keeps app-object state across requests,
-ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s), NaN floats, more native shims,
+ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
 and `Nokogiri::HTML5` (gumbo's spec parser).
