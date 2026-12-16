@@ -299,7 +299,7 @@ defmodule Corundum.Runtime do
     else
       case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
         :none -> {call(env, recv, name, args, kw, blk), recv, :called}
-        {ret, new} -> {ret, new, :mutated}
+        {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
       end
     end
   end
@@ -329,7 +329,7 @@ defmodule Corundum.Runtime do
     else
       case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
         :none -> {call(env, recv, name, args, kw, blk), recv, :called}
-        {ret, new} -> {ret, new, :mutated}
+        {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
       end
     end
   end
@@ -337,7 +337,7 @@ defmodule Corundum.Runtime do
   defp builtin_mutating(env, recv, name, args, kw, blk) do
     case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
       :none -> {call(env, recv, name, args, kw, blk), recv, :called}
-      {ret, new} -> {ret, new, :mutated}
+      {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
     end
   end
 
@@ -391,6 +391,18 @@ defmodule Corundum.Runtime do
     civ = memo_ivar(memo, outer, r, env)
 
     cond do
+      match?({:writer, _}, civ) ->
+        if kind == :maybe and I.call(outer, r, [], nil, nil, env) === new do
+          {nil, outer, :same}
+        else
+          {_, o2, k} = mutating(env, outer, elem(civ, 1), [new], nil, nil)
+          {nil, o2, k}
+        end
+
+      # not a reader of the ivar of that name
+      civ == :computed ->
+        if kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m)
+
       # unchanged (a method guessed mutating by its name)
       Map.get(Corundum.Holder.state(outer.ivars), civ || iv, :__corundum_undef__) === new ->
         {nil, outer, :same}
@@ -401,6 +413,8 @@ defmodule Corundum.Runtime do
       Corundum.Holder.key?(outer.ivars, iv) ->
         {nil, Corundum.Holder.put(outer, iv, new), :mutated}
 
+      # (a writer of its own, `def children=`, isn't called: it may do more than
+      # store, like moving nodes in a document. A shim opts in with __back_x=)
       kind == :maybe ->
         {nil, outer, :same}
 
@@ -625,6 +639,8 @@ defmodule Corundum.Runtime do
 
   def super_default_init(env, %Obj{} = self, sup, args, kw) do
     base = I.default_init(%Obj{class: sup}, args, kw, env)
+    # an exception without a message is named after its own class, not sup
+    base = if base.ivars[:"@message"] == sup and args in [[], [nil]], do: %{base | ivars: %{base.ivars | "@message": self.class}}, else: base
     %{self | ivars: Corundum.Holder.merge(self.ivars, base.ivars)}
   end
 

@@ -668,10 +668,60 @@ defmodule Corundum.Lower do
           els = literal_array(v), els != nil, into: %{}, do: {c, els}
 
     Process.put({__MODULE__, :lits, owner}, Map.merge(Process.get({__MODULE__, :lits, owner}, %{}), lits))
-    %{b | "body" => Enum.flat_map(stmts, fn st -> st |> body_stmt(owner) |> keep_clex(st) end)}
+    stmts = mark_private(stmts)
+    %{b | "body" => Enum.flat_map(stmts, fn st -> (body_stmt(st, owner) ++ back_writer(st)) |> keep_clex(st) end)}
   end
 
+  # private (and protected) methods marked as such: respond_to? says no to them
+  defp mark_private(stmts) do
+    named =
+      for %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => as}} when v in ["private", "protected"] <- stmts,
+          %{"type" => t} = a when t in ["symbol_node", "string_node"] <- as, into: MapSet.new(), do: a["unescaped"] || a["value"]
 
+    mark = &Map.put(&1, "__private", true)
+
+    {out, _} =
+      Enum.map_reduce(stmts, false, fn
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d, hid ->
+          {if(hid or MapSet.member?(named, n), do: mark.(d), else: d), hid}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => nil, "block" => nil} = c, _ when v in ["private", "protected", "public"] ->
+          {c, v != "public"}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]} = a} = c, hid
+        when v in ["private", "protected"] ->
+          {%{c | "arguments" => %{a | "arguments" => [mark.(d)]}}, hid}
+
+        st, hid ->
+          {st, hid}
+      end)
+
+    out
+  end
+
+  # `def cache = @cache[Process.pid]` is a reader of one element: a mutation of
+  # what it returned (`cache[k] = v`) goes back there, through a hidden writer
+  # (see Runtime.write_through)
+  defp back_writer(%{"type" => "call_node", "receiver" => nil, "name" => vis, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]}})
+       when vis in ["private", "protected", "public"],
+       do: back_writer(d)
+
+  defp back_writer(%{"type" => "def_node", "receiver" => nil, "parameters" => nil, "name" => name, "line" => l,
+                     "body" => %{"body" => [%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => "instance_variable_read_node"},
+                                              "arguments" => %{"arguments" => [key]} = args} = read]} = body} = d) do
+    if Corundum.Mutation.plain_key?(key) and Regex.match?(~r/\A[a-z_]\w*\z/, name) do
+      val = %{"type" => "local_variable_read_node", "name" => "__v", "line" => l}
+      write = %{read | "name" => "[]=", "arguments" => %{args | "arguments" => [key, val]}}
+      ps = %{"type" => "parameters_node", "line" => l, "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil,
+             "block" => nil, "requireds" => [%{"type" => "required_parameter_node", "name" => "__v", "line" => l}]}
+
+      [%{d | "name" => "__back_#{name}=", "parameters" => ps, "body" => %{body | "body" => [write]}}]
+    else
+      []
+    end
+  end
+
+  defp back_writer(_), do: []
 
   defp walk_body(other, owner), do: walk(other, owner)
 

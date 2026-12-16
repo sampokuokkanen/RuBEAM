@@ -80,15 +80,22 @@ defmodule Corundum.Builtins do
   end
 
   defp k(r, args, _, env) when r in ["raise", "fail"] do
+    {args, opts} = raise_opts(args)
+
     exc =
       case args do
         [] -> %Obj{class: "RuntimeError", ivars: %{"@message": "unhandled exception"}}
         [s] when is_binary(s) -> %Obj{class: "RuntimeError", ivars: %{"@message": s}}
-        [{:class, c} | rest] -> I.construct(c, rest, nil, nil, env)
+        [{:class, c}] -> I.construct(c, [], nil, nil, env)
+        [{:class, c}, msg] -> I.construct(c, [msg], nil, nil, env)
+        [{:class, c}, msg, bt] -> I.construct(c, [msg], nil, nil, env) |> exc_put(:__backtrace, bt)
         [%Obj{} = e] -> e
+        [%Obj{} = e, msg] -> exc_put(e, :"@message", msg)
+        [%Obj{} = e, msg, bt] -> e |> exc_put(:"@message", msg) |> exc_put(:__backtrace, bt)
         _ -> err("TypeError", "exception class/object expected")
       end
 
+    exc = if is_map_key(opts, :cause), do: exc_put(exc, :__cause, opts.cause), else: exc
     raise RubyError, value: with_cause(exc)
   end
 
@@ -956,7 +963,10 @@ defmodule Corundum.Builtins do
     end
 
     I.user_method(%Obj{class: c}, name, env.program, false) != nil or Corundum.Runtime.dyn_method(env.program, c, name) != nil or
-      Enum.any?(Values.ancestors(c, env.program), &(Corundum.MethodTables.responds?(&1, name) == true))
+      Enum.any?(Values.ancestors(c, env.program), fn a ->
+        # (a module's methods live in its includers: it only has their names)
+        Corundum.MethodTables.responds?(a, name) == true or name in ((env.program.classes[a] || %{own: nil}).own || [])
+      end)
   end
 
   # (visibility isn't tracked per method: every method counts as public)
@@ -1149,6 +1159,7 @@ defmodule Corundum.Builtins do
   defp num(a, "ceil", [], _, _), do: ceil(a)
   defp num(a, "even?", [], _, _) when is_integer(a), do: rem(a, 2) == 0
   defp num(a, "odd?", [], _, _) when is_integer(a), do: rem(a, 2) != 0
+  defp num(n, "nonzero?", [], _, _), do: if(n == 0, do: nil, else: n)
   defp num(a, "zero?", [], _, _), do: a == 0
   defp num(a, "positive?", [], _, _), do: a > 0
   defp num(a, "negative?", [], _, _), do: a < 0
@@ -2229,6 +2240,11 @@ defmodule Corundum.Builtins do
   end
 
   defp obj(%Obj{ivars: iv}, n, [], _, _) when n in ["backtrace", "backtrace_locations"] and is_map_key(iv, :__backtrace), do: iv.__backtrace
+  # frames aren't kept as Ruby lines: none, until set_backtrace gives some
+  defp obj(%Obj{} = o, n, [], _, env) when n in ["backtrace", "backtrace_locations"] do
+    if Values.is_a?(o, "Exception", env.program), do: [], else: generic(o, n, [], nil, env)
+  end
+
   defp obj(%Obj{} = o, n, [], _, env) when n in ["message", "full_message"] do
     if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, n, [], nil, env)
   end
@@ -2335,7 +2351,7 @@ defmodule Corundum.Builtins do
   defp generic(r, "respond_to?", [m | rest], blk, env) when is_binary(m), do: generic(r, "respond_to?", [{:sym, m} | rest], blk, env)
 
   defp generic(%Obj{} = r, "respond_to?", [{:sym, m} | rest], _, env) do
-    I.responds?(r, m, env) or
+    (I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))) or
       (I.user_method(r, "respond_to_missing?", env.program, false) != nil and
          t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
   end
@@ -2509,6 +2525,19 @@ defmodule Corundum.Builtins do
       end
     end)
   end
+
+  # `raise X, msg, cause: e`: cause is raise's own, other keywords are X.new's
+  defp raise_opts(args) do
+    with {:hash, ps} <- List.last(args), {{_, c}, rest} <- List.keytake(ps, {:sym, "cause"}, 0) do
+      init = Enum.drop(args, -1)
+      {if(rest == [], do: init, else: init ++ [{:hash, rest}]), %{cause: c}}
+    else
+      _ -> {args, %{}}
+    end
+  end
+
+  defp exc_put(%Obj{ivars: iv} = e, k, v), do: %{e | ivars: Map.put(iv, k, v)}
+  defp exc_put(e, _, _), do: e
 
   defp const_str({:sym, s}), do: s
   defp const_str(s) when is_binary(s), do: s

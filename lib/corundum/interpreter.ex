@@ -999,6 +999,14 @@ defmodule Corundum.Interpreter do
     end
   end
 
+  @doc "is the method the object would run a private (or protected) one"
+  def private?(recv, name, program) do
+    find_in_chain(Values.class_of(recv), program, fn k ->
+      if is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0),
+        do: if(k.privates != nil and MapSet.member?(k.privates, name), do: :private, else: :public)
+    end) == :private
+  end
+
   # `attr_accessor :x`'s x= (compiled inline at static call sites)
   defp writer(attrs, name) do
     if String.ends_with?(name, "=") do
@@ -1512,7 +1520,17 @@ defmodule Corundum.Interpreter do
 
   def to_exception(%RubyError{value: v}), do: v
   def to_exception(%ArithmeticError{}), do: exc("ZeroDivisionError", "divided by 0")
-  def to_exception(e), do: exc("StandardError", Exception.message(e))
+  def to_exception(e) do
+    msg = Exception.message(Exception.normalize(:error, e))
+    if System.get_env("CORUNDUM_DEBUG") == "raise", do: IO.puts(:stderr, "[raise] internal: #{msg}\n" <> dbg_stack())
+    exc("StandardError", msg)
+  end
+
+  # (called in the rescue that converts the error; its own frames are the best there is)
+  defp dbg_stack do
+    {:current_stacktrace, st} = Process.info(self(), :current_stacktrace)
+    Exception.format_stacktrace(Enum.slice(st, 2, 8))
+  end
 
   defp exc(c, m), do: %Obj{class: c, ivars: %{"@message": m}}
 

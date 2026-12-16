@@ -574,6 +574,9 @@ defmodule Corundum.Compiler do
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
+          privates: (case for({m, %{"__private" => true}} <- c.methods, into: MapSet.new(), do: m) do
+            s -> if MapSet.size(s) > 0, do: s
+          end),
           # (a module's methods live in its includers: the names its body defines)
           own: Map.get(c, :publics) || for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),
           # a reopened builtin keeps its core includes (String: Comparable)
@@ -2587,6 +2590,24 @@ defmodule Corundum.Compiler do
                       "subsequent" => nil}, ctx)
   end
 
+  # `intent.budget&.expired?`: the same, with the receiver evaluated once
+  defp node("call_node", %{"name" => name, "safe_navigation" => true, "receiver" => r} = n, ctx)
+       when is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__recv") do
+    l = n["line"]
+    t = "__sn#{System.unique_integer([:positive])}"
+    rd = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
+    stmts = fn b -> %{"type" => "statements_node", "body" => b, "line" => l} end
+
+    test = %{"type" => "call_node", "name" => "!=", "receiver" => rd, "block" => nil, "line" => l,
+             "arguments" => %{"type" => "arguments_node", "arguments" => [%{"type" => "nil_node", "line" => l}], "line" => l}}
+
+    c(%{"type" => "parentheses_node", "line" => l, "body" => stmts.([
+        %{"type" => "local_variable_write_node", "name" => t, "value" => r, "line" => l},
+        %{"type" => "if_node", "line" => l, "predicate" => test, "subsequent" => nil,
+          "statements" => stmts.([n |> Map.delete("safe_navigation") |> Map.put("__recv", rd)])}
+      ])}, ctx)
+  end
+
   defp node("call_node", %{"name" => name} = n, ctx)
        when is_map_key(ctx.mut, name) and (not is_map_key(n, "__builtin_recv") or :erlang.map_get("__builtin_recv", n) != true) do
     if rev_append?(n, ctx.rev) do
@@ -2768,10 +2789,18 @@ defmodule Corundum.Compiler do
     {with_break(q, tag), ctx}
   end
 
+  # in a method that changes its arguments (`sql << x; super`), the current
+  # values are passed, and what super changed in them comes back (see c_super)
   defp node("forwarding_super_node", n, ctx) do
-    {bq, tag, ctx} = c_block_arg(n["block"], ctx)
-    {q, ctx} = c_super(quote(do: rb_args), quote(do: rb_kw), bq || blk_var(), n, ctx)
-    {with_break(q, tag), ctx}
+    ps = (ctx.kind == :instance and (ctx.mut[ctx.method] || %{inout: []}).inout != [] and not ctx.init?) && own_params(ctx)
+
+    case ps && Namespaces.forwarded_args(ps) do
+      {args, _} when is_list(args) and args != [] ->
+        node("super_node", %{n | "type" => "super_node"} |> Map.put("arguments", %{"type" => "arguments_node", "arguments" => args, "line" => n["line"]}), ctx)
+
+      _ ->
+        forwarding_super(n, ctx)
+    end
   end
 
   defp node("index_operator_write_node", n, ctx), do: c_index_write(n, ctx, n["binary_operator"])
@@ -2830,8 +2859,14 @@ defmodule Corundum.Compiler do
 
   defp const_path(%{"type" => "constant_path_node", "parent" => p, "name" => n}, ctx) do
     case const_path(p, ctx) do
-      nil -> nil
-      pn -> pn <> "::" <> n
+      nil ->
+        nil
+
+      # (`SQLite3Adapter::Version` may be the superclass's)
+      pn ->
+        known = &(Map.has_key?(ctx.classes, &1) or MapSet.member?(ctx.consts, &1))
+        full = pn <> "::" <> n
+        if known.(full), do: full, else: ancestor_const(ctx.classes[pn], n, known, ctx) || full
     end
   end
 
@@ -4121,7 +4156,7 @@ defmodule Corundum.Compiler do
     bq = bq || nil
     kw = kw || nil
     recv = n["receiver"]
-    {rq, ctx} = if recv == nil, do: {self_var(), ctx}, else: c(recv, ctx)
+    {rq, ctx} = if recv == nil, do: {self_var(), ctx}, else: c(n["__recv"] || recv, ctx)
 
     call =
       cond do
@@ -4232,6 +4267,17 @@ defmodule Corundum.Compiler do
           # `validator.validate(self)` updating the record
           %{"type" => "self_node"} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance, do: [quote(do: rb_self = unquote(got))], else: []
+
+          # `build_joins(arel.join_sources)`: back through the reader, like a receiver
+          %{"type" => "call_node", "receiver" => %{"type" => rt}} = r when rt in ["local_variable_read_node", "instance_variable_read_node"] ->
+            if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
+              {oq, _} = c(r["receiver"], ctx)
+              outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name)))
+              {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
+              [upd]
+            else
+              []
+            end
 
           _ ->
             []
@@ -4904,23 +4950,55 @@ defmodule Corundum.Compiler do
 
   defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => "call_node"} = rr,
                                "arguments" => %{"arguments" => [key]}}),
-       do: plain_key?(key) and through_reader?(rr) and not Corundum.Mutation.fresh_value?(rr)
+       do: Corundum.Mutation.plain_key?(key) and through_reader?(rr) and not Corundum.Mutation.fresh_value?(rr)
 
   defp index_through_reader?(_), do: false
 
-  # a key that's evaluated again to store the element back: a variable, a
-  # literal, or argument-free calls on one (`attribute.to_sym`)
-  defp plain_key?(%{"type" => t}) when t in ~w(local_variable_read_node symbol_node string_node integer_node instance_variable_read_node nil_node),
-    do: true
-
-  defp plain_key?(%{"type" => "call_node", "receiver" => r, "arguments" => nil, "block" => nil}) when r != nil, do: plain_key?(r)
-  defp plain_key?(_), do: false
-
   defp memo_readers(classes) do
     for {c, k} <- classes, {m, %{"type" => "def_node", "parameters" => nil, "body" => body}} <- k.methods,
-        %{"type" => "instance_variable_or_write_node", "name" => iv} <- [memo_body(body)],
-        into: %{}, do: {{c, m}, String.to_atom(iv)}
+        back = reader_kind(m, body, k.methods), back != nil, into: %{}, do: {{c, m}, back}
   end
+
+  # where a changed value goes back: the memoized ivar, a hidden writer of one
+  # element (see Corundum.Lower.back_writer), or nowhere, for a method that
+  # only shares its name with an ivar (`def cache = @cache.first`)
+  defp reader_kind(m, body, methods) do
+    writer = "__back_" <> m <> "="
+
+    case memo_body(body) do
+      %{"name" => iv} -> String.to_atom(iv)
+      nil ->
+        cond do
+          is_map_key(methods, writer) -> {:writer, writer}
+          mentions_ivar?(body, "@" <> m) and not returns_ivar?(body, "@" <> m) -> :computed
+          true -> nil
+        end
+    end
+  end
+
+  defp mentions_ivar?(%{"name" => iv}, iv), do: true
+  defp mentions_ivar?(%{} = n, iv), do: Enum.any?(Map.values(n), &mentions_ivar?(&1, iv))
+  defp mentions_ivar?(l, iv) when is_list(l), do: Enum.any?(l, &mentions_ivar?(&1, iv))
+  defp mentions_ivar?(_, _), do: false
+
+  # can the method's value be the ivar's: its last expression, or a `return`
+  defp returns_ivar?(body, iv), do: tail_ivar?(body, iv) or return_ivar?(body, iv)
+
+  defp tail_ivar?(%{"type" => "instance_variable_" <> _, "name" => iv}, iv), do: true
+  defp tail_ivar?(%{"type" => "statements_node", "body" => b}, iv) when is_list(b) and b != [], do: tail_ivar?(List.last(b), iv)
+  defp tail_ivar?(%{"type" => t} = n, iv) when t in ["or_node", "and_node"], do: tail_ivar?(n["left"], iv) or tail_ivar?(n["right"], iv)
+  # a call's value isn't its receiver (a block may well return it: `synchronize { @x }`)
+  defp tail_ivar?(%{"type" => "call_node", "block" => b, "name" => n, "receiver" => r}, iv),
+    do: tail_ivar?(b, iv) or (n in ["tap", "freeze", "itself"] and tail_ivar?(r, iv))
+  defp tail_ivar?(%{"type" => t}, _) when t in ["def_node", "class_node", "module_node"], do: false
+  defp tail_ivar?(%{"type" => _} = n, iv), do: n |> Map.drop(["predicate", "ensure_clause"]) |> Map.values() |> Enum.any?(&tail_ivar?(&1, iv))
+  defp tail_ivar?(l, iv) when is_list(l), do: Enum.any?(l, &tail_ivar?(&1, iv))
+  defp tail_ivar?(_, _), do: false
+
+  defp return_ivar?(%{"type" => "return_node"} = n, iv), do: tail_ivar?(n["arguments"], iv)
+  defp return_ivar?(%{} = n, iv), do: Enum.any?(Map.values(n), &return_ivar?(&1, iv))
+  defp return_ivar?(l, iv) when is_list(l), do: Enum.any?(l, &return_ivar?(&1, iv))
+  defp return_ivar?(_, _), do: false
 
   defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
   defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)
@@ -4997,6 +5075,29 @@ defmodule Corundum.Compiler do
     end)
   end
 
+  defp forwarding_super(n, ctx) do
+    {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+    {q, ctx} = c_super(quote(do: rb_args), quote(do: rb_kw), bq || blk_var(), n, ctx)
+    {with_break(q, tag), ctx}
+  end
+
+  defp own_params(ctx) do
+    case ctx.classes[ctx.class] do
+      %{methods: %{} = ms} -> is_map(ms[ctx.method]) && ms[ctx.method]["parameters"]
+      _ -> nil
+    end
+  end
+
+  # arguments super changed, rebound to the variables passed
+  defp super_outs(n, name, outs, ctx) do
+    for {pos, k} <- Enum.with_index((ctx.mut[name] || %{inout: []}).inout),
+        %{"type" => "local_variable_read_node", "name" => l} <- [Corundum.Mutation.arg_at(n, pos)],
+        not MapSet.member?(ctx.captured, l) do
+      got = quote(do: RT.unvec(Enum.at(unquote(outs), unquote(k))))
+      quote(do: unquote(v(l)) = unquote(revec(l, got, ctx)))
+    end
+  end
+
   defp c_super(aq, kw, bq, n, ctx) do
     info = ctx.classes[ctx.class] || unsupported(n, "super outside a class (in #{inspect(ctx.class)})")
     # an alias forwarding to the inherited method of another name
@@ -5029,10 +5130,10 @@ defmodule Corundum.Compiler do
       true ->
         case find_method(ctx, info.sup, name) do
           {_, owner} when ctx.mconv != nil ->
-            {r, s2} = {tmp(), tmp()}
+            {r, s2, outs} = {tmp(), tmp(), tmp()}
             call = dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq])
             upd = if ctx.mut?, do: quote(do: rb_self = unquote(s2)), else: quote(do: _ = unquote(s2))
-            {block([quote(do: {unquote(r), unquote(s2), _} = unquote(call)), upd, r]), ctx}
+            {block([quote(do: {unquote(r), unquote(s2), unquote(outs)} = unquote(call)), upd, quote(do: _ = unquote(outs))] ++ super_outs(n, name, outs, ctx) ++ [r]), ctx}
 
           {_, owner} -> {dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq]), ctx}
 

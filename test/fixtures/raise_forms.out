@@ -1,0 +1,10 @@
+[MyErr, "a", "orig"]
+[MyErr, "b", "orig"]
+[MyErr, "MyErr", "orig"]
+[RuntimeError, "str", "orig"]
+[MyErr, "other", nil]
+[MyErr, "c", nil]
+[MyErr, "m", nil]
+[MyErr, "out", "in"]
+[MyErr, "out", nil]
+"orig"

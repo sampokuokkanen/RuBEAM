@@ -1,0 +1,9 @@
+"users"."id" = 1
+SELECT "users".* FROM "users"
+SELECT "users"."id", "users"."name" FROM "users"
+SELECT count(*) FROM "users" WHERE "users"."age" > 3
+SELECT "users"."id" FROM "users" WHERE "users"."name" = 'x' AND "users"."age" IN (1, 2) ORDER BY "users"."id" DESC LIMIT 5 OFFSET 2
+SELECT * FROM "users" INNER JOIN "posts" ON "users"."id" = "posts"."user_id"
+INSERT INTO "users" ("name", "age") VALUES ('bob', 3)
+UPDATE "users" SET "name" = 'al' WHERE "users"."id" = 1
+DELETE FROM "users" WHERE "users"."id" = 1

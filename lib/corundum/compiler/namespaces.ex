@@ -347,9 +347,9 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   # bare `super`: the method's own parameters, passed on
-  defp forwarded_args(nil), do: {[], nil}
+  def forwarded_args(nil), do: {[], nil}
 
-  defp forwarded_args(ps) do
+  def forwarded_args(ps) do
     read = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => 0} end
     pos = for(%{"name" => n} <- ps["requireds"] || [], do: read.(n)) ++ for(%{"name" => n} <- ps["optionals"] || [], do: read.(n))
     rest = if (r = ps["rest"]) && r["name"], do: [%{"type" => "splat_node", "expression" => read.(r["name"]), "line" => 0}], else: []
@@ -365,7 +365,8 @@ defmodule Corundum.Compiler.Namespaces do
 
     kw = if kws == [], do: [], else: [%{"type" => "keyword_hash_node", "elements" => kws, "line" => 0}]
     fwd = if match?(%{"type" => "forwarding_parameter_node"}, ps["keyword_rest"]), do: [%{"type" => "forwarding_arguments_node", "line" => 0}], else: []
-    {pos ++ rest ++ kw ++ fwd, blk}
+    posts = for(n <- (ps["rest"] || %{})["__posts"] || [], do: read.(n))
+    {pos ++ rest ++ posts ++ kw ++ fwd, blk}
   end
 
   # `Range.prepend(M)` / `prepend M` in a class body, resolved statically: M's

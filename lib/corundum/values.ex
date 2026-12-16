@@ -12,7 +12,7 @@ defmodule Corundum.Klass do
   # includes: mixin modules (their methods are copied in; kept for is_a?/===)
   # own: names of the instance methods the class body itself defines (not
   # copied from a module), for instance_methods(false)
-  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil]
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil, privates: nil]
 end
 
 defmodule Corundum.Method do
@@ -44,8 +44,17 @@ defmodule Corundum.RubyError do
   @impl true
   def message(%{value: %Corundum.Obj{class: c, ivars: iv}}), do: "#{iv[:"@message"]} (#{c})"
 
-  def raise!(class, msg),
-    do: raise(__MODULE__, value: %Corundum.Obj{class: class, ivars: %{"@message": msg}})
+  def raise!(class, msg) do
+    if System.get_env("CORUNDUM_DEBUG") == "raise", do: trace(class, msg)
+    raise(__MODULE__, value: %Corundum.Obj{class: class, ivars: %{"@message": msg}})
+  end
+
+  # CORUNDUM_DEBUG=raise: where each error started, also when it's rescued
+  # and raised again elsewhere
+  defp trace(class, msg) do
+    {:current_stacktrace, [_, _, _ | st]} = Process.info(self(), :current_stacktrace)
+    IO.puts(:stderr, "[raise] #{msg} (#{class})\n" <> Exception.format_stacktrace(Enum.take(st, 8)))
+  end
 end
 
 defmodule Corundum.Values do
@@ -245,6 +254,10 @@ defmodule Corundum.Values do
   def class_of({:symproc, _}), do: "Proc"
   def class_of({:compose, _, _}), do: "Proc"
   def class_of(f) when is_function(f), do: "Proc"
+
+  # a native handle kept in a shim's ivar (a database connection)
+  def class_of(v) when is_reference(v) or is_pid(v) or is_port(v), do: "Object"
+  def class_of(v), do: Corundum.RubyError.raise!("TypeError", "internal value leaked into Ruby code: #{Kernel.inspect(v, limit: 5, printable_limit: 80)}")
 
   def truthy(v), do: v != nil and v != false
 

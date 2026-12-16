@@ -196,7 +196,8 @@ defmodule Corundum.Desugar do
           "value" => %{"type" => "call_node", "name" => "pop", "receiver" => rd, "arguments" => nil, "block" => nil, "line" => l}}
       end)
 
-    rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l}
+    # (the names, for a bare `super` passing them all on)
+    rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l, "__posts" => Enum.map(posts, & &1["name"])}
     body = %{"type" => "statements_node", "line" => l, "body" => pops ++ ((d["body"] && d["body"]["body"]) || [])}
     run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest}, "body" => body})
   end
