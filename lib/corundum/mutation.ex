@@ -52,7 +52,7 @@ defmodule Corundum.Mutation do
   def analyze(stmts) do
     defs = collect(stmts, [])
     base = dynamic_mutators(stmts)
-    fix(defs, base, base, block_uses(defs))
+    fix(defs, base, base, block_uses(defs, stmts))
   end
 
   # Methods that exist only once the program boots, compiled from source text,
@@ -76,7 +76,7 @@ defmodule Corundum.Mutation do
   @doc "Methods compiled later (a runtime module_eval), on top of the program's table."
   def analyze_more(stmts, known) do
     defs = collect(stmts, [])
-    fix(defs, known, known, block_uses(defs))
+    fix(defs, known, known, block_uses(defs, stmts))
   end
 
   # Equality, hashing and printing are queries: never treated as mutating, even
@@ -86,12 +86,34 @@ defmodule Corundum.Mutation do
 
   # per instance method: {name, does it use its block, its calls on self that get
   # a block: {name, the block's body, or :own for the method's own block}}
-  defp block_uses(defs) do
-    for %{"receiver" => nil, "name" => n} = d <- defs, n not in @queries do
-      b = block_param(d)
-      {n, uses_block?(d["body"], b), self_block_calls(d["body"], n, b, [])}
-    end
+  defp block_uses(defs, stmts) do
+    per_def =
+      for %{"receiver" => nil, "name" => n} = d <- defs, n not in @queries do
+        b = block_param(d)
+        {n, uses_block?(d["body"], b), self_block_calls(d["body"], n, b, [])}
+      end
+
+    # and blocks outside any method, which instance_exec may run on an object
+    # (`draw { scope(:x) { get "/" } }`)
+    [{nil, false, loose_calls(stmts, false, [])} | per_def]
   end
+
+  defp loose_calls(%{"type" => "def_node"}, _, acc), do: acc
+  defp loose_calls(%{"type" => t} = n, _, acc) when t in ~w(class_node module_node singleton_class_node), do: n |> children() |> loose_calls(false, acc)
+  defp loose_calls(%{"type" => "block_node", "body" => body}, false, acc), do: loose_calls(body, true, acc)
+
+  defp loose_calls(%{"type" => _} = n, in?, acc) do
+    acc =
+      case in? && self_call_name(n, nil) do
+        name when is_binary(name) -> if match?(%{"type" => "block_node"}, n["block"]), do: [{name, n["block"]["body"]} | acc], else: acc
+        _ -> acc
+      end
+
+    n |> children() |> loose_calls(in?, acc)
+  end
+
+  defp loose_calls(list, in?, acc) when is_list(list), do: Enum.reduce(list, acc, &loose_calls(&1, in?, &2))
+  defp loose_calls(_, _, acc), do: acc
 
   def block_param(d), do: get_in(d, ["parameters", "block", "name"])
 

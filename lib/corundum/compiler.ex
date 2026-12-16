@@ -4116,7 +4116,16 @@ defmodule Corundum.Compiler do
   # there to be instance_exec'd on one
   # (a block calling super belongs to its method: never a self-block)
   defp self_block?(body, ctx),
-    do: (unresolved_calls(body, ctx) != [] or (ctx.kind != :instance and self_state?(body))) and not calls_super?(body)
+    do: (unresolved_within?(body, ctx) or (ctx.kind != :instance and self_state?(body))) and not calls_super?(body)
+
+  # (a nested block's self is ours: `draw { 3.times { |i| resources … } }`)
+  defp unresolved_within?(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: false
+  defp unresolved_within?(%{"type" => "call_node", "receiver" => nil, "name" => name} = n, ctx),
+    do: not resolvable?(name, ctx) or n |> Types.children() |> Enum.any?(&unresolved_within?(&1, ctx))
+
+  defp unresolved_within?(%{} = n, ctx), do: n |> Types.children() |> Enum.any?(&unresolved_within?(&1, ctx))
+  defp unresolved_within?(list, ctx) when is_list(list), do: Enum.any?(list, &unresolved_within?(&1, ctx))
+  defp unresolved_within?(_, _ctx), do: false
 
   defp calls_super?(%{"type" => t}) when t in ~w(super_node forwarding_super_node), do: true
   defp calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node singleton_class_node), do: false
@@ -4153,7 +4162,7 @@ defmodule Corundum.Compiler do
 
   defp self_block_fun(b, bind, args, bctx) do
     names = MapSet.new(unresolved_calls(b["body"], bctx))
-    body = to_self_calls(b["body"], names)
+    body = b["body"] |> to_self_calls(names) |> mark_shared({nil, nil, false}, bctx)
 
     sctx = %{bctx | kind: :instance, mut?: true, in_block: false, self_block: true, mconv: nil, loop: nil, class: nil,
                     block_tag: :"sblk_#{System.unique_integer([:positive])}"}
