@@ -3816,7 +3816,8 @@ defmodule Corundum.Compiler do
     {sq, _} =
       case body do
         %{"type" => "begin_node"} = bb -> c(bb, sctx)
-        _ -> c_list(body_list(body), sctx, :block)
+        # not tail position: self, rebound in a trailing `if`, is returned too
+        _ -> c_list(body_list(body), sctx, false)
       end
 
     r = tmp()
@@ -3960,10 +3961,14 @@ defmodule Corundum.Compiler do
         mut?: ctx.mut? or "__self__" in boxed
     }
 
+    # variables handed back after the body (the box, mutated parameters) must see
+    # writes in a trailing `if`'s branches, which tail position drops
+    yb? = box == nil and ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx)
+
     {body, _} =
       case b["body"] do
         %{"type" => "begin_node"} = bb -> c(bb, bctx)
-        _ -> c_list(stmts, bctx, :block)
+        _ -> c_list(stmts, bctx, if(box != nil or yb?, do: false, else: :block))
       end
 
     body =
@@ -3986,7 +3991,7 @@ defmodule Corundum.Compiler do
     # a block that mutates its parameters (`configure { |c| c.x = 1 }`) hands
     # their final values back to a `yield` that passed variables (see yield_node)
     body =
-      if box == nil and ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx) do
+      if yb? do
         r = tmp()
 
         block([
@@ -4540,6 +4545,7 @@ defmodule Corundum.Compiler do
         "arguments" => if(n["arguments"], do: %{n["arguments"] | "arguments" => [%{"type" => "__q__", "q" => lim}]})
     }
 
+    # (the call first: its block may rebind the variables returned next to its value)
     {fb, _} = c_send(Map.put(fallback_node, "__noloop", true), ctx)
     t = tmp()
 
@@ -4548,7 +4554,7 @@ defmodule Corundum.Compiler do
     {block(pre ++ [
        quote do
          unquote(tup([t | vars])) =
-           if unquote(guard), do: unquote(loop_q), else: unquote(tup([fb | vars]))
+           if unquote(guard), do: unquote(loop_q), else: unquote(block([quote(do: unquote(t) = unquote(fb)), tup([t | vars])]))
        end,
        t
      ]), ctx}
