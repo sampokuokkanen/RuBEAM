@@ -495,7 +495,7 @@ defmodule Corundum.Builtins do
 
       case I.find_in_chain(o.class, env.program, fn k -> List.keyfind(k.attrs, attr, 0) end) do
         {_, :accessor} ->
-          {v, %{o | ivars: Map.put(o.ivars, String.to_atom("@" <> attr), v)}}
+          {v, Corundum.Holder.put(o, String.to_atom("@" <> attr), v)}
 
         {_, :reader} ->
           err("ImmutableError", "#{attr} is an attr_reader; use attr_accessor for copy-on-write `obj.#{attr} = ...`, or with(#{attr}: ...)")
@@ -2176,8 +2176,8 @@ defmodule Corundum.Builtins do
   defp obj(%Obj{ivars: iv}, "to_h", [], _, _),
     do: {:hash, Enum.map(iv, fn {k, v} -> {{:sym, String.trim_leading(Atom.to_string(k), "@")}, v} end)}
 
-  defp obj(%Obj{ivars: iv}, "instance_variables", [], _, _), do: iv |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
-  defp obj(%Obj{ivars: iv}, "instance_variable_get", [{:sym, n}], _, _), do: Map.get(iv, String.to_atom(n))
+  defp obj(%Obj{ivars: iv}, "instance_variables", [], _, _), do: iv |> Corundum.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
+  defp obj(%Obj{ivars: iv}, "instance_variable_get", [{:sym, n}], _, _), do: Corundum.Holder.get(iv, String.to_atom(n))
 
   # Module.new / Class.new without a constant: anonymous
   defp obj(%Obj{class: c}, "name", [], _, _) when c in ["Module", "Class"], do: nil
@@ -2213,6 +2213,10 @@ defmodule Corundum.Builtins do
       true -> o
     end
   end
+
+  # a connection's state isn't something to print (and may refer back to it)
+  defp obj(%Obj{ivars: %{__holder__: _}} = o, "inspect", [], _, _), do: "#<#{o.class}>"
+  defp obj(%Obj{ivars: %{__holder__: _}} = o, n, [], _, _) when n in ["dup", "clone"], do: Corundum.Holder.dup(o)
 
   defp obj(%Obj{} = o, "inspect", [], _, env) do
     if Values.is_a?(o, "Exception", env.program) do

@@ -1,0 +1,95 @@
+# Corundum::Holder (shims only): copies of the object share its state.
+require "corundum/holder"
+
+module Counting
+  def bump
+    @n += 1
+    self
+  end
+  def memo = @memo ||= "made #{@n}"
+end
+
+class Conn
+  include Corundum::Holder
+  include Counting
+  attr_accessor :open
+  attr_reader :n, :log, :tx
+
+  def initialize(n)
+    @n = n
+    @log = []
+    @tx = Tx.new(self)
+  end
+
+  def twice
+    yield self
+    yield self
+    @n
+  end
+
+  def in_block
+    [1, 2].each { |i| @log << i }
+    twice { |c| @n += 10 }
+    @log
+  end
+
+  def set? = defined?(@later) ? true : false
+  def set! = @later = 1
+end
+
+class SubConn < Conn
+  def initialize(n)
+    super
+    @open = true
+  end
+end
+
+class Tx
+  include Corundum::Holder
+  attr_accessor :state
+  def initialize(conn) = @conn = conn
+  def finish
+    @state = :done
+    @conn.bump
+  end
+end
+
+class Plain
+  include Counting
+  attr_reader :n
+  def initialize = @n = 0
+end
+
+def work(c)
+  c.bump
+  c.open = :yes
+  nil
+end
+
+a = Conn.new(1)
+b = a
+work(a)
+b.bump
+p a.n, b.n, b.open
+p a.memo, b.bump.memo
+p a.in_block, b.n
+a.tx.finish
+p b.tx.state, b.n
+p b.set?, (a.set!; b.set?)
+d = a.dup
+d.bump
+p a.n, d.n
+p a == b, a == d, a.equal?(b)
+s = SubConn.new(5)
+t = s
+t.twice { |c| c.bump }
+p s.n, t.open
+[s].each { |x| x.open = false }
+p t.open
+h = { c: s }
+h[:c].bump
+p s.n
+x = Plain.new
+y = x
+y.bump
+p y.n

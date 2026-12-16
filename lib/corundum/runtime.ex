@@ -224,11 +224,11 @@ defmodule Corundum.Runtime do
           # an attr_writer whose name another class's mutating method shares
           {:writer, iv} ->
             v = hd(a)
-            new = %{s | ivars: Map.put(s.ivars, iv, v)}
+            new = Corundum.Holder.put(s, iv, v)
             if is_list(inout), do: {v, new, Enum.map(inout, &Enum.at(a, &1))}, else: v
 
           {:reader, iv} ->
-            v = Map.get(s.ivars, iv)
+            v = Corundum.Holder.get(s.ivars, iv)
             if is_list(inout), do: {v, s, Enum.map(inout, &Enum.at(a, &1))}, else: v
 
           _ when is_list(inout) ->
@@ -278,7 +278,7 @@ defmodule Corundum.Runtime do
   def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil do
     case I.user_method(recv, name, env.program, false) do
       {:dynamic, e} -> mutating_dyn(env, recv, e, args, kw, blk)
-      {:writer, iv} -> (v = hd(args); {v, %{recv | ivars: Map.put(recv.ivars, iv, v)}, :mutated})
+      {:writer, iv} -> (v = hd(args); {v, Corundum.Holder.put(recv, iv, v), :mutated})
       found -> static_mutating(env, m, found, recv, name, args, kw, blk)
     end
   end
@@ -377,14 +377,14 @@ defmodule Corundum.Runtime do
 
     cond do
       # unchanged (a method guessed mutating by its name)
-      Map.get(outer.ivars, civ || iv, :__corundum_undef__) === new ->
+      Map.get(Corundum.Holder.state(outer.ivars), civ || iv, :__corundum_undef__) === new ->
         {nil, outer, :same}
 
       civ != nil ->
-        {nil, %{outer | ivars: Map.put(outer.ivars, civ, new)}, :mutated}
+        {nil, Corundum.Holder.put(outer, civ, new), :mutated}
 
-      Map.has_key?(outer.ivars, iv) ->
-        {nil, %{outer | ivars: Map.put(outer.ivars, iv, new)}, :mutated}
+      Corundum.Holder.key?(outer.ivars, iv) ->
+        {nil, Corundum.Holder.put(outer, iv, new), :mutated}
 
       kind == :maybe ->
         {nil, outer, :same}
@@ -455,7 +455,7 @@ defmodule Corundum.Runtime do
   # Writes are expensive on the BEAM (a global scan), which suits configuration
   # and memoization: written rarely, read often.
   def civar(main, {:class, c}, name), do: :persistent_term.get({:corundum_civar, main, c, name}, nil)
-  def civar(_main, %Obj{ivars: iv}, name), do: Map.get(iv, name)
+  def civar(_main, %Obj{ivars: iv}, name), do: Corundum.Holder.get(iv, name)
   def civar(_main, _, _), do: nil
 
   def set_civar(main, {:class, c}, name, v) do
@@ -488,7 +488,7 @@ defmodule Corundum.Runtime do
     end
   end
 
-  def ivar(%Obj{ivars: iv}, name), do: Map.get(iv, name)
+  def ivar(%Obj{ivars: iv}, name), do: Corundum.Holder.get(iv, name)
   # name is an atom (:"@x"), resolved at compile time
   def ivar(_, _), do: nil
 
@@ -610,7 +610,7 @@ defmodule Corundum.Runtime do
 
   def super_default_init(env, %Obj{} = self, sup, args, kw) do
     base = I.default_init(%Obj{class: sup}, args, kw, env)
-    %{self | ivars: Map.merge(self.ivars, base.ivars)}
+    %{self | ivars: Corundum.Holder.merge(self.ivars, base.ivars)}
   end
 
   # --- constants ---------------------------------------------------------

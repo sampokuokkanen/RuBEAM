@@ -133,6 +133,8 @@ defmodule Corundum.Compiler do
     # writing a mutation back through `record.errors.add(...)`
     :persistent_term.put({:corundum_memo_readers, main}, memo_readers(classes))
 
+    holder_mode(ctx)
+
     mods =
       Corundum.Timing.phase("codegen", fn ->
         Enum.map(Map.values(classes), &class_module(&1, ctx, env)) ++ [main_module(stmts, ctx, env)]
@@ -173,6 +175,7 @@ defmodule Corundum.Compiler do
   time). Returns the quoted module.
   """
   def compile_fragment(ctx, owner, mod, defs) do
+    holder_mode(ctx)
     info = owner && ctx.classes[owner]
     ctx = %{ctx | class: info && info.name, module: mod, lex: (info && info.lex) || [], kind: :instance}
 
@@ -767,7 +770,7 @@ defmodule Corundum.Compiler do
               | ivars:
                   case :erlang.map_get(:ivars, rb_self) do
                     m when map_size(m) == 0 -> unquote({:%{}, [], pairs})
-                    m -> Map.merge(m, unquote({:%{}, [], pairs}))
+                    m -> unquote(if(Corundum.Holder.mode(), do: quote(do: Corundum.Holder), else: Map)).merge(m, unquote({:%{}, [], pairs}))
                   end
             }
           end
@@ -871,9 +874,11 @@ defmodule Corundum.Compiler do
         else: new_body
 
     new_obj =
-      if base,
-        do: quote(do: RT.value_obj(%Corundum.Obj{class: unquote(info.name), mod: __MODULE__}, unquote(base))),
-        else: quote(do: %Corundum.Obj{class: unquote(info.name), mod: __MODULE__})
+      cond do
+        base -> quote(do: RT.value_obj(%Corundum.Obj{class: unquote(info.name), mod: __MODULE__}, unquote(base)))
+        Corundum.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %Corundum.Obj{class: unquote(info.name), mod: __MODULE__, ivars: Corundum.Holder.new()})
+        true -> quote(do: %Corundum.Obj{class: unquote(info.name), mod: __MODULE__})
+      end
 
     newf =
       quote do
@@ -2193,7 +2198,8 @@ defmodule Corundum.Compiler do
   defp node("instance_variable_or_write_node", n, %{init?: false, mut?: false} = ctx) do
     {cur, ctx} = node("instance_variable_read_node", n, ctx)
     {q, ctx} = c(n["value"], ctx)
-    {quote(do: unquote(cur) || unquote(q)), ctx}
+    # (a holder keeps it)
+    {quote(do: unquote(cur) || unquote(ivar_put_or(n["name"], q, q))), ctx}
   end
 
   defp node("instance_variable_or_write_node", n, ctx) do
@@ -2608,7 +2614,7 @@ defmodule Corundum.Compiler do
         key = String.to_atom(v["name"])
 
         if ctx.kind == :instance,
-          do: {quote(do: if(is_map_key(:erlang.map_get(:ivars, rb_self), unquote(key)), do: "instance-variable")), ctx},
+          do: {quote(do: if(Corundum.Holder.key?(:erlang.map_get(:ivars, rb_self), unquote(key)), do: "instance-variable")), ctx},
           else: {quote(do: if(RT.civar(unquote(ctx.main), rb_self, unquote(key)) != nil, do: "instance-variable")), ctx}
 
       "local_variable_read_node" ->
@@ -2978,7 +2984,7 @@ defmodule Corundum.Compiler do
     do: {quote(do: RT.set_civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)), unquote(q))), ctx}
 
   defp set_ivar(name, q, %{in_block: true, self_boxed: false} = ctx),
-    do: {quote(do: (_ = unquote(q); RT.block_ivar_error(unquote(name)))), ctx}
+    do: {ivar_put_or(name, q, quote(do: (_ = unquote(q); RT.block_ivar_error(unquote(name))))), ctx}
 
   defp set_ivar(name, q, %{self_block: true, kind: :instance} = ctx) do
     t = tmp()
@@ -2990,7 +2996,7 @@ defmodule Corundum.Compiler do
          rb_self =
            case rb_self do
              {:class, _} -> (RT.set_civar(unquote(ctx.main), rb_self, unquote(key), unquote(t)); rb_self)
-             _ -> %{rb_self | ivars: Map.put(rb_self.ivars, unquote(key), unquote(t))}
+             _ -> unquote(ivar_put(key, t))
            end
        end
      ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
@@ -3002,10 +3008,10 @@ defmodule Corundum.Compiler do
 
       {block([
          quote(do: unquote(t) = unquote(q)),
-         quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(name)), unquote(t))})
+         quote(do: rb_self = unquote(ivar_put(String.to_atom(name), t)))
        ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
     else
-      {quote(do: RT.ivar_error(unquote(name))), ctx}
+      {ivar_put_or(name, q, quote(do: RT.ivar_error(unquote(name)))), ctx}
     end
   end
 
@@ -4301,13 +4307,44 @@ defmodule Corundum.Compiler do
   # Inline ivar read: a map pattern match instead of a remote Map.get call.
   defp ivar_read(ivars_q, key) when is_atom(key) do
     val = tmp()
+    iv = tmp()
+    hit = quote(do: (%{unquote(key) => unquote(val)} -> unquote(val)))
 
-    quote do
-      case unquote(ivars_q) do
-        %{unquote(key) => unquote(val)} -> unquote(val)
-        _ -> nil
+    miss =
+      if Corundum.Holder.mode(),
+        do: quote(do: (unquote(iv) -> Corundum.Holder.miss(unquote(iv), unquote(key)))),
+        else: quote(do: (_ -> nil))
+
+    {:case, [], [ivars_q, [do: hit ++ miss]]}
+  end
+
+  # rb_self with an ivar set
+  defp ivar_put(key, val_q) do
+    if Corundum.Holder.mode(),
+      do: quote(do: Corundum.Holder.put(rb_self, unquote(key), unquote(val_q))),
+      else: quote(do: %{rb_self | ivars: Map.put(rb_self.ivars, unquote(key), unquote(val_q))})
+  end
+
+  # an ivar write where a value object can't have one: a holder's works, as it
+  # doesn't change self
+  defp ivar_put_or(name, val_q, error_q) do
+    if Corundum.Holder.mode() do
+      quote do
+        if Corundum.Holder.holder?(rb_self),
+          do: (t = unquote(val_q); Corundum.Holder.put(rb_self, unquote(String.to_atom(name)), t); t),
+          else: unquote(error_q)
       end
+    else
+      error_q
     end
+  end
+
+  # on while generating code for a program that has holder classes
+  defp holder_mode(ctx), do: Corundum.Holder.mode(Enum.any?(ctx.classes, fn {_, i} -> "Corundum::Holder" in i.includes end))
+
+  # (a module's methods may run on either kind of object)
+  defp holder_class?(ctx, name) do
+    Enum.any?(chain(ctx, name), &("Corundum::Holder" in &1.includes))
   end
 
   defp dyn_call(mod, fun, args), do: {{:., [], [mod, fun]}, [], args}
@@ -4792,14 +4829,14 @@ defmodule Corundum.Compiler do
       %{"type" => "instance_variable_read_node", "name" => iv} ->
         cond do
           (ctx.init? or ctx.mut?) and ctx.kind == :instance ->
-            {block([head, quote(do: rb_self = %{rb_self | ivars: Map.put(rb_self.ivars, unquote(String.to_atom(iv)), unquote(new))})]), ctx}
+            {block([head, quote(do: rb_self = unquote(ivar_put(String.to_atom(iv), new)))]), ctx}
 
           # class-level state (`@hooks[name] << x` in a class method)
           ctx.kind != :instance ->
             {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.set_civar(unquote(ctx.main), rb_self, unquote(String.to_atom(iv)), unquote(new))))]), ctx}
 
           true ->
-            {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.ivar_error(unquote(iv))))]), ctx}
+            {block([head, quote(do: if(unquote(kind) == :mutated, do: unquote(ivar_put_or(iv, new, quote(do: RT.ivar_error(unquote(iv)))))))]), ctx}
         end
 
       r when r == nil or (is_map(r) and :erlang.map_get("type", r) == "self_node") ->

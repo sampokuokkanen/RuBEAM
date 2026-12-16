@@ -220,12 +220,12 @@ defmodule CorundumTest do
   # core_ext: reopened String/Hash/Integer/Enumerable/Comparable, prepend, method_missing;
   # stdlib_shims: json, date, digest, openssl, delegate, singleton, securerandom, pack;
   # writeback: changes through readers / send / inout self reach the owner
-  for fixture <- ~w(collections2 syntax_more mixins core_ext stdlib_shims yaml_pack lowering writeback block_writeback) do
+  for fixture <- ~w(collections2 syntax_more mixins core_ext stdlib_shims yaml_pack lowering writeback block_writeback holder) do
     test "fixture #{fixture}.rb matches CRuby's recorded output on both backends" do
       expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
 
       # modules are compiler-only for now
-      modes = if unquote(fixture) in ["mixins", "core_ext", "stdlib_shims", "yaml_pack", "lowering", "writeback", "block_writeback"], do: [:compile], else: [:interp, :compile]
+      modes = if unquote(fixture) in ["mixins", "core_ext", "stdlib_shims", "yaml_pack", "lowering", "writeback", "block_writeback", "holder"], do: [:compile], else: [:interp, :compile]
 
       for mode <- modes do
         out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)

@@ -1022,7 +1022,7 @@ defmodule Corundum.Interpreter do
 
   defp invoke_value({:compiled, mod, fun, _}, recv, args, kw, blk, _env), do: apply(mod, fun, [recv, args, kw, blk])
   defp invoke_value({:dynamic, e}, recv, args, kw, blk, env), do: Corundum.Runtime.call_dyn(env, recv, e, args, kw, blk)
-  defp invoke_value({:reader, iv}, %Obj{ivars: ivars}, [], nil, _blk, _env), do: Map.get(ivars, iv)
+  defp invoke_value({:reader, iv}, %Obj{ivars: ivars}, [], nil, _blk, _env), do: Corundum.Holder.get(ivars, iv)
 
   defp invoke_value({:writer, _}, _recv, [v], nil, _blk, _env), do: v
 
