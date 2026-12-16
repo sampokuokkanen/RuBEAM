@@ -14,6 +14,7 @@ defmodule Corundum.Native.Pool do
   process asked first.
   """
   use GenServer
+  import Bitwise, only: [<<<: 2]
 
   alias Corundum.Holder
   alias DBConnection.{ConnectionError, ConnectionPool}
@@ -42,9 +43,23 @@ defmodule Corundum.Native.Pool do
   end
 
   # --- pools ---------------------------------------------------------------
+  # DBConnection's own queue turns callers away by how congested it is (CoDel),
+  # not after a time each caller is promised, which is what checkout_timeout is.
+  # So nobody queues there: a caller that finds no free connection waits here, in
+  # order of arrival, until one comes back or its time is up.
   @doc "Check a connection out: [adapter | nil] (nil: the slot has none yet), or nil on timeout."
   def checkout(key, size, timeout_ms) do
-    case ConnectionPool.checkout(pool(key, size, timeout_ms), [self()], timeout: :infinity) do
+    pid = pool(key, size)
+    now = now_ms()
+
+    case take(pid, key) do
+      nil -> wait(pid, key, {:wait, key, System.unique_integer([:monotonic])}, now + timeout_ms, 1)
+      got -> got
+    end
+  end
+
+  defp take(pid, key) do
+    case ConnectionPool.checkout(pid, [self()], queue: false, timeout: :infinity) do
       {:ok, ref, _mod, _at, state} ->
         Process.put({:corundum_pool_ref, key}, ref)
         [state && Holder.import(state)]
@@ -54,6 +69,55 @@ defmodule Corundum.Native.Pool do
     end
   end
 
+  # pause: a look every now and then too, for a connection whose process died
+  # (nobody reports that one free) and while a new pool opens its slots
+  defp wait(pid, key, slot, deadline, pause) do
+    :ets.insert(@table, {slot, self()})
+
+    got =
+      take(pid, key) ||
+        receive do
+          {:corundum_pool_free, ^key} -> take(pid, key)
+        after
+          max(min(pause, deadline - now_ms()), 0) -> take(pid, key)
+        end
+
+    :ets.delete(@table, slot)
+
+    cond do
+      got != nil ->
+        drop_notices(key)
+        got
+
+      now_ms() >= deadline ->
+        # a notice that came just now is the next one's
+        if drop_notices(key), do: notify(key)
+        nil
+
+      true ->
+        wait(pid, key, slot, deadline, min(pause * 2, 50))
+    end
+  end
+
+  defp drop_notices(key) do
+    receive do
+      {:corundum_pool_free, ^key} -> (drop_notices(key); true)
+    after
+      0 -> false
+    end
+  end
+
+  defp notify(key) do
+    with {:wait, ^key, _} = slot <- :ets.next(@table, {:wait, key, -(1 <<< 62)}),
+         [{_, pid}] <- :ets.take(@table, slot) do
+      send(pid, {:corundum_pool_free, key})
+    end
+
+    nil
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
   @doc "Give the connection back; its state leaves this process."
   def checkin(key, adapter) do
     if ref = Process.delete({:corundum_pool_ref, key}) do
@@ -61,6 +125,7 @@ defmodule Corundum.Native.Pool do
       Holder.forget(state)
       DBConnection.Holder.put_state(ref, state)
       DBConnection.Holder.checkin(ref)
+      notify(key)
     end
 
     nil
@@ -71,6 +136,7 @@ defmodule Corundum.Native.Pool do
     if ref = Process.delete({:corundum_pool_ref, key}) do
       if adapter, do: Holder.forget(Holder.export(adapter))
       DBConnection.Holder.disconnect(ref, ConnectionError.exception(message: "removed from the pool", severity: :debug))
+      notify(key)
     end
 
     nil
@@ -82,7 +148,7 @@ defmodule Corundum.Native.Pool do
   def stat(key) do
     case running(key) do
       nil -> [0, 0]
-      pid -> [m] = ConnectionPool.get_connection_metrics(pid); [m.ready_conn_count, m.checkout_queue_length]
+      pid -> [m] = ConnectionPool.get_connection_metrics(pid); [m.ready_conn_count, :ets.select_count(@table, [{{{:wait, key, :_}, :_}, [], [true]}])]
     end
   end
 
@@ -97,8 +163,8 @@ defmodule Corundum.Native.Pool do
     end
   end
 
-  defp pool(key, size, timeout_ms),
-    do: running(key) || GenServer.call(__MODULE__, {:start, key, size, timeout_ms}, :infinity)
+  defp pool(key, size),
+    do: running(key) || GenServer.call(__MODULE__, {:start, key, size}, :infinity)
 
   # --- the owner -------------------------------------------------------------
   defp ensure_started do
@@ -123,13 +189,13 @@ defmodule Corundum.Native.Pool do
   end
 
   @impl true
-  def handle_call({:start, key, size, timeout_ms}, _from, s) do
+  def handle_call({:start, key, size}, _from, s) do
     case :ets.lookup(@table, {:pool, key}) do
       [{_, pid}] ->
         {:reply, pid, s}
 
       [] ->
-        opts = [pool_size: size, queue_target: timeout_ms, queue_interval: timeout_ms, backoff_min: 1, backoff_max: 100]
+        opts = [pool_size: size, backoff_min: 1, backoff_max: 100]
         {:ok, pid} = DBConnection.start_link(__MODULE__.Slot, opts)
         :ets.insert(@table, {{:pool, key}, pid})
         {:reply, pid, s}
