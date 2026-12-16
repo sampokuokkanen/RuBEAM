@@ -69,6 +69,17 @@ defmodule Corundum.Native.Routes do
   """
   def find(mod, verb, path, from), do: mod.match(from, verb, split(path))
 
+  @doc "a list to take elements of by index"
+  def table(list), do: {:route_table, List.to_tuple(list)}
+
+  @doc "as find/4, with the route itself from the table instead of its index"
+  def find_route(mod, {:route_table, t}, verb, path, from) do
+    case mod.match(from, verb, split(path)) do
+      [i, params] -> [elem(t, i), params]
+      nil -> nil
+    end
+  end
+
   @doc "the Elixir source of the clauses, to look at"
   def source(routes) do
     for {r, i} <- Enum.with_index(routes), c <- clauses(r, i), into: "", do: Macro.to_string(c) <> "\n"

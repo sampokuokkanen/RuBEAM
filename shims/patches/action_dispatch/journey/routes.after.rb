@@ -31,6 +31,7 @@ module ActionDispatch
       def matcher
         unless @matcher
           @names_head = routes.any? { |r| r.via_verbs&.include?("HEAD") }
+          @table = __native__(:Routes, :table, routes)
           @matcher = __native__(:Routes, :compile, clause_specs)
         end
         @matcher
@@ -42,8 +43,8 @@ module ActionDispatch
 
       # [route, params | nil] from index `from` on (see Native.Routes.find)
       def find(verb, path, from)
-        i, params = __native__(:Routes, :find, matcher, verb, path, from)
-        i && [@routes[i], params]
+        m = matcher
+        __native__(:Routes, :find_route, m, @table, verb, path, from)
       end
 
       def simulator = matcher

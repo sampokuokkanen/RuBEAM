@@ -154,7 +154,7 @@ defmodule Corundum.CLI do
   # what the boot compiled (module_eval) joins the cache entry, even when the
   # run then fails
   defp run_main(main, opts) do
-    Corundum.Timing.phase("run", fn -> main.run() end)
+    Corundum.Timing.phase("run", fn -> Corundum.Timing.profile(fn -> main.run() end) end)
   after
     if opts[:cache_key], do: Corundum.Cache.store_evals(main)
   end
