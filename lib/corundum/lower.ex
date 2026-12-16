@@ -348,7 +348,7 @@ defmodule Corundum.Lower do
 
   # `extend M` / `include M` where M's hook class_evals the base: its statements
   # run in this body, right after
-  defp hook_stmts(kind, mods, owner, seen \\ MapSet.new()) do
+  defp hook_stmts(kind, mods, owner, seen, clex \\ []) do
     table = Process.get({__MODULE__, :hooks}, %{})
 
     Enum.flat_map(mods, fn m ->
@@ -356,7 +356,9 @@ defmodule Corundum.Lower do
         nil -> []
         name ->
           scopes = Enum.scan(String.split(owner, "::"), &(&2 <> "::" <> &1))
-          candidates = Enum.map(Enum.reverse(scopes), &(&1 <> "::" <> name)) ++ [name]
+          # (an `include` spliced from another module's hook: looked up where it
+          # was written first)
+          candidates = Enum.map(clex ++ Enum.reverse(scopes), &(&1 <> "::" <> name)) ++ [name]
 
           case Enum.find(candidates, &Map.has_key?(table, &1)) do
             nil ->
@@ -857,6 +859,14 @@ defmodule Corundum.Lower do
     end
   end
 
+  # `raise "include Dirty before Timestamp" if self < Timestamp` in a class
+  # body checks the order of includes; they're all known at compile time here,
+  # so the check would always fire
+  defp body_stmt_plain(%{"type" => "if_node", "subsequent" => nil,
+                         "predicate" => %{"type" => "call_node", "name" => "<", "receiver" => %{"type" => "self_node"}},
+                         "statements" => %{"body" => [%{"type" => "call_node", "receiver" => nil, "name" => "raise"}]}}, _owner),
+       do: []
+
   # the Concern DSL itself, applied where the module is included (see concern_hooks)
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => %{"type" => "block_node"}} = c, owner)
        when n in ["included", "class_methods", "prepended"] do
@@ -871,7 +881,7 @@ defmodule Corundum.Lower do
     kind = if k == "extend", do: "extended", else: "included"
 
     # a concern including a concern: the hooks run in the eventual base
-    stmts = if k == "include" and concern_owner?(owner), do: [], else: hook_stmts(kind, mods, owner)
+    stmts = if k == "include" and concern_owner?(owner), do: [], else: hook_stmts(kind, mods, owner, MapSet.new(), c["__clex"] || [])
 
     # a concern's `extend ClassMethods` (after its `class_methods do`): those
     # methods on the concern itself too, as they're given to includers

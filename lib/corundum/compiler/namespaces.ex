@@ -301,8 +301,30 @@ defmodule Corundum.Compiler.Namespaces do
   defp calls_super?(list) when is_list(list), do: Enum.any?(list, &calls_super?/1)
   defp calls_super?(_), do: false
 
-  defp super_to_call(%{"name" => name, "parameters" => ps} = d) do
-    target = "__super_" <> name
+  # included versions of one method, oldest first -> the newest under the name
+  # `final`, its super calling the one before (kept hidden), and so on; the
+  # oldest one's super goes past them all, to the superclass
+  defp chain_versions(defs, final) do
+    [top | rest] =
+      defs
+      |> Enum.uniq()
+      |> Enum.reduce([], fn
+        %{"name" => n} = d, [prev | rest] ->
+          if calls_super?(d["body"]) do
+            hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
+            [super_to_call(d, hidden), %{prev | "name" => hidden} | rest]
+          else
+            [d]
+          end
+
+        %{"name" => n} = d, [] ->
+          [Map.update(d, "body", nil, &pin_super(&1, n))]
+      end)
+
+    [%{top | "name" => final} | rest]
+  end
+
+  defp super_to_call(%{"parameters" => ps} = d, target) do
     %{d | "body" => rewrite_super(d["body"], target, forwarded_args(ps))}
   end
 
@@ -432,7 +454,8 @@ defmodule Corundum.Compiler.Namespaces do
       {out, table} =
         Enum.reduce(defs, {[], table}, fn
           %{"type" => "__module_include", "mods" => mods, "__lex" => lex}, {out, table} ->
-            Enum.reduce(mods, {out, table}, fn m, {out, table} ->
+            # (`include A, B`: A comes first in the ancestors, as if included last)
+            Enum.reduce(Enum.reverse(mods), {out, table}, fn m, {out, table} ->
               case resolve_mixin(path_name(m), lex, table) do
                 nil -> {out, table}
                 full ->
@@ -455,21 +478,25 @@ defmodule Corundum.Compiler.Namespaces do
       inc_names = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- out, not Enum.member?(defs, d), do: n)
       supering = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- mine, calls_super?(d["body"]), MapSet.member?(inc_names, n), do: n)
 
-      incl =
-        Enum.flat_map(incl, fn
-          %{"type" => "def_node", "name" => n} = d ->
+      targets = Map.new(supering, &{&1, "__super_#{&1}_#{System.unique_integer([:positive])}"})
+      versions = Enum.group_by(for(%{"type" => "def_node"} = d <- incl, do: d), & &1["name"])
+
+      {incl, _} =
+        Enum.flat_map_reduce(incl, MapSet.new(), fn
+          %{"type" => "def_node", "name" => n}, seen ->
             cond do
-              MapSet.member?(supering, n) -> [%{d | "name" => "__super_" <> n}]
-              MapSet.member?(own, n) -> []
-              true -> [d]
+              MapSet.member?(seen, n) -> {[], seen}
+              is_map_key(targets, n) -> {chain_versions(versions[n], targets[n]), MapSet.put(seen, n)}
+              MapSet.member?(own, n) -> {[], seen}
+              true -> {chain_versions(versions[n], n), MapSet.put(seen, n)}
             end
 
-          d ->
-            [d]
+          d, seen ->
+            {[d], seen}
         end)
 
       mine = Enum.map(mine, fn
-        %{"type" => "def_node", "name" => n} = d -> if MapSet.member?(supering, n), do: super_to_call(d), else: d
+        %{"type" => "def_node", "name" => n} = d when is_map_key(targets, n) -> super_to_call(d, targets[n])
         d -> d
       end)
 
@@ -531,19 +558,21 @@ defmodule Corundum.Compiler.Namespaces do
 
         super_copies =
           for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc <- body,
-              m <- mods,
+              m <- Enum.reverse(mods),
               full = resolve_mixin(path_name(m), stmt_lex(inc, c), table),
               d <- table[full],
               MapSet.member?(supers, d["name"]),
-              into: %{},
-              # the copy's own `super` still goes past it, to the superclass's method
-              do: {d["name"], d |> Map.update("body", nil, &pin_super(&1, d["name"])) |> Map.put("name", "__super_" <> d["name"])}
+              do: d
+
+        # (several modules' versions: each one's super reaches the one before)
+        super_copies =
+          for {n, ds} <- Enum.group_by(super_copies, & &1["name"]), into: %{}, do: {n, chain_versions(ds, "__super_" <> n)}
 
         body =
           Enum.map(body, fn
-            %{"type" => "def_node", "receiver" => nil, "name" => n} = d when is_map_key(super_copies, n) -> super_to_call(d)
+            %{"type" => "def_node", "receiver" => nil, "name" => n} = d when is_map_key(super_copies, n) -> super_to_call(d, "__super_" <> n)
             st -> st
-          end) ++ Map.values(super_copies)
+          end) ++ Enum.concat(Map.values(super_copies))
 
         included =
           for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc <- body,
@@ -561,7 +590,7 @@ defmodule Corundum.Compiler.Namespaces do
               rest = rest ++ Enum.filter(known, &builtin_mixin(path_name(&1)))
 
               copied =
-                Enum.flat_map(known, fn m ->
+                Enum.flat_map(Enum.reverse(known), fn m ->
                   table[resolve_mixin(path_name(m), stmt_lex(inc, c), table)]
                   |> Enum.reject(&MapSet.member?(own, &1["name"]))
                   |> Enum.map(&Map.put(&1, "__copied", true))

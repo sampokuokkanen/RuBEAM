@@ -116,6 +116,8 @@ class Set
   def filter(&blk) = to_a.select(&blk)
   def reject(&blk) = to_a.reject(&blk)
   def filter_map(&blk) = to_a.filter_map(&blk)
+  def grep(pat, &blk) = to_a.grep(pat, &blk)
+  def grep_v(pat, &blk) = to_a.grep_v(pat, &blk)
   def find(&blk) = to_a.find(&blk)
   def detect(&blk) = to_a.find(&blk)
   def all?(&blk) = to_a.all?(&blk)

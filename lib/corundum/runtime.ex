@@ -126,6 +126,16 @@ defmodule Corundum.Runtime do
     {:sym, name}
   end
 
+  @doc "undef_method / remove_method of a method defined at run time; false when it isn't one"
+  def drop_dyn(main, c, name) do
+    key = {:corundum_dm, main, c}
+
+    case :persistent_term.get(key, %{}) do
+      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); true)
+      _ -> false
+    end
+  end
+
   # a class's singleton methods defined at boot: the table of "<c>.singleton"
   def singleton_key(c), do: c <> ".singleton"
 
@@ -294,6 +304,10 @@ defmodule Corundum.Runtime do
     end
   end
 
+  @doc "does the object's class have a writer for attr (anything but an object of a class without one)"
+  def writer?(env, %Obj{} = o, attr), do: I.user_method(o, attr <> "=", env.program, true) != nil
+  def writer?(_, _, _), do: true
+
   def find_dyn(program, %Obj{} = s, name) do
     case I.user_method(s, name, program, true) do
       {:dynamic, _} = d -> d
@@ -309,7 +323,8 @@ defmodule Corundum.Runtime do
 
         _ ->
           {v, new, _} = apply(m, String.to_atom("rb_" <> name), [recv, args, kw, blk])
-          {v, new, :mutated}
+          # (nothing to write back when it didn't change: the reader may have no writer)
+          {v, new, if(new === recv, do: :same, else: :mutated)}
       end
     else
       case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do

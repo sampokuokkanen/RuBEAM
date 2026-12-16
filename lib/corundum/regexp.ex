@@ -436,6 +436,10 @@ defmodule Corundum.Regexp do
   # Regexp and MatchData methods
   # ------------------------------------------------------------------
 
+  # a Symbol matches as its name
+  def re(re, n, [{:sym, s} | rest], blk, env) when n in ["=~", "!~", "match", "match?", "==="],
+    do: re(re, n, [s | rest], blk, env)
+
   def re(re, "=~", [s], blk, env) when is_binary(s), do: str(s, "=~", [re], blk, env)
   def re(_re, "=~", [nil], _, _), do: set_last(nil)
   def re(re, "!~", [s], blk, env), do: re(re, "=~", [s], blk, env) == nil

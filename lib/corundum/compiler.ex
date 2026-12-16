@@ -2503,18 +2503,31 @@ defmodule Corundum.Compiler do
          # class-level state through any setter; an object's only through a plain
          # attr_accessor (a custom `root=` on a shared Nokogiri node does more)
          ((rr != nil and rr["type"] in ~w(constant_read_node constant_path_node) and setter_known?(ctx, attr)) or
-            ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr))) do
+            ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr) and
+               own_attr_setter?(ctx, rr, attr))) do
       l = n["line"]
       u = System.unique_integer([:positive])
       {t, res} = {"__at#{u}", "__ar#{u}"}
       w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
       rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
 
+      # a variable's object may be of a class with a plain reader of that name
+      back = fn set ->
+        if rr != nil and rr["type"] in ~w(local_variable_read_node instance_variable_read_node) do
+          {rq, _} = c(rr, ctx)
+          test = %{"type" => "__q__", "q" => quote(do: RT.writer?(env(), unquote(rq), unquote(attr)))}
+          %{"type" => "if_node", "predicate" => test, "subsequent" => nil, "line" => l,
+            "statements" => %{"type" => "statements_node", "body" => [set], "line" => l}}
+        else
+          set
+        end
+      end
+
       stmts = [
         w.(t, r),
         w.(res, Map.merge(n, %{"receiver" => rd.(t), "__attr_chained" => true})),
-        %{"type" => "call_node", "receiver" => rr, "name" => attr <> "=", "block" => nil, "line" => l,
-          "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(t)], "line" => l}},
+        back.(%{"type" => "call_node", "receiver" => rr, "name" => attr <> "=", "block" => nil, "line" => l,
+          "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(t)], "line" => l}}),
         rd.(res)
       ]
 
@@ -3522,6 +3535,18 @@ defmodule Corundum.Compiler do
   defp attr_setter?(ctx, attr) do
     not MapSet.member?(ctx.user_names, attr <> "=") and
       Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &match?({^attr, kind} when kind in [:accessor, :writer], &1)) end)
+  end
+
+  # self's writer is its class's (or, in a module, whatever includes it has)
+  defp own_attr_setter?(ctx, rr, attr) do
+    if (rr == nil or rr["type"] == "self_node") and ctx.kind == :instance and is_map_key(ctx.classes, ctx.class) do
+      case find_method(ctx, ctx.class, attr) do
+        {:method, _} -> false
+        _ -> true
+      end
+    else
+      true
+    end
   end
 
   # a setter some class defines (def x= / def self.x= / attr_accessor/attr_writer)

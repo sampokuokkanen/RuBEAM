@@ -67,6 +67,9 @@ defmodule Corundum.Builtins do
   end
 
   # `raise` in a compiled rescue body: the handled exception is the cause
+  # (a bare `raise` re-raises it)
+  defp k("__raise_caused", [cause], _, _), do: raise(RubyError, value: cause)
+
   defp k("__raise_caused", [cause | args], blk, env) do
     k("raise", args, blk, env)
   rescue
@@ -654,6 +657,9 @@ defmodule Corundum.Builtins do
   defp value_result(_o, _v, _name, ret), do: ret
 
   # Kernel#catch / #throw, from any self: an Erlang throw carrying the tag
+  # Comparable#clamp: two bounds (nil: none) or a range
+  def call(r, "clamp", [{:range, lo, hi, _}], _, env), do: clamp(r, lo, hi, env)
+  def call(r, "clamp", [lo, hi], _, env), do: clamp(r, lo, hi, env)
   def call(_self, "catch", args, blk, env) when blk != nil do
     tag = List.first(args) || {:catch_tag, make_ref()}
 
@@ -763,6 +769,18 @@ defmodule Corundum.Builtins do
   defp klass(c, n, [], _, _) when n in ["name", "to_s", "inspect"], do: c
 
   defp klass("Module", "new", [], nil, _), do: {:class, "#<Module:0x#{String.pad_leading(Integer.to_string(System.unique_integer([:positive]), 16), 16, "0")}>"}
+
+  # only methods made at run time (a model's generated attribute methods):
+  # compiled classes are fixed
+  defp klass(c, n, names, nil, env) when n in ["undef_method", "remove_method"] do
+    for name <- names, m = const_str(name), not Corundum.Runtime.drop_dyn(env.program.main, c, m) do
+      if I.user_method(%Obj{class: c}, m, env.program, true) != nil,
+        do: err("NotImplementedError", "#{n}: '#{m}' is compiled into #{c} and can't be removed at run time"),
+        else: err("NameError", "method '#{m}' not defined in #{c}")
+    end
+
+    {:class, c}
+  end
 
   # `subclass.class_eval { @active_key = … }`: the block with self = the class
   defp klass(c, n, args, blk, env) when blk != nil and n in ~w(class_eval module_eval class_exec module_exec instance_eval instance_exec) do
@@ -1162,7 +1180,6 @@ defmodule Corundum.Builtins do
   defp num(a, "lcm", [b], _, _), do: div(abs(a * b), Integer.gcd(a, b))
   defp num(a, "digits", [], _, _), do: a |> Integer.digits() |> Enum.reverse()
   defp num(a, "chr", [], _, _), do: <<a::utf8>>
-  defp num(a, "clamp", [lo, hi], _, _), do: a |> max(lo) |> min(hi)
   defp num(a, "between?", [lo, hi], _, _), do: a >= lo and a <= hi
 
   defp num(a, "times", [], nil, _), do: Values.to_list({:range, 0, a, true})
@@ -1240,6 +1257,9 @@ defmodule Corundum.Builtins do
       r -> r
     end
   end
+
+  defp string(s, "clamp", [{:range, lo, hi, _}], _, env), do: clamp(s, lo, hi, env)
+  defp string(s, "clamp", [lo, hi], _, env), do: clamp(s, lo, hi, env)
 
   defp string(s, "byteslice", [{:range, a, b, excl}], _, _) do
     size = byte_size(s)
@@ -1577,6 +1597,9 @@ defmodule Corundum.Builtins do
   defp sym({:sym, s}, n, [], _, _) when n in ["length", "size"], do: String.length(s)
   defp sym({:sym, s}, "upcase", [], _, _), do: {:sym, String.upcase(s)}
   defp sym(a, "<=>", [b], _, env), do: I.compare(a, b, env)
+  defp sym({:sym, s}, n, [{:regex, _, _} | _] = args, blk, env) when n in ["=~", "!~", "match", "match?"],
+    do: string(s, n, args, blk, env)
+
   # String-like queries answer from the name; case changes and succ give a Symbol
   defp sym({:sym, s}, n, args, blk, env)
        when n in ~w(start_with? end_with? [] slice empty? =~ match match? encoding casecmp casecmp?),
@@ -1610,6 +1633,17 @@ defmodule Corundum.Builtins do
 
   defp arr(a, "filter_map", [], blk, env),
     do: Enum.flat_map(a, fn x -> (v = yield1(blk, x, env)) |> t?() |> if(do: [v], else: []) end)
+
+  # one element at a time, so `$~` in the block is that element's match
+  defp arr(a, n, [pat], blk, env) when n in ["grep", "grep_v"] do
+    want = n == "grep"
+
+    Enum.flat_map(a, fn x ->
+      if t?(I.call(pat, "===", [x], nil, nil, env)) == want,
+        do: [if(blk, do: yield1(blk, x, env), else: x)],
+        else: []
+    end)
+  end
 
   defp arr(a, n, [], blk, env) when n in ["find", "detect"], do: Enum.find(a, &t?(yield1(blk, &1, env)))
   defp arr(a, n, [x], nil, _) when n in ["index", "find_index"], do: Enum.find_index(a, &(&1 == x))
@@ -1946,7 +1980,7 @@ defmodule Corundum.Builtins do
   defp range_to_elixir(a, b, false), do: a..b//1
 
   # --- Hash --------------------------------------------------------------
-  @hash_enum ~w(map collect flat_map filter_map find detect sort_by min_by max_by sum reduce inject group_by
+  @hash_enum ~w(grep grep_v map collect flat_map filter_map find detect sort_by min_by max_by sum reduce inject group_by
                 partition each_with_index to_a sort first any? all? none? count find_all zip each_slice uniq take drop
                 find_index max min minmax one? tally take_while drop_while entries reverse_each each_entry minmax_by
                 each_cons chunk_while slice_when cycle chunk collect_concat)
@@ -2160,6 +2194,14 @@ defmodule Corundum.Builtins do
   defp future(_, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Future>"
   defp future(f, n, args, blk, env), do: generic(f, n, args, blk, env)
 
+  defp clamp(r, lo, hi, env) do
+    cond do
+      lo != nil and I.compare(r, lo, env) < 0 -> lo
+      hi != nil and I.compare(r, hi, env) > 0 -> hi
+      true -> r
+    end
+  end
+
   # --- Objects (user classes & exceptions) --------------------------------
   defp obj(o, "with", [], _, _), do: o
 
@@ -2203,14 +2245,6 @@ defmodule Corundum.Builtins do
       end
     else
       generic(o, op, [x], nil, env)
-    end
-  end
-
-  defp obj(o, "clamp", [lo, hi], _, env) do
-    cond do
-      I.compare(o, lo, env) < 0 -> lo
-      I.compare(o, hi, env) > 0 -> hi
-      true -> o
     end
   end
 

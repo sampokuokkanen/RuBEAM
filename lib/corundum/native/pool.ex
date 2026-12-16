@@ -104,6 +104,8 @@ defmodule Corundum.Native.Pool do
   defp ensure_started do
     if Process.whereis(__MODULE__) == nil do
       {:ok, _} = Application.ensure_all_started(:db_connection)
+      # (a connection dropped on purpose isn't worth a line)
+      Logger.put_module_level(DBConnection.Connection, :warning)
 
       # (two processes may race here: one of them wins)
       case GenServer.start(__MODULE__, [], name: __MODULE__) do

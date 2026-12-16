@@ -1,0 +1,7 @@
+cleanup
+[RuntimeError, "A", nil]
+1
+[ArgumentError, "boom", nil]
+in
+[RuntimeError, "c", nil]
+[TypeError, "second", "first"]

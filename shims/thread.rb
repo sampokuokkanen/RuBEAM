@@ -72,6 +72,11 @@ class Thread
   def self.__tl_set(k, v) = __native__(:Server, :pput, k, v)
   def self.__tl_key?(k) = __native__(:Server, :pkey?, k)
 
+  # nothing raises into another process from outside (there's no Thread#raise),
+  # so there are no interrupts to hold back
+  def self.handle_interrupt(_mask) = yield
+  def self.pending_interrupt?(_error = nil) = false
+
   Mutex = ::Mutex
   Queue = ::Queue
   SizedQueue = ::SizedQueue
