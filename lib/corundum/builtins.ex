@@ -746,12 +746,6 @@ defmodule Corundum.Builtins do
 
   def call(r, name, args, blk, env), do: generic(r, name, args, blk, env)
 
-  # --- Class -------------------------------------------------------------
-  # an anonymous module (`Module.new`): no name, and only methods defined at
-  # run time (module_eval of source, define_method)
-  defp klass("#<" <> _, "name", [], _, _), do: nil
-  defp klass(c, n, [], _, _) when n in ["name", "to_s", "inspect"], do: c
-
   # a method found by lookup, as an entry of a dynamic method table
   defp dyn_entry({:dynamic, e}), do: e
 
@@ -761,6 +755,13 @@ defmodule Corundum.Builtins do
   end
 
   defp dyn_entry(other), do: err("NotImplementedError", "method object #{inspect(other)}")
+
+  # --- Class -------------------------------------------------------------
+  # an anonymous module (`Module.new`): no name, and only methods defined at
+  # run time (module_eval of source, define_method)
+  defp klass("#<" <> _, "name", [], _, _), do: nil
+  defp klass(c, n, [], _, _) when n in ["name", "to_s", "inspect"], do: c
+
   defp klass("Module", "new", [], nil, _), do: {:class, "#<Module:0x#{String.pad_leading(Integer.to_string(System.unique_integer([:positive]), 16), 16, "0")}>"}
 
   defp klass(c, n, [src | rest], nil, env) when n in ["module_eval", "class_eval"] and is_binary(src) do

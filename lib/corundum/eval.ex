@@ -16,6 +16,17 @@ defmodule Corundum.Eval do
 
   def module_eval(env, owner, src, file \\ "(eval)", line \\ 1) do
     main = env.program.main
+    ekey = Corundum.Cache.eval_key(owner, src, file, line)
+
+    # compiled at an earlier boot (see Corundum.Cache): its module is loaded
+    case Corundum.Cache.eval_hit(main, ekey) do
+      %{entries: entries} -> (for {k, name, e} <- entries, do: Runtime.put_dyn(main, entry_owner(k, owner), name, e)); nil
+      nil -> compile_eval(env, owner, src, file, line, ekey)
+    end
+  end
+
+  defp compile_eval(env, owner, src, file, line, ekey) do
+    main = env.program.main
 
     ctx =
       case :persistent_term.get({:corundum_ctx, main}, nil) do
@@ -49,7 +60,8 @@ defmodule Corundum.Eval do
       mut = Corundum.Mutation.analyze_more(defs, ctx.mut)
       prev = Corundum.Mutation.get()
       Corundum.Mutation.put(mut)
-      mod = Module.concat(main, "Eval#{System.unique_integer([:positive])}")
+      # named by what it compiles: stable across boots (see Corundum.Cache)
+      mod = Module.concat(main, "Eval" <> (ekey |> Base.encode16(case: :lower) |> binary_part(0, 16)))
       owner_class = if Map.has_key?(ctx.classes, owner), do: owner
 
       try do
@@ -62,16 +74,19 @@ defmodule Corundum.Eval do
           {res, diags} =
             Code.with_diagnostics(fn ->
               try do
-                Code.compile_quoted(quoted, file)
-                :ok
+                {:beams, Code.compile_quoted(quoted, file)}
               rescue
                 e -> {:error, e}
               end
             end)
 
-          with {:error, e} <- res do
-            errs = for d <- diags, d.severity == :error, do: d.message
-            raise CompileError, description: "module_eval: internal compiler error: #{Exception.message(e)} #{Enum.join(errs, "; ")}"
+          case res do
+            {:error, e} ->
+              errs = for d <- diags, d.severity == :error, do: d.message
+              raise CompileError, description: "module_eval: internal compiler error: #{Exception.message(e)} #{Enum.join(errs, "; ")}"
+
+            {:beams, beams} ->
+              Process.put({__MODULE__, :beams}, beams)
           end
         after
           Code.compiler_options(opts)
@@ -80,17 +95,28 @@ defmodule Corundum.Eval do
         Corundum.Mutation.put(prev)
       end
 
-      for d <- defs do
-        name = d["name"]
+      entries =
+        for d <- defs do
+          name = d["name"]
 
-        if d["receiver"],
-          do: Runtime.put_dyn(main, Runtime.singleton_key(owner), name, {:fn, mod, String.to_atom("rs_" <> name), Map.has_key?(mut, name)}),
-          else: Runtime.put_dyn(main, owner, name, {:fn, mod, String.to_atom("rb_" <> name), Map.has_key?(mut, name)})
-      end
+          if d["receiver"],
+            do: {Runtime.singleton_key(owner), name, {:fn, mod, String.to_atom("rs_" <> name), Map.has_key?(mut, name)}},
+            else: {owner, name, {:fn, mod, String.to_atom("rb_" <> name), Map.has_key?(mut, name)}}
+        end
+
+      for {k, name, e} <- entries, do: Runtime.put_dyn(main, k, name, e)
+
+      # cached with the owner left out (an anonymous module's name differs
+      # from boot to boot)
+      portable = for {k, name, e} <- entries, do: {if(k == owner, do: :owner, else: :singleton), name, e}
+      Corundum.Cache.eval_compiled(main, ekey, Process.delete({__MODULE__, :beams}) || [], portable)
     end
 
     nil
   end
+
+  defp entry_owner(:owner, owner), do: owner
+  defp entry_owner(:singleton, owner), do: Runtime.singleton_key(owner)
 
   defp body_list(%{"body" => b}) when is_list(b), do: b
   defp body_list(_), do: []

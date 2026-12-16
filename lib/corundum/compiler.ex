@@ -91,8 +91,8 @@ defmodule Corundum.Compiler do
   # ===================================================================
 
   @doc "Returns `{main_module, quoted, diagnostics}`. Raises Unsupported for constructs it can't compile yet."
-  def compile!(ast, file \\ "nofile") do
-    main = Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
+  def compile!(ast, file \\ "nofile", main \\ nil) do
+    main = main || Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
     stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
     mut = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze(stmts) end)
     Corundum.Mutation.put(mut)
@@ -229,10 +229,10 @@ defmodule Corundum.Compiler do
           {res, diags} =
             Code.with_diagnostics(fn ->
               try do
-                {us, _} = :timer.tc(fn -> Code.compile_quoted(m, file) end)
+                {us, beams} = :timer.tc(fn -> Code.compile_quoted(m, file) end)
                 if System.get_env("CORUNDUM_TIME_MODS") && us > 500_000,
                   do: IO.puts(:stderr, "[time]   #{inspect(elem(m, 2) |> hd())}: #{Float.round(us / 1_000_000, 2)}s")
-                :ok
+                {:beams, beams}
               rescue
                 e -> {:error, e, __STACKTRACE__}
               end
@@ -245,8 +245,9 @@ defmodule Corundum.Compiler do
         max_concurrency: System.schedulers_online()
       )
       |> Enum.each(fn
-        {:ok, {:ok, _}} ->
-          :ok
+        # kept for Corundum.Cache
+        {:ok, {{:beams, beams}, _}} ->
+          Process.put(:corundum_beams, beams ++ Process.get(:corundum_beams, []))
 
         {:ok, {{:error, e, st}, diags}} ->
           for d <- diags, d.severity == :error, do: IO.puts(:stderr, "  line #{inspect(d.position)}: #{d.message}")

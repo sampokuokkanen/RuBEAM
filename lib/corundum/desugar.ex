@@ -138,11 +138,9 @@ defmodule Corundum.Desugar do
       body = %{"type" => "statements_node", "line" => l, "body" => pre ++ ((d["body"] && d["body"]["body"]) || [])}
       run(Map.put(%{d | "parameters" => %{ps | "optionals" => opts2, "keywords" => kws2}, "body" => body}, "__defaults_hoisted", true))
     else
-      run2(Map.put(d, "__defaults_hoisted", true))
+      run(Map.put(d, "__defaults_hoisted", true))
     end
   end
-
-  defp run2(d), do: run(d)
 
   # `def m(a, *r, x)`: parameters after the splat come off its end
   def run(%{"type" => "def_node", "parameters" => %{"posts" => [_ | _] = posts} = ps} = d) do

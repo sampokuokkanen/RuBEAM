@@ -199,14 +199,14 @@ defmodule Corundum.Lower do
     hooks(stmts, full, acc)
   end
 
+  defp hooks(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &hooks(&1, owner, &2))
+  defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
+  defp hooks(_, _owner, acc), do: acc
+
   defp refs_local?(%{"type" => "local_variable_read_node", "name" => n}, n), do: true
   defp refs_local?(%{} = m, n), do: Enum.any?(Map.values(m), &refs_local?(&1, n))
   defp refs_local?(l, n) when is_list(l), do: Enum.any?(l, &refs_local?(&1, n))
   defp refs_local?(_, _), do: false
-
-  defp hooks(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &hooks(&1, owner, &2))
-  defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
-  defp hooks(_, _owner, acc), do: acc
 
   # --- ActiveSupport::Concern, at compile time ---
   # `module M; extend ActiveSupport::Concern; included do … end; class_methods do … end`:
@@ -600,14 +600,14 @@ defmodule Corundum.Lower do
     end
   end
 
+  defp mut_recv(%{} = n, attrs), do: Map.new(n, fn {k, v} -> {k, mut_recv(v, attrs)} end)
+  defp mut_recv(l, attrs) when is_list(l), do: Enum.map(l, &mut_recv(&1, attrs))
+  defp mut_recv(x, _), do: x
+
   defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
   defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)
   defp memo_body(%{"type" => "instance_variable_or_write_node"} = w), do: w
   defp memo_body(_), do: nil
-
-  defp mut_recv(%{} = n, attrs), do: Map.new(n, fn {k, v} -> {k, mut_recv(v, attrs)} end)
-  defp mut_recv(l, attrs) when is_list(l), do: Enum.map(l, &mut_recv(&1, attrs))
-  defp mut_recv(x, _), do: x
 
   defp walk_body(%{"type" => "statements_node", "body" => stmts} = b, owner) do
     # `LOGGER_METHODS = %w[…]` (optionally .freeze): known to the unroller below

@@ -78,7 +78,7 @@ defmodule Corundum.Mutation do
   # `a == b` in the program a mutating call)
   @queries ~w(== != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
 
-  defp fix(defs, info, base \\ %{}) do
+  defp fix(defs, info, base) do
     new =
       Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), base, fn d, acc ->
         {self?, inout} = scan(d, info)
@@ -174,6 +174,9 @@ defmodule Corundum.Mutation do
          reader_root(r) == {:local, p} and not fresh_value?(r))
   end
 
+
+  defp local_mut_node?(_, _, _), do: false
+
   @doc """
   The variable a reader chain starts from (`record` in `record.errors`):
   {:local, name}, :ivar or :self; nil when it isn't a plain reader chain.
@@ -188,8 +191,6 @@ defmodule Corundum.Mutation do
   end
 
   def reader_root(_), do: nil
-
-  defp local_mut_node?(_, _, _), do: false
 
   defp args_of(%{"arguments" => %{"arguments" => [_ | args]}}), do: args
   defp args_of(_), do: []

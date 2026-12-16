@@ -14,7 +14,9 @@ defmodule Corundum.CLI do
   alias Corundum.{Compiler, Interpreter, Parser, RubyError}
 
   def main(argv) do
-    {opts, rest} = flags(argv, %{mode: :auto, show: false, load_path: []})
+    # the command line uses the compile cache (Corundum.Cache); library callers
+    # (tests) compile every time unless they ask for it
+    {opts, rest} = flags(argv, %{mode: :auto, show: false, load_path: [], cache: Corundum.Cache.enabled?()})
 
     status =
       case rest do
@@ -63,22 +65,37 @@ defmodule Corundum.CLI do
   defp serve_flags([], port, host, acc), do: {port, host, acc}
 
   def run_file(path, opts \\ %{}),
-    do: run(fn -> path |> Parser.parse_file!() |> Corundum.Loader.expand(path, Map.get(opts, :load_path, [])) end, path, opts)
+    do: run(fn -> path |> Parser.parse_file!() |> Corundum.Loader.expand(path, Map.get(opts, :load_path, [])) end, path, cache_opts(opts, {:file, Path.expand(path)}))
 
   def run_source(code, label \\ "-e", opts \\ %{}) do
     base = Path.expand(label)
-    run(fn -> code |> Parser.parse_string!(label) |> Corundum.Loader.expand(base, Map.get(opts, :load_path, [])) end, label, opts)
+    run(fn -> code |> Parser.parse_string!(label) |> Corundum.Loader.expand(base, Map.get(opts, :load_path, [])) end, label, cache_opts(opts, {:src, base, code}))
+  end
+
+  # compiled runs only (--interp and --show-elixir need the source)
+  defp cache_opts(opts, entry) do
+    if Map.get(opts, :cache) && Map.get(opts, :mode, :auto) != :interp && !Map.get(opts, :show),
+      do: Map.merge(opts, %{cache_key: Corundum.Cache.key(entry, Map.get(opts, :load_path, [])), cache_entry: entry}),
+      else: opts
   end
 
   defp run(parse, label, opts) do
     mode = Map.get(opts, :mode, :auto)
 
     try do
-      ast = Corundum.Timing.phase("parse + load + lower", parse)
+      cached = opts[:cache_key] && Corundum.Timing.phase("load cached", fn -> Corundum.Cache.load(opts[:cache_key]) end)
 
-      case mode do
-        :interp -> Interpreter.run(ast)
-        _ -> compiled(ast, label, opts)
+      case cached do
+        {:ok, main} ->
+          run_main(main, opts)
+
+        _ ->
+          ast = Corundum.Timing.phase("parse + load + lower", parse)
+
+          case mode do
+            :interp -> Interpreter.run(ast)
+            _ -> compiled(ast, label, opts)
+          end
       end
 
       0
@@ -121,7 +138,8 @@ defmodule Corundum.CLI do
   defp compiled(ast, label, opts) do
     case try_compile(ast, label, opts) do
       {:ok, main} ->
-        Corundum.Timing.phase("run", fn -> main.run() end)
+        if opts[:cache_key], do: Corundum.Cache.store(opts[:cache_key], main, opts[:cache_entry]), else: Process.delete(:corundum_beams)
+        run_main(main, opts)
 
       {:fallback, reason} ->
         if Map.get(opts, :mode) == :compile, do: raise(Compiler.Unsupported, message: reason)
@@ -133,8 +151,17 @@ defmodule Corundum.CLI do
     end
   end
 
+  # what the boot compiled (module_eval) joins the cache entry, even when the
+  # run then fails
+  defp run_main(main, opts) do
+    Corundum.Timing.phase("run", fn -> main.run() end)
+  after
+    if opts[:cache_key], do: Corundum.Cache.store_evals(main)
+  end
+
   defp try_compile(ast, label, opts) do
-    {main, quoted, diags} = Compiler.compile!(ast, label)
+    main = opts[:cache_key] && Corundum.Cache.main_module(opts[:cache_key])
+    {main, quoted, diags} = Compiler.compile!(ast, label, main)
 
     if opts[:show], do: IO.puts(:stderr, show(quoted))
 
