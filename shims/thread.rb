@@ -1,7 +1,7 @@
-# Mutex, Queue & co. for Corundum. Ruby threads share objects; Corundum
-# processes don't (values are copied, nothing is aliased), so there's nothing
-# for a lock to guard: synchronize just runs its block. Real concurrency is
-# processes (each request gets its own; see corundum/server).
+# Thread, Mutex, Queue & co. for Corundum. Ruby threads share objects; Corundum
+# processes do not (values are copied, nothing is aliased), so there is nothing
+# for a lock to guard: synchronize just runs its block. A Queue is a value too:
+# what one thread pushes, another does not see.
 class ThreadError < StandardError; end
 
 class Mutex
@@ -65,7 +65,59 @@ class SizedQueue < Queue
   end
 end
 
+# A thread is a BEAM process (see Corundum.Native.Thread). What its block
+# changes stays there; its result is `value`.
 class Thread
+  attr_accessor :name, :report_on_exception, :priority
+
+  def initialize(*args, &block)
+    raise ThreadError, "must be called with a block" unless block
+    @pid = __native__(:Thread, :start, block, args)
+  end
+
+  def self.start(*args, &block) = new(*args, &block)
+  def self.fork(*args, &block) = new(*args, &block)
+  def self.current = allocate.__at(__native__(:Thread, :current))
+  def self.pass = nil
+  def self.exit = __native__(:Thread, :kill, __native__(:Thread, :current))
+  def self.abort_on_exception = false
+  def self.abort_on_exception=(v)
+    v
+  end
+  def self.report_on_exception = false
+  def self.report_on_exception=(v)
+    v
+  end
+
+  def __at(pid)
+    @pid = pid
+    self
+  end
+
+  def value = __native__(:Thread, :join, @pid, nil)[0]
+
+  def join(limit = nil)
+    __native__(:Thread, :join, @pid, limit && (limit * 1000).to_i) && self
+  end
+
+  def alive? = __native__(:Thread, :alive, @pid)
+  def stop? = !alive?
+
+  def status
+    return "run" if alive?
+    __native__(:Thread, :failed, @pid) ? nil : false
+  end
+
+  def kill
+    __native__(:Thread, :kill, @pid)
+    self
+  end
+  alias exit kill
+  alias terminate kill
+
+  def ==(other) = other.is_a?(Thread) && other.__pid == @pid
+  def __pid = @pid
+  def inspect = "#<Thread #{status || "dead"}>"
   # `Thread.current[:k]` (rewritten at compile time, see Corundum.Lower): the
   # process dictionary, since a request runs in its own process
   def self.__tl_get(k) = __native__(:Server, :pget, k)

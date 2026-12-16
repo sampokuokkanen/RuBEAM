@@ -1,0 +1,16 @@
+[0, 10, 20]
+[0, 10, 20]
+ArgumentError: boom
+false
+nil
+nil
+true
+false
+nil
+false
+1
+nil
+true
+true
+3
+"must be called with a block"

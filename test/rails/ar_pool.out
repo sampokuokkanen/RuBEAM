@@ -1,0 +1,8 @@
+1
+[true, true, true, true, true]
+6
+"boom"
+6
+0
+ActiveRecord::ConnectionTimeoutError
+6
