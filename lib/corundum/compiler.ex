@@ -47,6 +47,9 @@ defmodule Corundum.Compiler do
               # compiling an instance_eval/exec form of a block (self_block_fun):
               # `next v` ends it with v
               self_block: false,
+              # compiling the ordinary-block form of a loop (c_iter's fallback):
+              # the loops in it are blocks too, or each level would double the code
+              noloop: false,
               box: nil,
               self_boxed: false,
               # the enclosing block's box {ref, names}: break/next store it first
@@ -5031,8 +5034,9 @@ defmodule Corundum.Compiler do
   def iter_rebinds(_, _), do: nil
 
   defp iter_loop?(%{"name" => name, "block" => %{"type" => "block_node"} = b} = n, ctx) do
-    with k when k != nil <- @iter_arity[name],
-         true <- plain_args(n, k) and n["safe_navigation"] != true and n["__noloop"] != true,
+    with false <- ctx.noloop,
+         k when k != nil <- @iter_arity[name],
+         true <- plain_args(n, k) and n["safe_navigation"] != true,
          ps = Corundum.Interpreter.params(b["parameters"]),
          true <- ps.opt == [] and (ps.kw == [] and ps.kwrest == nil) and ps.block == nil and Enum.all?(ps.req, &is_binary/1) do
       outer = MapSet.difference(assigned(b["body"]), MapSet.new(ps.req ++ List.wrap(ps.rest)))
@@ -5178,7 +5182,7 @@ defmodule Corundum.Compiler do
     }
 
     # (the call first: its block may rebind the variables returned next to its value)
-    {fb, _} = c_send(Map.put(fallback_node, "__noloop", true), ctx)
+    {fb, _} = c_send(fallback_node, %{ctx | noloop: true})
     t = tmp()
 
     pre = [quote(do: unquote(r) = unquote(rq))] ++ if(aq != [], do: [quote(do: unquote(lim) = unquote(hd(aq)))], else: [])
