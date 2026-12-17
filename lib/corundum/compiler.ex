@@ -4749,8 +4749,19 @@ defmodule Corundum.Compiler do
           target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
 
         true ->
-          via = if name in @core_names, do: :mcall_core, else: :mcall
-          quote(do: RT.unquote(via)(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+          cond do
+            name in @core_names ->
+              quote(do: RT.mcall_core(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+
+            MapSet.member?(ctx.ext_names, name) ->
+              quote(do: RT.mcall(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+
+            true ->
+              quote do
+                RT.obj_value_mcall(unquote(rq), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout),
+                  unquote(Corundum.Builtins.mutator?(name)), env())
+              end
+          end
       end
 
     {ret, new} = {tmp(), tmp()}
@@ -5362,7 +5373,13 @@ defmodule Corundum.Compiler do
               []
           end
 
-        via = if name in @core_names, do: :obj_core_call, else: :obj_call
+        via =
+          cond do
+            name in @core_names -> :obj_core_call
+            MapSet.member?(ctx.ext_names, name) -> :obj_call
+            true -> :obj_value_call
+          end
+
         generic = fn aq, kw, bq -> quote(do: RT.unquote(via)(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
         static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
 

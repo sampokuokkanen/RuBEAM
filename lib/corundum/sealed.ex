@@ -22,7 +22,7 @@ defmodule Corundum.Sealed do
             "TrueClass" => ~w(== !=),
             "FalseClass" => ~w(== !=),
             "Array" => ~w([] []= << size length empty? first last each each_with_index each_index reverse_each),
-            "Hash" => ~w(each each_pair each_key each_value),
+            "Hash" => ~w([] each each_pair each_key each_value),
             "Range" => ~w(each),
             "Proc" => []
           }

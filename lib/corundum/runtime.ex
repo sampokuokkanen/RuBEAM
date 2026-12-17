@@ -15,11 +15,50 @@ defmodule Corundum.Runtime do
   @doc "a method name only builtins have"
   def core_call(r, name, args, blk, env) when is_binary(r), do: Builtins.str_call(r, name, args, blk, env)
   def core_call(r, name, args, blk, env) when is_list(r), do: Builtins.arr_call(r, name, args, blk, env)
-  def core_call(r, name, args, blk, env), do: call(env, r, name, args, nil, blk)
+  def core_call(r, name, args, blk, env), do: value_call(r, name, args, nil, blk, env)
+
+  # (no core class has a method of the program's by this name: nothing to look
+  # for before the builtin one)
+  defp value_call(%Obj{} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
+  defp value_call({:class, _} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
+  defp value_call(r, name, args, kw, blk, env), do: Builtins.call(r, name, I.with_kw(args, kw), blk, env)
 
   @doc "a method name some of the program's classes have (as `fun` in their modules)"
   def obj_call(%Obj{mod: m} = r, fun, _name, args, kw, blk, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
   def obj_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
+
+  @doc "obj_call for a name the program gives no core class"
+  def obj_value_call(%Obj{mod: m} = r, fun, _name, args, kw, blk, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
+  def obj_value_call(r, _fun, name, args, kw, blk, env), do: value_call(r, name, args, kw, blk, env)
+
+  @doc """
+  mcall for a name the program gives no core class. `mut?`: whether a builtin
+  value's method of this name may change it. (Programs have classes whose `[]`
+  or `size` does, so half of these calls are `hash[key]` and the like.)
+  """
+  def obj_value_mcall(%Obj{mod: m} = r, fun, _name, args, kw, blk, _pos, _mut?, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
+
+  # (Hash#[] and Array#[] can't be redefined: Corundum.Sealed)
+  def obj_value_mcall({:hash, p} = r, _fun, "[]", [k] = args, nil, nil, pos, _mut?, _env) do
+    v =
+      case List.keyfind(p, k, 0) do
+        {_, v} -> v
+        nil -> nil
+      end
+
+    {v, r, outs(pos, args)}
+  end
+
+  def obj_value_mcall(r, _fun, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :class),
+    do: mcall(env, r, name, args, kw, blk, pos)
+
+  def obj_value_mcall(r, _fun, name, args, kw, blk, pos, false, env),
+    do: {Builtins.call(r, name, I.with_kw(args, kw), blk, env), r, outs(pos, args)}
+
+  def obj_value_mcall(r, _fun, name, args, kw, blk, pos, true, env), do: builtin_mcall(env, r, name, args, kw, blk, outs(pos, args))
+
+  defp outs([], _), do: []
+  defp outs(pos, args), do: Enum.map(pos, &Enum.at(args, &1))
 
   @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
   def obj_core_call(%Obj{mod: m} = r, fun, name, args, kw, blk, env) when m != nil do
@@ -135,7 +174,7 @@ defmodule Corundum.Runtime do
   defp builtin_mcall(env, r, name, args, kw, blk, outs) do
     case Builtins.mutate(r, name, I.with_kw(args, kw), blk, env) do
       {ret, new} -> {ret, new, outs}
-      :none -> {call(env, r, name, args, kw, blk), r, outs}
+      :none -> {Builtins.call(r, name, I.with_kw(args, kw), blk, env), r, outs}
     end
   end
 

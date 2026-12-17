@@ -669,6 +669,13 @@ defmodule Corundum.Builtins do
   # Method dispatch on builtin values
   # ===================================================================
 
+  @mutators ~w(<< push append unshift prepend concat replace pop shift delete delete_at delete_if keep_if clear insert
+               store update instance_eval instance_exec instance_variable_set remove_instance_variable set_backtrace
+               send public_send __send__)
+
+  @doc "Can a method of this name change a builtin value (see mutate/5)?"
+  def mutator?(name), do: name in @mutators or String.ends_with?(name, ["!", "="])
+
   # Entry points for compiled code that already knows the receiver's type.
   def str_call(s, name, args, blk, env), do: string(s, name, args, blk, env)
   def arr_call(a, name, args, blk, env), do: arr(a, name, args, blk, env)
