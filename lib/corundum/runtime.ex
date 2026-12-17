@@ -8,6 +8,19 @@ defmodule Corundum.Runtime do
   alias Corundum.Interpreter, as: I
 
   # --- dispatch ----------------------------------------------------------
+  # What a call site does when the compiler can't tell the receiver's class.
+  # Functions, not code written out at each site: calls are most of a program,
+  # and the branches tripled the size of each.
+
+  @doc "a method name only builtins have"
+  def core_call(r, name, args, blk, env) when is_binary(r), do: Builtins.str_call(r, name, args, blk, env)
+  def core_call(r, name, args, blk, env) when is_list(r), do: Builtins.arr_call(r, name, args, blk, env)
+  def core_call(r, name, args, blk, env), do: call(env, r, name, args, nil, blk)
+
+  @doc "a method name some of the program's classes have (as `fun` in their modules)"
+  def obj_call(%Obj{mod: m} = r, fun, _name, args, kw, blk, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
+  def obj_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
+
   def call(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
   def call(env, {:class, _} = r, name, args, kw, blk), do: I.call(r, name, args, kw, blk, env)
   def call(env, r, name, args, kw, blk) do

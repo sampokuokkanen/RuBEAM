@@ -211,7 +211,10 @@ defmodule Corundum.Compiler do
     # no_warn_undefined: siblings compiled in parallel aren't loaded yet, and
     # each "undefined module" warning scans the whole code path for a hint
     # ignore_module_conflict: or each new module is first searched for on disk
-    Code.compiler_options(infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true)
+    Code.compiler_options(infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true,
+      # (compiled, each class's definition is a module of its own, compiled,
+      # loaded and run to define the class)
+      module_definition: :interpreted)
 
     dump = System.get_env("CORUNDUM_DUMP_QUOTED")
     key = {:corundum_codegen, ctx.main}
@@ -237,6 +240,8 @@ defmodule Corundum.Compiler do
               Code.with_diagnostics(fn ->
                 try do
                   {gen, m} = :timer.tc(fn -> generate(item, p) end)
+                  # not loaded yet, which happens one module at a time
+                  :erlang.put(:elixir_compiler_dest, {"", false})
                   {us, beams} = :timer.tc(fn -> compile_one(m, file) end)
                   if System.get_env("CORUNDUM_TIME_MODS") && gen + us > 500_000,
                     do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
@@ -264,11 +269,14 @@ defmodule Corundum.Compiler do
             reraise e, st
         end)
 
+      [_env | beams] = Enum.reverse(Process.get(:corundum_beams))
+      Corundum.Timing.phase("load compiled", fn -> Corundum.Cache.load_beams(beams) end)
+
       if dump, do: File.write!(dump, :erlang.term_to_binary(quoted))
       if keep?, do: {:__block__, [], quoted}
     after
       :persistent_term.erase(key)
-      Code.compiler_options(Map.take(opts, [:infer_signatures, :debug_info, :docs, :no_warn_undefined, :ignore_module_conflict]) |> Map.to_list())
+      Code.compiler_options(Map.take(opts, [:infer_signatures, :debug_info, :docs, :no_warn_undefined, :ignore_module_conflict, :module_definition]) |> Map.to_list())
     end
   end
 
@@ -5327,18 +5335,22 @@ defmodule Corundum.Compiler do
               []
           end
 
-        {pre, aq, kw, bq} = once(aq, kw, bq)
+        generic = fn aq, kw, bq -> quote(do: RT.obj_call(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
+        static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
 
-        dispatch =
-          (static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq]) ||
-             quote do
-               %Corundum.Obj{mod: m} when m != nil -> m.unquote(fname(name))(unquote(r), unquote(aq), unquote(kw), unquote(bq))
-             end) ++
-            quote do
-              _ -> RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))
-            end
+        cond do
+          static != nil ->
+            {pre, aq, kw, bq} = once(aq, kw, bq)
+            static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
+            other = quote(do: (_ -> RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
+            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ other]]}])
 
-        block(pre ++ [{:case, [], [r, [do: inline ++ dispatch]]}])
+          inline != [] ->
+            {:case, [], [r, [do: inline ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
+
+          true ->
+            generic.(aq, kw, bq)
+        end
 
       aq == [] and kw == nil and bq == nil and inline_core(name, r) != nil ->
         case inline_core(name, r) do
@@ -5362,18 +5374,9 @@ defmodule Corundum.Compiler do
           end
         end
 
-      # builtin-only method on a String/Array: skip the generic dispatch layers
+      # builtin-only method: on a String/Array it skips the generic dispatch layers
       kw == nil and not Map.has_key?(@no_direct, name) ->
-        x = tmp()
-        {pre, aq, _, bq} = once(aq, nil, bq)
-
-        block(pre ++ [quote do
-          case unquote(r) do
-            unquote(x) when is_binary(unquote(x)) -> Corundum.Builtins.str_call(unquote(x), unquote(name), unquote(aq), unquote(bq), env())
-            unquote(x) when is_list(unquote(x)) -> Corundum.Builtins.arr_call(unquote(x), unquote(name), unquote(aq), unquote(bq), env())
-            unquote(x) -> RT.call(env(), unquote(x), unquote(name), unquote(aq), nil, unquote(bq))
-          end
-        end])
+        quote(do: RT.core_call(unquote(r), unquote(name), unquote(aq), unquote(bq), env()))
 
       true ->
         quote(do: RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
