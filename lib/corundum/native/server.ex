@@ -251,7 +251,7 @@ defmodule Corundum.Native.Server do
   defp respond_apart(handler, req) do
     me = self()
     tag = make_ref()
-    {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: 500_000])
+    {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: 20_000])
 
     receive do
       {^tag, resp} ->

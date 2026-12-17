@@ -87,10 +87,15 @@ defmodule Corundum.Cache do
     end
   end
 
-  # Preparing a module (the costly part of loading) runs in parallel, then all
-  # are committed at once: ~5x faster than load_binary one by one through the
-  # code server
-  defp load_beams(beams) do
+  # Preparing a module (the costly part of loading) runs in parallel, then a
+  # batch is committed at once: ~5x faster than load_binary one by one through
+  # the code server. (Not all in one batch: what preparing takes is freed, but
+  # the process stays as big as it was at its peak: 700 MB for a Rails app)
+  @batch 64
+
+  defp load_beams(beams), do: beams |> Enum.chunk_every(@batch) |> Enum.each(&load_batch/1)
+
+  defp load_batch(beams) do
     prepared =
       beams
       |> Task.async_stream(fn {m, b} -> :erlang.prepare_loading(m, b) end,
