@@ -621,7 +621,11 @@ defmodule Corundum.Compiler do
 
   # (a method an included module brings is behind the core class's own)
   defp check_sealed(classes) do
-    for {c, %{methods: ms}} <- classes, Values.builtin?(c), {m, d} <- ms, d["__copied"] != true do
+    defs =
+      (for {c, %{methods: ms}} <- classes, Values.builtin?(c), {m, d} <- ms, do: {c, m, d}) ++
+        for({c, %{smethods: ms}} <- classes, {m, d} <- ms, do: {Corundum.Runtime.singleton_key(c), m, d})
+
+    for {c, m, d} <- defs, is_map(d) and d["__copied"] != true do
       if Corundum.Sealed.sealed?(c, m), do: Process.put(:corundum_err_line, d["line"])
       Corundum.Sealed.check!(c, m)
     end
@@ -957,7 +961,15 @@ defmodule Corundum.Compiler do
 
     new_body =
       case init_owner do
-        nil -> quote(do: RT.default_init(env(), obj, args, kw))
+        nil ->
+          root = List.last(chain(ctx, info.name)).sup
+          exc? = root != nil and Values.subclass?(root, "Exception", %{classes: Values.base_classes()})
+
+          # (an exception gets its message even from `new`)
+          if exc?,
+            do: quote(do: RT.default_init(env(), obj, args, kw)),
+            else: quote(do: if(args == [] and kw in [nil, []], do: obj, else: RT.default_init(env(), obj, args, kw)))
+
         o -> quote(do: unquote(o.mod).rb_initialize(obj, args, kw, blk))
       end
 
@@ -3559,6 +3571,11 @@ defmodule Corundum.Compiler do
     do: quote(do: is_function(unquote(s)) or is_struct(unquote(s), Corundum.Proc) or
                   (is_tuple(unquote(s)) and tuple_size(unquote(s)) in [2, 3] and elem(unquote(s), 0) in [:symproc, :compose]))
 
+  defp type_test(:is_sym, s), do: quote(do: is_tuple(unquote(s)) and tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :sym)
+
+  defp type_test(:is_hash, s),
+    do: quote(do: is_tuple(unquote(s)) and ((tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :hash) or (tuple_size(unquote(s)) == 3 and elem(unquote(s), 0) == :dhash)))
+
   defp type_test(f, s), do: {f, [], [s]}
 
   @type_tests %{
@@ -3568,7 +3585,9 @@ defmodule Corundum.Compiler do
     "String" => :is_binary,
     "Array" => :is_list,
     "NilClass" => :is_nil,
-    "Proc" => :is_proc
+    "Proc" => :is_proc,
+    "Symbol" => :is_sym,
+    "Hash" => :is_hash
   }
 
   # `Numeric` is is_number/1 unless a user class (BigDecimal, Duration) extends it
@@ -3617,19 +3636,23 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # is `s` a K (a constant naming a class known while compiling), or nil
+  defp class_test(pat, s, ctx) do
+    lit = (full = const_path(pat, ctx)) && ctx.const_lits[full]
+
+    case {lit, pat} do
+      {{:class, k}, _} -> builtin_test(k, s, ctx)
+      {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) ->
+        builtin_test(k, s, ctx) || user_class_test(pat, s, ctx)
+      _ -> user_class_test(pat, s, ctx)
+    end
+  end
+
   # `x.is_a?(K)` / `kind_of?` with K a statically known class: a type test.
   # (ZRuby makes Kernel#is_a? final to do this. Rails has two classes with one
   # of their own, Duration and TimeWithZone: their instances are asked.)
   defp static_is_a(name, pat, s, ctx) do
-    lit = (full = const_path(pat, ctx)) && ctx.const_lits[full]
-
-    test =
-      case {lit, pat} do
-        {{:class, k}, _} -> builtin_test(k, s, ctx)
-        {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) ->
-          builtin_test(k, s, ctx) || user_class_test(pat, s, ctx)
-        _ -> user_class_test(pat, s, ctx)
-      end
+    test = class_test(pat, s, ctx)
 
     own = for {k, _} <- ctx.classes, find_method(ctx, k, name) != nil, do: k
 
@@ -4748,6 +4771,11 @@ defmodule Corundum.Compiler do
         recv == nil and Map.has_key?(ctx.top, name) ->
           target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
 
+        # `Mime[x]`, `IsolatedExecutionState[:k]`: a class's own method
+        (c = recv && class_receiver(recv, ctx)) && find_method(ctx, c, name, :smethods) != nil ->
+          {_, owner} = find_method(ctx, c, name, :smethods)
+          target_call(owner.mod, sname(name), owner.smethods[name], [{:class, c}, aq, kw, bq])
+
         true ->
           cond do
             name in @core_names ->
@@ -5023,6 +5051,13 @@ defmodule Corundum.Compiler do
         {rq, ctx} = c(recv, ctx)
         t = tmp()
         {block([quote(do: unquote(t) = unquote(rq)), static_is_a(name, hd(arg_nodes), t, ctx)]), ctx}
+
+      # `Symbol === key`: as `when Symbol`
+      simple and name == "===" and recv != nil and recv["type"] in ["constant_read_node", "constant_path_node"] and plain_args(n, 1) and
+          class_test(recv, quote(do: x), ctx) != nil ->
+        {aq, ctx} = c(hd(arg_nodes), ctx)
+        t = tmp()
+        {block([quote(do: unquote(t) = unquote(aq)), class_test(recv, t, ctx)]), ctx}
 
       simple and vec_local?(recv, ctx) and name in ~w(size length empty?) and arg_nodes == [] ->
         var = v(recv["name"])

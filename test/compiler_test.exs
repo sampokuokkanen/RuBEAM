@@ -414,6 +414,46 @@ defmodule CompilerTest do
     end
   end
 
+  for {how, src} <- [
+        def: "class Foo\n  def self.==(o) = true\nend",
+        define_singleton_method: "class Foo; end\nFoo.define_singleton_method(:equal?) { |o| true }",
+        module: "class Module\n  def !=(o) = true\nend"
+      ] do
+    test "a class is equal only to itself: #{how}" do
+      {_, err} = run_source(unquote(src) <> "\np 1\n")
+      assert err =~ ~r/can't redefine \S+: compiled code does it inline \(RuntimeError\)/
+    end
+  end
+
+  # (compiled only: the interpreter can't subclass Hash)
+  test "calls on classes: Const === x, ==, a class's own [] that may mutate, new without initialize" do
+    {out, _} =
+      run_source(~S"""
+      class Box < Hash; end
+      class Err < StandardError; end
+      class Plain; attr_reader :a; end
+      class Reg
+        def self.[](k) = (@h ||= {})[k]
+        def self.[]=(k, v)
+          (@h ||= {})[k] = v
+        end
+      end
+      def kinds(x) = [Symbol === x, Hash === x, String === x, Plain === x, Integer === x]
+      p kinds(:a), kinds({}), kinds(Box.new), kinds("s"), kinds(Plain.new), kinds(nil)
+      ks = [Plain, Box, Plain]
+      p ks[0] == ks[2], ks[0] == ks[1], ks[0] != ks[1], ks[0].equal?(ks[2]), ks[0] == 1
+      Reg[:x] = 5
+      p Reg[:x], Reg[:y]
+      k = ks.first
+      p k.new.a, Err.new.message, Err.new("m").message
+      """)
+
+    assert out ==
+             "[true, false, false, false, false]\n[false, true, false, false, false]\n[false, true, false, false, false]\n" <>
+               "[false, false, true, false, false]\n[false, false, false, true, false]\n[false, false, false, false, false]\n" <>
+               "true\nfalse\ntrue\ntrue\nfalse\n5\nnil\nnil\n\"Err\"\n\"m\"\n"
+  end
+
   test "other core methods can be redefined, and an included module's don't replace the core's" do
     {out, _} =
       run_source("""

@@ -67,6 +67,10 @@ defmodule Corundum.Runtime do
       else: obj_builtin(env, r, name, args, kw, blk)
   end
 
+  # (a class is equal only to itself: Corundum.Sealed)
+  def obj_core_call({:class, _} = r, _fun, "==", [x], nil, nil, _env), do: r == x
+  def obj_core_call({:class, _} = r, _fun, "!=", [x], nil, nil, _env), do: r != x
+  def obj_core_call({:class, _} = r, _fun, "equal?", [x], nil, nil, _env), do: r == x
   def obj_core_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
 
   def call(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
@@ -118,6 +122,8 @@ defmodule Corundum.Runtime do
     end
   end
 
+  def op(_env, "==", {:class, _} = a, b), do: a == b
+  def op(_env, "!=", {:class, _} = a, b), do: a != b
   def op(env, op, a, b), do: call(env, a, op, [b], nil, nil)
 
   # Call of a mutating method name (see Corundum.Mutation): returns

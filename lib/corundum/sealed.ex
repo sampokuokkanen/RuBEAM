@@ -12,6 +12,8 @@ defmodule Corundum.Sealed do
   @arith ~w(+ - * / % << >> & | ^)
   @compare ~w(== != < > <= >=)
   @always ~w(! is_a? kind_of?)
+  # a class is equal only to itself (calls on a class that may be any class)
+  @class_ops ~w(== != equal?)
 
   @sealed %{
             "Integer" => @arith ++ @compare ++ ~w(times upto downto),
@@ -24,20 +26,25 @@ defmodule Corundum.Sealed do
             "Array" => ~w([] []= << size length empty? first last each each_with_index each_index reverse_each),
             "Hash" => ~w([] each each_pair each_key each_value),
             "Range" => ~w(each),
-            "Proc" => []
+            "Proc" => [],
+            "Module" => @class_ops,
+            "Class" => @class_ops
           }
           |> Map.new(fn {c, ms} -> {c, MapSet.new(ms ++ @always)} end)
 
+  @doc "`class`: a full name, or `Name.singleton` for its singleton methods"
   def sealed?(class, name) do
     case @sealed do
       %{^class => names} -> MapSet.member?(names, name)
-      _ -> false
+      _ -> name in @class_ops and String.ends_with?(class, ".singleton")
     end
   end
 
-  @doc "Raises when `class` (a full name) may not define the instance method `name`"
+  @doc "Raises when `class` may not define the instance method `name`"
   def check!(class, name) do
-    if sealed?(class, name),
-      do: Corundum.RubyError.raise!("RuntimeError", "can't redefine #{class}##{name}: compiled code does it inline")
+    if sealed?(class, name) do
+      shown = if String.ends_with?(class, ".singleton"), do: String.replace_suffix(class, ".singleton", "") <> ".", else: class <> "#"
+      Corundum.RubyError.raise!("RuntimeError", "can't redefine #{shown}#{name}: compiled code does it inline")
+    end
   end
 end
