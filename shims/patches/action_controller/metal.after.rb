@@ -8,3 +8,13 @@ module ActionController
     include Corundum::Holder
   end
 end
+
+# `headers["Location"] = url` in a controller changes the response's headers: the
+# value read through `headers` goes back there.
+module ActionController
+  class Metal
+    def __back_headers=(value)
+      @_response.__headers = value
+    end
+  end
+end

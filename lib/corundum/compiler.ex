@@ -4329,7 +4329,9 @@ defmodule Corundum.Compiler do
   defp resolvable?(name, ctx) do
     name in @kernel_names or Map.has_key?(ctx.top, name) or
       (ctx.class != nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil) or
-      (ctx.class != nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil) or
+      # (a block in a class body, `rescue_from X do |e| render … end`, is kept
+      # and run on an instance: the class's own `render` may not be the one meant)
+      (ctx.class != nil and ctx.kind == :class and ctx.method != nil and find_method(ctx, ctx.class, name, :smethods) != nil) or
       String.ends_with?(name, "=")
   end
 
@@ -5400,7 +5402,9 @@ defmodule Corundum.Compiler do
   defp index_through_reader?(_), do: false
 
   defp memo_readers(classes) do
-    for {c, k} <- classes, {m, %{"type" => "def_node", "parameters" => nil, "body" => body}} <- k.methods,
+    # (one with a writer of its own may take parameters: `delegate :headers` is `def headers(...)`)
+    for {c, k} <- classes, {m, %{"type" => "def_node", "parameters" => ps, "body" => body}} <- k.methods,
+        ps == nil or is_map_key(k.methods, "__back_" <> m <> "="),
         back = reader_kind(m, body, k.methods), back != nil, into: %{}, do: {{c, m}, back}
   end
 

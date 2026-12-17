@@ -8,6 +8,10 @@ module ActionDispatch
   class Response
     include Corundum::Holder
 
+    def __headers=(value)
+      @headers = value
+    end
+
     def _cache_control = get_header("cache-control")
 
     def _cache_control=(value)

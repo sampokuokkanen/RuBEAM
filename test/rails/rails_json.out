@@ -1,0 +1,12 @@
+GET /posts -> 200 "application/json; charset=utf-8" nil [{"id":1,"title":"first","votes":3},{"id":2,"title":"second","votes":9}]
+GET /posts?popular=1 -> 200 "application/json; charset=utf-8" nil [{"id":2,"title":"second","votes":9}]
+GET /posts/1 -> 200 "application/json; charset=utf-8" nil {"id":1,"title":"first","votes":3}
+GET /posts/99 -> 404 "application/json; charset=utf-8" nil {"error":"not found","model":"Post"}
+POST /posts -> 201 "application/json; charset=utf-8" "/posts/3" {"id":3,"title":"third","votes":1}
+POST /posts -> 422 "application/json; charset=utf-8" nil {"errors":["Title can't be blank"]}
+PATCH /posts/3 -> 200 "application/json; charset=utf-8" nil {"id":3,"votes":7}
+PATCH /posts/3 -> 422 "application/json; charset=utf-8" nil {"title":["is too long (maximum is 20 characters)"]}
+GET /posts?popular=1 -> 200 "application/json; charset=utf-8" nil [{"id":2,"title":"second","votes":9},{"id":3,"title":"third","votes":7}]
+DELETE /posts/3 -> 204 nil nil 
+GET /posts/3 -> 404 "application/json; charset=utf-8" nil {"error":"not found","model":"Post"}
+GET /posts -> 200 "application/json; charset=utf-8" nil [{"id":1,"title":"first","votes":3},{"id":2,"title":"second","votes":9}]
