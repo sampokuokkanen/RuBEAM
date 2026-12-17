@@ -20,30 +20,40 @@ defmodule Corundum.Encoding do
   @external_resource Path.join(@table_dir, "windows-31j.encode")
 
   # name -> {bytes => codepoint, codepoint => bytes}
-  @tables (for name <- @table_names, into: %{} do
-             pairs =
-               for line <- String.split(File.read!(Path.join(@table_dir, name <> ".txt")), "\n", trim: true) do
-                 [src, cp] = String.split(line, " ")
-                 {Base.decode16!(src, case: :lower), String.to_integer(cp, 16)}
-               end
+  #
+  # Stored as an encoded term, not as a map literal: a literal map of ~29k
+  # entries lands in every AST it is referenced from, and both the Elixir type
+  # checker and the Erlang backend then spend seconds on it. The binary literal
+  # costs nothing to compile; it is decoded once, on the first non-UTF-8
+  # conversion, and cached in persistent_term.
+  @tables_bin (
+    for name <- @table_names, into: %{} do
+      pairs =
+        for line <- String.split(File.read!(Path.join(@table_dir, name <> ".txt")), "\n", trim: true) do
+          [src, cp] = String.split(line, " ")
+          {Base.decode16!(src, case: :lower), String.to_integer(cp, 16)}
+        end
 
-             rev = Enum.reduce(Enum.reverse(pairs), %{}, fn {b, c}, acc -> Map.put(acc, c, b) end)
+      rev = Enum.reduce(Enum.reverse(pairs), %{}, fn {b, c}, acc -> Map.put(acc, c, b) end)
 
-             # `<name>.encode`: codepoints CRuby encodes to a later duplicate
-             # (CP932 prefers the IBM extension rows to NEC's)
-             ovr = Path.join(@table_dir, name <> ".encode")
+      # `<name>.encode`: codepoints CRuby encodes to a later duplicate
+      # (CP932 prefers the IBM extension rows to NEC's)
+      ovr = Path.join(@table_dir, name <> ".encode")
 
-             rev =
-               if File.exists?(ovr) do
-                 for line <- String.split(File.read!(ovr), "\n", trim: true), into: rev do
-                   [cp, b] = String.split(line, " ")
-                   {String.to_integer(cp, 16), Base.decode16!(b, case: :lower)}
-                 end
-               else
-                 rev
-               end
-             {name, {Map.new(pairs), rev}}
-           end)
+      rev =
+        if File.exists?(ovr) do
+          for line <- String.split(File.read!(ovr), "\n", trim: true), into: rev do
+            [cp, b] = String.split(line, " ")
+            {String.to_integer(cp, 16), Base.decode16!(b, case: :lower)}
+          end
+        else
+          rev
+        end
+
+      {name, {Map.new(pairs), rev}}
+    end
+    |> :erlang.term_to_binary()
+  )
 
   @aliases %{
     "utf-8" => :utf8, "utf8" => :utf8, "utf_8" => :utf8, "cesu-8" => :utf8,
@@ -185,7 +195,7 @@ defmodule Corundum.Encoding do
   end
 
   defp decode(s, table, opts) when is_binary(table) do
-    {map, _} = @tables[table]
+    {map, _} = tables()[table]
     IO.iodata_to_binary(mb(s, table, map, opts, []))
   end
 
@@ -256,6 +266,19 @@ defmodule Corundum.Encoding do
   defp valid_trail?(t, <<_, c>>) when t in ["shift_jis", "windows-31j"], do: c in 0x40..0x7E or c in 0x80..0xFC
   defp valid_trail?("euc-jp", seq), do: seq |> drop(1) |> :binary.bin_to_list() |> Enum.all?(&(&1 in 0xA1..0xFE))
 
+  defp tables do
+    case :persistent_term.get({__MODULE__, :tables}, :none) do
+      :none -> load_tables()
+      tables -> tables
+    end
+  end
+
+  defp load_tables do
+    tables = :erlang.binary_to_term(@tables_bin)
+    :persistent_term.put({__MODULE__, :tables}, tables)
+    tables
+  end
+
   # --- UTF-8 -> bytes in `to` --------------------------------------------------------
 
   defp encode_to(s, :utf8, _opts), do: s
@@ -266,7 +289,7 @@ defmodule Corundum.Encoding do
   defp encode_to(s, {kind, endian}, _opts), do: :unicode.characters_to_binary(s, :utf8, {kind, endian})
 
   defp encode_to(s, table, opts) when is_binary(table) do
-    {_, rev} = @tables[table]
+    {_, rev} = tables()[table]
     chars(s, opts, name(table), fn c -> if c < 0x80, do: <<c>>, else: Map.get(rev, c) end)
   end
 
