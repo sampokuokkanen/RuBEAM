@@ -21,6 +21,15 @@ defmodule Corundum.Runtime do
   def obj_call(%Obj{mod: m} = r, fun, _name, args, kw, blk, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
   def obj_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
 
+  @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
+  def obj_core_call(%Obj{mod: m} = r, fun, name, args, kw, blk, env) when m != nil do
+    if :erlang.function_exported(m, fun, 4),
+      do: apply(m, fun, [r, args, kw, blk]),
+      else: obj_builtin(env, r, name, args, kw, blk)
+  end
+
+  def obj_core_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
+
   def call(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
   def call(env, {:class, _} = r, name, args, kw, blk), do: I.call(r, name, args, kw, blk, env)
   def call(env, r, name, args, kw, blk) do
@@ -104,6 +113,17 @@ defmodule Corundum.Runtime do
 
   def mcall(env, r, name, args, kw, blk, pos),
     do: {call(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+
+  @doc "mcall for a name Object has too (see obj_core_call)"
+  def mcall_core(env, %Obj{mod: m} = r, name, args, kw, blk, pos) when m != nil do
+    fun = String.to_atom("rb_" <> name)
+
+    if :erlang.function_exported(m, fun, 4),
+      do: apply(m, fun, [r, args, kw, blk]),
+      else: {obj_builtin(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+  end
+
+  def mcall_core(env, r, name, args, kw, blk, pos), do: mcall(env, r, name, args, kw, blk, pos)
 
   # a reopened builtin's method under the mutating convention (`String#squish!`)
   defp ext_mcall(env, mod, plain, mut, r, name, args, kw, blk, outs) do
@@ -804,6 +824,11 @@ defmodule Corundum.Runtime do
   end
 
   # --- case / rescue -------------------------------------------------------
+  @doc "is_a? for what the compiler's inline test of class `c` said no to"
+  # (only an object can be a subclass's instance)
+  def other_is_a?(%Obj{} = v, c, env), do: Values.is_a?(v, c, env.program)
+  def other_is_a?(_, _, _), do: false
+
   def case_eq(env, pat, v), do: Values.truthy(call(env, pat, "===", [v], nil, nil))
 
   def exc_match?(env, exc, classes), do: Enum.any?(classes, &Values.is_a?(exc, &1, env.program))

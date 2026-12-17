@@ -810,17 +810,19 @@ defmodule Corundum.Compiler do
     end
   end
 
-  # Called often enough (generic Object methods) to keep a direct stub; any other
-  # method a class neither defines nor inherits goes through the module's
-  # $handle_undefined_function, which does the same thing (RT.obj_builtin).
-  @hot_fallbacks ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
-                    then tap itself)
+  # Object's own methods that programs also define: most classes don't, so a call
+  # asks first whether the class has one (RT.obj_core_call, RT.mcall_core). Any
+  # other method a class neither defines nor inherits goes through the module's
+  # $handle_undefined_function, which does the same thing, more slowly.
+  @core_names ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
+                 then tap itself)
 
   # Does a class get a stub calling the method it inherits? Not for what every
   # class inherits from Object (the gems' extensions of it, and the hidden
   # methods of define_method blocks): in a program with 2,000 classes those were
   # half of all its functions. They too go through $handle_undefined_function.
-  defp forwarded?(n, _found) when n in @hot_fallbacks, do: true
+  # (but for the core methods, where not having one means nobody defines it)
+  defp forwarded?(n, found) when n in @core_names, do: found != nil
   defp forwarded?(_n, {_, %{name: "Object"}}), do: false
   defp forwarded?(_n, found), do: found != nil
 
@@ -919,25 +921,10 @@ defmodule Corundum.Compiler do
       for n <- ctx.user_names, not MapSet.member?(defined, n),
           found <- [find_method(ctx, info.sup, n)],
           forwarded?(n, found) do
-        case found do
-          {_, owner} ->
-            quote do
-              def unquote(fname(n))(s, a, k, b), do: unquote(owner.mod).unquote(fname(n))(s, a, k, b)
-            end
+        {_, owner} = found
 
-          nil ->
-            case ctx.mut[n] do
-              nil ->
-                quote do
-                  def unquote(fname(n))(s, a, k, b), do: RT.obj_builtin(env(), s, unquote(n), a, k, b)
-                end
-
-              m ->
-                quote do
-                  def unquote(fname(n))(s, a, k, b),
-                    do: {RT.obj_builtin(env(), s, unquote(n), a, k, b), s, Enum.map(unquote(m.inout), &Enum.at(a, &1))}
-                end
-            end
+        quote do
+          def unquote(fname(n))(s, a, k, b), do: unquote(owner.mod).unquote(fname(n))(s, a, k, b)
         end
       end
 
@@ -3586,12 +3573,9 @@ defmodule Corundum.Compiler do
   end
 
   defp c_test(%{"type" => "constant_read_node", "name" => c} = pat, s, true, ctx) do
-    case fast_type(c, ctx) do
-      nil ->
-        object_test(pat, s, ctx)
-
-      f ->
-        {type_test(f, s), ctx}
+    case builtin_test(c, s, ctx) do
+      nil -> object_test(pat, s, ctx)
+      test -> {test, ctx}
     end
   end
 
@@ -3625,25 +3609,44 @@ defmodule Corundum.Compiler do
   end
 
   # `x.is_a?(K)` / `kind_of?` with K a statically known class: a type test.
-  defp static_is_a(pat, s, ctx) do
+  # (ZRuby makes Kernel#is_a? final to do this. Rails has two classes with one
+  # of their own, Duration and TimeWithZone: their instances are asked.)
+  defp static_is_a(name, pat, s, ctx) do
+    lit = (full = const_path(pat, ctx)) && ctx.const_lits[full]
+
+    test =
+      case {lit, pat} do
+        {{:class, k}, _} -> builtin_test(k, s, ctx)
+        {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) ->
+          builtin_test(k, s, ctx) || user_class_test(pat, s, ctx)
+        _ -> user_class_test(pat, s, ctx)
+      end
+
+    own = for {k, _} <- ctx.classes, find_method(ctx, k, name) != nil, do: k
+
     cond do
-      MapSet.member?(ctx.user_names, "is_a?") or MapSet.member?(ctx.user_names, "kind_of?") ->
-        nil
-
+      test == nil or Map.has_key?(ctx.mut, name) or length(own) > 20 -> nil
+      own == [] -> test
       true ->
-        lit = (full = const_path(pat, ctx)) && ctx.const_lits[full]
+        {k, _} = c(pat, ctx)
 
-        case {lit, pat} do
-          {{:class, k}, _} -> if f = fast_type(k, ctx), do: type_test(f, s)
-          {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) ->
-            if f = fast_type(k, ctx), do: type_test(f, s), else: user_class_test(pat, s, ctx)
-          _ -> user_class_test(pat, s, ctx)
+        quote do
+          case unquote(s) do
+            %Corundum.Obj{class: c} when c in unquote(Enum.sort(own)) -> RT.call(env(), unquote(s), unquote(name), [unquote(k)], nil, nil)
+            _ -> unquote(test)
+          end
         end
     end
   end
 
-  # `when SomeUserClass`: the class hierarchy is closed, so unless someone defines
-  # `self.===`, the test is a match on the class and its known subclasses.
+  # a builtin class, or nil: what its values look like, or else a subclass's
+  # instance (`class SafeBuffer < String`)
+  defp builtin_test(k, s, ctx) do
+    if f = fast_type(k, ctx), do: quote(do: unquote(type_test(f, s)) or RT.other_is_a?(unquote(s), unquote(k), env()))
+  end
+
+  # `when SomeUserClass`: unless someone defines `self.===`, a match on the class
+  # and its known subclasses, or else a class made while running.
   defp user_class_test(%{"type" => t} = pat, s, ctx) when t in ["constant_read_node", "constant_path_node"] do
     with c when is_binary(c) <- class_receiver(pat, ctx),
          # a reopened builtin (`class Hash; def to_json…`): its values aren't Objs
@@ -3651,7 +3654,7 @@ defmodule Corundum.Compiler do
          false <- ctx.classes[c][:module?] == true,
          nil <- find_method(ctx, c, "===", :smethods) do
       subs = for {k, _} <- ctx.classes, Enum.any?(chain(ctx, k), &(&1.name == c)), do: k
-      quote(do: match?(%Corundum.Obj{class: k} when k in unquote(Enum.sort(subs)), unquote(s)))
+      quote(do: match?(%Corundum.Obj{class: k} when k in unquote(Enum.sort(subs)), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
     else
       _ -> nil
     end
@@ -4232,7 +4235,7 @@ defmodule Corundum.Compiler do
       clauses =
         (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil]) ||
            quote do
-             %Corundum.Obj{mod: m} when m != nil -> m.unquote(fname(op))(unquote(a), [unquote(b)], nil, nil)
+             %Corundum.Obj{mod: m} when m != nil -> RT.unquote(if(op in @core_names, do: :obj_core_call, else: :obj_call))(unquote(a), unquote(fname(op)), unquote(op), [unquote(b)], nil, nil, env())
            end) ++ quote(do: (_ -> unquote(generic)))
 
       {:case, [], [a, [do: clauses]]}
@@ -4737,7 +4740,8 @@ defmodule Corundum.Compiler do
           target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
 
         true ->
-          quote(do: RT.mcall(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+          via = if name in @core_names, do: :mcall_core, else: :mcall
+          quote(do: RT.unquote(via)(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
       end
 
     {ret, new} = {tmp(), tmp()}
@@ -4995,10 +4999,10 @@ defmodule Corundum.Compiler do
         {vget_q(v(recv["name"]), iq), ctx}
 
       simple and recv != nil and name in ["is_a?", "kind_of?"] and plain_args(n, 1) and
-          static_is_a(hd(arg_nodes), quote(do: x), ctx) != nil ->
+          static_is_a(name, hd(arg_nodes), quote(do: x), ctx) != nil ->
         {rq, ctx} = c(recv, ctx)
         t = tmp()
-        {block([quote(do: unquote(t) = unquote(rq)), static_is_a(hd(arg_nodes), t, ctx)]), ctx}
+        {block([quote(do: unquote(t) = unquote(rq)), static_is_a(name, hd(arg_nodes), t, ctx)]), ctx}
 
       simple and vec_local?(recv, ctx) and name in ~w(size length empty?) and arg_nodes == [] ->
         var = v(recv["name"])
@@ -5349,7 +5353,8 @@ defmodule Corundum.Compiler do
               []
           end
 
-        generic = fn aq, kw, bq -> quote(do: RT.obj_call(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
+        via = if name in @core_names, do: :obj_core_call, else: :obj_call
+        generic = fn aq, kw, bq -> quote(do: RT.unquote(via)(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
         static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
 
         cond do

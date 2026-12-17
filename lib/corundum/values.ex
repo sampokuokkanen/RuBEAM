@@ -167,7 +167,7 @@ defmodule Corundum.Values do
   ]
 
   @core_includes %{"Array" => ["Enumerable"], "Hash" => ["Enumerable"], "Range" => ["Enumerable"],
-                   "String" => ["Comparable"], "Numeric" => ["Comparable"]}
+                   "String" => ["Comparable"], "Symbol" => ["Comparable"], "Numeric" => ["Comparable"]}
 
   def base_classes,
     do: Map.new(@hierarchy, fn {n, s} -> {n, %Klass{name: n, superclass: s, includes: Map.get(@core_includes, n, [])}} end)
