@@ -374,6 +374,8 @@ defmodule Corundum.Interpreter do
         _ -> RubyError.raise!("NotImplementedError", "singleton methods on objects aren't supported")
       end
 
+    if kind == :methods, do: Corundum.Sealed.check!(owner, n["name"])
+
     m = %Method{
       name: n["name"],
       params: params(n["parameters"]),

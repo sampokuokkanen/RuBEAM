@@ -401,4 +401,44 @@ defmodule CompilerTest do
     out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/native_guard.rb", %{mode: :compile, load_path: []}) end)
     assert out == "NameError\nNoMethodError\n"
   end
+
+  for {how, src} <- [
+        def: "class Integer\n  def +(o) = 15\nend",
+        alias_method: "class Array\n  alias_method :size, :first\nend",
+        prepend: "module M\n  def ==(o) = true\nend\nclass String\n  prepend M\nend",
+        define_method: "Float.define_method(:<) { |o| true }"
+      ] do
+    test "a basic operation of a core class can't be redefined: #{how}" do
+      {_, err} = run_source(unquote(src) <> "\np 1 + 2\n")
+      assert err =~ ~r/can't redefine \w+#\S+: compiled code does it inline \(RuntimeError\)/
+    end
+  end
+
+  test "other core methods can be redefined, and an included module's don't replace the core's" do
+    {out, _} =
+      run_source("""
+      module M
+        def +(o) = 15
+      end
+      class Integer
+        include M
+        def succ = 7
+      end
+      module Own
+        class Integer
+          def +(o) = 16
+        end
+      end
+      p 1 + 2, 1.succ, Own::Integer.new + 2
+      """)
+
+    assert out == "3\n7\n16\n"
+  end
+
+  defp run_source(src) do
+    path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
+    File.write!(path, src)
+    on_exit(fn -> File.rm(path) end)
+    ExUnit.CaptureIO.with_io(:stderr, fn -> capture_io(fn -> Corundum.CLI.run_file(path, %{mode: :compile, load_path: []}) end) end)
+  end
 end

@@ -185,6 +185,7 @@ defmodule Corundum.Runtime do
     * {:fn, mod, fun, mutating?} — compiled from source text (Corundum.Eval)
   """
   def put_dyn(main, c, name, entry) do
+    Corundum.Sealed.check!(c, name)
     Corundum.Native.SharedMap.share(entry)
     key = {:corundum_dm, main, c}
     :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))

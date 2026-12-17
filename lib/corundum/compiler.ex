@@ -101,6 +101,7 @@ defmodule Corundum.Compiler do
     Corundum.Mutation.put(mut)
     if System.get_env("CORUNDUM_DEBUG_MUT"), do: IO.inspect(Map.take(mut, String.split(System.get_env("CORUNDUM_DEBUG_MUT"), ",")), label: "mut")
     {classes, top} = collect(stmts, main)
+    check_sealed(classes)
 
     rets =
       for {name, d} <- top, sig = Types.parse_sig(d["signature"]), into: %{}, do: {name, elem(sig, 1)}
@@ -616,6 +617,14 @@ defmodule Corundum.Compiler do
       {b, own}
     end
     |> Map.reject(fn {_, m} -> m == %{} end)
+  end
+
+  # (a method an included module brings is behind the core class's own)
+  defp check_sealed(classes) do
+    for {c, %{methods: ms}} <- classes, Values.builtin?(c), {m, d} <- ms, d["__copied"] != true do
+      if Corundum.Sealed.sealed?(c, m), do: Process.put(:corundum_err_line, d["line"])
+      Corundum.Sealed.check!(c, m)
+    end
   end
 
   defp ext_names(classes) do
