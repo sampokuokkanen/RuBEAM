@@ -712,8 +712,12 @@ defmodule Corundum.Interpreter do
       end
 
     if items == :fallback do
-      {blk, tag, env} = make_block(b, env)
-      {with_break(tag, fn -> call(recv, n["name"], args, kw, blk, env) end), env}
+      # an object with an #each of its own: a call like any other, whose block's
+      # writes are merged back after it
+      with_boxes(env, fn ->
+        {blk, tag, env} = make_block(b, env)
+        {with_break(tag, fn -> call(recv, n["name"], args, kw, blk, env) end), env}
+      end)
     else
       outer = env.locals
       tag = make_ref()
@@ -925,7 +929,12 @@ defmodule Corundum.Interpreter do
         writes = Process.delete({:corundum_box, tag}) || %{}
 
         Enum.reduce(writes, env, fn
-          {:__self__, s}, env -> %{env | self: s}
+          # (in a block of a block, self is the outer one's to hand back too)
+          {:__self__, s}, env ->
+            if is_map_key(env.locals, "__box_self__") and env.box != nil and Process.get({:corundum_box, env.box}) != nil,
+              do: box_write(env, :__self__, s),
+              else: %{env | self: s}
+
           {name, val}, env -> box_assign(env, name, val)
         end)
       end)

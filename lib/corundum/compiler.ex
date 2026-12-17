@@ -1121,7 +1121,7 @@ defmodule Corundum.Compiler do
       |> Enum.reverse()
       |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> then(MapSet.union(acc, ls), &{&1, &1}) end)
 
-    later = after_sets |> Enum.reverse() |> tl() |> Kernel.++([MapSet.new()])
+    later = after_sets |> Enum.reverse() |> Enum.drop(1) |> Kernel.++([MapSet.new()])
 
     {chunks, cur, _, _} =
       infos

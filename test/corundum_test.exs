@@ -230,13 +230,17 @@ defmodule CorundumTest do
       expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
 
       # modules are compiler-only for now
-      modes = if unquote(fixture) in ["own_each_loops", "process_pid", "concurrent_map_shared", "method_cache", "delegated_writeback", "stored_block_self", "singleton_define", "proc_locals", "class_respond_to", "lambda_parameters", "unrolled_symbols", "last_match", "define_method_value", "kernel_method", "method_arity", "module_function_names", "prepended_initialize", "reader_of_holder", "struct_super", "mixins", "core_ext", "stdlib_shims", "yaml_pack", "lowering", "writeback", "block_writeback", "holder", "reraise", "module_supers", "runtime_methods", "grep", "super_inout", "raise_forms", "readers", "core_methods", "super_chain", "method_missing_super", "ensure_vars", "overridden_reader", "shared_self", "missing_writes", "ivar_set", "scan_last_match", "yield_back_nested", "missing_enumerable", "threads", "gem_version", "when_assigns", "reader_or_write", "respond_to_private", "self_nested"], do: [:compile], else: [:interp, :compile]
+      modes = if unquote(fixture) in ["process_pid", "concurrent_map_shared", "method_cache", "delegated_writeback", "stored_block_self", "singleton_define", "proc_locals", "class_respond_to", "lambda_parameters", "unrolled_symbols", "last_match", "define_method_value", "kernel_method", "method_arity", "module_function_names", "prepended_initialize", "reader_of_holder", "struct_super", "mixins", "core_ext", "stdlib_shims", "yaml_pack", "lowering", "writeback", "block_writeback", "holder", "reraise", "module_supers", "runtime_methods", "grep", "super_inout", "raise_forms", "readers", "core_methods", "super_chain", "method_missing_super", "ensure_vars", "overridden_reader", "shared_self", "missing_writes", "ivar_set", "scan_last_match", "yield_back_nested", "missing_enumerable", "threads", "gem_version", "when_assigns", "reader_or_write", "respond_to_private", "self_nested"], do: [:compile], else: [:interp, :compile]
 
       for mode <- modes do
         out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
         assert out == expected, "#{mode} differs"
       end
     end
+  end
+
+  test "a file with nothing but definitions compiles" do
+    for src <- ["class T\n  def go = 1\nend\n", "def go = 1\n", "", "# nothing\n"], do: assert(run(src) == "")
   end
 
   test "reading a missing key of a defaulting hash doesn't store it (reads never mutate)" do
