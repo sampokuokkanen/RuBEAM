@@ -583,6 +583,8 @@ defmodule Corundum.Compiler do
           superclass: c.sup,
           mod: c.mod,
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
+          params: Map.new(c.methods, fn {m, d} -> {m, param_list(d)} end),
+          sparams: Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
           privates: (case for({m, %{"__private" => true}} <- c.methods, into: MapSet.new(), do: m) do
@@ -1098,7 +1100,32 @@ defmodule Corundum.Compiler do
   # Methods
   # ===================================================================
 
+  # A library's method using a construct that isn't supported compiles to one that
+  # raises NotImplementedError saying so when it's called: a program may never
+  # call it. In the program's own code it's a compile error.
   defp method_defs(d, fun, ctx) do
+    method_defs2(d, fun, ctx)
+  rescue
+    e in Unsupported ->
+      if Corundum.Loader.library_line?(e.line || d["line"]) and d["__stub"] != true do
+        what = Corundum.Loader.locate_lines(e.message)
+        if System.get_env("CORUNDUM_DEBUG"), do: IO.puts(:stderr, "[unsupported] #{ctx.class}##{d["name"]}: #{what}")
+        l = d["line"]
+
+        raise_node = %{"type" => "call_node", "name" => "raise", "receiver" => nil, "block" => nil, "line" => l,
+          "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+            %{"type" => "constant_read_node", "name" => "NotImplementedError", "line" => l},
+            %{"type" => "string_node", "unescaped" => "#{d["name"]} isn't supported by Corundum: #{what}", "line" => l}]}}
+
+        d
+        |> Map.merge(%{"__stub" => true, "body" => %{"type" => "statements_node", "body" => [raise_node], "line" => l}})
+        |> method_defs(fun, ctx)
+      else
+        reraise e, __STACKTRACE__
+      end
+  end
+
+  defp method_defs2(d, fun, ctx) do
     # a method copied from a module (include/extend) resolves constants where it was written
     ctx = if d["__lex"], do: %{ctx | lex: d["__lex"]}, else: ctx
     name = d["name"]
@@ -3059,13 +3086,38 @@ defmodule Corundum.Compiler do
 
   defp literal(_), do: :error
 
+  # Method#parameters, as `{kind, name}` (and Method#arity from it)
+  defp param_list(%{"parameters" => %{"type" => "parameters_node"} = ps}) do
+    one = fn kind, %{} = p -> {kind, p["name"]} end
+
+    Enum.map(ps["requireds"] || [], &one.(:req, &1)) ++
+      Enum.map(ps["optionals"] || [], &one.(:opt, &1)) ++
+      if(ps["rest"], do: [{:rest, ps["rest"]["name"] |> fwd("*")}], else: []) ++
+      Enum.map(ps["__posts"] || Enum.map(ps["posts"] || [], & &1["name"]), &{:req, &1}) ++
+      Enum.map(Enum.sort_by(ps["keywords"] || [], &(&1["value"] != nil)), &one.(if(&1["value"], do: :key, else: :keyreq), &1)) ++
+      case ps["keyword_rest"] do
+        nil -> []
+        %{"type" => "forwarding_parameter_node"} -> [{:rest, "*"}, {:keyrest, "**"}, {:block, "&"}]
+        %{"type" => "no_keywords_parameter_node"} -> [{:nokey, nil}]
+        k -> [{:keyrest, k["name"] |> fwd("**")}]
+      end ++
+      if(ps["block"], do: [{:block, ps["block"]["name"] |> fwd("&")}], else: [])
+  end
+
+  defp param_list(_), do: []
+
+  # (`...` is spelled out as three hidden parameters)
+  defp fwd(nil, sign), do: sign
+  defp fwd("__fwd_" <> _, sign), do: sign
+  defp fwd(name, _), do: name
+
   defp const_value(full, ctx) do
     cond do
       Map.has_key?(ctx.const_lits, full) -> Macro.escape(ctx.const_lits[full])
       # the process environment, read when used (a Hash snapshot; ENV is read-only)
       full == "ENV" and not MapSet.member?(ctx.consts, full) -> quote(do: RT.os_env())
       Map.has_key?(Values.globals(), full) and not MapSet.member?(ctx.consts, full) -> Values.globals()[full]
-      Map.has_key?(ctx.classes, full) or Values.builtin?(full) or full == "Comparable" -> {:class, full}
+      Map.has_key?(ctx.classes, full) or Values.builtin?(full) or full in ["Comparable", "Kernel"] -> {:class, full}
       true -> quote(do: RT.const_get(unquote(ctx.main), unquote(full)))
     end
   end
@@ -5272,7 +5324,8 @@ defmodule Corundum.Compiler do
 
   defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
   defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)
-  defp memo_body(%{"type" => "instance_variable_or_write_node"} = w), do: w
+  # (also `def request = @_request`, a reader under another name)
+  defp memo_body(%{"type" => t} = w) when t in ["instance_variable_or_write_node", "instance_variable_read_node"], do: w
   defp memo_body(_), do: nil
 
   # `x.r.add(e)`, `x` rebindable: the changed value goes back through the

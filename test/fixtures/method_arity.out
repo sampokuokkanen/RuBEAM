@@ -1,0 +1,17 @@
+-2
+1
+2
+-2
+0
+-3
+-1
+1
+-1
+1
+[[:rest, :*], [:keyrest, :**], [:block, :&]]
+[[:keyreq, :a], [:key, :b]]
+[[:req, :a], [:rest, :b], [:req, :c]]
+[[:keyrest, :o]]
+[[:req, :view], [:key, :locals]]
+[[:req, :view], [:opt, :a]]
+false

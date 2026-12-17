@@ -22,10 +22,12 @@ defmodule Corundum.Lower do
   @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
 
   def run(ast) do
+    ast = update_in(ast, ["statements"], &(&1 && &1 |> config_accessors() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
     Process.put({__MODULE__, :path_lits}, path_lits(ast, "Object", %{}))
+    Process.put({__MODULE__, :spots}, Enum.reduce((ast["statements"] || %{})["body"] || [], %{}, &class_spots(&1, [], &2)))
     ast = update_in(ast, ["statements"], &(&1 && reopen_loops(&1)))
     Process.put({__MODULE__, :dm_defs}, [])
     Process.put({__MODULE__, :class_defs}, class_defs(ast))
@@ -43,6 +45,116 @@ defmodule Corundum.Lower do
         update_in(ast, ["statements", "body"], &(&1 ++ [obj]))
     end
   end
+
+  # ActionPack's `Config.generate_accessors(self, :a, …)`: readers and writers
+  # over `config`, for the instances and for the class
+  defp config_accessors(%{"type" => t, "body" => b} = n) when t in ["module_node", "class_node"], do: %{n | "body" => config_accessors(b)}
+
+  defp config_accessors(%{"type" => "statements_node", "body" => stmts} = b) do
+    %{b | "body" => Enum.flat_map(stmts, fn
+      %{"type" => "call_node", "name" => "generate_accessors", "block" => nil, "receiver" => %{"name" => "Config"},
+        "arguments" => %{"arguments" => [%{"type" => "self_node"} | keys]}} = c ->
+        src = Enum.map_join(keys, "\n", fn %{"type" => "symbol_node", "unescaped" => k} -> "def #{k} = config[:#{k}]\ndef #{k}=(value)\nconfig[:#{k}] = value\nend" end)
+
+        (src <> "\nmodule ClassMethods\n" <> src <> "\nend")
+        |> Corundum.Parser.parse_string!("(accessors)")
+        |> get_in(["statements", "body"])
+        |> reline(c["line"])
+
+      st ->
+        [config_accessors(st)]
+    end)}
+  end
+
+  defp config_accessors(n), do: n
+
+  # `ActiveSupport.on_load(:action_view) { include X; … }`, where a class runs
+  # those hooks (`run_load_hooks(:action_view, self)`): a hook that declares
+  # something reopens the class. It goes after the class's definition or where
+  # it's written, whichever is later, as at run time.
+  defp load_hooks(%{"type" => "statements_node", "body" => stmts} = b) do
+    classes = stmts |> Enum.reduce(%{}, &class_spots(&1, [], &2)) |> Map.keys() |> MapSet.new()
+
+    sites =
+      stmts
+      |> Enum.with_index()
+      |> Enum.reduce(%{}, fn {st, i}, acc ->
+        Enum.reduce(hook_sites(st, [], classes), acc, fn {hook, c}, acc -> Map.update(acc, hook, [{c, i}], &(&1 ++ [{c, i}])) end)
+      end)
+
+    {stmts, moved} =
+      stmts
+      |> Enum.with_index()
+      |> Enum.map_reduce([], fn {st, i}, moved ->
+        {st, found} = take_hooks(st, [], sites)
+        new = for {hook, reopen} <- found, {c, at} <- Enum.uniq(sites[hook]), do: {max(i, at), reopen.(c)}
+        {st, moved ++ new}
+      end)
+
+    by_pos = Enum.group_by(moved, &elem(&1, 0), &elem(&1, 1))
+    %{b | "body" => stmts |> Enum.with_index() |> Enum.flat_map(fn {st, i} -> [st | Map.get(by_pos, i, [])] end)}
+  end
+
+  defp load_hooks(other), do: other
+
+  defp class_spots(%{"type" => t} = n, path, acc) when t in ["class_node", "module_node"] do
+    path = path ++ [Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+    acc = Map.put_new(acc, Enum.join(path, "::"), t)
+    Enum.reduce((n["body"] && n["body"]["body"]) || [], acc, &class_spots(&1, path, &2))
+  end
+
+  defp class_spots(_, _, acc), do: acc
+
+  defp hook_sites(%{"type" => t, "body" => b} = n, path, classes) when t in ["class_node", "module_node"],
+    do: Enum.flat_map((b && b["body"]) || [], &hook_sites(&1, path ++ [Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || "?"], classes))
+
+  defp hook_sites(%{"type" => "call_node", "name" => "run_load_hooks", "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook}, base]}}, path, classes) do
+    case base do
+      %{"type" => "self_node"} ->
+        [{hook, Enum.join(path, "::")}]
+
+      _ ->
+        name = Corundum.Compiler.Namespaces.path_name(base)
+        full = name && Enum.find(Enum.map(length(path)..0//-1, &Enum.join(Enum.take(path, &1) ++ [name], "::")), &MapSet.member?(classes, &1))
+        if full, do: [{hook, full}], else: []
+    end
+  end
+
+  defp hook_sites(_, _, _), do: []
+
+  # {the statement without the hooks that declare, [{hook, fn class -> reopening}]}
+  defp take_hooks(%{"type" => "call_node", "name" => "on_load", "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body}},
+                    "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook}]}} = n, path, sites) do
+    if is_map_key(sites, hook) and Enum.any?(body, &declares?/1) do
+      l = n["line"]
+
+      reopen = fn c ->
+        cls = %{"type" => "class_node", "line" => l, "name" => c |> String.split("::") |> List.last(), "superclass" => nil,
+                "constant_path" => rooted_path(c, l), "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
+
+        Enum.reduce(Enum.reverse(path), cls, fn outer, inner ->
+          %{Map.take(outer, ["type", "name", "constant_path", "line", "superclass"]) | "superclass" => nil}
+          |> Map.put("body", %{"type" => "statements_node", "line" => l, "body" => [inner]})
+        end)
+      end
+
+      {%{"type" => "nil_node", "line" => l}, [{hook, reopen}]}
+    else
+      {n, []}
+    end
+  end
+
+  defp take_hooks(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = n, path, sites) when t in ["class_node", "module_node"] do
+    {stmts, found} = Enum.map_reduce(stmts, [], fn st, acc -> {st, f} = take_hooks(st, path ++ [Map.put_new(n, "superclass", nil)], sites); {st, acc ++ f} end)
+    {if(found == [], do: n, else: %{n | "body" => %{b | "body" => stmts}}), found}
+  end
+
+  defp take_hooks(n, _, _), do: {n, []}
+
+  defp declares?(%{"type" => t}) when t in ["def_node", "singleton_class_node", "alias_method_node", "alias_node"], do: true
+  defp declares?(%{"type" => "call_node", "receiver" => nil, "name" => n}),
+    do: n in ~w(include extend prepend attr_reader attr_writer attr_accessor class_attribute delegate define_method alias_method cattr_accessor mattr_accessor)
+  defp declares?(_), do: false
 
   # locals a block reads from its enclosing scope (its own parameters, nested
   # blocks' parameters and locals it assigns excluded)
@@ -80,21 +192,23 @@ defmodule Corundum.Lower do
   defp nested_reopens(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = n, path)
        when t in ["module_node", "class_node"] and is_list(stmts) do
     path = path ++ [Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+    {anon, stmts} = Enum.split_with(stmts, &(anonymous_prepend(&1) != nil))
+    stmts = Enum.flat_map(stmts, &include_each(&1, stmts))
 
     stmts =
-      stmts
+      (stmts ++ Enum.flat_map(anon, &anonymous_prepend/1))
       |> Enum.map(&nested_reopens(&1, path))
       |> Enum.flat_map(fn
         %{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "block" => nil,
           "arguments" => %{"arguments" => [_ | _] = mods}} = c
-        when m in ["include", "prepend"] and rt in ["constant_read_node", "constant_path_node"] ->
+        when m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] ->
           mods = Enum.map(mods, fn
             %{"type" => "self_node", "line" => l} -> rooted_path(Enum.join(path, "::"), l)
             other -> other
           end)
 
           r = if rt == "constant_read_node" and Corundum.Values.builtin?(r["name"]), do: rooted_path(r["name"], r["line"]), else: r
-          reopen_loop(%{c | "receiver" => r, "arguments" => %{c["arguments"] | "arguments" => mods}})
+          reopen_loop(%{c | "receiver" => r, "arguments" => %{c["arguments"] | "arguments" => mods}}, path)
 
         st ->
           [st]
@@ -104,6 +218,38 @@ defmodule Corundum.Lower do
   end
 
   defp nested_reopens(n, _path), do: n
+
+  # `MODULES = [A, B].freeze; MODULES.each { |m| include m }`: one include each
+  defp include_each(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "constant_read_node", "name" => list},
+                      "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => [%{"type" => "call_node", "name" => "include", "receiver" => nil} = inc]}}} = c, stmts) do
+    els =
+      Enum.find_value(stmts, fn
+        %{"type" => "constant_write_node", "name" => ^list, "value" => %{"type" => "call_node", "name" => "freeze", "receiver" => %{"type" => "array_node", "elements" => els}}} -> els
+        %{"type" => "constant_write_node", "name" => ^list, "value" => %{"type" => "array_node", "elements" => els}} -> els
+        _ -> nil
+      end)
+
+    with [var] <- block_param_names(bp),
+         %{"arguments" => [%{"type" => "local_variable_read_node", "name" => ^var}]} <- inc["arguments"],
+         true <- els != nil and Enum.all?(els, &(&1["type"] in ["constant_read_node", "constant_path_node"])) do
+      Enum.map(els, &%{inc | "arguments" => %{inc["arguments"] | "arguments" => [&1]}})
+    else
+      _ -> [c]
+    end
+  end
+
+  defp include_each(st, _), do: [st]
+
+  # `prepend Module.new { def commit! … end }`: its methods win, so they're
+  # defined last (when none calls super, which would be the module's own)
+  defp anonymous_prepend(%{"type" => "call_node", "name" => "prepend", "receiver" => nil,
+                           "arguments" => %{"arguments" => [%{"type" => "call_node", "name" => "new", "receiver" => %{"name" => "Module"},
+                                                              "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => defs}}}]}}) do
+    super? = collect(defs, fn %{"type" => t} when t in ["super_node", "forwarding_super_node"] -> true; _ -> nil end) != []
+    if not super? and Enum.all?(defs, &(&1["type"] == "def_node")), do: defs
+  end
+
+  defp anonymous_prepend(_), do: nil
 
   # "A::B" -> ::A::B
   defp rooted_path(name, l) do
@@ -128,15 +274,20 @@ defmodule Corundum.Lower do
   defp module_names(_, acc), do: acc
 
   # top level `Integer.include M` / `Foo::Bar.prepend M`: a reopening with `include M`
+  defp reopen_loop(st, path \\ [])
+
   defp reopen_loop(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "block" => nil,
-                     "arguments" => %{"arguments" => [_ | _] = mods}} = c)
+                     "arguments" => %{"arguments" => [_ | _] = mods}} = c, path)
        when m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] do
     name = Corundum.Compiler.Namespaces.path_name(r)
 
     if name && Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"])) do
       l = c["line"]
       mods_set = Process.get({__MODULE__, :module_names}, MapSet.new())
-      type = if MapSet.member?(mods_set, name), do: "module_node", else: "class_node"
+      # the one this name means here (a `module Sanitizer` elsewhere isn't it)
+      spots = Process.get({__MODULE__, :spots}, %{})
+      known = Enum.find_value(length(path)..0//-1, &spots[Enum.join(Enum.take(path, &1) ++ [name], "::")])
+      type = known || if(MapSet.member?(mods_set, name), do: "module_node", else: "class_node")
 
       [%{"type" => type, "line" => l, "name" => name |> String.split("::") |> List.last(), "superclass" => nil,
          "constant_path" => r,
@@ -147,7 +298,7 @@ defmodule Corundum.Lower do
   end
 
   defp reopen_loop(%{"type" => "call_node", "name" => each, "receiver" => %{"type" => "array_node", "elements" => els},
-                     "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => body}}} = c)
+                     "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => body}}} = c, _path)
        when each in ["each", "reverse_each"] and is_list(els) do
     names = Enum.map(els, &Corundum.Compiler.Namespaces.path_name/1)
 
@@ -169,8 +320,8 @@ defmodule Corundum.Lower do
     end
   end
 
-  defp reopen_loop(%{"type" => "constant_write_node"} = w), do: [class_new(w) || w]
-  defp reopen_loop(st), do: [st]
+  defp reopen_loop(%{"type" => "constant_write_node"} = w, _path), do: [class_new(w) || w]
+  defp reopen_loop(st, _path), do: [st]
 
   defp class_new(%{"name" => name, "value" => %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Class"}} = v} = w) do
     sup =
@@ -224,6 +375,10 @@ defmodule Corundum.Lower do
 
               %{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base}, "block" => nil} = c ->
                 if refs_local?(c["arguments"], base), do: [], else: [%{c | "receiver" => nil}]
+
+              # `class << base; attr_accessor :x; end`
+              %{"type" => "singleton_class_node", "expression" => %{"type" => "local_variable_read_node", "name" => ^base} = e} = sc ->
+                [%{sc | "expression" => %{"type" => "self_node", "line" => e["line"]}}]
 
               _ ->
                 []
@@ -289,8 +444,32 @@ defmodule Corundum.Lower do
   defp mark_cm(%{"type" => "def_node"} = d), do: Map.put(d, "__mixin_cm", true)
   defp mark_cm(st), do: st
 
+  # `helper = NavigationHelper`, a constant under another name
+  defp fold_const_locals([%{"type" => "local_variable_write_node", "name" => n, "value" => %{"type" => t} = v} | rest]) when t in ["constant_read_node", "constant_path_node"],
+    do: rest |> Enum.map(&subst(&1, n, v)) |> fold_const_locals()
+
+  defp fold_const_locals([st | rest]), do: [st | fold_const_locals(rest)]
+  defp fold_const_locals([]), do: []
+
+  defp base_to_self(%{"type" => "local_variable_read_node", "name" => n, "line" => l}, n), do: %{"type" => "self_node", "line" => l}
+
+  defp base_to_self(%{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => n}} = c, n),
+    do: c |> Map.put("receiver", nil) |> base_to_self(n)
+
+  defp base_to_self(%{} = n, base), do: Map.new(n, fn {k, v} -> {k, base_to_self(v, base)} end)
+  defp base_to_self(l, base) when is_list(l), do: Enum.map(l, &base_to_self(&1, base))
+  defp base_to_self(x, _), do: x
+
   defp concern_hooks(full, stmts, acc) do
-    block_body = fn c -> (c["block"]["body"] && c["block"]["body"]["body"]) || [] end
+    # `included do |base| … base.include X`: base is the class whose body this is
+    block_body = fn c ->
+      body = (c["block"]["body"] && c["block"]["body"]["body"]) || []
+
+      case block_param_names(c["block"]["parameters"]) do
+        [base] -> body |> fold_const_locals() |> Enum.map(&base_to_self(&1, base))
+        _ -> body
+      end
+    end
     sclass = fn defs, l ->
       %{"type" => "singleton_class_node", "line" => l, "expression" => %{"type" => "self_node", "line" => l},
         "body" => %{"type" => "statements_node", "line" => l, "body" => defs}}
@@ -371,7 +550,15 @@ defmodule Corundum.Lower do
               else
                 seen = MapSet.put(seen, full)
                 deps = if kind == "included", do: hook_stmts(kind, table[full]["included_deps"] || [], full, seen), else: []
-                deps ++ Enum.map(table[full][kind] || [], &tag_clex(&1, full))
+                # (an include among them may lead back here: UrlHelper and
+                # NavigationHelper include each other)
+                deps ++
+                  Enum.map(table[full][kind] || [], fn st ->
+                    case tag_clex(st, full) do
+                      %{"type" => "call_node", "name" => "include"} = inc -> Map.put(inc, "__expanded", {seen})
+                      st -> st
+                    end
+                  end)
               end
           end
       end
@@ -973,7 +1160,7 @@ defmodule Corundum.Lower do
     kind = if k == "extend", do: "extended", else: "included"
 
     # a concern including a concern: the hooks run in the eventual base
-    stmts = if k == "include" and concern_owner?(owner), do: [], else: hook_stmts(kind, mods, owner, MapSet.new(), c["__clex"] || [])
+    stmts = if k == "include" and concern_owner?(owner), do: [], else: hook_stmts(kind, mods, owner, elem(c["__expanded"] || {MapSet.new()}, 0), c["__clex"] || [])
 
     # a concern's `extend ClassMethods` (after its `class_methods do`): those
     # methods on the concern itself too, as they're given to includers
@@ -1196,7 +1383,8 @@ defmodule Corundum.Lower do
        when is_list(els) do
     with [var] <- block_param_names(bp),
          true <- definitional?(body),
-         vals when is_list(vals) <- literal_strings(els),
+         true <- literal_strings(els) != nil,
+         vals = Enum.map(els, &literal_value/1),
          stmts when is_list(stmts) <- unroll(vals, var, body) do
       Enum.flat_map(stmts, &body_stmt(&1, owner))
     else
@@ -1204,12 +1392,16 @@ defmodule Corundum.Lower do
     end
   end
 
-  defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => "define_method", "block" => %{"type" => "block_node"} = b} = c, owner) do
+  # (`redefine_singleton_method(:x) { … }`, ActiveSupport's: `def self.x`)
+  defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => m, "block" => %{"type" => "block_node"} = b} = c, owner)
+       when m in ["define_method", "redefine_method", "define_singleton_method", "redefine_singleton_method"] do
+    recv = if String.contains?(m, "singleton"), do: %{"type" => "self_node", "line" => c["line"]}
+
     case (c["arguments"] && c["arguments"]["arguments"]) || [] do
       [name_node] ->
         case literal_name(name_node) do
           {:ok, name} ->
-            [walk(%{"type" => "def_node", "name" => name, "line" => c["line"], "receiver" => nil,
+            [walk(%{"type" => "def_node", "name" => name, "line" => c["line"], "receiver" => recv,
                     "parameters" => b["parameters"] && b["parameters"]["parameters"], "body" => b["body"]}, owner)]
 
           _ ->
@@ -1220,6 +1412,12 @@ defmodule Corundum.Lower do
         [walk(c, owner)]
     end
   end
+
+  # `if respond_to?(:class_attribute)`: ActiveSupport is loaded, as these macros are
+  defp body_stmt2(%{"type" => "if_node", "predicate" => %{"type" => "call_node", "name" => "respond_to?", "receiver" => nil,
+                                                          "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m}]}}} = n, owner)
+       when m in ["class_attribute", "mattr_accessor", "cattr_accessor", "delegate"],
+       do: Enum.flat_map((n["statements"] && n["statements"]["body"]) || [], &body_stmt(&1, owner))
 
   # `class_eval <<-RUBY … RUBY` whose source is a literal (after unrolling):
   # parsed here, its definitions spliced into the body
@@ -1247,6 +1445,8 @@ defmodule Corundum.Lower do
   defp definitional?(%{"body" => stmts}) when is_list(stmts) and stmts != [] do
     Enum.all?(stmts, fn
       %{"type" => t} when t in ["def_node", "alias_method_node", "alias_node", "undef_node"] -> true
+      # `name = "#{m}_x"`, folded into what follows
+      %{"type" => "local_variable_write_node", "value" => %{"type" => t}} -> t in ["interpolated_string_node", "interpolated_symbol_node", "string_node", "symbol_node"]
       %{"type" => "call_node", "receiver" => nil, "name" => n} -> n in @defining
       # `if m.respond_to?(m)` around definitions: decided per value when unrolled
       %{"type" => t, "predicate" => %{"type" => "call_node", "name" => "respond_to?"}, "statements" => st} = n
@@ -1320,12 +1520,24 @@ defmodule Corundum.Lower do
     if Enum.all?(vals, &is_binary/1), do: vals
   end
 
-  # one copy of the body per value, the variable replaced by its (string) value;
+  # a loop variable's value: a symbol stays one
+  defp literal_value(e) do
+    {:ok, text} = literal_name(e)
+    %{"type" => if(e["type"] == "symbol_node", do: "symbol_node", else: "string_node"), "unescaped" => text}
+  end
+
+  # one copy of the body per value, the variable replaced by it;
   # "#{m}!" interpolations fold to plain strings
   defp unroll(vals, var, body) do
     stmts = (body && body["body"]) || []
-    Enum.flat_map(vals, fn v -> stmts |> Enum.map(&subst(&1, var, v)) |> Enum.flat_map(&fold_respond_to/1) end)
+    Enum.flat_map(vals, fn v -> stmts |> Enum.map(&subst(&1, var, v)) |> fold_names() |> Enum.flat_map(&fold_respond_to/1) end)
   end
+
+  defp fold_names([%{"type" => "local_variable_write_node", "name" => n, "value" => %{"type" => t} = v} | rest]) when t in ["string_node", "symbol_node"],
+    do: rest |> Enum.map(&subst(&1, n, v)) |> fold_names()
+
+  defp fold_names([st | rest]), do: [st | fold_names(rest)]
+  defp fold_names([]), do: []
 
   # `"capitalize".respond_to?("capitalize")` after substitution: a String method?
   defp fold_respond_to(%{"type" => t, "predicate" => %{"type" => "call_node", "name" => "respond_to?",
@@ -1343,21 +1555,20 @@ defmodule Corundum.Lower do
 
   defp fold_respond_to(st), do: [st]
 
-  defp subst(%{"type" => "local_variable_read_node", "name" => n} = r, n, v),
-    do: %{"type" => "string_node", "unescaped" => v, "line" => r["line"]}
+  defp subst(%{"type" => "local_variable_read_node", "name" => n} = r, n, v), do: Map.put(v, "line", r["line"])
 
-  defp subst(%{"type" => "interpolated_string_node", "parts" => parts} = s, var, v) do
+  defp subst(%{"type" => t, "parts" => parts} = s, var, v) when t in ["interpolated_string_node", "interpolated_symbol_node"] do
     parts = Enum.map(parts, &subst(&1, var, v))
 
     folded =
       Enum.map(parts, fn
         %{"type" => "string_node", "unescaped" => t} -> t
-        %{"type" => "embedded_statements_node", "statements" => %{"body" => [%{"type" => "string_node", "unescaped" => t}]}} -> t
+        %{"type" => "embedded_statements_node", "statements" => %{"body" => [%{"type" => lit, "unescaped" => t}]}} when lit in ["string_node", "symbol_node"] -> t
         _ -> nil
       end)
 
     if Enum.all?(folded, &is_binary/1),
-      do: %{"type" => "string_node", "unescaped" => Enum.join(folded), "line" => s["line"]},
+      do: %{"type" => if(t == "interpolated_string_node", do: "string_node", else: "symbol_node"), "unescaped" => Enum.join(folded), "line" => s["line"]},
       else: %{s | "parts" => parts}
   end
 

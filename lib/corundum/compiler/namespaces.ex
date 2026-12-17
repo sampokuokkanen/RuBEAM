@@ -146,6 +146,9 @@ defmodule Corundum.Compiler.Namespaces do
     end
   end
 
+  # (Nokogiri here has no HTML5 parser: Loofah and rails-html-sanitizer ask)
+  defp static_defined(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
+
   defp static_defined(%{"type" => "parentheses_node", "body" => %{"type" => "statements_node", "body" => [e]}}), do: static_defined(e)
   # `String.method_defined?(:encode)`: core classes from their method tables;
   # other classes: the polyfill idiom, "not defined" (see Loader)
@@ -371,11 +374,12 @@ defmodule Corundum.Compiler.Namespaces do
   defp retarget(l, calls) when is_list(l), do: Enum.map(l, &retarget(&1, calls))
   defp retarget(x, _), do: x
 
-  defp calls_super?(%{"type" => t}) when t in ["super_node", "forwarding_super_node"], do: true
-  defp calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
-  defp calls_super?(%{} = n), do: Enum.any?(Map.values(n), &calls_super?/1)
-  defp calls_super?(list) when is_list(list), do: Enum.any?(list, &calls_super?/1)
-  defp calls_super?(_), do: false
+  @doc false
+  def calls_super?(%{"type" => t}) when t in ["super_node", "forwarding_super_node"], do: true
+  def calls_super?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
+  def calls_super?(%{} = n), do: Enum.any?(Map.values(n), &calls_super?/1)
+  def calls_super?(list) when is_list(list), do: Enum.any?(list, &calls_super?/1)
+  def calls_super?(_), do: false
 
   # included versions of one method, oldest first -> the newest under the name
   # `final`, its super calling the one before (kept hidden), and so on; the
@@ -415,7 +419,8 @@ defmodule Corundum.Compiler.Namespaces do
     end)
   end
 
-  defp super_to_call(%{"parameters" => ps} = d, target) do
+  @doc false
+  def super_to_call(%{"parameters" => ps} = d, target) do
     %{d | "body" => rewrite_super(d["body"], target, forwarded_args(ps))}
   end
 
@@ -513,7 +518,7 @@ defmodule Corundum.Compiler.Namespaces do
     renamed =
       Enum.map(body, fn
         %{"type" => "def_node", "receiver" => nil, "name" => n} = d ->
-          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => "__prepended_" <> n}, else: d
+          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => "__prepended_" <> n, "body" => pin_super(d["body"], n)}, else: d
 
         st ->
           st
@@ -606,6 +611,13 @@ defmodule Corundum.Compiler.Namespaces do
   defp defs_of(body), do: for(%{"type" => "def_node", "receiver" => nil} = d <- body, do: d)
 
   defp mixins(nodes) do
+    supers =
+      for %{"type" => "class_node", "name" => n} = c when not is_map_key(c, "__module") <- nodes, reduce: %{} do
+        acc -> Map.update(acc, n, {path_name(c["superclass"]), tl(c["__lex"] || [n])}, fn {p, l} -> {p || path_name(c["superclass"]), l} end)
+      end
+
+    Process.put({__MODULE__, :supers}, supers)
+
     # module instance methods, tagged with the module's lexical scope (constants in
     # them resolve there, wherever they're copied to)
     table =
@@ -782,10 +794,27 @@ defmodule Corundum.Compiler.Namespaces do
 
 
   defp resolve_mixin(name, lex, table) do
-    Enum.find_value(lex ++ [nil], fn
-      nil -> if Map.has_key?(table, name), do: name
-      scope -> if Map.has_key?(table, scope <> "::" <> name), do: scope <> "::" <> name
-    end)
+    in_scope = fn scopes ->
+      Enum.find_value(scopes, fn
+        nil -> if Map.has_key?(table, name), do: name
+        scope -> if Map.has_key?(table, scope <> "::" <> name), do: scope <> "::" <> name
+      end)
+    end
+
+    # then what the class inherits, then the top level
+    in_scope.(lex) || in_scope.(Enum.flat_map(Enum.take(lex, 1), &superclasses(&1, []))) || in_scope.([nil])
+  end
+
+  defp superclasses(c, seen) do
+    supers = Process.get({__MODULE__, :supers}, %{})
+
+    with {path, lex} when path != nil <- supers[c],
+         up when up != nil <- Enum.find(Enum.map(lex, &(&1 <> "::" <> path)) ++ [path], &is_map_key(supers, &1)),
+         false <- up in seen do
+      [up | superclasses(up, [c | seen])]
+    else
+      _ -> []
+    end
   end
 
   # a statement spliced in from a concern's `included` block resolves names
@@ -947,9 +976,15 @@ defmodule Corundum.Compiler.Namespaces do
       Enum.reduce(stmts, {[], []}, fn st, {defs, hoisted} ->
         case st do
           %{"type" => "def_node", "receiver" => nil} = d ->
-            if function?.(d["name"]),
-              do: {[%{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}} | defs], hoisted},
-              else: {[Map.put(d, "__mixin", true) | defs], hoisted}
+            fun = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+            mixin = Map.put(d, "__mixin", true)
+
+            cond do
+              module_wide? -> {[fun | defs], hoisted}
+              # (`module_function :x` copies: classes including the module have it too)
+              function?.(d["name"]) -> {[fun, mixin | defs], hoisted}
+              true -> {[mixin | defs], hoisted}
+            end
 
           %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d ->
             {[d | defs], hoisted}
@@ -1115,7 +1150,8 @@ defmodule Corundum.Compiler.Namespaces do
         # class-level ivars (`@priority = [...]`) and calls on a receiver
         # (`self.ip_filter = lambda { ... }`)
         %{"type" => t} = st, {inner, keep}
-        when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set) ->
+        when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set
+                         or_node and_node parentheses_node) ->
           {inner ++ [module_stmt(st, lex)], keep}
 
         %{"type" => "call_node", "receiver" => r} = st, {inner, keep} when r != nil ->
@@ -1295,7 +1331,7 @@ defmodule Corundum.Compiler.Namespaces do
   defp attr_defs(kind, names, line, self_node) do
 
     Enum.flat_map(names, fn arg ->
-      name = arg["unescaped"] || arg["value"]
+      name = arg["unescaped"] || arg["value"] || raise(Unsupported, message: "#{kind} of a computed name (line #{line})", line: line)
       ivar = "@" <> name
 
       reader = %{"type" => "def_node", "name" => name, "receiver" => self_node, "parameters" => nil, "line" => line,

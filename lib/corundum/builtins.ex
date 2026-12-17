@@ -684,6 +684,10 @@ defmodule Corundum.Builtins do
   defp meth(m, "to_proc", [], _, _), do: m
   defp meth({:method, _, n}, "name", [], _, _), do: {:sym, n}
   defp meth({:method, r, _}, "receiver", [], _, _), do: r
+  defp meth({:unbound_method, "Kernel", n, :builtin}, "bind_call", [r | args], blk, env), do: Corundum.Runtime.obj_builtin(env, r, n, args, nil, blk)
+  defp meth({:unbound_method, _, n, _}, "bind_call", [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
+  defp meth({:unbound_method, _, n, _}, "bind", [r], _, _), do: {:method, r, n}
+  defp meth({:unbound_method, "Kernel", _, _}, "owner", [], _, _), do: {:class, "Kernel"}
   defp meth({:unbound_method, c, n, _}, "owner", [], blk, env), do: meth({:method, %Obj{class: c}, n}, "owner", [], blk, env)
 
   # the class whose body (or included module's copy) defines it; a class's own
@@ -698,16 +702,27 @@ defmodule Corundum.Builtins do
   defp meth({:method, r, n}, "owner", [], _, env) do
     {:class, defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or is_map_key(Corundum.Runtime.dyn_table(env.program.main, &1.name), n) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)}
   end
+
+  defp meth({:method, r, n}, "parameters", [], _, env) do
+    for {k, name} <- method_params(r, n, env), do: if(name, do: [{:sym, Atom.to_string(k)}, {:sym, name}], else: [{:sym, Atom.to_string(k)}])
+  end
+
   defp meth({:method, r, n}, "arity", [], _, env) do
-    case I.user_method(r, n, env.program, false) do
-      nil -> -1
-      _ -> -1
-    end
+    kinds = Enum.map(method_params(r, n, env), &elem(&1, 0))
+    req = Enum.count(kinds, &(&1 == :req)) + if(:keyreq in kinds, do: 1, else: 0)
+    optional? = :opt in kinds or :rest in kinds or (:keyreq not in kinds and (:key in kinds or :keyrest in kinds))
+    if optional?, do: -req - 1, else: req
   end
 
   defp meth({:method, r, n}, c, [], _, _) when c in ["inspect", "to_s"], do: "#<Method: #{Values.class_of(r)}##{n}>"
   defp meth(m, "==", [o], _, _), do: m == o
   defp meth(m, c, args, blk, env), do: generic(m, c, args, blk, env)
+
+  # (builtin methods: `*`, as for C functions with optional arguments)
+  defp method_params(r, n, env) do
+    {c, key} = if match?({:class, _}, r), do: {elem(r, 1), :sparams}, else: {Values.class_of(r), :params}
+    Enum.find_value(Values.ancestors(c, env.program), [rest: nil], &(is_map_key(env.program.classes, &1) && Map.get(env.program.classes[&1], key)[n]))
+  end
 
   # --- Float::INFINITY (:infinity / :neg_infinity) ---------------------------
   defp neg_inf(:infinity), do: :neg_infinity
@@ -791,6 +806,7 @@ defmodule Corundum.Builtins do
   def call({:io, dev} = io, name, args, blk, env), do: io(io, dev, name, args, blk, env)
   def call(r, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name, args, blk, env)
   def call({:method, _, _} = m, name, args, blk, env), do: meth(m, name, args, blk, env)
+  def call({:unbound_method, _, _, _} = m, name, args, blk, env) when name in ["bind", "bind_call", "owner"], do: meth(m, name, args, blk, env)
   def call(r, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 
@@ -980,6 +996,10 @@ defmodule Corundum.Builtins do
     Enum.map(names, &{:sym, prefix <> Corundum.Runtime.method_name(&1, env)})
   end
 
+  # `Kernel.instance_method(:method).bind_call(obj, …)`: the builtin, whatever
+  # obj's class defines under that name
+  defp klass("Kernel", "instance_method", [name], _, env), do: {:unbound_method, "Kernel", Corundum.Runtime.method_name(name, env), :builtin}
+
   defp klass(c, "instance_method", [name], _, env) do
     n = Corundum.Runtime.method_name(name, env)
 
@@ -992,6 +1012,18 @@ defmodule Corundum.Builtins do
   # `owner.define_method(:name, other.instance_method(:x))`
   defp klass(c, "define_method", [name, {:unbound_method, _, _, m}], nil, env),
     do: Corundum.Runtime.put_dyn(env.program.main, c, Corundum.Runtime.method_name(name, env), dyn_entry(m))
+
+  # `define_method(name, &block)`: a block made elsewhere, as a method
+  defp klass(c, n, args, blk, env) when n in ["define_method", "define_singleton_method"] and args != [] do
+    case blk || Enum.at(args, 1) do
+      b when is_struct(b, Corundum.Proc) or is_function(b) ->
+        c = if n == "define_method", do: c, else: Corundum.Runtime.singleton_key(c)
+        Corundum.Runtime.put_dyn(env.program.main, c, Corundum.Runtime.method_name(hd(args), env), {:block, b})
+
+      _ ->
+        err("ArgumentError", "tried to create Proc object without a block")
+    end
+  end
 
   # at run time (boot): the new name points at the method `old` is now
   defp klass(c, "alias_method", [new, old], nil, env) do
@@ -1764,6 +1796,7 @@ defmodule Corundum.Builtins do
   defp encoding({:encoding, "ASCII-8BIT"}, "inspect", [], _, _), do: "#<Encoding:BINARY (ASCII-8BIT)>"
   defp encoding({:encoding, n}, "inspect", [], _, _), do: "#<Encoding:#{n}>"
   defp encoding({:encoding, n}, "ascii_compatible?", [], _, _), do: n not in ["UTF-16LE", "UTF-16BE", "UTF-16", "UTF-32LE", "UTF-32BE"]
+  defp encoding({:encoding, n}, "dummy?", [], _, _), do: n in ["UTF-16", "UTF-32", "UTF-7", "ISO-2022-JP"]
   defp encoding(e, m, args, blk, env), do: generic(e, m, args, blk, env)
 
   defp sym({:sym, s}, n, [], _, _) when n in ["to_s", "name", "id2name"], do: s

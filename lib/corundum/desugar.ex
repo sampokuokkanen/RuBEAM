@@ -55,14 +55,27 @@ defmodule Corundum.Desugar do
   def run(%{"type" => "statements_node", "body" => [_ | _] = body} = s) when not is_map_key(s, "__acc") do
     s = Map.put(s, "__acc", true)
 
-    case Enum.split_while(body, &(accessor_names(&1) == nil)) do
+    case Enum.split_while(body, &(accessor_names(&1) == nil and macro_list(&1, body) == nil)) do
       {_, []} ->
         run(s)
+
+      {before, [%{"value" => %{"type" => "array_node", "elements" => syms}} = w | rest]} ->
+        run(%{s | "body" => before ++ splice(rest, w["name"], syms)})
 
       {before, [w | rest]} ->
         syms = Enum.map(accessor_names(w), &%{"type" => "symbol_node", "unescaped" => &1, "line" => w["line"]})
         run(%{s | "body" => before ++ [w["value"] | splice(rest, w["name"], syms)]})
     end
+  end
+
+  # `Regexp.last_match` is `$~`, `Regexp.last_match(1)` is `$~ && $~[1]`
+  def run(%{"type" => "call_node", "name" => "last_match", "receiver" => %{"type" => t, "name" => "Regexp"}} = n)
+      when t in ["constant_read_node", "constant_path_node"] do
+    last = %{"type" => "global_variable_read_node", "name" => "$~", "line" => n["line"]}
+
+    if n["arguments"],
+      do: %{"type" => "and_node", "line" => n["line"], "left" => last, "right" => run(%{n | "name" => "[]", "receiver" => last})},
+      else: last
   end
 
   # `xs.each.with_object(memo) { … }`
@@ -179,6 +192,30 @@ defmodule Corundum.Desugar do
     end
   end
 
+  # `request.env[k] ||= v`, through a reader of a reader of self
+  def run(%{"type" => t, "receiver" => %{"type" => "call_node", "name" => m, "arguments" => nil, "block" => nil, "receiver" => %{"type" => "call_node", "receiver" => nil, "arguments" => nil, "block" => nil}} = r} = n)
+      when t in ["index_or_write_node", "index_and_write_node", "index_operator_write_node"] and m not in ~w(pop shift next succ) do
+    args = (n["arguments"] && n["arguments"]["arguments"]) || []
+
+    if Enum.all?(args, &pure?/1) do
+      l = n["line"]
+      index = fn name, args -> %{"type" => "call_node", "name" => name, "receiver" => r, "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => args, "line" => l}} end
+      read = index.("[]", args)
+      set = fn v -> index.("[]=", args ++ [v]) end
+
+      case t do
+        "index_or_write_node" -> %{"type" => "or_node", "line" => l, "left" => read, "right" => set.(n["value"])}
+        "index_and_write_node" -> %{"type" => "and_node", "line" => l, "left" => read, "right" => set.(n["value"])}
+        _ ->
+          op = n["binary_operator"] || String.trim_trailing(n["operator"] || "", "=")
+          set.(%{"type" => "call_node", "name" => op, "receiver" => read, "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => [n["value"]], "line" => l}})
+      end
+      |> run()
+    else
+      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
   # `(@cache ||= {})[k] = v`, `(@list ||= []) << x`: the receiver is the
   # variable just written, so the call goes through the variable (which a
   # mutation then rebinds): `(@cache ||= {}; @cache[k] = v)`
@@ -260,7 +297,7 @@ defmodule Corundum.Desugar do
     # (the names, for a bare `super` passing them all on)
     rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l, "__posts" => Enum.map(posts, & &1["name"])}
     body = %{"type" => "statements_node", "line" => l, "body" => pops ++ ((d["body"] && d["body"]["body"]) || [])}
-    run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest}, "body" => body})
+    run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest} |> Map.put("__posts", Enum.map(ps["posts"], & &1["name"])), "body" => body})
   end
 
   # `::Kernel::raise …`, `Kernel.block_given?` (BasicObject classes like
@@ -399,6 +436,32 @@ defmodule Corundum.Desugar do
 
   defp simple_sclass_defs(_), do: nil
 
+  # `walk = ->(t) { … walk.call(x) … }`: a block captures values, and walk has
+  # none yet when the lambda is made. It's made by a function given itself:
+  #     walk = (mk = ->(mk2) { ->(t) { me = mk2.call(mk2); … me.call(x) … } }; mk.call(mk))
+  def run(%{"type" => "local_variable_write_node", "name" => x, "value" => v} = w) do
+    v = with %{} = blk <- lambda_block(v), true <- reads?(blk["body"], x), false <- changed_local?(blk["body"], x) do
+      l = w["line"]
+      u = System.unique_integer([:positive])
+      {mk, mk2, me} = {"__mk#{u}", "__mkk#{u}", "__me#{u}"}
+      rd = &%{"type" => "local_variable_read_node", "name" => &1, "line" => l}
+      wr = &%{"type" => "local_variable_write_node", "name" => &1, "value" => &2, "line" => l}
+      stmts = &%{"type" => "statements_node", "line" => l, "body" => &1}
+      call = &%{"type" => "call_node", "receiver" => rd.(&1), "name" => "call", "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(&1)], "line" => l}}
+      body = stmts.([wr.(me, call.(mk2)) | List.wrap(rename_local(blk["body"], x, me)["body"])])
+      inner = if v["type"] == "lambda_node", do: %{v | "body" => body}, else: put_in(v, ["block", "body"], body)
+
+      ps = %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => mk2, "line" => l}],
+             "optionals" => [], "posts" => [], "keywords" => [], "rest" => nil, "keyword_rest" => nil, "block" => nil}
+      maker = %{"type" => "lambda_node", "line" => l, "body" => stmts.([inner]), "parameters" => %{"type" => "block_parameters_node", "line" => l, "parameters" => ps}}
+      %{"type" => "parentheses_node", "line" => l, "body" => stmts.([wr.(mk, maker), call.(mk)])}
+    else
+      _ -> v
+    end
+
+    %{w | "value" => run(v)}
+  end
+
   def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
 
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
@@ -421,6 +484,51 @@ defmodule Corundum.Desugar do
   end
 
   defp accessor_names(_), do: nil
+
+  # `settings = [:a, :b]; singleton_class.attr_accessor(*settings)`: a list of
+  # names for macros, which nothing changes
+  defp macro_list(%{"type" => "local_variable_write_node", "name" => name, "value" => %{"type" => "array_node", "elements" => els}} = w, body) do
+    macro? = fn
+      %{"type" => "call_node", "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil}, "arguments" => %{"arguments" => args}} ->
+        Enum.any?(args, &match?(%{"type" => "splat_node", "expression" => %{"type" => "local_variable_read_node", "name" => ^name}}, &1))
+      _ -> false
+    end
+
+    if els != [] and Enum.all?(els, &(&1["type"] == "symbol_node")) and Enum.any?(body, macro?) and not changed?(body -- [w], name), do: els
+  end
+
+  defp macro_list(_, _), do: nil
+
+  defp lambda_block(%{"type" => "lambda_node", "body" => %{"type" => "statements_node"}} = l), do: l
+
+  defp lambda_block(%{"type" => "call_node", "name" => n, "receiver" => r, "block" => %{"type" => "block_node", "body" => %{"type" => "statements_node"}} = b}) do
+    if (n in ["lambda", "proc"] and r == nil) or (n == "new" and is_map(r) and r["name"] == "Proc"), do: b
+  end
+
+  defp lambda_block(_), do: nil
+
+  defp reads?(%{"type" => "local_variable_read_node", "name" => x}, x), do: true
+  defp reads?(%{} = n, x), do: Enum.any?(Map.values(n), &reads?(&1, x))
+  defp reads?(l, x) when is_list(l), do: Enum.any?(l, &reads?(&1, x))
+  defp reads?(_, _), do: false
+
+  # set again in the body, or the name of a parameter of a block in it
+  defp changed_local?(%{"type" => t, "name" => x}, x) when t != "local_variable_read_node" and t != "call_node", do: true
+  defp changed_local?(%{} = n, x), do: Enum.any?(Map.values(n), &changed_local?(&1, x))
+  defp changed_local?(l, x) when is_list(l), do: Enum.any?(l, &changed_local?(&1, x))
+  defp changed_local?(_, _), do: false
+
+  defp rename_local(%{"type" => "local_variable_read_node", "name" => x} = n, x, y), do: %{n | "name" => y}
+  defp rename_local(%{} = n, x, y), do: Map.new(n, fn {k, v} -> {k, rename_local(v, x, y)} end)
+  defp rename_local(l, x, y) when is_list(l), do: Enum.map(l, &rename_local(&1, x, y))
+  defp rename_local(v, _, _), do: v
+
+  defp changed?(%{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => n}}, n), do: true
+  defp changed?(%{"type" => t, "name" => n}, n) when t in ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
+                                                             local_variable_and_write_node local_variable_target_node), do: true
+  defp changed?(%{} = m, n), do: Enum.any?(Map.values(m), &changed?(&1, n))
+  defp changed?(l, n) when is_list(l), do: Enum.any?(l, &changed?(&1, n))
+  defp changed?(_, _), do: false
 
   # the list's elements in place of `*name`
   defp splice(l, name, syms) when is_list(l) do

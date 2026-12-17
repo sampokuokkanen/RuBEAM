@@ -12,7 +12,7 @@ defmodule Corundum.Klass do
   # includes: mixin modules (their methods are copied in; kept for is_a?/===)
   # own: names of the instance methods the class body itself defines (not
   # copied from a module), for instance_methods(false)
-  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil, privates: nil]
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil, privates: nil, params: %{}, sparams: %{}]
 end
 
 defmodule Corundum.Method do

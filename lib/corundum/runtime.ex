@@ -148,6 +148,7 @@ defmodule Corundum.Runtime do
   name -> entry:
     * {:target, hidden, captured} — a computed-name define_method block,
       compiled as the hidden method `hidden` taking `captured` first
+    * {:block, block} — `define_method(name, &block)` with a block made elsewhere
     * {:fn, mod, fun, mutating?} — compiled from source text (Corundum.Eval)
   """
   def put_dyn(main, c, name, entry) do
@@ -208,6 +209,17 @@ defmodule Corundum.Runtime do
   def call_dyn(env, recv, {:target, t, caps}, args, kw, blk), do: I.call(recv, t, caps ++ args, kw, blk, env)
   def call_dyn(_env, recv, {:fn, mod, fun, true}, args, kw, blk), do: elem(apply(mod, fun, [recv, args, kw, blk]), 0)
   def call_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: apply(mod, fun, [recv, args, kw, blk])
+
+  def call_dyn(env, recv, {:block, b}, args, kw, _blk), do: elem(run_as_method(env, recv, b, I.with_kw(args, kw)), 0)
+
+  # a block with self = recv (its second form, see Compiler.self_block_fun)
+  defp run_as_method(_env, recv, %Corundum.Proc{body: {:self_compiled, _, sf}}, args), do: sf.(recv, args)
+  defp run_as_method(env, recv, b, args), do: {I.call_block(b, args, env), recv}
+
+  def mutating_dyn(env, recv, {:block, b}, args, kw, _blk) do
+    {v, new} = run_as_method(env, recv, b, I.with_kw(args, kw))
+    {v, new, if(new === recv, do: :called, else: :mutated)}
+  end
 
   def mutating_dyn(env, {:class, _} = recv, {:target, _, _} = e, args, kw, blk),
     do: {call_dyn(env, recv, e, args, kw, blk), recv, :called}
@@ -420,6 +432,8 @@ defmodule Corundum.Runtime do
   # `coll[k].m(...)` changed the element: store it back (see write_through)
   def write_index(_env, coll, _k, _new, kind) when kind not in [:mutated, :maybe], do: {nil, coll, kind}
 
+  def write_index(_env, coll, _k, %Obj{ivars: %{__holder__: _}}, _kind), do: {nil, coll, :same}
+
   def write_index(env, coll, k, new, :maybe) do
     {cur, _, _} = mutating(env, coll, "[]", [k], nil, nil)
     if cur === new, do: {nil, coll, :same}, else: write_index(env, coll, k, new, :mutated)
@@ -437,6 +451,9 @@ defmodule Corundum.Runtime do
   # Returns {nil, new_x, kind} for rebinding x.
   # (:maybe — a user method mutating by its name: nothing to write back to is fine)
   def write_through(_env, outer, _r, _new, kind, _m) when kind not in [:mutated, :maybe], do: {nil, outer, kind}
+
+  # a Holder changed in place: everyone who has it sees the change
+  def write_through(_env, outer, _r, %Obj{ivars: %{__holder__: _}}, _kind, _m), do: {nil, outer, :same}
 
   def write_through(env, %Obj{} = outer, r, new, kind, m) do
     iv = String.to_atom("@" <> r)

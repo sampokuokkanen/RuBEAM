@@ -1417,7 +1417,7 @@ defmodule Corundum.Interpreter do
     cond do
       Map.has_key?(env.program.consts, name) -> env.program.consts[name]
       Map.has_key?(env.program.classes, name) -> {:class, name}
-      name == "Comparable" -> {:class, "Comparable"}
+      name in ["Comparable", "Kernel"] -> {:class, name}
       Map.has_key?(Values.globals(), name) -> Values.globals()[name]
       true -> RubyError.raise!("NameError", "uninitialized constant #{name}")
     end

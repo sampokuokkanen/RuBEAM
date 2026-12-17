@@ -27,6 +27,7 @@ defmodule Corundum.Loader do
               "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal"}
 
   def expand(ast, file, load_path \\ []) do
+    Process.put(:corundum_load_path, load_path)
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
 
@@ -163,6 +164,14 @@ defmodule Corundum.Loader do
 
   # `#: (Integer) -> String` comments are checked in the program's own code; a
   # library's are documentation (Rails has them, and its tests don't run them)
+  @doc "is this line of a gem or of a load path's file"
+  def library_line?(l) do
+    case is_integer(l) and decode_line(l) do
+      {file, _} when is_binary(file) -> library?(file, Process.get(:corundum_load_path, []))
+      _ -> false
+    end
+  end
+
   defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/")
 
   defp drop_signatures(%{} = n), do: n |> Map.delete("signature") |> Map.new(fn {k, v} -> {k, drop_signatures(v)} end)
@@ -234,7 +243,7 @@ defmodule Corundum.Loader do
     if decls == [] do
       {stmts, seen}
     else
-      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, MapSet.new()))
+      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, {%{}, %{}}))
     end
   end
 
@@ -268,7 +277,7 @@ defmodule Corundum.Loader do
 
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, []) do
     pending =
-      for {_idx, const, name} = d <- decls, MapSet.member?(mentioned, const),
+      for {_idx, const, name} = d <- decls, mentioned?(mentioned, const, name),
           path = cached_resolve(name, file, load_path), path != nil,
           not MapSet.member?(seen, seen_key(path, name)), do: {d, path}
 
@@ -307,13 +316,29 @@ defmodule Corundum.Loader do
 
     # declared earlier and used by this file as it loads: before it
     # last segment -> underscored full names
-    uses =
-      load_time_consts(loaded, [])
-      |> Enum.flat_map(&const_prefixes/1)
-      |> Enum.uniq()
-      |> Enum.group_by(&(&1 |> String.split("::") |> List.last()), &underscore(String.trim_leading(&1, "::")))
+    uses = load_time_uses(loaded)
+    forced = [{:uses, uses, at} | inner_uses(loaded, more, at)] ++ forced
 
-    autoload_fix(before ++ loaded ++ rest, decls, ends, file, load_path, seen, mentioned_consts(loaded, mentioned), [{:uses, uses, at} | forced])
+    autoload_fix(before ++ loaded ++ rest, decls, ends, file, load_path, seen, mentioned_consts(loaded, mentioned), forced)
+  end
+
+  defp load_time_uses(stmts) do
+    load_time_consts(stmts, [])
+    |> Enum.flat_map(&const_prefixes/1)
+    |> Enum.uniq()
+    |> Enum.group_by(&(&1 |> String.split("::") |> List.last()), &underscore(String.trim_leading(&1, "::")))
+  end
+
+  # files that declare autoloads and then use them as they load
+  # (`require "action_view"; require "action_view/view_paths"`): before the
+  # statement that does
+  defp inner_uses(_stmts, [], _at), do: []
+
+  defp inner_uses(stmts, decls, at) do
+    first = decls |> Enum.map(&elem(&1, 0)) |> Enum.min()
+    names = Enum.map(decls, &elem(&1, 1))
+
+    for {st, j} <- Enum.with_index(stmts, at), j > first, uses = Map.take(load_time_uses([st]), names), uses != %{}, do: {:uses, uses, j}
   end
 
   # A::B::C -> A, A::B, A::B::C
@@ -331,9 +356,9 @@ defmodule Corundum.Loader do
         do: {d, at}
   end
 
-  # constants named by code run as the file loads: not method bodies, nor
-  # `ActiveSupport.on_load` blocks (run later)
-  defp load_time_consts(%{"type" => "def_node"}, acc), do: acc
+  # constants named by code run as the file loads: not method bodies, lambdas
+  # (`if: -> { … }`), nor `ActiveSupport.on_load` blocks (run later)
+  defp load_time_consts(%{"type" => t}, acc) when t in ["def_node", "lambda_node"], do: acc
   defp load_time_consts(%{"type" => "call_node", "name" => "on_load"} = c, acc), do: load_time_consts([c["receiver"], c["arguments"]], acc)
 
   defp load_time_consts(%{"type" => t} = n, acc) when t in ["constant_read_node", "constant_path_node"] do
@@ -381,7 +406,10 @@ defmodule Corundum.Loader do
       Enum.flat_map_reduce(b, acc, fn st, acc ->
         case autoload_decl(st, ctx) do
           {:block, inner} -> (fn {_, acc} -> {[], acc} end).(strip_autoloads(st["block"]["body"] || %{"type" => "statements_node", "body" => []}, acc, inner))
-          {c, p} -> {[], [{c, p} | acc]}
+          {c, p} ->
+            owners = Process.get({:corundum_autoload_in, c, p}, [])
+            Process.put({:corundum_autoload_in, c, p}, Enum.uniq([ctx |> elem(0) |> Enum.join("::") | owners]))
+            {[], [{c, p} | acc]}
           :drop -> {[], acc}
           nil -> (fn {st, acc} -> {[st], acc} end).(strip_autoloads(st, acc, ctx))
         end
@@ -461,12 +489,79 @@ defmodule Corundum.Loader do
     end
   end
 
-  defp mentioned_consts(%{"type" => t, "name" => c} = n, acc) when t in ["constant_read_node", "constant_path_node"],
-    do: n |> Map.delete("name") |> mentioned_consts(MapSet.put(acc, c))
+  # {constant name => where it's mentioned: {what's written before it ("A::B" of
+  #  A::B::C, nil, or :any when computed), the module around it},
+  #  module's last name => the last names of what it extends and includes}
+  defp mentioned_consts(stmts, acc), do: mentions(stmts, "", acc)
 
-  defp mentioned_consts(%{} = node, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> mentioned_consts(v, acc) end)
-  defp mentioned_consts(list, acc) when is_list(list), do: Enum.reduce(list, acc, &mentioned_consts/2)
-  defp mentioned_consts(_, acc), do: acc
+  defp mentions(%{"type" => t, "constant_path" => cp} = n, lex, acc) when t in ["class_node", "module_node"] do
+    name = Corundum.Compiler.Namespaces.path_name(cp) || ""
+    acc = mentions(cp, lex, acc)
+    acc = if n["superclass"], do: n["superclass"] |> mentions(lex, acc) |> ancestor(name, n["superclass"]), else: acc
+    mentions(n["body"], if(lex == "", do: name, else: lex <> "::" <> name), acc)
+  end
+
+  defp mentions(%{"type" => "constant_path_node", "name" => c, "parent" => p}, lex, {names, anc}) when is_map(p) do
+    prefix = Corundum.Compiler.Namespaces.path_name(p) || :any
+    mentions(p, lex, {mention(names, c, {prefix, lex}), anc})
+  end
+
+  defp mentions(%{"type" => t, "name" => c} = n, lex, {names, anc}) when t in ["constant_read_node", "constant_path_node"],
+    do: n |> Map.delete("name") |> Map.delete("type") |> mentions(lex, {mention(names, c, {nil, lex}), anc})
+
+  defp mentions(%{"type" => "call_node", "name" => i, "arguments" => %{"arguments" => args}} = n, lex, acc) when i in ["include", "extend", "prepend"] do
+    acc = Enum.reduce(args, acc, &ancestor(&2, lex, &1))
+    n |> Map.delete("name") |> Map.delete("type") |> mentions(lex, acc)
+  end
+
+  defp mentions(%{} = node, lex, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> mentions(v, lex, acc) end)
+  defp mentions(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &mentions(&1, lex, &2))
+  defp mentions(_, _, acc), do: acc
+
+  defp mention(names, c, how), do: Map.update(names, c, MapSet.new([how]), &MapSet.put(&1, how))
+
+  defp ancestor({names, anc} = acc, name, node) do
+    case is_map(node) and Corundum.Compiler.Namespaces.path_name(node) do
+      a when is_binary(a) -> {names, Map.update(anc, last_name(name), MapSet.new([last_name(a)]), &MapSet.put(&1, last_name(a)))}
+      _ -> acc
+    end
+  end
+
+  defp last_name(path), do: path |> String.split("::") |> List.last()
+
+  # can a mention of `const` mean the one autoloaded from `path`: declared in a
+  # module that's around the mention (or one of those extends or includes), or
+  # that is what's written before it
+  defp mentioned?({names, anc}, const, path) do
+    case names do
+      %{^const => ms} ->
+        owners = Process.get({:corundum_autoload_in, const, path}, [""])
+        Enum.any?(ms, fn {prefix, lex} -> prefix == :any or Enum.any?(owners, &means?(&1, prefix, lex, anc)) end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp means?("", nil, _, _), do: true
+  defp means?(owner, nil, lex, anc),
+    do: lex == owner or String.starts_with?(lex, owner <> "::") or (lex != "" and inherits?(String.split(lex, "::"), last_name(owner), anc, MapSet.new()))
+
+  defp means?(owner, prefix, _, anc) do
+    prefix = String.trim_leading(prefix, "::")
+    owner == prefix or String.ends_with?(owner, "::" <> prefix) or inherits?([last_name(prefix)], last_name(owner), anc, MapSet.new())
+  end
+
+  defp inherits?([], _, _, _), do: false
+
+  defp inherits?([n | rest], target, anc, seen) do
+    if MapSet.member?(seen, n) do
+      inherits?(rest, target, anc, seen)
+    else
+      ups = Map.get(anc, n, MapSet.new())
+      MapSet.member?(ups, target) or inherits?(MapSet.to_list(ups) ++ rest, target, anc, MapSet.put(seen, n))
+    end
+  end
 
 
   # {statement with nested requires replaced by nil, [require nodes]}
@@ -595,14 +690,14 @@ defmodule Corundum.Loader do
                              "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
        when op in ~w(< <= > >= == !=) do
     ours = Corundum.Values.globals()["RUBY_VERSION"]
-    c = Version.compare(pad_version(ours), pad_version(v))
+    # (a comparison of strings, as Ruby makes it: `RUBY_VERSION < "3.4."`)
     case op do
-      "<" -> c == :lt
-      "<=" -> c != :gt
-      ">" -> c == :gt
-      ">=" -> c != :lt
-      "==" -> c == :eq
-      "!=" -> c != :eq
+      "<" -> ours < v
+      "<=" -> ours <= v
+      ">" -> ours > v
+      ">=" -> ours >= v
+      "==" -> ours == v
+      "!=" -> ours != v
     end
   end
 
@@ -652,6 +747,7 @@ defmodule Corundum.Loader do
     end
   end
 
+  defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
   defp static_defined_test(_), do: nil
 
   defp const_name(%{"type" => "constant_read_node", "name" => n}), do: n
@@ -690,11 +786,6 @@ defmodule Corundum.Loader do
   defp collect_consts(%{"type" => _} = n, lex, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> collect_consts(v, lex, acc) end)
   defp collect_consts(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_consts(&1, lex, &2))
   defp collect_consts(_, _lex, acc), do: acc
-
-  defp pad_version(v) do
-    parts = v |> String.split(".") |> Enum.take(3)
-    Enum.join(parts ++ List.duplicate("0", 3 - length(parts)), ".")
-  end
 
 
   defp required(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil,
@@ -834,7 +925,8 @@ defmodule Corundum.Loader do
   end
 
   defp gem_version(path) do
-    dir = path |> String.split("/lib/") |> hd() |> Path.basename()
+    # (…/lib/ruby/gems/4.0.0/gems/rack-3.2.4/lib/rack.rb: the last "gems")
+    dir = path |> String.split("/gems/") |> List.last() |> String.split("/") |> hd()
 
     case Regex.run(~r/-(\d+(?:\.\d+)*)(?:-[^-]+)?$/, dir) do
       [_, v] -> v |> String.split(".") |> Enum.map(&String.to_integer/1)

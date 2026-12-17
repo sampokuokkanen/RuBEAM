@@ -1,0 +1,44 @@
+
+# Corundum: Rails builds each controller an anonymous module of view helpers.
+# Modules are closed here, so a controller keeps the list of helper modules and
+# the names of its own methods that views may call; views ask that list.
+module AbstractController
+  module Helpers
+    class HelperSet # :nodoc:
+      attr_reader :modules, :controller_methods
+
+      def initialize(modules = [], controller_methods = [])
+        @modules = modules
+        @controller_methods = controller_methods
+      end
+
+      def include?(mod) = @modules.include?(mod)
+      def with_module(mod) = include?(mod) ? self : HelperSet.new([mod] + @modules, @controller_methods)
+      def with_methods(names) = HelperSet.new(@modules, @controller_methods | names)
+    end
+
+    module ClassMethods
+      def helper_method(*methods)
+        names = methods.flatten.map(&:to_sym)
+        self._helper_methods = (_helper_methods + names).freeze
+        self._helpers = _helpers.with_methods(names)
+      end
+
+      def helper(*args, &block)
+        raise NotImplementedError, "helper with a block isn't supported by Corundum: put the methods in a module" if block
+
+        set = _helpers
+        modules_for_helpers(args).each { |mod| set = set.with_module(mod) }
+        self._helpers = set
+      end
+
+      def clear_helpers
+        self._helpers = HelperSet.new([], _helper_methods)
+        default_helper_module! unless anonymous?
+      end
+
+      private
+        def define_helpers_module(klass, helpers = nil) = helpers || HelperSet.new
+    end
+  end
+end

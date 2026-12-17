@@ -15,7 +15,8 @@ class Module
     visibility = method_visibility(method)
     silence_redefinition_of_method(method)
     define_method(method, &block)
-    send(visibility, method)
+    # (methods defined at run time are public)
+    send(visibility, method) unless visibility == :public
   end
 
   # Replaces the existing singleton method definition, if there is one, with

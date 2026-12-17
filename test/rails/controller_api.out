@@ -1,0 +1,7 @@
+GET /users -> 200 [["content-type", "application/json; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "index"]] [{"id":1,"name":"ann"},{"id":2,"name":"bob"}]
+GET /users/1 -> 200 [["content-type", "application/json; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "show"]] {"id":1,"name":"ann"}
+GET /users/9 -> 404 [["content-type", "text/html"]] 
+POST /users -> 201 [["content-type", "application/json; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "create"]] {"name":"cy","keys":["name"]}
+DELETE /users/1 -> 204 [["x-after", "destroy"]] 
+GET /old -> 302 [["content-type", "text/html; charset=utf-8"], ["location", "http://example.org/users/1"], ["x-after", "old"]] 
+GET /plain?q=x -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "plain"]] hi GET x

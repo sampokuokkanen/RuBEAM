@@ -42,7 +42,7 @@ defmodule Corundum.Compiler.Structs do
         line = c["line"]
         own = run(body_list(c["body"]))
         name = c["name"] || last_name(c["constant_path"])
-        %{c | "superclass" => nil, "body" => %{"type" => "statements_node", "line" => line, "body" => generated(name, fields, kw?, own, line) ++ own}}
+        %{c | "superclass" => nil, "body" => %{"type" => "statements_node", "line" => line, "body" => members(name, fields, kw?, own, line)}}
     end
   end
 
@@ -162,6 +162,23 @@ defmodule Corundum.Compiler.Structs do
   defp iv(f), do: "@" <> safe(f)
   defp safe(f), do: f |> String.replace("?", "_p") |> String.replace("!", "_b")
 
+  # the generated methods and the class's own. One that overrides a member and
+  # calls super (`def model = super || default`) reaches it under a hidden name
+  defp members(name, fields, kw?, own, line) do
+    over = for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- own, Corundum.Compiler.Namespaces.calls_super?(d["body"]), into: MapSet.new(), do: n
+    gen = generated(name, fields, kw?, Enum.reject(own, &(&1["type"] == "def_node" and &1["name"] in over)), line)
+    over = MapSet.intersection(over, MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- gen, do: n))
+
+    Enum.map(gen, fn
+      %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: %{d | "name" => "__struct_" <> n}, else: d
+      st -> st
+    end) ++
+      Enum.map(own, fn
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: Corundum.Compiler.Namespaces.super_to_call(d, "__struct_" <> n), else: d
+        st -> st
+      end)
+  end
+
   # Data: immutable, built from keywords or positions (all required)
   defp generated(_name, fields, :data, own, line) do
     defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
@@ -265,10 +282,8 @@ defmodule Corundum.Compiler.Structs do
 
     # (`exclude_end?=` can't be written as a def: such members are set through []=)
     accessors =
-      for f <- fields, not MapSet.member?(defined, f) do
-        reader = "  def #{f} = #{iv(f)}"
-        if String.ends_with?(f, ["?", "!"]), do: reader, else: reader <> "\n  def #{f}=(value)\n    #{iv(f)} = value\n  end"
-      end
+      for(f <- fields, f not in defined, do: "  def #{f} = #{iv(f)}") ++
+        for f <- fields, (f <> "=") not in defined, not String.ends_with?(f, ["?", "!"]), do: "  def #{f}=(value)\n    #{iv(f)} = value\n  end"
 
     src =
       ["class Generated", "  def self.members = [#{syms}]"] ++

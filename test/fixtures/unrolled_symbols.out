@@ -1,0 +1,13 @@
+[:before, Symbol, [1]]
+[:after, Symbol, [2]]
+["up", String]
+:prepended
+1
+false
+true
+"lazy"
+nil
+[:loading, :decoding]
+"default_size"
+[:color, 3]
+"named"

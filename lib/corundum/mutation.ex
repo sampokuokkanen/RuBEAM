@@ -79,10 +79,10 @@ defmodule Corundum.Mutation do
     fix(defs, known, known, block_uses(defs, stmts))
   end
 
-  # Equality, hashing and printing are queries: never treated as mutating, even
+  # Operators: equality, arithmetic; hashing and printing are queries: never treated as mutating, even
   # when some class's version happens to touch state (it would make every
   # `a == b` in the program a mutating call)
-  @queries ~w(== != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
+  @queries ~w(+ - * / % ** | & ^ ~ ! < > <= >= == != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
 
   # per instance method: {name, does it use its block, its calls on self that get
   # a block: {name, the block's body, or :own for the method's own block}}
