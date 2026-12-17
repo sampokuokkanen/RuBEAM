@@ -12,7 +12,7 @@ defmodule Corundum.Klass do
   # includes: mixin modules (their methods are copied in; kept for is_a?/===)
   # own: names of the instance methods the class body itself defines (not
   # copied from a module), for instance_methods(false)
-  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil, privates: nil, params: %{}, sparams: %{}]
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil, privates: nil, params: %{}, sparams: %{}, module?: false]
 end
 
 defmodule Corundum.Method do
@@ -272,10 +272,18 @@ defmodule Corundum.Values do
     end
   end
 
+  def is_a?({:class, _}, c, _program) when c in ["Module", "Object", "Kernel", "BasicObject"], do: true
+  def is_a?({:class, k}, "Class", program), do: not module?(k, program)
+
   def is_a?(v, cname, program) do
     c = class_of(v)
     c == cname or cname in ancestors(c, program)
   end
+
+  @doc "is the class value `{:class, name}` a module"
+  def module?(name, _program) when name in ["Kernel", "Comparable", "Enumerable", "Math", "Process"], do: true
+  def module?(name, program), do: match?(%{^name => %{module?: true}}, program.classes)
+
   def subclass?(c, ancestor, program), do: ancestor in ancestors(c, program)
 
   @value_bases ["Hash", "Array", "String"]

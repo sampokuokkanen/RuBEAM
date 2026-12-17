@@ -42,6 +42,29 @@ defmodule Corundum.MethodTables do
   def responds?("Enumerator", m), do: MapSet.member?(@enumerator, m)
   def responds?(_, _), do: nil
 
+  # what every class and module answers; a class, these too
+  @public_object MapSet.new(~w(! != !~ <=> == === __id__ __send__ class clone define_singleton_method display dup enum_for eql?
+              equal? extend freeze frozen? hash inspect instance_eval instance_exec instance_of?
+              instance_variable_defined? instance_variable_get instance_variable_set instance_variables is_a?
+              itself kind_of? method methods nil? object_id private_methods protected_methods public_method
+              public_methods public_send remove_instance_variable respond_to? send singleton_class
+              singleton_method singleton_methods tap then to_enum to_s yield_self))
+  def public_object?(m), do: MapSet.member?(@public_object, m)
+
+  @module_methods MapSet.new(~w(< <= > >= alias_method ancestors attr attr_accessor attr_reader attr_writer autoload autoload?
+              class_eval class_exec class_variable_defined? class_variable_get class_variable_set class_variables
+              const_defined? const_get const_missing const_set const_source_location constants define_method
+              deprecate_constant include include? included_modules instance_method instance_methods
+              method_defined? module_eval module_exec name prepend private_class_method private_constant
+              private_instance_methods private_method_defined? protected_instance_methods
+              protected_method_defined? public_class_method public_constant public_instance_method
+              public_instance_methods public_method_defined? refinements remove_class_variable remove_method
+              set_temporary_name singleton_class? undef_method undefined_instance_methods))
+  def module?(m), do: MapSet.member?(@module_methods, m) or public_object?(m)
+  def class?(m), do: m in ~w(new allocate superclass subclasses attached_object) or module?(m)
+
+  def exception?(m), do: m in ~w(backtrace backtrace_locations cause detailed_message exception full_message message set_backtrace)
+
   # Object's, Kernel's and BasicObject's, private ones too
   @object MapSet.new(~w(! != !~ <=> == === Array Complex Float Hash Integer Pathname Rational String __callee__ __dir__ __id__
             __method__ __send__ ` abort at_exit autoload autoload? binding block_given? caller caller_locations catch

@@ -1,0 +1,8 @@
+[0, true, []]
+[1, true, [[:req, :a]]]
+[-2, true, [[:req, :a], [:opt, :b]]]
+[-1, true, [[:rest, :r]]]
+[-2, true, [[:req, :a], [:key, :k]]]
+[2, true, [[:req, :a], [:keyreq, :k]]]
+[-1, true, [[:keyrest, :o]]]
+[2, true, [[:req, :x], [:req, :y]]]

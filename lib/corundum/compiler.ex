@@ -590,6 +590,7 @@ defmodule Corundum.Compiler do
           superclass: c.sup,
           mod: c.mod,
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
+          module?: c[:module?] == true,
           params: Map.new(c.methods, fn {m, d} -> {m, param_list(d)} end),
           sparams: Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
@@ -1585,6 +1586,11 @@ defmodule Corundum.Compiler do
   defp assigned(%{"type" => "call_node", "name" => n, "block" => %{"type" => "block_node", "body" => body}} = node)
        when n in ["times", "upto", "downto", "each", "each_with_index", "each_char", "each_index", "reverse_each", "each_key", "each_value", "each_pair"],
        do: MapSet.union(assigned_children(Map.delete(node, "block")), assigned(body))
+  # `proc { x = 1 }`: made here, run elsewhere, as a lambda
+  defp assigned(%{"type" => "call_node", "name" => n, "receiver" => r, "block" => %{"type" => "block_node"}} = node)
+       when (n in ["proc", "lambda"] and r == nil) or (n == "new" and is_map(r) and :erlang.map_get("type", r) == "constant_read_node" and :erlang.map_get("name", r) == "Proc"),
+       do: assigned_children(Map.delete(node, "block"))
+
   # a block's writes to outer variables come back after the call (boxed; see with_break)
   defp assigned(%{"__sync" => %{}} = n), do: MapSet.put(assigned(Map.delete(n, "__sync")), "__self__")
 
@@ -2153,12 +2159,120 @@ defmodule Corundum.Compiler do
   end
 
 
+  # `[c.update(5), c.n]`, `f(x += 1, x)`, `"#{q.shift} #{q.size}"`: operands run in
+  # order. Elixir binds the elements of a list side by side, so when one
+  # changes a variable that a later one uses, they're evaluated one by one first
+  defp c(%{"type" => t} = n, ctx)
+       when t in ["array_node", "hash_node", "interpolated_string_node", "interpolated_symbol_node", "call_node", "super_node", "yield_node"] and
+              not is_map_key(n, "__ordered") do
+    n = Map.put(n, "__ordered", true)
+
+    case ordered(n) do
+      nil -> c(n, ctx)
+      {sets, n2} -> c(%{"type" => "parentheses_node", "line" => n["line"], "body" => %{"type" => "statements_node", "line" => n["line"], "body" => sets ++ [n2]}}, ctx)
+    end
+  end
+
   defp c(%{"type" => t, "line" => line} = n, ctx) do
     {q, ctx} = node(t, n, ctx)
     {annotate(q, line), ctx}
   end
 
   defp c(%{"type" => t} = n, ctx), do: node(t, n, ctx)
+
+  @inert ~w(integer_node float_node string_node symbol_node true_node false_node nil_node self_node constant_read_node
+            constant_path_node local_variable_read_node instance_variable_read_node lambda_node regular_expression_node block_argument_node)
+
+  defp ordered(n) do
+    ops = operands(n)
+
+    if match?([_, _ | _], ops) and Enum.any?(ops, fn {_, o} -> o["type"] not in @inert end) do
+      ws = Enum.map(ops, fn {_, o} -> if o["type"] in @inert, do: MapSet.new(), else: assigned(o) end)
+
+      # the last operand that changes what one after it uses
+      last =
+        ws
+        |> Enum.with_index()
+        |> Enum.filter(fn {w, i} ->
+          MapSet.size(w) > 0 and
+            Enum.any?(Enum.drop(Enum.zip(ops, ws), i + 1), fn {{_, o}, w2} -> not MapSet.disjoint?(w, w2) or uses_any?(o, w) end)
+        end)
+        |> List.last()
+
+      if last, do: order(n, ops, ws, elem(last, 1))
+    end
+  end
+
+  defp order(n, ops, ws, last) do
+    l = n["line"]
+
+    ops
+    |> Enum.take(last + 1)
+    |> Enum.with_index()
+    |> Enum.reduce({[], n}, fn {{path, o}, i}, {sets, n} ->
+      later = ws |> Enum.slice((i + 1)..last//1) |> Enum.reduce(MapSet.new(), &MapSet.union/2)
+
+      # (a variable nobody changes meanwhile stays itself: the method called may
+      # update it)
+      if o["type"] in @inert and not uses_any?(o, later) do
+        {sets, n}
+      else
+        t = "__op#{System.unique_integer([:positive])}"
+        {sets ++ [%{"type" => "local_variable_write_node", "name" => t, "value" => o, "line" => l}],
+         put_in(n, path, %{"type" => "local_variable_read_node", "name" => t, "line" => l})}
+      end
+    end)
+  end
+
+  # a node's operands in the order Ruby evaluates them, with their place in it
+  defp operands(%{"type" => "call_node", "name" => name} = n) do
+    # the receiver of a mutating call is where its result goes back to
+    recv = if n["receiver"] != nil and not mutator?(name), do: [{["receiver"], n["receiver"]}], else: []
+    recv ++ arg_operands(n)
+  end
+
+  defp operands(%{"type" => t} = n) when t in ["super_node", "yield_node"], do: arg_operands(n)
+  defp operands(%{"type" => "array_node", "elements" => es}), do: list_operands(es, ["elements"])
+  defp operands(%{"type" => "hash_node", "elements" => es}), do: list_operands(es, ["elements"])
+  defp operands(%{"parts" => ps}), do: ps |> Enum.with_index() |> Enum.map(fn {p, i} -> {["parts", Access.at(i)], p} end) |> Enum.flat_map(&part_operand/1)
+
+  defp part_operand({path, %{"type" => "embedded_statements_node", "statements" => %{"type" => "statements_node", "body" => [st]}}}),
+    do: [{path ++ ["statements", "body", Access.at(0)], st}]
+
+  defp part_operand({_, %{"type" => "string_node"}}), do: []
+  defp part_operand({path, p}), do: [{path, p}]
+
+  defp arg_operands(%{"arguments" => %{"arguments" => args}}) when is_list(args), do: list_operands(args, ["arguments", "arguments"])
+  defp arg_operands(_), do: []
+
+  defp list_operands(list, path) do
+    list
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {e, i} ->
+      at = path ++ [Access.at(i)]
+
+      case e do
+        %{"type" => "keyword_hash_node", "elements" => es} -> list_operands(es, at ++ ["elements"])
+        %{"type" => "assoc_node", "key" => k, "value" => v} when is_map(v) ->
+          if v["type"] == "implicit_node", do: [{at ++ ["value", "value"], v["value"]}], else: [{at ++ ["key"], k}, {at ++ ["value"], v}]
+        %{"type" => t, "expression" => %{} = x} when t == "splat_node" -> [{at ++ ["expression"], x}]
+        %{"type" => t, "value" => %{} = x} when t == "assoc_splat_node" -> [{at ++ ["value"], x}]
+        %{"type" => t} when t in ["splat_node", "assoc_splat_node", "block_argument_node", "forwarding_arguments_node"] -> []
+        _ -> [{at, e}]
+      end
+    end)
+  end
+
+  # reads one of these variables ("__self__": the object's state)
+  defp uses_any?(%{"type" => "local_variable_read_node", "name" => x}, names), do: MapSet.member?(names, x)
+  defp uses_any?(%{"type" => "def_node"}, _), do: false
+  defp uses_any?(%{"type" => t} = n, names) when t in ["self_node", "instance_variable_read_node", "super_node", "forwarding_super_node"],
+    do: MapSet.member?(names, "__self__") or uses_in?(n, names)
+  defp uses_any?(%{"type" => "call_node", "receiver" => nil} = n, names), do: MapSet.member?(names, "__self__") or uses_in?(n, names)
+  defp uses_any?(%{} = n, names), do: uses_in?(n, names)
+  defp uses_any?(l, names) when is_list(l), do: Enum.any?(l, &uses_any?(&1, names))
+  defp uses_any?(_, _), do: false
+  defp uses_in?(n, names), do: Enum.any?(n, fn {_, v} -> (is_map(v) or is_list(v)) and uses_any?(v, names) end)
 
   defp node("__q__", n, ctx), do: {n["q"], ctx}
   defp node("statements_node", n, ctx), do: c_list(n["body"], ctx, false)
@@ -4323,7 +4437,9 @@ defmodule Corundum.Compiler do
                                  "keywords" => [], "keyword_rest" => nil, "block" => nil}}
 
     body = %{"type" => "statements_node", "line" => l, "body" => prologue ++ body_list(b["body"])}
-    %{b | "parameters" => params, "body" => body}
+    # (what Proc#arity and #parameters answer)
+    told = %{ps | opt: Enum.map(ps.opt, fn {n, _} -> {n, nil} end), kw: Enum.map(ps.kw, fn {k, v} -> {k, if(v == :required, do: v)} end)}
+    Map.merge(b, %{"parameters" => params, "body" => body, "__params" => {told}})
   end
 
   # names parsed without their declaration: `__bargs` is the block's parameter
@@ -4458,7 +4574,7 @@ defmodule Corundum.Compiler do
       end
 
     f = quote(do: fn unquote(args) -> unquote(block(bind ++ [body])) end)
-    params = Macro.escape(%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil})
+    params = Macro.escape(elem(b["__params"] || {%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil}}, 0))
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter

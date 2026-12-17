@@ -436,6 +436,12 @@ defmodule Corundum.Desugar do
 
   defp simple_sclass_defs(_), do: nil
 
+  # `x.singleton_class.define_method(:m) { … }`: a class and its singleton
+  # class are the same value here
+  def run(%{"type" => "call_node", "name" => "define_method", "receiver" => %{"type" => "call_node", "name" => "singleton_class", "arguments" => nil, "block" => nil} = sc} = c) do
+    run(%{c | "name" => "define_singleton_method", "receiver" => sc["receiver"] || %{"type" => "self_node", "line" => c["line"]}})
+  end
+
   # `walk = ->(t) { … walk.call(x) … }`: a block captures values, and walk has
   # none yet when the lambda is made. It's made by a function given itself:
   #     walk = (mk = ->(mk2) { ->(t) { me = mk2.call(mk2); … me.call(x) … } }; mk.call(mk))

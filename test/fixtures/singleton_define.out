@@ -1,0 +1,8 @@
+["Post", :pop]
+["Post", 3]
+2
+["Sub", :pop]
+true
+false
+Err::Lost
+Err::Lost

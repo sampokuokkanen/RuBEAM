@@ -243,7 +243,7 @@ defmodule Corundum.Loader do
     if decls == [] do
       {stmts, seen}
     else
-      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, {%{}, %{}}))
+      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, {%{}, %{}}), statement_uses(stmts, 0))
     end
   end
 
@@ -261,7 +261,7 @@ defmodule Corundum.Loader do
   # what a file uses, looked at again after loading some of it: `A::B::C` is
   # found once the file of A has declared where B::C is
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{:uses, uses, pos} | forced]) do
-    case load_deps(uses, decls, pos, file, load_path, seen) do
+    case load_deps(uses, decls, pos, file, load_path, seen, elem(mentioned, 1)) do
       [] -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
       deps -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, deps ++ [{:uses, uses, pos} | forced])
     end
@@ -288,6 +288,8 @@ defmodule Corundum.Loader do
   end
 
   defp splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, {idx, _const, name}, path, at, forced?) do
+    seen0 = seen
+
     {loaded, seen} =
       case path do
         {:shim, src} -> expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, "shim:" <> name))
@@ -295,6 +297,10 @@ defmodule Corundum.Loader do
       end
 
     {loaded, more} = take_autoloads(loaded)
+    # what this file brought in, to find later where it went
+    loaded = loaded ++ [%{"type" => "nil_node", "line" => 1, "__files" => {MapSet.difference(seen, seen0)}}]
+    declared_at = at
+    at = if forced?, do: at, else: after_used(load_time_uses(loaded), stmts, decls, at, file, load_path, seen0, elem(mentioned, 1))
     {before, rest} = Enum.split(stmts, at)
     n = length(loaded)
     # everything after the insertion point moves down by n
@@ -305,7 +311,7 @@ defmodule Corundum.Loader do
       Map.new(ends, fn {k, e} -> {if(k >= at, do: k + n, else: k), if(e > at or (e == at and k != idx), do: e + n, else: e)} end)
 
     # a normal splice: the declaring statement's next file goes after this one
-    ends = if forced?, do: ends, else: Map.put(ends, idx, at + n)
+    ends = if forced? or at != declared_at, do: ends, else: Map.put(ends, idx, at + n)
     decls = shift.(decls) ++ more
     forced =
       Enum.map(forced, fn
@@ -314,63 +320,100 @@ defmodule Corundum.Loader do
         {{i, c, p}, pos} -> {{if(i >= at, do: i + n, else: i), c, p}, if(pos > at, do: pos + n, else: pos)}
       end)
 
-    # declared earlier and used by this file as it loads: before it
-    # last segment -> underscored full names
-    uses = load_time_uses(loaded)
-    forced = [{:uses, uses, at} | inner_uses(loaded, more, at)] ++ forced
+    # declared earlier and used by these files as they load
+    forced = statement_uses(loaded, at) ++ forced
 
     autoload_fix(before ++ loaded ++ rest, decls, ends, file, load_path, seen, mentioned_consts(loaded, mentioned), forced)
   end
 
-  defp load_time_uses(stmts) do
-    load_time_consts(stmts, [])
-    |> Enum.flat_map(&const_prefixes/1)
-    |> Enum.uniq()
-    |> Enum.group_by(&(&1 |> String.split("::") |> List.last()), &underscore(String.trim_leading(&1, "::")))
+  # A file mentioned only by code that runs later goes where it's declared, but
+  # after the files it uses as it loads, when those are loaded already (Request
+  # needs Mime, which a controller's file further down required)
+  defp after_used(uses, stmts, decls, at, file, load_path, seen, anc) do
+    used =
+      for {_, c, p} <- decls, ms = uses[c],
+          owners = Process.get({:corundum_autoload_in, c, p}, [""]),
+          Enum.any?(ms, fn {prefix, lex} -> Enum.any?(owners, &means?(&1, prefix, lex, anc)) end),
+          path = cached_resolve(p, file, load_path), path != nil, key = seen_key(path, p), MapSet.member?(seen, key),
+          into: MapSet.new(), do: key
+
+    if MapSet.size(used) == 0 do
+      at
+    else
+      stmts
+      |> Enum.with_index()
+      |> Enum.drop(at)
+      |> Enum.reduce(at, fn
+        {%{"__files" => {fs}}, i}, at -> if MapSet.disjoint?(fs, used), do: at, else: i + 1
+        _, at -> at
+      end)
+    end
   end
 
-  # files that declare autoloads and then use them as they load
-  # (`require "action_view"; require "action_view/view_paths"`): before the
-  # statement that does
-  defp inner_uses(_stmts, [], _at), do: []
+  # const -> [{what's written before it, the module it's written in}]
+  defp load_time_uses(stmts) do
+    for {name, lex} <- load_time_consts(stmts, []), reduce: %{} do
+      acc ->
+        name |> const_prefixes() |> Enum.reduce(acc, fn full, acc ->
+          {c, prefix} = full |> String.split("::") |> List.pop_at(-1)
+          use = if prefix == [], do: {nil, lex}, else: {Enum.join(prefix, "::"), lex}
+          Map.update(acc, c, MapSet.new([use]), &MapSet.put(&1, use))
+        end)
+    end
+  end
 
-  defp inner_uses(stmts, decls, at) do
-    first = decls |> Enum.map(&elem(&1, 0)) |> Enum.min()
-    names = Enum.map(decls, &elem(&1, 1))
-
-    for {st, j} <- Enum.with_index(stmts, at), j > first, uses = Map.take(load_time_uses([st]), names), uses != %{}, do: {:uses, uses, j}
+  # what each statement uses as it runs goes right before it, as Ruby's
+  # autoload does: the file may have required what declares it just above
+  defp statement_uses(stmts, at) do
+    for {st, j} <- Enum.with_index(stmts, at), uses = load_time_uses([st]), uses != %{}, do: {:uses, uses, j}
   end
 
   # A::B::C -> A, A::B, A::B::C
   defp const_prefixes("::" <> name), do: const_prefixes(name)
   defp const_prefixes(name), do: name |> String.split("::") |> Enum.scan(&(&2 <> "::" <> &1))
 
-  defp load_deps(uses, decls, at, file, load_path, seen) do
+  defp load_deps(uses, decls, at, file, load_path, seen, anc) do
     for {i, c, p} = d <- decls,
         # `autoload :Mime, "action_dispatch/http/mime_type"` at the top level
         # needs no module around it, so it may even be declared further down
         top? <- [MapSet.member?(Process.get(:corundum_top_autoloads, MapSet.new()), {c, p})],
         i < at or top?,
-        Enum.any?(Map.get(uses, c, []), &(p == &1 or String.ends_with?(p, "/" <> &1) or (top? and &1 == underscore(c)))),
+        owners = Process.get({:corundum_autoload_in, c, p}, [""]),
+        Enum.any?(Map.get(uses, c, []), fn {prefix, lex} -> Enum.any?(owners, &means?(&1, prefix, lex, anc)) end),
         dpath = cached_resolve(p, file, load_path), dpath != nil, not MapSet.member?(seen, seen_key(dpath, p)),
         do: {d, at}
   end
 
   # constants named by code run as the file loads: not method bodies, lambdas
   # (`if: -> { … }`), nor `ActiveSupport.on_load` blocks (run later)
-  defp load_time_consts(%{"type" => t}, acc) when t in ["def_node", "lambda_node"], do: acc
-  defp load_time_consts(%{"type" => "call_node", "name" => "on_load"} = c, acc), do: load_time_consts([c["receiver"], c["arguments"]], acc)
+  defp load_time_consts(n, acc, lex \\ "")
+  defp load_time_consts(%{"type" => t}, acc, _) when t in ["def_node", "lambda_node"], do: acc
+  defp load_time_consts(%{"type" => "call_node", "name" => "on_load"} = c, acc, lex), do: load_time_consts([c["receiver"], c["arguments"]], acc, lex)
 
-  defp load_time_consts(%{"type" => t} = n, acc) when t in ["constant_read_node", "constant_path_node"] do
-    case Corundum.Compiler.Namespaces.path_name(n) do
-      nil -> load_time_consts(Map.delete(n, "type"), acc)
-      name -> [name | acc]
+  # what a definition names is in the module around it: `module Tests` in
+  # ActiveModel::Lint isn't I18n's
+  defp load_time_consts(%{"type" => t, "constant_path" => cp} = n, acc, lex) when t in ["class_node", "module_node"] do
+    case Corundum.Compiler.Namespaces.path_name(cp) do
+      nil ->
+        load_time_consts(Map.delete(n, "type"), acc, lex)
+
+      name ->
+        full = if lex == "" or String.starts_with?(name, "::"), do: name, else: lex <> "::" <> name
+        acc = load_time_consts(n["superclass"], [{full, ""} | acc], lex)
+        load_time_consts(n["body"], acc, full)
     end
   end
 
-  defp load_time_consts(%{} = node, acc), do: Enum.reduce(node, acc, fn {_, v}, acc -> load_time_consts(v, acc) end)
-  defp load_time_consts(list, acc) when is_list(list), do: Enum.reduce(list, acc, &load_time_consts/2)
-  defp load_time_consts(_, acc), do: acc
+  defp load_time_consts(%{"type" => t} = n, acc, lex) when t in ["constant_read_node", "constant_path_node"] do
+    case Corundum.Compiler.Namespaces.path_name(n) do
+      nil -> load_time_consts(Map.delete(n, "type"), acc, lex)
+      name -> [{name, lex} | acc]
+    end
+  end
+
+  defp load_time_consts(%{} = node, acc, lex), do: Enum.reduce(node, acc, fn {_, v}, acc -> load_time_consts(v, acc, lex) end)
+  defp load_time_consts(list, acc, lex) when is_list(list), do: Enum.reduce(list, acc, &load_time_consts(&1, &2, lex))
+  defp load_time_consts(_, acc, _), do: acc
 
   defp seen_key({:shim, _}, name), do: "shim:" <> name
   defp seen_key(path, _), do: path

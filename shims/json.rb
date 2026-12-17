@@ -31,6 +31,10 @@ module JSON
   def self.dump(obj, *_rest) = generate(obj)
   def self.pretty_generate(obj, *_opts) = __native__(:JSON, :generate, __tree(obj), { "pretty" => true })
 
+  # what a generator passes to #to_json (ActiveSupport tells a direct call from
+  # JSON.generate's by it)
+  class State; end
+
   # core values as they are; anything else through its #to_json
   def self.__tree(obj)
     case obj
@@ -40,49 +44,67 @@ module JSON
       h
     when Array then obj.map { |x| __tree(x) }
     when String, Integer, Float, NilClass, TrueClass, FalseClass, Symbol, Fragment then obj
-    else Fragment.new(obj.to_json)
+    else Fragment.new(obj.to_json(State.new))
+    end
+  end
+end
+
+# Included, not defined on the classes, as the gem does: a module included later
+# (ActiveSupport's encoder) wins, and its super comes back here.
+module JSON
+  module GeneratorMethods
+    module Object
+      def to_json(*) = to_s.to_json
+    end
+
+    module Value
+      def to_json(*) = JSON.generate(self)
+    end
+
+    module Symbol
+      def to_json(*) = JSON.generate(to_s)
     end
   end
 end
 
 class Object
-  def to_json(*) = to_s.to_json
+  include JSON::GeneratorMethods::Object
 end
 
 class Hash
-  def to_json(*) = JSON.generate(self)
+  include JSON::GeneratorMethods::Value
 end
 
 class Array
-  def to_json(*) = JSON.generate(self)
+  include JSON::GeneratorMethods::Value
 end
 
 class String
-  def to_json(*) = JSON.generate(self)
-end
-
-class Symbol
-  def to_json(*) = JSON.generate(to_s)
+  include JSON::GeneratorMethods::Value
 end
 
 class Integer
-  def to_json(*) = to_s
+  include JSON::GeneratorMethods::Value
 end
 
 class Float
-  def to_json(*) = JSON.generate(self)
+  include JSON::GeneratorMethods::Value
 end
 
 class NilClass
-  def to_json(*) = "null"
+  include JSON::GeneratorMethods::Value
 end
 
 class TrueClass
-  def to_json(*) = "true"
+  include JSON::GeneratorMethods::Value
 end
 
 class FalseClass
-  def to_json(*) = "false"
+  include JSON::GeneratorMethods::Value
+end
+
+class Symbol
+  include JSON::GeneratorMethods::Symbol
 end
 
 module Kernel

@@ -1190,7 +1190,8 @@ defmodule Corundum.Builtins do
   defp klass(c, "respond_to?", [m | rest], _, env) do
     name = const_str(m)
     # (a top-level method is a private one of every object)
-    I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or name in ~w(new name to_s inspect class superclass ancestors instance_methods method_defined? const_get === == allocate)
+    I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
+      if(Values.module?(c, env.program), do: Corundum.MethodTables.module?(name), else: Corundum.MethodTables.class?(name))
   end
 
   defp klass("Dir", n, [p | _], blk, env) when n in ["foreach", "each_child"] do
@@ -2385,7 +2386,26 @@ defmodule Corundum.Builtins do
   defp prc(f, "lambda?", [], _, _) when not is_struct(f), do: match?({:symproc, _}, f)
   defp prc(_, "source_location", [], _, _), do: nil
   defp prc(%Proc{lambda: l}, "lambda?", [], _, _), do: l
-  defp prc(%Proc{params: ps}, "arity", [], _, _), do: length(ps.req)
+
+  defp prc(%Proc{params: ps} = pr, "arity", [], _, _) do
+    n = length(ps.req)
+    req_kw? = Enum.any?(ps.kw, &match?({_, :required}, &1))
+    n = if req_kw?, do: n + 1, else: n
+    opt_kw? = not req_kw? and (ps.kw != [] or ps.kwrest != nil)
+    # (a proc's optional arguments only count for a lambda: `proc { |a, b = 1| }` is -2, `proc { |a = 1| }` 0)
+    if ps.rest != nil or ((ps.opt != [] or opt_kw?) and (pr.lambda or (n > 0 and ps.opt != []))), do: -n - 1, else: n
+  end
+
+  defp prc(%Proc{params: ps} = pr, "parameters", [], _, _) do
+    name = fn k, n -> [{:sym, k}, {:sym, n}] end
+
+    Enum.map(ps.req, &name.(if(pr.lambda, do: "req", else: "opt"), &1)) ++
+      Enum.map(ps.opt, &name.("opt", elem(&1, 0))) ++
+      if(ps.rest, do: [name.("rest", ps.rest)], else: []) ++
+      Enum.map(ps.kw, fn {k, v} -> name.(if(v == :required, do: "keyreq", else: "key"), k) end) ++
+      if(ps.kwrest, do: [name.("keyrest", ps.kwrest)], else: []) ++
+      if(ps.block, do: [name.("block", ps.block)], else: [])
+  end
   # a compiled block doesn't keep its parameter list: arity unknown, as for |*a|
   defp prc(f, "arity", [], _, _) when is_function(f), do: -1
   defp prc(%Proc{lambda: true}, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Proc (lambda)>"
@@ -2556,6 +2576,7 @@ defmodule Corundum.Builtins do
   defp generic(r, n, [o], _, _) when n in ["eql?", "equal?"], do: r === o
   defp generic(r, "===", [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
   defp generic(r, "=~", [_], _, _), do: (_ = r; nil)
+  defp generic({:class, c}, "class", [], _, env), do: {:class, if(Values.module?(c, env.program), do: "Module", else: "Class")}
   defp generic(r, "class", [], _, _), do: {:class, Values.class_of(r)}
   # a class is an instance of its own and its superclasses' singleton classes
   defp generic({:class, k}, n, [{:class, "#<Class:" <> c}], _, env) when n in ["is_a?", "kind_of?"],
@@ -2798,7 +2819,7 @@ defmodule Corundum.Builtins do
 
   defp find_const(c, n, inherit?, env) do
     scopes =
-      if c == "Object" or not inherit? or String.contains?(n, "::"), do: [c], else: Values.ancestors(c, env.program) ++ ["Object"]
+      if c == "Object" or not inherit?, do: [c], else: Values.ancestors(c, env.program) ++ ["Object"]
 
     Enum.find_value(scopes, fn sc ->
       full = if(sc == "Object", do: n, else: sc <> "::" <> n)

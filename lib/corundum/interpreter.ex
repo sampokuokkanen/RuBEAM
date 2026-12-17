@@ -1619,6 +1619,6 @@ defmodule Corundum.Interpreter do
 
   # builtin values (and the value of `class X < Hash` instances): CRuby's method tables
   defp builtin_responds?(%Obj{ivars: %{__value__: inner}}, name, env), do: builtin_responds?(inner, name, env)
-  defp builtin_responds?(%Obj{}, _name, _env), do: false
+  defp builtin_responds?(%Obj{} = o, name, env), do: Corundum.MethodTables.exception?(name) and Values.is_a?(o, "Exception", env.program)
   defp builtin_responds?(v, name, _env), do: Corundum.MethodTables.responds?(Values.class_of(v), name) == true
 end
