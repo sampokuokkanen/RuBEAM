@@ -208,6 +208,7 @@ defmodule Corundum.Compiler do
   # each. Returns the quoted modules when asked for (keep?), or nil.
   defp compile_modules(stmts, ctx, env, file, keep?) do
     opts = Code.compiler_options()
+    {:min_heap_size, heap} = :erlang.system_info(:min_heap_size)
     # no_warn_undefined: siblings compiled in parallel aren't loaded yet, and
     # each "undefined module" warning scans the whole code path for a hint
     # ignore_module_conflict: or each new module is first searched for on disk
@@ -231,8 +232,10 @@ defmodule Corundum.Compiler do
 
       quoted =
         items
+        |> Enum.with_index()
         |> Task.async_stream(
-          fn item ->
+          fn {item, i} ->
+            :erlang.system_flag(:min_heap_size, compile_heap(i, length(items)))
             p = :persistent_term.get(key)
             for {k, v} <- p.dict, k not in [:"$ancestors", :"$initial_call", :"$callers"], do: Process.put(k, v)
 
@@ -275,10 +278,21 @@ defmodule Corundum.Compiler do
       if dump, do: File.write!(dump, :erlang.term_to_binary(quoted))
       if keep?, do: {:__block__, [], quoted}
     after
+      :erlang.system_flag(:min_heap_size, heap)
       :persistent_term.erase(key)
       Code.compiler_options(Map.take(opts, [:infer_signatures, :debug_info, :docs, :no_warn_undefined, :ignore_module_conflict, :module_definition]) |> Map.to_list())
     end
   end
+
+  # The heap, in words, a process starts with while the i-th biggest class is
+  # compiled. Elixir compiles each in a process it spawns, and growing from
+  # nothing to hundreds of MB, collecting on the way, was a third of the time.
+  # (It's a setting of the whole VM, so it may be a neighbour's: they're
+  # compiled in order of size. Small programs are left alone.)
+  defp compile_heap(_, n) when n < 200, do: 233
+  defp compile_heap(i, _) when i < 4, do: 16_000_000
+  defp compile_heap(i, _) when i < 100, do: 4_000_000
+  defp compile_heap(_, _), do: 2_000_000
 
   @doc false
   # Code.compile_quoted without Elixir's type checker around it: that looks up
