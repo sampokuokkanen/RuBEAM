@@ -454,6 +454,40 @@ defmodule CompilerTest do
                "true\nfalse\ntrue\ntrue\nfalse\n5\nnil\nnil\n\"Err\"\n\"m\"\n"
   end
 
+  test "super between extended modules and from a class's own method; an alias of an attr_reader named like a class method" do
+    {out, _} =
+      run_source(~S"""
+      module R
+        def mfh(a) = a.map { |x| x.to_s }
+      end
+      module CM2
+        def mfh(a) = super(a + [:z])
+      end
+      class B
+        extend R
+        extend CM2
+      end
+      class C
+        class << self
+          include R
+          def helper(*args) = mfh(args)
+        end
+        class << self
+          def mfh(a) = super(a + [:y])
+        end
+      end
+      class TP
+        attr_reader :virtual
+        def self.virtual(x) = "s#{x}"
+        def initialize(v) = @virtual = v
+        alias :to_s :virtual
+      end
+      p B.mfh([:a]), C.helper(:c), TP.new("t").to_s, "#{TP.new("u")}"
+      """)
+
+    assert out == "[\"a\", \"z\"]\n[\"c\", \"y\"]\n\"t\"\n\"u\"\n"
+  end
+
   test "other core methods can be redefined, and an included module's don't replace the core's" do
     {out, _} =
       run_source("""

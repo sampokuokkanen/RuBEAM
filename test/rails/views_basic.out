@@ -1,0 +1,45 @@
+GET /posts -> 200 text/html; charset=utf-8
+<!DOCTYPE html>
+<html>
+<head><title>Blog</title></head>
+<body>
+<h1>Posts (2)</h1>
+<ul>
+  <li class="cold">first &lt;post&gt; — 3</li>
+  <li class="hot">second &amp; last — 9</li>
+</ul>
+<div id="post-0"><a href="/posts/1">first &lt;post&gt;</a></div>
+<div id="post-1"><a href="/posts/2">second &amp; last</a></div>
+
+<p>12 votes</p>
+<b>raw</b>
+&lt;i&gt;escaped&lt;/i&gt;
+
+</body>
+</html>
+GET /posts/2 -> 200 text/html; charset=utf-8
+<!DOCTYPE html>
+<html>
+<head><title>Post: second &amp; last</title></head>
+<body>
+<h1>second &amp; last</h1>
+<div id="post-0"><a href="/posts/2">second &amp; last</a></div>
+
+
+</body>
+</html>
+GET /posts/empty -> 200 text/html; charset=utf-8
+<!DOCTYPE html>
+<html>
+<head><title>Blog</title></head>
+<body>
+<h1>Posts (0)</h1>
+<ul>
+</ul>
+
+<p>none</p>
+<b>raw</b>
+&lt;i&gt;escaped&lt;/i&gt;
+
+</body>
+</html>

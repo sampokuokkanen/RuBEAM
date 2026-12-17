@@ -32,6 +32,7 @@ defmodule Corundum.CLI do
   defp flags(["--interp" | rest], o), do: flags(rest, %{o | mode: :interp})
   defp flags(["--compile" | rest], o), do: flags(rest, %{o | mode: :compile})
   defp flags(["--show-elixir" | rest], o), do: flags(rest, %{o | show: true})
+  defp flags(["--views", dir | rest], o), do: flags(rest, Map.update(o, :views, [dir], &(&1 ++ [dir])))
   defp flags(["-I", dir | rest], o), do: flags(rest, %{o | load_path: o.load_path ++ [dir]})
   defp flags(["-I" <> dir | rest], o) when dir != "", do: flags(rest, %{o | load_path: o.load_path ++ [dir]})
   defp flags(rest, o), do: {o, rest}
@@ -64,18 +65,29 @@ defmodule Corundum.CLI do
   defp serve_flags([x | rest], port, host, acc), do: serve_flags(rest, port, host, acc ++ [x])
   defp serve_flags([], port, host, acc), do: {port, host, acc}
 
-  def run_file(path, opts \\ %{}),
-    do: run(fn -> path |> Parser.parse_file!() |> Corundum.Loader.expand(path, Map.get(opts, :load_path, [])) end, path, cache_opts(opts, {:file, Path.expand(path)}))
+  def run_file(path, opts \\ %{}) do
+    views = Corundum.Views.dirs(path, opts)
+
+    run(fn -> Process.put(:corundum_views, views); path |> Parser.parse_file!() |> Corundum.Loader.expand(path, Map.get(opts, :load_path, [])) end, path,
+      cache_opts(opts, {:file, Path.expand(path)}, views))
+  end
 
   def run_source(code, label \\ "-e", opts \\ %{}) do
     base = Path.expand(label)
-    run(fn -> code |> Parser.parse_string!(label) |> Corundum.Loader.expand(base, Map.get(opts, :load_path, [])) end, label, cache_opts(opts, {:src, base, code}))
+    views = Corundum.Views.dirs(base, opts)
+
+    run(fn -> Process.put(:corundum_views, views); code |> Parser.parse_string!(label) |> Corundum.Loader.expand(base, Map.get(opts, :load_path, [])) end, label,
+      cache_opts(opts, {:src, base, code}, views))
   end
 
   # compiled runs only (--interp and --show-elixir need the source)
-  defp cache_opts(opts, entry) do
+  # (the view directories and their templates' names are part of the key: a
+  # template added or removed compiles again; edits are seen as a file's are)
+  defp cache_opts(opts, entry, views) do
+    key_entry = if views == [], do: entry, else: {entry, views, Enum.map(Corundum.Views.templates(views), &elem(&1, 0))}
+
     if Map.get(opts, :cache) && Map.get(opts, :mode, :auto) != :interp && !Map.get(opts, :show),
-      do: Map.merge(opts, %{cache_key: Corundum.Cache.key(entry, Map.get(opts, :load_path, [])), cache_entry: entry}),
+      do: Map.merge(opts, %{cache_key: Corundum.Cache.key(key_entry, Map.get(opts, :load_path, [])), cache_entry: entry}),
       else: opts
   end
 

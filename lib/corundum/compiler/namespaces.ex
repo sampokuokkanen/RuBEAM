@@ -730,11 +730,30 @@ defmodule Corundum.Compiler.Namespaces do
                m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table), do: full) ++
             Enum.flat_map(included, &Map.get(hooks, &1, []))
 
+        ext_defs = for x <- Enum.uniq(extended), d <- Map.get(table, x, []), d["type"] == "def_node", do: d
+        ext_names = MapSet.new(ext_defs, & &1["name"])
+
+        # own `def self.x` calling super into an extended module's x: chained
+        # after it, like a later module's (as with include)
+        {own_super, body} =
+          Enum.split_with(body, fn
+            %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} = d ->
+              MapSet.member?(ext_names, n) and calls_super?(d["body"])
+
+            _ ->
+              false
+          end)
+
         own_s = MapSet.new(for %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} <- body, do: n)
 
         class_methods =
-          for x <- Enum.uniq(extended), d <- Map.get(table, x, []), d["type"] == "def_node", not MapSet.member?(own_s, d["name"]),
-              do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+          (for(d <- ext_defs, not MapSet.member?(own_s, d["name"]), do: Map.put(d, "__copied", true)) ++
+             Enum.map(own_super, &(&1 |> Map.merge(%{"receiver" => nil, "__copied" => true, "__own" => true}))))
+          |> chain_copied_supers()
+          |> Enum.map(fn d ->
+            d = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+            if d["__own"], do: Map.drop(d, ["__own", "__copied"]), else: d
+          end)
 
         body =
           Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend"}, &1)) ++ class_methods
@@ -1417,6 +1436,16 @@ defmodule Corundum.Compiler.Namespaces do
 
   # final?: false while a class's reopenings aren't merged yet (an alias of a
   # method defined in another one waits for final_aliases)
+  defp attr_named?(stmts, name) do
+    Enum.any?(stmts, fn
+      %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => args}} when k in ~w(attr_reader attr_accessor attr) ->
+        Enum.any?(args, &(&1["type"] in ["symbol_node", "string_node"] and &1["unescaped"] == name))
+
+      _ ->
+        false
+    end)
+  end
+
   defp aliases(stmts, final? \\ true) do
     key = fn d -> {d["receiver"] != nil, d["name"]} end
     drop = fn out, k -> Enum.reject(out, &(match?(%{"type" => "def_node"}, &1) and key.(&1) == k)) end
@@ -1463,6 +1492,9 @@ defmodule Corundum.Compiler.Namespaces do
                 # `class << self; alias_method :create, :new; def new(name) …`:
                 # the alias keeps the original constructor (a forwarder to it)
                 singleton and old == "new" and cur[{true, "new"}] == nil -> nil
+                # (an instance alias of an attr_reader isn't the class method
+                # of that name: TemplatePath's `alias to_s virtual`)
+                not singleton and attr_named?(stmts, old) -> cur[{false, old}]
                 true ->
                   cur[{singleton, old}] || cur[{not singleton, old}]
               end

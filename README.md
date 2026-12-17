@@ -320,6 +320,33 @@ matching a path takes about 0.5 µs, with 400 routes as with 1,600.
 helpers) print what CRuby prints. URL helpers are methods of `routes.url_helpers`; including that
 module into a class isn't supported yet, and dispatch to controllers is untested.
 
+## Views: ERB compiled with the program
+
+Rails compiles a template the first time it's rendered: Erubi turns it into Ruby source, and
+`module_eval` makes that a method of the view class. Here every `.erb` file under `app/views`
+(next to the main file or `config.ru`) and under each `--views DIR` is translated while the program
+loads, and becomes a method of `ActionView::Base` compiled with everything else.
+`ActionView::Template` runs that method instead of compiling (`lib/corundum/views.ex`). The
+translation follows Erubi as Rails sets it up, so pages are byte for byte what CRuby renders.
+
+Output is iodata, as in Phoenix. Template text and `<%= %>` values go straight to the output
+buffer through natives, and the buffer's content is a nested list that is joined once.
+`ActionView::OutputBuffer` is one object however many copies refer to it (`Corundum::Holder`), so
+`capture`, `content_for` and `with_output_buffer` swap and restore it as in Rails. Views are
+holders too: an `@title` set in a template is seen by the layout.
+
+Rails compiles a template once per set of local names. Here there's one method: a bare name the
+template doesn't assign (`post`) is read from `local_assigns` when it's there, and is a method
+call otherwise. Classes are closed, so there's no view class per controller. The app's own
+`…Helper` modules and the modules given to `helper` are included into `ActionView::Base`, as
+Rails' default `helper :all` would have them on every controller. Each `helper_method` becomes a
+view method that calls the controller. A controller's layout is found by a method reading
+`layout`, its conditions and the implied name, instead of one generated per class.
+
+`test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
+and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
+error line numbers, and templates added while the server runs.
+
 ## Native shims: gems with C extensions
 
 A Ruby C extension is written against libruby (mutable objects with identity, Ruby's GC, calls

@@ -1583,6 +1583,8 @@ defmodule Corundum.Interpreter do
   def to_s(v, env) do
     case call(v, "to_s", [], nil, nil, env) do
       s when is_binary(s) -> s
+      # a String subclass's to_s is itself (SafeBuffer)
+      %Obj{ivars: %{__value__: s}} when is_binary(s) -> s
       _ -> inspect_value(v, env)
     end
   end

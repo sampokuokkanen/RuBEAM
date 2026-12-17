@@ -1,0 +1,15 @@
+<h1>Posts (<%= @posts.size %>)</h1>
+<ul>
+<% @posts.each do |post| %>
+  <li class="<%= post[:votes] > 5 ? "hot" : "cold" %>"><%= post[:title] %> — <%= post[:votes] %></li>
+<% end %>
+</ul>
+<%= render partial: "posts/post", collection: @posts %>
+<% if @posts.empty? %>
+<p>none</p>
+<% else %>
+<p><%= pluralize_votes(@posts.sum { |p| p[:votes] }) %></p>
+<% end %>
+<%== "<b>raw</b>" %>
+<%= "<i>escaped</i>" %>
+<%# a comment %>

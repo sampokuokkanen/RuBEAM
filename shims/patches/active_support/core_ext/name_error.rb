@@ -3,6 +3,15 @@
 # Corundum: activesupport 8.1.4.1's core_ext/name_error.rb (MIT), with
 # Module#name called directly (no UnboundMethod#bind_call).
 class NameError
+  # (Corundum's NameError keeps only its message: the receiver isn't known, and
+  # the name is the message's last constant or method)
+  def receiver = raise(ArgumentError, "no receiver is available")
+
+  def name
+    m = message.match(/(?:uninitialized constant (?:\S*::)?|undefined (?:local variable or )?method ')(\w+[?!=]?)/)
+    m && m[1].to_sym
+  end
+
   # Extract the name of the missing constant from the exception message.
   def missing_name
     message = respond_to?(:original_message) ? original_message : self.message

@@ -376,6 +376,10 @@ defmodule Corundum.Builtins do
 
   def new_builtin("String", [], _, _), do: ""
   def new_builtin("String", [s], _, _) when is_binary(s), do: s
+  # a String subclass's value (SafeBuffer.new(other_buffer))
+  def new_builtin("String", [%Obj{ivars: %{__value__: s}}], _, _) when is_binary(s), do: s
+  # (encoding: / capacity: options)
+  def new_builtin("String", [s, {:hash, _}], blk, env), do: new_builtin("String", [s], blk, env)
   # A bare Object.new has no state to be a value of: it's the sentinel idiom
   # (`STOP = Object.new`), which relies on identity, so each one is distinct.
   def new_builtin("Object", [], _, _), do: %Obj{class: "Object", ivars: %{__identity__: make_ref()}}

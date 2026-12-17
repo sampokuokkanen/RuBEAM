@@ -41,6 +41,7 @@ defmodule Corundum.Loader do
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
+    stmts = if MapSet.member?(seen, "corundum/views"), do: stmts ++ Corundum.Views.helpers(stmts), else: stmts
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
     |> Corundum.Desugar.run()
@@ -129,6 +130,11 @@ defmodule Corundum.Loader do
             :builtin ->
               {[], seen}
 
+            :views ->
+              if MapSet.member?(seen, "corundum/views"),
+                do: {[], seen},
+                else: expand_stmts(Corundum.Views.stmts(Process.get(:corundum_views, [])), file, load_path, MapSet.put(seen, "corundum/views"))
+
             {:shim, src} ->
               key = "shim:" <> name
 
@@ -190,6 +196,9 @@ defmodule Corundum.Loader do
   @line_unit 1_000_000
   # (files)
   @big_program 200
+
+  @doc "parse options for a file of the program that isn't required (a template)"
+  def file_opts(path), do: [offset: line_offset(path), signatures: false]
 
   defp line_offset(path) do
     files = files()
@@ -901,6 +910,9 @@ defmodule Corundum.Loader do
   # C-extension gems with no shim: as if not installed, so optional requires
   # (`require "msgpack" rescue LoadError`) take their fallback
   @c_extension_gems ~w(msgpack)
+
+  # the program's ERB templates, compiled with it (Corundum.Views)
+  defp resolve("require", "corundum/views", _file, _load_path), do: :views
 
   defp resolve("require", name, file, load_path) do
     case Corundum.Native.shim(name) do

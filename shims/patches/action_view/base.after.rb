@@ -9,3 +9,13 @@ module ActionView
     def compiled_method_container = self.class
   end
 end
+
+# A view is one object for the templates and helpers that render with it (an
+# `@title` set in a template is seen by its layout), as in Ruby.
+require "corundum/holder"
+
+module ActionView
+  class Base
+    include Corundum::Holder
+  end
+end
