@@ -37,6 +37,7 @@ defmodule Corundum.Native.Server do
       do: IO.puts(:stderr, "Corundum listening on http://#{host}:#{actual} (#{System.schedulers_online()} acceptors)")
 
     Corundum.Native.SharedMap.share(handler)
+    Corundum.Timing.memory("serving")
     server = self()
     # the handler's code and env live in this process's module/persistent_term
     # state; connection processes only need the closure itself

@@ -521,7 +521,9 @@ defmodule Corundum.Runtime do
   def write_through(_env, _outer, _r, _new, _kind, m), do: temp_mutation_error(m)
 
   defp memo_ivar(memo, %Obj{class: c}, r, env) do
-    Enum.find_value(Corundum.Values.ancestors(c, env.program), &memo[{&1, r}])
+    Corundum.MethodCache.static(env.program, {:memo_ivar, c, r}, fn ->
+      Enum.find_value(Corundum.Values.ancestors(c, env.program), &memo[{&1, r}])
+    end)
   end
 
   def temp_mutation_error(name),

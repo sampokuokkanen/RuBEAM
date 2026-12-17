@@ -109,6 +109,8 @@ defmodule Corundum.Native.SQLite do
 
   def close(db) do
     if not closed(db) do
+      if stmt = get_state(db, :total_changes, nil), do: NIF.release(db, stmt)
+      :ets.delete(table(), {db, :total_changes})
       ok!(NIF.close(db))
       put_state(db, :closed, true)
     end
@@ -122,7 +124,18 @@ defmodule Corundum.Native.SQLite do
 
   def changes(db), do: value!(NIF.changes(db))
 
-  def total_changes(db), do: hd(query_row(db, "select total_changes()"))
+  # (asked around every query: its statement is kept with the connection)
+  def total_changes(db) do
+    stmt =
+      case get_state(db, :total_changes, nil) do
+        nil -> tap(prepare(db, "select total_changes()"), &put_state(db, :total_changes, &1))
+        stmt -> stmt
+      end
+
+    [n] = step(db, stmt)
+    ok!(NIF.reset(stmt))
+    n
+  end
 
   def last_insert_rowid(db), do: value!(NIF.last_insert_rowid(db))
 

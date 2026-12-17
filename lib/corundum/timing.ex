@@ -11,6 +11,22 @@ defmodule Corundum.Timing do
     end
   end
 
+  @doc "The VM's memory by kind, on stderr, when CORUNDUM_TIME is set."
+  def memory(at) do
+    if System.get_env("CORUNDUM_TIME") do
+      m = :erlang.memory()
+      pt = :persistent_term.info()
+      mb = fn b -> "#{div(b, 1_048_576)} MB" end
+
+      IO.puts(:stderr, "[memory] #{at}: total #{mb.(m[:total])}, code #{mb.(m[:code])}, processes #{mb.(m[:processes])}, binaries #{mb.(m[:binary])}, " <>
+        "ets #{mb.(m[:ets])}, persistent_term #{mb.(pt.memory)} (#{pt.count}), atoms #{mb.(m[:atom])}")
+
+      for p <- Process.list() |> Enum.sort_by(&-elem(Process.info(&1, :memory) || {0, 0}, 1)) |> Enum.take(3),
+          [memory: b, registered_name: n, initial_call: c] <- [Process.info(p, [:memory, :registered_name, :initial_call])],
+          do: IO.puts(:stderr, "[memory]   #{inspect(p)} #{inspect(n)} #{inspect(c)} #{mb.(b)}")
+    end
+  end
+
   @doc """
   Run `fun` with a sampling profiler on this process when CORUNDUM_PROFILE is
   set: every millisecond, what it's in. Prints the share of samples each
