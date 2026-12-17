@@ -237,7 +237,7 @@ defmodule Corundum.Compiler do
               Code.with_diagnostics(fn ->
                 try do
                   {gen, m} = :timer.tc(fn -> generate(item, p) end)
-                  {us, beams} = :timer.tc(fn -> m |> split_module() |> compile_split(file) end)
+                  {us, beams} = :timer.tc(fn -> compile_one(m, file) end)
                   if System.get_env("CORUNDUM_TIME_MODS") && gen + us > 500_000,
                     do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
                   {:beams, beams, if(keep? or dump != nil, do: m)}
@@ -272,120 +272,10 @@ defmodule Corundum.Compiler do
     end
   end
 
-  # A module is compiled on one core, and the Erlang optimizer's time grows faster
-  # than a module does: ActiveRecord::Base, 3,500 functions, took three times as
-  # long as the next one, with everything else waiting for it. The bigger
-  # functions of a big module move to modules of their own, compiled in
-  # parallel, and leave a call there in their place. All the calls between
-  # functions stay calls to the module they came from.
-  @split_over 400_000
-  @part_words 200_000
-  @move_over 300
-
-  defp split_module({:defmodule, meta, [al, [do: body]]} = m) do
-    mod = module_atom(al)
-    {defs, rest} = body |> flat_block() |> Enum.split_with(&match?({k, _, [_, _]} when k in [:def, :defp], &1))
-    # (every part has an env/0 of its own)
-    {own, defs} = Enum.split_with(defs, &(elem(&1, 0) == :defp))
-
-    if :erts_debug.flat_size(defs) > @split_over and Enum.all?(own, &(def_id(&1) == {:env, 0})) do
-      groups = Enum.group_by(defs, &def_id/1)
-      sizes = Map.new(groups, fn {id, ds} -> {id, :erts_debug.flat_size(ds)} end)
-      moved = sizes |> Enum.filter(fn {_, s} -> s > @move_over end) |> Enum.sort_by(fn {id, s} -> {-s, id} end)
-      n = max(div(moved |> Enum.map(&elem(&1, 1)) |> Enum.sum(), @part_words), 1)
-
-      # biggest first, each to the part with the least in it
-      parts =
-        Enum.reduce(moved, Map.new(1..n, &{&1, {0, []}}), fn {id, size}, parts ->
-          {i, {total, ids}} = Enum.min_by(parts, fn {i, {total, _}} -> {total, i} end)
-          Map.put(parts, i, {total + size, [id | ids]})
-        end)
-
-      names = MapSet.new(Map.keys(groups))
-      part_of = for {i, {_, ids}} <- parts, id <- ids, into: %{}, do: {id, Module.concat(mod, "Part#{i}__")}
-
-      modules =
-        for {i, {_, ids}} <- parts, ids != [] do
-          moved = for id <- ids, d <- groups[id], do: to_remote(d, mod, names)
-          {:defmodule, meta, [Module.concat(mod, "Part#{i}__"), [do: {:__block__, [], rest ++ own ++ moved}]]}
-        end
-
-      # (clauses in their old order, a moved function where its first one was)
-      {kept, _} =
-        Enum.flat_map_reduce(defs, MapSet.new(), fn d, seen ->
-          id = {name, arity} = def_id(d)
-
-          cond do
-            part_of[id] == nil -> {[d], seen}
-            id in seen -> {[], seen}
-            true ->
-              args = Macro.generate_arguments(arity, nil)
-              {[quote(do: def(unquote(name)(unquote_splicing(args)), do: unquote(part_of[id]).unquote(name)(unquote_splicing(args))))], MapSet.put(seen, id)}
-          end
-        end)
-
-      [{:defmodule, meta, [al, [do: {:__block__, [], rest ++ own ++ kept}]]} | modules]
-    else
-      [m]
-    end
-  end
-
-  defp module_atom(m) when is_atom(m), do: m
-  defp module_atom({:__aliases__, _, parts}), do: Module.concat(parts)
-
-  defp flat_block({:__block__, _, l}), do: Enum.flat_map(l, &flat_block/1)
-  defp flat_block(nil), do: []
-  defp flat_block(q), do: [q]
-
-  defp def_id({_, _, [{:when, _, [head | _]}, _]}), do: def_id({:def, [], [head, nil]})
-  defp def_id({_, _, [{name, _, args}, _]}), do: {name, if(is_list(args), do: length(args), else: 0)}
-
-  # a function's body, for another module: calls to its neighbours name the module
-  defp to_remote({k, meta, [head, body]}, mod, names) do
-    body =
-      Macro.prewalk(body, fn
-        {:__MODULE__, _, c} when is_atom(c) -> mod
-        {:&, m1, [{:/, m2, [{f, m3, c}, n]}]} = q when is_atom(f) and is_atom(c) and is_integer(n) ->
-          if {f, n} in names, do: {:&, m1, [{:/, m2, [{{:., m3, [mod, f]}, [no_parens: true] ++ m3, []}, n]}]}, else: q
-        {f, m1, args} = q when is_atom(f) and is_list(args) ->
-          if {f, length(args)} in names, do: {{:., m1, [mod, f]}, m1, args}, else: q
-        q -> q
-      end)
-
-    {k, meta, [head, body]}
-  end
-
   # Code.compile_quoted without Elixir's type checker around it: that looks up
   # every module a module calls, on disk when it isn't compiled yet, one at a
   # time through the code server, to warn about code nobody wrote
   defp compile_one(m, file), do: :elixir_compiler.quoted(m, file, fn _, _ -> :ok end)
-
-  defp compile_split([m], file), do: compile_one(m, file)
-
-  defp compile_split(modules, file) do
-    modules
-    |> Task.async_stream(
-      fn m ->
-        Code.with_diagnostics(fn ->
-          try do
-            {:ok, compile_one(m, file)}
-          rescue
-            e -> {:error, e, __STACKTRACE__}
-          end
-        end)
-      end,
-      timeout: :infinity,
-      max_concurrency: System.schedulers_online()
-    )
-    |> Enum.flat_map(fn
-      {:ok, {{:ok, beams}, _}} ->
-        beams
-
-      {:ok, {{:error, e, st}, diags}} ->
-        for d <- diags, d.severity == :error, do: IO.puts(:stderr, "  line #{inspect(d.position)}: #{d.message}")
-        reraise e, st
-    end)
-  end
 
   defp generate(item, %{stmts: stmts, ctx: ctx, env: env}) do
     quoted =
