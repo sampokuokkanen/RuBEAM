@@ -9,14 +9,15 @@ defmodule Corundum.Native.Thread do
   alias Corundum.{Interpreter, RubyError}
 
   def start(blk, args) do
+    Corundum.Native.SharedMap.share({blk, args})
     owner = self()
 
-    spawn(fn ->
+    work = fn ->
       ref = Process.monitor(owner)
 
       outcome =
         try do
-          {:ok, Interpreter.call_block(blk, args, nil)}
+          {:ok, Corundum.Native.SharedMap.share(Interpreter.call_block(blk, args, nil))}
         rescue
           e in RubyError -> {:raise, e.value}
           e -> {:raise, %Corundum.Obj{class: "StandardError", ivars: %{"@message": Exception.message(e)}}}
@@ -27,7 +28,9 @@ defmodule Corundum.Native.Thread do
 
       Process.put(:corundum_thread_done, true)
       answer(outcome, owner, ref)
-    end)
+    end
+
+    :erlang.spawn_opt(work, min_heap_size: 100_000)
   end
 
   defp answer(outcome, owner, ref) do

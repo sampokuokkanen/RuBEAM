@@ -1,39 +1,40 @@
-# concurrent-ruby's Concurrent::Map, for Corundum. Values are immutable and
-# processes share nothing, so a plain map is already thread-safe. A map passed
-# around is a copy: one used as a cache (`Map.new { |h, k| h[k] = compute(k) }`)
-# computes the value on a miss without keeping it in the caller's copy.
+# concurrent-ruby's Concurrent::Map, for Corundum: an identity (see
+# Corundum::Native::SharedMap), so what's put in it through one reference is
+# there through every other, and in every process once it's reachable from a
+# constant or a class.
 module Concurrent
   class Map
     include Enumerable
 
     def initialize(options = nil, &default)
-      @h = {}
+      @map = __native__(:SharedMap, :new)
       @default = default
     end
 
     def [](key)
-      if @h.key?(key)
-        @h[key]
-      elsif @default
-        @default.call(self, key)
-      end
+      v = __native__(:SharedMap, :get, @map, key)
+      return v unless v == :__missing__
+
+      @default ? @default.call(self, key) : nil
     end
 
     def []=(key, value)
-      @h[key] = value
+      __native__(:SharedMap, :put, @map, key, value)
     end
 
-    def put(key, value) = (self[key] = value)
+    def put(key, value) = __native__(:SharedMap, :put, @map, key, value)
     def get(key) = self[key]
-    def key?(key) = @h.key?(key)
-    def value?(value) = @h.value?(value)
-    def keys = @h.keys
-    def values = @h.values
-    def size = @h.size
-    def empty? = @h.empty?
+    def key?(key) = __native__(:SharedMap, :get, @map, key) != :__missing__
+    def value?(value) = values.include?(value)
+    def keys = __native__(:SharedMap, :keys, @map)
+    def to_h = __native__(:SharedMap, :to_h, @map)
+    def values = to_h.values
+    def size = __native__(:SharedMap, :size, @map)
+    def empty? = size == 0
 
     def fetch(key, default = nil)
-      return @h[key] if @h.key?(key)
+      v = __native__(:SharedMap, :get, @map, key)
+      return v unless v == :__missing__
       return yield(key) if block_given?
       return default unless default.nil?
 
@@ -41,68 +42,93 @@ module Concurrent
     end
 
     def fetch_or_store(key, default = nil)
-      return @h[key] if @h.key?(key)
+      v = __native__(:SharedMap, :get, @map, key)
+      return v unless v == :__missing__
 
-      @h[key] = block_given? ? yield(key) : default
+      __native__(:SharedMap, :put_new, @map, key, block_given? ? yield(key) : default)
     end
 
     def compute_if_absent(key)
-      return @h[key] if @h.key?(key)
+      v = __native__(:SharedMap, :get, @map, key)
+      return v unless v == :__missing__
 
-      @h[key] = yield
+      __native__(:SharedMap, :put_new, @map, key, yield)
     end
 
     def compute_if_present(key)
-      return nil unless @h.key?(key)
+      v = __native__(:SharedMap, :get, @map, key)
+      return nil if v == :__missing__
 
-      v = yield(@h[key])
-      v.nil? ? @h.delete(key) : (@h[key] = v)
+      __keep(key, yield(v))
     end
 
     def compute(key)
-      v = yield(@h[key])
-      v.nil? ? @h.delete(key) : (@h[key] = v)
+      v = __native__(:SharedMap, :get, @map, key)
+      __keep(key, yield(v == :__missing__ ? nil : v))
     end
 
     def merge_pair(key, value)
-      v = @h.key?(key) ? yield(@h[key]) : value
-      v.nil? ? @h.delete(key) : (@h[key] = v)
+      v = __native__(:SharedMap, :get, @map, key)
+      __keep(key, v == :__missing__ ? value : yield(v))
     end
 
     def put_if_absent(key, value)
-      return @h[key] if @h.key?(key)
+      v = __native__(:SharedMap, :get, @map, key)
+      return v unless v == :__missing__
 
-      @h[key] = value
+      __native__(:SharedMap, :put, @map, key, value)
       nil
     end
 
     def get_and_set(key, value)
-      old = @h[key]
-      @h[key] = value
-      old
+      v = __native__(:SharedMap, :get, @map, key)
+      __native__(:SharedMap, :put, @map, key, value)
+      v == :__missing__ ? nil : v
     end
 
     def replace_if_exists(key, value)
-      return nil unless @h.key?(key)
+      v = __native__(:SharedMap, :get, @map, key)
+      return nil if v == :__missing__
 
-      old = @h[key]
-      @h[key] = value
-      old
+      __native__(:SharedMap, :put, @map, key, value)
+      v
     end
 
-    def delete(key) = @h.delete(key)
-    def clear = (@h = {}; self)
+    def delete(key) = __native__(:SharedMap, :delete, @map, key)
+
+    def clear
+      __native__(:SharedMap, :clear, @map)
+      self
+    end
 
     def each_pair(&block)
-      @h.each_pair(&block)
+      to_h.each_pair(&block)
       self
     end
 
     def each(&block) = each_pair(&block)
-    def each_key(&block) = @h.each_key(&block)
-    def each_value(&block) = @h.each_value(&block)
-    def key(value) = @h.key(value)
-    def to_h = @h.dup
-    def inspect = "#<Concurrent::Map entries=#{@h.size} default_proc=#{@default.inspect}>"
+    def each_key(&block) = keys.each(&block)
+    def each_value(&block) = values.each(&block)
+    def key(value) = to_h.key(value)
+
+    def dup
+      m = Concurrent::Map.new(&@default)
+      to_h.each_pair { |k, v| m.put(k, v) }
+      m
+    end
+
+    def clone(freeze: nil) = dup
+
+    def inspect = "#<Concurrent::Map entries=#{size} default_proc=#{@default.inspect}>"
+
+    private
+      def __keep(key, v)
+        if v.nil?
+          __native__(:SharedMap, :delete, @map, key)
+          nil
+        else
+          __native__(:SharedMap, :put, @map, key, v)
+        end
+      end
   end
 end

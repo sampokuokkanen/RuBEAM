@@ -6,7 +6,7 @@ defmodule Corundum.Interpreter do
   Locals can be *rebound* in their own scope (like Elixir), but blocks see a
   frozen snapshot of the scope they were created in.
   """
-  alias Corundum.{Env, Obj, Proc, Method, RubyError, Builtins, Values}
+  alias Corundum.{Env, Obj, Proc, Method, RubyError, Builtins, Values, MethodCache}
 
   @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if)
   @not_setters ~w(== != <= >= === =~ !)
@@ -989,7 +989,20 @@ defmodule Corundum.Interpreter do
     end
   end
 
-  def user_method({:class, c}, name, program, allow_private) do
+  def user_method({:class, c}, name, %{main: _} = program, allow_private),
+    do: MethodCache.method(program, {:class, c, name, allow_private}, name, fn -> find_class_method(c, name, program, allow_private) end)
+
+  def user_method({:class, c}, name, program, allow_private), do: find_class_method(c, name, program, allow_private)
+
+  def user_method(recv, name, %{main: _} = program, allow_private) do
+    c = Values.class_of(recv)
+    MethodCache.method(program, {:instance, c, name, allow_private}, name, fn -> find_instance_method(c, name, program, allow_private) end)
+  end
+
+  def user_method(recv, name, program, allow_private), do: find_instance_method(Values.class_of(recv), name, program, allow_private)
+
+  # (a method defined at run time: {:dynamic_in, the class whose table has it, entry})
+  defp find_class_method(c, name, program, allow_private) do
     find_in_chain(c, program, fn k ->
       Map.get(k.smethods, name) || (is_map_key(program, :main) && Corundum.Runtime.dyn_method(program, Corundum.Runtime.singleton_key(k.name), name))
     end) ||
@@ -999,10 +1012,9 @@ defmodule Corundum.Interpreter do
       nil
   end
 
-
-  def user_method(recv, name, program, allow_private) do
+  defp find_instance_method(c, name, program, allow_private) do
     found =
-      find_in_chain(Values.class_of(recv), program, fn k ->
+      find_in_chain(c, program, fn k ->
         # (a method defined at boot replaces an attr of the same name:
         # `attr_accessor :primary_key` then `define_method(:primary_key)`)
         Map.get(k.methods, name) ||

@@ -277,8 +277,13 @@ defmodule Corundum.Values do
 
   def is_a?(v, cname, program) do
     c = class_of(v)
-    c == cname or cname in ancestors(c, program)
+    c == cname or descends?(c, cname, program)
   end
+
+  defp descends?(c, cname, %{main: _} = program),
+    do: Corundum.MethodCache.static(program, {:is_a, c, cname}, fn -> cname in ancestors(c, program) end)
+
+  defp descends?(c, cname, program), do: cname in ancestors(c, program)
 
   @doc "is the class value `{:class, name}` a module"
   def module?(name, _program) when name in ["Kernel", "Comparable", "Enumerable", "Math", "Process"], do: true

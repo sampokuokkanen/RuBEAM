@@ -1,0 +1,38 @@
+make 1
+2
+2
+make 2
+4
+4
+make 3
+6
+6
+[:a]
+1
+1
+["x"]
+["x", "y"]
+["x", "z"]
+true
+nil
+5
+make 9
+18
+1
+["x", "z", "thread"]
+1
+false
+nil
+1
+nil
+4
+2
+nil
+7
+["x", 7]
+["z", nil]
+["thread", 1]
+["n", 4]
+[7, nil, 1, 4]
+0
+true

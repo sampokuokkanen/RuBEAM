@@ -25,7 +25,7 @@ defmodule Corundum.Native do
               "Cell" => Corundum.Native.Cell, "SQLite" => Corundum.Native.SQLite,
               "Marshal" => Corundum.Native.Marshal, "Pool" => Corundum.Native.Pool,
               "Thread" => Corundum.Native.Thread, "Routes" => Corundum.Native.Routes,
-              "Holder" => Corundum.Holder}
+              "Holder" => Corundum.Holder, "SharedMap" => Corundum.Native.SharedMap}
 
   @shim_dir Path.expand("../../shims", __DIR__)
   # shims/cgi/escape.rb answers `require "cgi/escape"`
@@ -63,6 +63,11 @@ defmodule Corundum.Native do
   def shim(name), do: Map.get(@shims, name)
 
   def shims, do: Map.keys(@shims)
+
+  @doc "{module, function} of a native known while compiling, called directly; or nil"
+  def target(mod, fun, arity) do
+    with %{^mod => m} <- @modules, {:module, _} <- Code.ensure_loaded(m), f = String.to_atom(fun), true <- function_exported?(m, f, arity), do: {m, f}, else: (_ -> nil)
+  end
 
   @doc "`__native__(:Mod, :fun, args...)`"
   def call([{:sym, mod}, {:sym, fun} | args]) do

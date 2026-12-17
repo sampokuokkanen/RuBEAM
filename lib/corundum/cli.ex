@@ -154,6 +154,9 @@ defmodule Corundum.CLI do
   # what the boot compiled (module_eval) joins the cache entry, even when the
   # run then fails
   defp run_main(main, opts) do
+    # (8 MB to start with: a big program spent half its time collecting garbage
+    # from a heap that kept being shrunk to fit)
+    Process.flag(:min_heap_size, 1_000_000)
     Corundum.Timing.phase("run", fn -> Corundum.Timing.profile(fn -> main.run() end) end)
   after
     if opts[:cache_key], do: Corundum.Cache.store_evals(main)

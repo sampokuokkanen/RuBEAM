@@ -2748,7 +2748,13 @@ defmodule Corundum.Compiler do
   # native shims (Corundum.Native): `__native__(:Mod, :fun, args...)`
   defp node("call_node", %{"receiver" => nil, "name" => "__native__", "block" => nil} = n, ctx) do
     {aq, nil, ctx} = c_args(n["arguments"], ctx)
-    {quote(do: Corundum.Native.call(unquote(aq))), ctx}
+
+    with [{:sym, mod}, {:sym, fun} | rest] when is_binary(mod) and is_binary(fun) <- aq,
+         {m, f} <- Corundum.Native.target(mod, fun, length(rest)) do
+      {quote(do: unquote(m).unquote(f)(unquote_splicing(rest))), ctx}
+    else
+      _ -> {quote(do: Corundum.Native.call(unquote(aq))), ctx}
+    end
   end
 
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into

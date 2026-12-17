@@ -152,8 +152,10 @@ defmodule Corundum.Runtime do
     * {:fn, mod, fun, mutating?} — compiled from source text (Corundum.Eval)
   """
   def put_dyn(main, c, name, entry) do
+    Corundum.Native.SharedMap.share(entry)
     key = {:corundum_dm, main, c}
     :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
+    Corundum.MethodCache.changed()
     {:sym, name}
   end
 
@@ -162,7 +164,7 @@ defmodule Corundum.Runtime do
     key = {:corundum_dm, main, c}
 
     case :persistent_term.get(key, %{}) do
-      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); true)
+      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); Corundum.MethodCache.changed(); true)
       _ -> false
     end
   end
@@ -178,13 +180,14 @@ defmodule Corundum.Runtime do
   def dyn_include(main, c, m) do
     key = {:corundum_dinc, main, c}
     :persistent_term.put(key, [m | List.delete(:persistent_term.get(key, []), m)])
+    Corundum.MethodCache.changed()
   end
 
   def dyn_method(program, c, name) do
     main = program.main
 
     case :persistent_term.get({:corundum_dm, main, c}, nil) do
-      %{^name => e} -> {:dynamic, e}
+      %{^name => e} -> {:dynamic_in, c, e}
       _ ->
         # (and what boot defined on a module it includes: a concern's
         # `module_eval "def …"` from its own class methods)
@@ -560,7 +563,7 @@ defmodule Corundum.Runtime do
 
   def set_civar(main, {:class, c}, name, v) do
     key = {:corundum_civar, main, c, name}
-    if :persistent_term.get(key, :__unset) !== v, do: :persistent_term.put(key, v)
+    if :persistent_term.get(key, :__unset) !== v, do: :persistent_term.put(key, Corundum.Native.SharedMap.share(v))
     v
   end
 
@@ -722,7 +725,7 @@ defmodule Corundum.Runtime do
     if :persistent_term.get(key, @undef) != @undef,
       do: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
 
-    :persistent_term.put(key, v)
+    :persistent_term.put(key, Corundum.Native.SharedMap.share(v))
     v
   end
 
@@ -730,7 +733,7 @@ defmodule Corundum.Runtime do
   # for these hoisted statements, which run before anything can read the value.
   def const_mutate(env, main, name, op, args) do
     {ret, new, _} = mutating(env, const_get(main, name), op, args, nil, nil)
-    :persistent_term.put({main, name}, new)
+    :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(new))
     ret
   end
 
@@ -772,7 +775,7 @@ defmodule Corundum.Runtime do
                 Process.delete({:corundum_forcing, name})
               end
 
-            :persistent_term.put({main, name}, v)
+            :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(v))
             v
         end
 

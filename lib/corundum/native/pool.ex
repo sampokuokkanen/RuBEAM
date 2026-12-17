@@ -62,7 +62,7 @@ defmodule Corundum.Native.Pool do
     case ConnectionPool.checkout(pid, [self()], queue: false, timeout: :infinity) do
       {:ok, ref, _mod, _at, state} ->
         Process.put({:corundum_pool_ref, key}, ref)
-        [state && Holder.import(state)]
+        [state && Holder.take(state)]
 
       {:error, %ConnectionError{}} ->
         nil
@@ -121,8 +121,7 @@ defmodule Corundum.Native.Pool do
   @doc "Give the connection back; its state leaves this process."
   def checkin(key, adapter) do
     if ref = Process.delete({:corundum_pool_ref, key}) do
-      state = Holder.export(adapter)
-      Holder.forget(state)
+      state = Holder.give(adapter)
       DBConnection.Holder.put_state(ref, state)
       DBConnection.Holder.checkin(ref)
       notify(key)
@@ -134,7 +133,7 @@ defmodule Corundum.Native.Pool do
   @doc "Drop the checked-out connection: the pool starts over with an empty slot."
   def discard(key, adapter) do
     if ref = Process.delete({:corundum_pool_ref, key}) do
-      if adapter, do: Holder.forget(Holder.export(adapter))
+      if adapter, do: Holder.drop_held(adapter)
       DBConnection.Holder.disconnect(ref, ConnectionError.exception(message: "removed from the pool", severity: :debug))
       notify(key)
     end
@@ -221,6 +220,7 @@ defmodule Corundum.Native.Pool do
     def connect(_opts), do: {:ok, nil}
     def checkout(state), do: {:ok, state}
     def ping(state), do: {:ok, state}
+    def disconnect(_err, {adapter, _}), do: (Corundum.Holder.erase_base(adapter); :ok)
     def disconnect(_err, _state), do: :ok
   end
 end

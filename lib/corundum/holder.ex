@@ -10,7 +10,7 @@ defmodule Corundum.Holder do
   connection, its transactions. The model is Ecto's: DBConnection gives a
   process a `pool_ref`, keeps the connection's state in a table behind it, and
   each operation reads the state there and writes it back. As there, the state
-  belongs to one process at a time; `export/1` and `import/1` move it when a
+  belongs to one process at a time; `give/1` and `take/1` move it when a
   connection goes to or from its pool.
 
   Only programs with such a class have holder-aware instance variable code
@@ -87,6 +87,8 @@ defmodule Corundum.Holder do
   set. A process that changes it changes its own copy.
   """
   def publish(v) do
+    Corundum.Native.SharedMap.share(v)
+
     for {id, st} <- collect(v, %{}) do
       :persistent_term.put({:corundum_holder, id}, st)
       Process.delete({:corundum_holder, id})
@@ -96,17 +98,121 @@ defmodule Corundum.Holder do
   end
 
   # --- moving between processes -------------------------------------------
-  @doc "The object with the state of every holder reachable from it."
-  def export(v), do: {v, collect(v, %{})}
+  # A connection's state is big (types, schema, configuration) and goes to the
+  # pool and back for every request, nearly all of it unchanged. So the first
+  # time it's given back it is published as the base, read by every process
+  # without copying, and from then on only what differs from the base travels.
+  # When the difference has grown (statements prepared since), it becomes part
+  # of a new base: rarely, as replacing one makes the VM scan every process.
+  @rebase_words 20_000
 
-  @doc "Install an exported object's state in this process."
-  def import({v, states}) do
-    Enum.each(states, fn {id, st} -> Process.put({:corundum_holder, id}, st) end)
+  @doc """
+  Take the state of v (and of every holder reachable from it) out of this
+  process, for another one to `take/1`.
+  """
+  def give(%Obj{ivars: %{__holder__: root}} = v) do
+    case Process.delete({:corundum_held, root}) do
+      nil ->
+        publish_base(v, root, @rebase_words)
+        {v, %{}}
+
+      {ids, limit} = held ->
+        delta = changes(ids)
+
+        if map_size(delta) > 0 and :erts_debug.flat_size(delta) > limit do
+          publish_base(v, root, limit * 2)
+          {v, %{}}
+        else
+          Corundum.Native.SharedMap.share(delta)
+          forget(held, delta)
+          {v, delta}
+        end
+    end
+  end
+
+  @doc "Install what `give/1` returned in this process."
+  def take({%Obj{ivars: %{__holder__: root}} = v, delta}) do
+    Process.put({:corundum_held, root}, :persistent_term.get({:corundum_base, root}))
+
+    for {id, {changed, dropped}} <- delta do
+      st = :persistent_term.get({:corundum_holder, id}, %{}) |> Map.merge(changed) |> Map.drop(dropped)
+      Process.put({:corundum_holder, id}, st)
+    end
+
     v
   end
 
-  @doc "Remove an exported object's state from this process."
-  def forget({_, states}), do: Enum.each(states, fn {id, _} -> Process.delete({:corundum_holder, id}) end)
+  @doc "Remove v's state from this process for good (a connection that's closed)."
+  def drop_held(%Obj{ivars: %{__holder__: root}} = v) do
+    case Process.delete({:corundum_held, root}) do
+      nil -> for {id, _} <- collect(v, %{}), do: Process.delete({:corundum_holder, id})
+      {ids, _} = held -> forget(held, changes(ids)); erase_base(v)
+    end
+
+    nil
+  end
+
+  @doc "Remove the base of a connection that's gone."
+  def erase_base(%Obj{ivars: %{__holder__: root}}) do
+    with {ids, _} <- :persistent_term.get({:corundum_base, root}, nil) do
+      :persistent_term.erase({:corundum_base, root})
+      for id <- ids, do: :persistent_term.erase({:corundum_holder, id})
+    end
+
+    nil
+  end
+
+  defp publish_base(v, root, limit) do
+    Corundum.Native.SharedMap.share(v)
+    old = case :persistent_term.get({:corundum_base, root}, nil) do
+      {ids, _} -> ids
+      nil -> []
+    end
+
+    # (a holder another owner published, like a route set, stays its own)
+    own = for {id, st} <- collect(v, %{}), id in old or Process.get({:corundum_holder, id}) != nil, do: {id, st}
+
+    for {id, st} <- own do
+      :persistent_term.put({:corundum_holder, id}, st)
+      Process.delete({:corundum_holder, id})
+    end
+
+    ids = Enum.map(own, &elem(&1, 0))
+    for id <- old -- ids, do: :persistent_term.erase({:corundum_holder, id})
+    :persistent_term.put({:corundum_base, root}, {ids, limit})
+  end
+
+  defp forget({ids, _}, delta) do
+    for id <- ids, do: Process.delete({:corundum_holder, id})
+    for {id, _} <- delta, do: Process.delete({:corundum_holder, id})
+  end
+
+  # id => {instance variables set since the base, those removed}
+  defp changes(ids), do: Enum.reduce(ids, %{}, &changed/2)
+
+  defp changed(id, delta) do
+    with false <- is_map_key(delta, id), st when st != nil <- Process.get({:corundum_holder, id}) do
+      base = :persistent_term.get({:corundum_holder, id}, %{})
+      set = :maps.filter(fn k, v -> not match?(%{^k => ^v}, base) end, st)
+      gone = for {k, _} <- base, not is_map_key(st, k), do: k
+
+      if set == %{} and gone == [] do
+        delta
+      else
+        # what's new may hold holders the base doesn't know
+        Enum.reduce(inner(set, []), Map.put(delta, id, {set, gone}), &changed/2)
+      end
+    else
+      _ -> delta
+    end
+  end
+
+  defp inner(%Obj{ivars: %{__holder__: id}}, acc), do: [id | acc]
+  defp inner(%_{} = s, acc), do: inner(Map.from_struct(s), acc)
+  defp inner(m, acc) when is_map(m), do: :maps.fold(fn k, v, acc -> inner(v, inner(k, acc)) end, acc, m)
+  defp inner([h | t], acc), do: inner(t, inner(h, acc))
+  defp inner(t, acc) when is_tuple(t), do: t |> Tuple.to_list() |> inner(acc)
+  defp inner(_, acc), do: acc
 
   defp collect(%Obj{ivars: %{__holder__: id} = iv}, seen) do
     if is_map_key(seen, id) do

@@ -1003,7 +1003,7 @@ defmodule Corundum.Builtins do
   defp klass(c, "instance_method", [name], _, env) do
     n = Corundum.Runtime.method_name(name, env)
 
-    case I.user_method(%Obj{class: c}, n, env.program, true) || Corundum.Runtime.dyn_method(env.program, c, n) do
+    case I.user_method(%Obj{class: c}, n, env.program, true) || Corundum.MethodCache.plain(Corundum.Runtime.dyn_method(env.program, c, n)) do
       nil -> err("NameError", "undefined method '#{n}' for class '#{c}'")
       m -> {:unbound_method, c, n, m}
     end
@@ -1102,7 +1102,7 @@ defmodule Corundum.Builtins do
 
   defp klass(c, "const_set", [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))
-    :persistent_term.put({env.program.main, full}, v)
+    :persistent_term.put({env.program.main, full}, Corundum.Native.SharedMap.share(v))
     v
   end
   defp klass(c, "===", [x], _, env), do: Values.is_a?(x, c, env.program)
@@ -1170,7 +1170,7 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp klass("Process", "pid", [], _, _), do: :erlang.phash2(self())
+  defp klass("Process", "pid", [], _, _), do: List.to_integer(:os.getpid())
   # the hierarchy is closed: known from the program. While the program runs
   # its definitions (boot), a class counts once its definition has run, as in
   # Ruby (`reload_schema_from_cache` walks the subclasses defined so far);

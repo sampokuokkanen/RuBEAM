@@ -36,6 +36,7 @@ defmodule Corundum.Native.Server do
     if opts["quiet"] != true,
       do: IO.puts(:stderr, "Corundum listening on http://#{host}:#{actual} (#{System.schedulers_online()} acceptors)")
 
+    Corundum.Native.SharedMap.share(handler)
     server = self()
     # the handler's code and env live in this process's module/persistent_term
     # state; connection processes only need the closure itself
@@ -100,7 +101,7 @@ defmodule Corundum.Native.Server do
   defp connection(sock, server, handler) do
     case read_request(sock) do
       {:ok, req} ->
-        {status, headers, body} = respond(handler, req)
+        {status, headers, body} = respond_apart(handler, req)
         keep? = keep_alive?(req)
         :ok = send_response(sock, req, status, headers, body, keep?)
         send(server, :served)
@@ -242,6 +243,24 @@ defmodule Corundum.Native.Server do
 
   # ---------------------------------------------------------------------------
   # the app
+
+  # Each request runs in a process of its own: all it made (Rails makes a lot)
+  # goes at once when it ends, most often without a garbage collection, and
+  # nothing is left over for the connection's next request.
+  defp respond_apart(handler, req) do
+    me = self()
+    tag = make_ref()
+    {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: 500_000])
+
+    receive do
+      {^tag, resp} ->
+        Process.demonitor(mon, [:flush])
+        resp
+
+      {:DOWN, ^mon, :process, ^pid, why} ->
+        error_response("request process ended: #{inspect(why)}")
+    end
+  end
 
   defp respond(handler, req) do
     {peer_ip, _} = req.peer
