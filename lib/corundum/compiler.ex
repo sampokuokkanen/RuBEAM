@@ -118,7 +118,7 @@ defmodule Corundum.Compiler do
     }
 
     main_stmts = Enum.reject(stmts, &(&1["type"] in ["def_node", "class_node"]))
-    analysis = vec_analysis(ctx, main_stmts)
+    analysis = Corundum.Timing.phase("array analysis", fn -> vec_analysis(ctx, main_stmts) end)
 
     ctx = %{
       ctx
@@ -1954,7 +1954,9 @@ defmodule Corundum.Compiler do
         for {c, info} <- ctx.classes, {m, d} <- info.smethods, do: {{c, "self." <> m}, {:s, c}, body_list(d["body"]), params.(d)}
 
     init = Map.new(scopes, fn {k, _, _, _} -> {k, {MapSet.new(), MapSet.new()}} end)
-    vec_fix(scopes, init, ctx, 0)
+    sets = scopes |> Enum.map(&vec_facts(&1, ctx)) |> vec_fix(init, 0)
+    for {{:corundum_vec_targets, _, _, _} = k, _} <- Process.get(), do: Process.delete(k)
+    sets
   end
 
   # Per scope: {all vec-mode names, params to convert on entry}.
@@ -1962,40 +1964,61 @@ defmodule Corundum.Compiler do
   #     -> vec-mode; params among them are converted on entry
   #   * tolerant params: indexed or forwarded anywhere else -> vec-mode codegen
   #     (accept a vec as-is, still work on lists) but no entry conversion
-  defp vec_fix(scopes, sets, ctx, n) do
+  #
+  # What a body says doesn't change from one round to the next, so it's read
+  # once (vec_facts); a round only asks again which parameters accept a vec.
+  defp vec_fix(facts, sets, n) do
     full = Map.new(sets, fn {k, {all, _}} -> {k, all} end)
+    names = fn {indexed, passed} -> for({params, x} <- passed, Enum.all?(params, fn {key, p} -> MapSet.member?(full[key] || MapSet.new(), p) end), into: indexed, do: x) end
 
     new =
-      Map.new(scopes, fn {k, scope, body, params} ->
-        loops = Enum.flat_map(body, &loops_in/1)
-        in_loops = MapSet.new(Enum.flat_map(loops, &(indexed_names(&1) ++ passed_names(&1, scope, full, ctx))))
-
-        anywhere =
-          MapSet.new(Enum.flat_map(body, &(indexed_names(&1) ++ passed_names(&1, scope, full, ctx))))
-
-        tolerant = MapSet.intersection(anywhere, params)
+      Map.new(facts, fn {k, in_loops, anywhere, params} ->
+        in_loops = names.(in_loops)
+        tolerant = MapSet.intersection(names.(anywhere), params)
         {k, {MapSet.union(in_loops, tolerant), MapSet.intersection(in_loops, params)}}
       end)
 
-    if new == sets or n > 20, do: new, else: vec_fix(scopes, new, ctx, n + 1)
+    if new == sets or n > 20, do: new, else: vec_fix(facts, new, n + 1)
   end
 
-  # Locals passed (inside this loop) to a vec-accepting parameter.
-  defp passed_names(%{"type" => t}, _, _, _) when t in @no_descend, do: []
+  # {scope key, what its loops index and pass on, what the whole body does, params}
+  defp vec_facts({k, scope, body, params}, ctx) do
+    facts = fn nodes -> {MapSet.new(Enum.flat_map(nodes, &indexed_names/1)), Enum.uniq(Enum.flat_map(nodes, &passed_names(&1, scope, ctx)))} end
+    {k, facts.(Enum.flat_map(body, &loops_in/1)), facts.(body), params}
+  end
 
-  defp passed_names(%{"type" => "call_node", "receiver" => nil, "block" => nil, "arguments" => %{"arguments" => args}} = n, scope, sets, ctx) do
-    targets = call_targets(n["name"], scope, ctx)
+  # Locals passed (inside this loop) to a method's parameter, which may accept a
+  # vec: [{that parameter in each method the call can reach, name}]
+  defp passed_names(%{"type" => t}, _, _) when t in @no_descend, do: []
+
+  defp passed_names(%{"type" => "call_node", "receiver" => nil, "block" => nil, "arguments" => %{"arguments" => args}} = n, scope, ctx) do
+    locals = for {%{"type" => "local_variable_read_node", "name" => x}, k} <- Enum.with_index(args), do: {x, k}
+    targets = if locals != [], do: positional_targets(n["name"], scope, ctx), else: []
 
     own =
-      for {%{"type" => "local_variable_read_node", "name" => x}, k} <- Enum.with_index(args),
-          accepts?(targets, k, sets),
-          do: x
+      for {x, k} <- locals, targets != [], ps = Enum.map(targets, fn {key, ps} -> {key, Enum.at(ps, k)} end),
+          Enum.all?(ps, &elem(&1, 1)), do: {ps, x}
 
-    own ++ Enum.flat_map(Types.children(n), &passed_names(&1, scope, sets, ctx))
+    own ++ Enum.flat_map(Types.children(n), &passed_names(&1, scope, ctx))
   end
 
-  defp passed_names(%{} = n, scope, sets, ctx), do: Enum.flat_map(Types.children(n), &passed_names(&1, scope, sets, ctx))
-  defp passed_names(_, _, _, _), do: []
+  defp passed_names(%{} = n, scope, ctx), do: Enum.flat_map(Types.children(n), &passed_names(&1, scope, ctx))
+  defp passed_names(_, _, _), do: []
+
+  # call_targets, as [{scope key, its positional parameters}] ([] where it has
+  # others too), remembered: finding them looks at every class
+  defp positional_targets(name, scope, ctx) do
+    key = {:corundum_vec_targets, ctx.main, scope, name}
+
+    Process.get(key) ||
+      tap(
+        Enum.map(call_targets(name, scope, ctx), fn {k, d} ->
+          ps = Corundum.Interpreter.params(d["parameters"])
+          {k, if(ps.rest == nil and ps.kw == [] and ps.kwrest == nil, do: positional(ps), else: [])}
+        end),
+        &Process.put(key, &1)
+      )
+  end
 
   # Every method an implicit-self call `name(...)` from `scope` can reach, as
   # [{scope_key, def}], or [] when it can't be resolved statically.
@@ -2019,7 +2042,7 @@ defmodule Corundum.Compiler do
 
     cond do
       Enum.all?(found, &match?({:method, _}, &1)) and found != [] ->
-        Enum.map(found, fn {:method, o} -> {{o.name, name}, o.methods[name]} end) |> Enum.uniq()
+        Enum.map(found, fn {:method, o} -> {{o.name, name}, o.methods[name]} end) |> Enum.uniq_by(&elem(&1, 0))
 
       Enum.all?(found, &is_nil/1) ->
         call_targets(name, :top, ctx)
