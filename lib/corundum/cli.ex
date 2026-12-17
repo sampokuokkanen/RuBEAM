@@ -166,7 +166,7 @@ defmodule Corundum.CLI do
 
   defp try_compile(ast, label, opts) do
     main = opts[:cache_key] && Corundum.Cache.main_module(opts[:cache_key])
-    {main, quoted, diags} = Compiler.compile!(ast, label, main)
+    {main, quoted, diags} = Compiler.compile!(ast, label, main, opts[:show] == true)
 
     if opts[:show], do: IO.puts(:stderr, show(quoted))
 

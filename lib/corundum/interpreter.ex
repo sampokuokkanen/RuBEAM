@@ -1205,9 +1205,10 @@ defmodule Corundum.Interpreter do
     end
   end
 
-  defp all_attrs(nil, _), do: []
+  @doc "the attributes of a class and those it inherits, as declared"
+  def all_attrs(nil, _), do: []
 
-  defp all_attrs(c, program) do
+  def all_attrs(c, program) do
     case program.classes[c] do
       nil -> []
       k -> all_attrs(k.superclass, program) ++ Enum.map(k.attrs, &elem(&1, 0))

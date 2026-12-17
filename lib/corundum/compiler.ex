@@ -91,7 +91,7 @@ defmodule Corundum.Compiler do
   # ===================================================================
 
   @doc "Returns `{main_module, quoted, diagnostics}`. Raises Unsupported for constructs it can't compile yet."
-  def compile!(ast, file \\ "nofile", main \\ nil) do
+  def compile!(ast, file \\ "nofile", main \\ nil, keep? \\ false) do
     main = main || Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
     stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
     mut = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze(stmts) end)
@@ -135,25 +135,12 @@ defmodule Corundum.Compiler do
 
     holder_mode(ctx)
 
-    mods =
-      Corundum.Timing.phase("codegen", fn ->
-        Enum.map(Map.values(classes), &class_module(&1, ctx, env)) ++ [main_module(stmts, ctx, env)]
-      end)
-
-    # Generated code is unhygienic by design: rb_self/rb_blk/locals are shared between
-    # quote fragments and Macro.var, so drop the quote context from every variable.
-    quoted =
-      Macro.prewalk({:__block__, [], mods}, fn
-        {name, meta, ctx} when is_atom(name) and is_atom(ctx) and ctx != nil -> {name, meta, nil}
-        other -> other
-      end)
-
     {res, diags} =
       Code.with_diagnostics(fn ->
         try do
-          Corundum.Timing.phase("elixir compile", fn -> compile_modules(quoted, file) end)
-          :ok
+          {:ok, Corundum.Timing.phase("codegen + elixir compile", fn -> compile_modules(stmts, ctx, env, file, keep?) end)}
         rescue
+          e in Unsupported -> reraise e, __STACKTRACE__
           e -> {:error, e}
         end
       end)
@@ -163,7 +150,7 @@ defmodule Corundum.Compiler do
       raise CompileError, description: "internal compiler error: #{Exception.message(e)}\n" <> Enum.join(errs, "\n")
     end
 
-    {main, quoted, diags}
+    {main, elem(res, 1), diags}
   after
     Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
   end
@@ -211,61 +198,90 @@ defmodule Corundum.Compiler do
   # Generated modules only call each other at run time, so they compile
   # independently: in parallel, without signature inference (nothing type
   # checks against them), debug info or docs.
-  defp compile_modules({:__block__, _, mods}, file) do
-    if (dump = System.get_env("CORUNDUM_DUMP_QUOTED")), do: File.write!(dump, :erlang.term_to_binary(mods))
+  #
+  # A class's code depends on the program (ctx), not on other classes' code, so
+  # it's generated in parallel too, and compiled by the process that made it:
+  # what the program is made of is read from persistent_term, not copied to
+  # each. Returns the quoted modules when asked for (keep?), or nil.
+  defp compile_modules(stmts, ctx, env, file, keep?) do
     opts = Code.compiler_options()
     # no_warn_undefined: siblings compiled in parallel aren't loaded yet, and
     # each "undefined module" warning scans the whole code path for a hint
     Code.compiler_options(infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all)
 
-    # the main module (last) holds top-level code that runs once: the Erlang
-    # type optimizer is most of its compile time and buys nothing there.
-    {:defmodule, meta, [al, [do: body]]} = List.last(mods)
-    main = {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
+    dump = System.get_env("CORUNDUM_DUMP_QUOTED")
+    key = {:corundum_codegen, ctx.main}
+    :persistent_term.put(key, %{stmts: stmts, ctx: ctx, env: env, dict: Process.get()})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
-    # other cores idle. Sorting by flat_size (30ms for all of them, and it
-    # ranks them like their compile time) instead of leaving the order to the
-    # codegen cut the compile of a Rails program from 13.9s to 9.8s.
-    mods =
-      [main | Enum.drop(mods, -1)]
-      |> Enum.sort_by(fn {:defmodule, _, [_, [do: body]]} -> -:erts_debug.flat_size(body) end)
+    # other cores idle
+    items = [:main | ctx.classes |> Enum.sort_by(fn {_, c} -> :erts_debug.flat_size({c.methods, c.smethods}) * -1 end) |> Enum.map(&elem(&1, 0))]
 
     try do
-      mods
-      |> Task.async_stream(
-        fn m ->
-          {res, diags} =
-            Code.with_diagnostics(fn ->
-              try do
-                {us, beams} = :timer.tc(fn -> Code.compile_quoted(m, file) end)
-                if System.get_env("CORUNDUM_TIME_MODS") && us > 500_000,
-                  do: IO.puts(:stderr, "[time]   #{inspect(elem(m, 2) |> hd())}: #{Float.round(us / 1_000_000, 2)}s")
-                {:beams, beams}
-              rescue
-                e -> {:error, e, __STACKTRACE__}
-              end
-            end)
+      quoted =
+        items
+        |> Task.async_stream(
+          fn item ->
+            p = :persistent_term.get(key)
+            for {k, v} <- p.dict, k not in [:"$ancestors", :"$initial_call", :"$callers"], do: Process.put(k, v)
 
-          {res, diags}
-        end,
-        timeout: :infinity,
-        ordered: false,
-        max_concurrency: System.schedulers_online()
-      )
-      |> Enum.each(fn
-        # kept for Corundum.Cache
-        {:ok, {{:beams, beams}, _}} ->
-          Process.put(:corundum_beams, beams ++ Process.get(:corundum_beams, []))
+            {res, diags} =
+              Code.with_diagnostics(fn ->
+                try do
+                  {gen, m} = :timer.tc(fn -> generate(item, p) end)
+                  {us, beams} = :timer.tc(fn -> Code.compile_quoted(m, file) end)
+                  if System.get_env("CORUNDUM_TIME_MODS") && gen + us > 500_000,
+                    do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
+                  {:beams, beams, if(keep? or dump != nil, do: m)}
+                rescue
+                  e -> {:error, e, __STACKTRACE__}
+                end
+              end)
 
-        {:ok, {{:error, e, st}, diags}} ->
-          for d <- diags, d.severity == :error, do: IO.puts(:stderr, "  line #{inspect(d.position)}: #{d.message}")
-          reraise e, st
-      end)
+            {res, diags}
+          end,
+          timeout: :infinity,
+          # (in order: of several errors, always the same one is reported)
+          ordered: true,
+          max_concurrency: System.schedulers_online()
+        )
+        |> Enum.map(fn
+          # kept for Corundum.Cache
+          {:ok, {{:beams, beams, m}, _}} ->
+            Process.put(:corundum_beams, beams ++ Process.get(:corundum_beams, []))
+            m
+
+          {:ok, {{:error, e, st}, diags}} ->
+            for d <- diags, d.severity == :error, do: IO.puts(:stderr, "  line #{inspect(d.position)}: #{d.message}")
+            reraise e, st
+        end)
+
+      if dump, do: File.write!(dump, :erlang.term_to_binary(quoted))
+      if keep?, do: {:__block__, [], quoted}
     after
+      :persistent_term.erase(key)
       Code.compiler_options(Map.take(opts, [:infer_signatures, :debug_info, :docs, :no_warn_undefined]) |> Map.to_list())
     end
+  end
+
+  defp generate(item, %{stmts: stmts, ctx: ctx, env: env}) do
+    quoted =
+      if item == :main do
+        # it holds top-level code that runs once: the Erlang type optimizer is
+        # most of its compile time and buys nothing there
+        {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx, env)
+        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
+      else
+        class_module(Map.fetch!(ctx.classes, item), ctx, env)
+      end
+
+    # Generated code is unhygienic by design: rb_self/rb_blk/locals are shared between
+    # quote fragments and Macro.var, so drop the quote context from every variable.
+    Macro.prewalk(quoted, fn
+      {name, meta, c} when is_atom(name) and is_atom(c) and c != nil -> {name, meta, nil}
+      other -> other
+    end)
   end
 
   # self.name(...) through self's class module. In a reopened builtin
@@ -749,6 +765,14 @@ defmodule Corundum.Compiler do
   @hot_fallbacks ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
                     then tap itself)
 
+  # Does a class get a stub calling the method it inherits? Not for what every
+  # class inherits from Object (the gems' extensions of it, and the hidden
+  # methods of define_method blocks): in a program with 2,000 classes those were
+  # half of all its functions. They too go through $handle_undefined_function.
+  defp forwarded?(n, _found) when n in @hot_fallbacks, do: true
+  defp forwarded?(_n, {_, %{name: "Object"}}), do: false
+  defp forwarded?(_n, found), do: found != nil
+
   defp missing_handler(main) do
     quote do
       def unquote(:"$handle_undefined_function")(fun, args),
@@ -842,7 +866,8 @@ defmodule Corundum.Compiler do
 
     inherited =
       for n <- ctx.user_names, not MapSet.member?(defined, n),
-          (found = find_method(ctx, info.sup, n)) != nil or n in @hot_fallbacks do
+          found <- [find_method(ctx, info.sup, n)],
+          forwarded?(n, found) do
         case found do
           {_, owner} ->
             quote do
@@ -868,7 +893,7 @@ defmodule Corundum.Compiler do
     # builtins calling back into a mutating method (sort -> <=>) get the plain value
     plain =
       for n <- ctx.user_names, Map.has_key?(ctx.mut, n),
-          MapSet.member?(defined, n) or n in @hot_fallbacks or find_method(ctx, info.sup, n) != nil do
+          MapSet.member?(defined, n) or forwarded?(n, find_method(ctx, info.sup, n)) do
         quote do
           def unquote(plain(fname(n)))(s, a, k, b), do: elem(unquote(fname(n))(s, a, k, b), 0)
         end

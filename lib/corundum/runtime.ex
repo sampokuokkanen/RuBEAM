@@ -256,7 +256,7 @@ defmodule Corundum.Runtime do
 
   @doc """
   A class module's `$handle_undefined_function`: `rb_<name>` (or `rb_<name>__plain`)
-  for a method the class neither defines nor inherits is the builtin Object
+  for a method of Object's own is called there; one nobody defines is the builtin Object
   method, as the compiler's stubs would have done (a mutating method's form
   returns `{value, self, inout args}`).
   """
@@ -271,6 +271,10 @@ defmodule Corundum.Runtime do
         inout = not plain? and Map.get(mut, name)
 
         case is_struct(s, Obj) and I.user_method(s, name, env.program, true) do
+          # Object's, inherited: the class has no stub for it (Compiler.forwarded?)
+          {:compiled, owner, f, _} when owner != mod ->
+            apply(owner, if(is_list(inout), do: String.to_atom("rb_" <> name), else: f), [s, a, k, b])
+
           # defined while the program booted (define_method, module_eval)
           {:dynamic, e} ->
             {v, new, _} = mutating_dyn(env, s, e, a, k, b)

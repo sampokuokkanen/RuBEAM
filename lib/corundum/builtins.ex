@@ -2513,9 +2513,13 @@ defmodule Corundum.Builtins do
     if Values.is_a?(o, "Exception", env.program) do
       "#<#{o.class}: #{o.ivars[:"@message"]}>"
     else
+      attrs = I.all_attrs(o.class, env.program)
+
       fields =
         o.ivars
         |> Enum.reject(fn {k, _} -> k == :__identity__ end)
+        # (a map's own order is that of when the VM first saw each name)
+        |> Enum.sort_by(fn {k, _} -> Enum.find_index(attrs, &(&1 == String.trim_leading(Atom.to_string(k), "@"))) || length(attrs) end)
         |> Enum.map_join(", ", fn {k, v} -> "#{String.trim_leading(Atom.to_string(k), "@")}=#{insp(v, env)}" end)
       if fields == "", do: "#<#{o.class}>", else: "#<#{o.class} #{fields}>"
     end

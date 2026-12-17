@@ -152,6 +152,11 @@ defmodule CorundumTest do
                "#<M a=1, b=2>\n#<M a=3, b=4>\n"
     end
 
+    test "inspect shows attributes as declared, whichever name was seen first" do
+      _ = [:"@zq_second", :"@zq_first"]
+      assert run("class M; attr_reader :zq_first, :zq_second; end; p M.new(1, 2)") == "#<M zq_first=1, zq_second=2>\n"
+    end
+
     test "super and inheritance" do
       code = ~S"""
       class A; attr_reader :n; def initialize(n) = (@n = n); def hi = "A#{n}"; end
