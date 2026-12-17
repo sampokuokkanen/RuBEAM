@@ -19,7 +19,6 @@ defmodule Corundum.Loader do
     defexception [:message]
   end
 
-
   # core classes that are shims: loaded when a program uses them without a require
   @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
@@ -27,6 +26,16 @@ defmodule Corundum.Loader do
               "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal"}
 
   def expand(ast, file, load_path \\ []) do
+    Process.put(:corundum_files, :persistent_term.get(:corundum_files, %{}))
+
+    try do
+      do_expand(ast, file, load_path)
+    after
+      :persistent_term.put(:corundum_files, Process.delete(:corundum_files))
+    end
+  end
+
+  defp do_expand(ast, file, load_path) do
     Process.put(:corundum_load_path, load_path)
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
@@ -150,20 +159,15 @@ defmodule Corundum.Loader do
       {[], seen}
     else
       {replacement, appended} = Corundum.Native.patch(path)
-      ast = if replacement, do: Parser.parse_string!(replacement, path), else: Parser.parse_file!(path)
-
-      ast =
-        if appended,
-          do: update_in(ast, ["statements", "body"], &(&1 ++ (Parser.parse_string!(appended, path <> " (corundum patch)") |> body() |> mark_patch()))),
-          else: ast
-
-      ast = if library?(path, load_path), do: drop_signatures(ast), else: ast
-      expand_stmts(body(relines(ast, path)), path, load_path, MapSet.put(seen, path))
+      # `#: (Integer) -> String` comments are checked in the program's own code; a
+      # library's are documentation (Rails has them, and its tests don't run them)
+      opts = [offset: line_offset(path), signatures: not library?(path, load_path)]
+      stmts = (replacement || read!(path)) |> Parser.parse!(path, opts) |> body()
+      stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> " (corundum patch)", opts) |> body() |> mark_patch()), else: stmts
+      expand_stmts(stmts, path, load_path, MapSet.put(seen, path))
     end
   end
 
-  # `#: (Integer) -> String` comments are checked in the program's own code; a
-  # library's are documentation (Rails has them, and its tests don't run them)
   @doc "is this line of a gem or of a load path's file"
   def library_line?(l) do
     case is_integer(l) and decode_line(l) do
@@ -173,10 +177,6 @@ defmodule Corundum.Loader do
   end
 
   defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/")
-
-  defp drop_signatures(%{} = n), do: n |> Map.delete("signature") |> Map.new(fn {k, v} -> {k, drop_signatures(v)} end)
-  defp drop_signatures(l) when is_list(l), do: Enum.map(l, &drop_signatures/1)
-  defp drop_signatures(x), do: x
 
   # defs in a patch's appended code replace the gem's (see Namespaces.merge_classes)
   defp mark_patch(%{"type" => "def_node"} = d), do: Map.put(d, "__patch", true)
@@ -188,9 +188,11 @@ defmodule Corundum.Loader do
   # (the main file is index 0). Everything downstream (stack frames, statement
   # markers, compile errors) carries the tag for free; error reports decode it.
   @line_unit 1_000_000
+  # (files)
+  @big_program 200
 
-  defp relines(ast, path) do
-    files = :persistent_term.get(:corundum_files, %{})
+  defp line_offset(path) do
+    files = files()
 
     {idx, files} =
       case Map.fetch(files, path) do
@@ -198,18 +200,20 @@ defmodule Corundum.Loader do
         :error -> (i = div(map_size(files), 2) + 1; {i, files |> Map.put(path, i) |> Map.put(i, path)})
       end
 
-    :persistent_term.put(:corundum_files, files)
-    add_offset(ast, idx * @line_unit)
+    Process.put(:corundum_files, files)
+    # a big program is all alive until it's compiled: with room to grow, it
+    # isn't copied by a collection every few files
+    if idx == @big_program, do: Process.flag(:min_heap_size, 40_000_000)
+    idx * @line_unit
   end
 
-  defp add_offset(%{"line" => l} = n, off) when is_integer(l), do: n |> Map.new(fn {k, v} -> {k, add_offset(v, off)} end) |> Map.put("line", l + off)
-  defp add_offset(%{} = n, off), do: Map.new(n, fn {k, v} -> {k, add_offset(v, off)} end)
-  defp add_offset(list, off) when is_list(list), do: Enum.map(list, &add_offset(&1, off))
-  defp add_offset(other, _off), do: other
+  # the table of files: this process's own while it loads a program, then
+  # everybody's (each change of a persistent term scans every process's heap)
+  defp files, do: Process.get(:corundum_files) || :persistent_term.get(:corundum_files, %{})
 
   @doc "A tagged line -> {file or nil for the main file, line}"
   def decode_line(l) when is_integer(l) and l >= @line_unit do
-    {Map.get(:persistent_term.get(:corundum_files, %{}), div(l, @line_unit)), rem(l, @line_unit)}
+    {Map.get(files(), div(l, @line_unit)), rem(l, @line_unit)}
   end
 
   def decode_line(l), do: {nil, l}
@@ -276,14 +280,17 @@ defmodule Corundum.Loader do
   end
 
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, []) do
+    # (the first one only, and the cheap tests first: this runs for every file
+    # spliced in, over every declaration)
     pending =
-      for {_idx, const, name} = d <- decls, mentioned?(mentioned, const, name),
-          path = cached_resolve(name, file, load_path), path != nil,
-          not MapSet.member?(seen, seen_key(path, name)), do: {d, path}
+      Enum.find_value(decls, fn {_idx, const, name} = d ->
+        path = cached_resolve(name, file, load_path)
+        if path != nil and not MapSet.member?(seen, seen_key(path, name)) and mentioned?(mentioned, const, name), do: {d, path}
+      end)
 
     case pending do
-      [] -> {stmts, seen}
-      [{{idx, _, _} = d, path} | _] -> splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
+      nil -> {stmts, seen}
+      {{idx, _, _} = d, path} -> splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
     end
   end
 
@@ -376,6 +383,7 @@ defmodule Corundum.Loader do
     for {i, c, p} = d <- decls,
         # `autoload :Mime, "action_dispatch/http/mime_type"` at the top level
         # needs no module around it, so it may even be declared further down
+        is_map_key(uses, c),
         top? <- [MapSet.member?(Process.get(:corundum_top_autoloads, MapSet.new()), {c, p})],
         i < at or top?,
         owners = Process.get({:corundum_autoload_in, c, p}, [""]),
@@ -606,14 +614,23 @@ defmodule Corundum.Loader do
     end
   end
 
-
   # {statement with nested requires replaced by nil, [require nodes]}
   defp take_nested_requires(%{"type" => _} = st) do
-    {st, acc} = strip_requires(st, [])
-    {st, Enum.reverse(acc)}
+    if requires?(st) do
+      {st, acc} = strip_requires(st, [])
+      {st, Enum.reverse(acc)}
+    else
+      {st, []}
+    end
   end
 
   defp take_nested_requires(st), do: {st, []}
+
+  # any at all? (most statements have none, and needn't be rebuilt)
+  defp requires?(%{"type" => "call_node", "name" => n, "receiver" => nil}) when n in ["require", "require_relative"], do: true
+  defp requires?(%{} = n), do: n |> :maps.values() |> requires?()
+  defp requires?([h | t]), do: ((is_map(h) or is_list(h)) and requires?(h)) or requires?(t)
+  defp requires?(_), do: false
 
   # `require "x" if RUBY_VERSION < "3.5"`: decided now (Corundum is Ruby 4.0)
   defp strip_requires(%{"type" => t, "predicate" => pred} = n, acc) when t in ["if_node", "unless_node"] do
@@ -666,7 +683,7 @@ defmodule Corundum.Loader do
   defp strip_requires_in(n, acc, conditional?) do
     Enum.reduce(n, {n, acc}, fn {k, v}, {n, acc} ->
       {v2, acc2} = strip_requires(v, [])
-      {v2, acc2} = if conditional?, do: {missing_raise(v2), Enum.map(acc2, &Map.put(&1, "__optional", true))}, else: {v2, acc2}
+      {v2, acc2} = if conditional? and v2 != v, do: {missing_raise(v2), Enum.map(acc2, &Map.put(&1, "__optional", true))}, else: {v2, acc2}
       {Map.put(n, k, v2), acc2 ++ acc}
     end)
   end
@@ -705,7 +722,7 @@ defmodule Corundum.Loader do
         Process.put(key, true)
 
         ok =
-          case File.read(path) do
+          case :file.read_file(path, [:raw]) do
             {:ok, src} ->
               src
               |> Parser.parse_string!(path)
@@ -830,7 +847,6 @@ defmodule Corundum.Loader do
   defp collect_consts(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_consts(&1, lex, &2))
   defp collect_consts(_, _lex, acc), do: acc
 
-
   defp required(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil,
                   "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}})
        when n in ["require", "require_relative"],
@@ -882,7 +898,6 @@ defmodule Corundum.Loader do
   defp mentioned_names(_, acc), do: acc
 
 
-
   # C-extension gems with no shim: as if not installed, so optional requires
   # (`require "msgpack" rescue LoadError`) take their fallback
   @c_extension_gems ~w(msgpack)
@@ -899,12 +914,12 @@ defmodule Corundum.Loader do
 
   defp resolve("require_relative", name, file, _lp) do
     path = Path.expand(with_ext(name), Path.dirname(file))
-    if File.regular?(path), do: path
+    if file?(path), do: path
   end
 
   defp resolve_path("/" <> _ = name, _file, _load_path) do
     path = with_ext(name)
-    if File.regular?(path), do: path
+    if file?(path), do: path
   end
 
   defp resolve_path(name, file, load_path) do
@@ -917,18 +932,60 @@ defmodule Corundum.Loader do
     library? = String.contains?(file, "/gems/") or Enum.any?(lp, &String.starts_with?(file, &1 <> "/"))
     local = if library?, do: [], else: [dir, Path.join(dir, "lib")]
 
-    (local ++ lp)
-    |> Enum.map(&Path.join(&1, with_ext(name)))
-    |> Enum.find(&File.regular?/1)
-    |> Kernel.||(installed_gem_file(name))
-    |> Kernel.||(stdlib_file(name))
+    # (most files are required from many others)
+    key = {:corundum_resolved, name, local, lp}
+
+    case Process.get(key, :none) do
+      :none ->
+        (local ++ lp)
+        |> Enum.map(&Path.join(&1, with_ext(name)))
+        |> Enum.find(&file?/1)
+        |> Kernel.||(installed_gem_file(name))
+        |> Kernel.||(stdlib_file(name))
+        |> tap(&Process.put(key, &1))
+
+      path ->
+        path
+    end
+  end
+
+  # Is there such a file? Looked up in its directory's listing, read once: a
+  # Rails app's requires ask for thousands of paths, most of them not there
+  # (each is tried in every directory of the load path), and asking the file
+  # system for one takes over half a millisecond on macOS.
+  defp file?(path) do
+    dir = Path.dirname(path)
+
+    names =
+      case Process.get({:corundum_dir, dir}) do
+        nil ->
+          names =
+            case :prim_file.list_dir(dir) do
+              {:ok, names} -> MapSet.new(names, &IO.chardata_to_string/1)
+              _ -> MapSet.new()
+            end
+
+          tap(names, &Process.put({:corundum_dir, dir}, &1))
+
+        names ->
+          names
+      end
+
+    MapSet.member?(names, Path.basename(path))
+  end
+
+  defp read!(path) do
+    case :file.read_file(path, [:raw]) do
+      {:ok, src} -> src
+      {:error, reason} -> raise File.Error, reason: reason, action: "read file", path: path
+    end
   end
 
   # Ruby's own lib dir (ipaddr, monitor, …), last
   defp stdlib_file(name) do
     with dir when dir != nil <- ruby_lib_dir(),
          path = Path.join(dir, with_ext(name)),
-         true <- File.regular?(path) do
+         true <- file?(path) do
       path
     else
       _ -> nil

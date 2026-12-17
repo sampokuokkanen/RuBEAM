@@ -157,6 +157,8 @@ defmodule Corundum.CLI do
     # (8 MB to start with: a big program spent half its time collecting garbage
     # from a heap that kept being shrunk to fit)
     Process.flag(:min_heap_size, 1_000_000)
+    # (what compiling needed isn't kept while the program runs)
+    :erlang.garbage_collect()
     Corundum.Timing.memory("loaded")
     Corundum.Timing.phase("run", fn -> Corundum.Timing.profile(fn -> main.run() end) end)
   after

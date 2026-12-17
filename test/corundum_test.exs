@@ -239,6 +239,21 @@ defmodule CorundumTest do
     end
   end
 
+  test "__LINE__ in a required file is its own line; so is an error's" do
+    dir = Path.join(System.tmp_dir!(), "corundum_line_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "lib.rb"), "\nX = __LINE__\ndef boom\n  raise \"no\"\nend\n")
+    File.write!(Path.join(dir, "bad.rb"), "\n\ndef (\n")
+    File.write!(Path.join(dir, "a.rb"), "require_relative \"lib\"\np X, __LINE__\n")
+    File.write!(Path.join(dir, "b.rb"), "require_relative \"bad\"\n")
+
+    for mode <- [:interp, :compile] do
+      assert capture_io(fn -> Corundum.CLI.run_file(Path.join(dir, "a.rb"), %{mode: mode, load_path: []}) end) == "2\n2\n"
+      err = capture_io(:stderr, fn -> Corundum.CLI.run_file(Path.join(dir, "b.rb"), %{mode: mode, load_path: []}) end)
+      assert err =~ ~r{bad\.rb:[34]: syntax error}
+    end
+  end
+
   test "a file with nothing but definitions compiles" do
     for src <- ["class T\n  def go = 1\nend\n", "def go = 1\n", "", "# nothing\n"], do: assert(run(src) == "")
   end

@@ -236,8 +236,12 @@ defmodule Corundum.Lexer do
   defp lex(bin, st), do: lex_op(bin, st)
 
   # ---------------------------------------------------------------------
+  # the operator the text starts with (in @ops' order: longest first)
+  for op <- @ops, do: defp(op(<<unquote(op), _::binary>>), do: unquote(op))
+  defp op(_), do: nil
+
   defp lex_op(bin, st) do
-    case Enum.find(@ops, &String.starts_with?(bin, &1)) do
+    case op(bin) do
       nil ->
         err(st, "unexpected character #{inspect(String.first(bin))}")
 

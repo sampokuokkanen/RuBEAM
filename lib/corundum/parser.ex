@@ -20,18 +20,25 @@ defmodule Corundum.Parser do
   end
 
   def parse_file!(path, label \\ nil), do: parse!(File.read!(path), label || path)
+
+  # opts, for a file that's part of a bigger program (see Corundum.Loader):
+  #   offset: added to every line number (but those in error messages)
+  #   signatures: false ignores `#:` comments
   def parse_string!(src, label \\ "-e"), do: parse!(src, label)
 
-  def parse!(src, label \\ "-e") do
+  def parse!(src, label \\ "-e", opts \\ []) do
+    off = opts[:offset] || 0
+
     try do
-      st = %{toks: Lexer.tokenize(src), scopes: [scope(:top)], no_do: false, label: label, sigs: signatures(src)}
+      sigs = if opts[:signatures] == false, do: %{}, else: Map.new(signatures(src), fn {l, s} -> {l + off, s} end)
+      st = %{toks: Lexer.tokenize(src, 1 + off), scopes: [scope(:top)], no_do: false, label: label, sigs: sigs, offset: off}
       {stmts, st} = statements(st)
       unless match?({:eof, _, _, _}, peek(st)), do: fail(st, "unexpected #{describe(peek(st))}")
-      first = with([h | _] <- stmts, do: h["line"], else: (_ -> 1))
+      first = with([h | _] <- stmts, do: h["line"], else: (_ -> 1 + off))
       node("program_node", first, %{"statements" => statements_node(stmts, first)})
     rescue
       e in [Lexer.Error, PError] ->
-        reraise SyntaxError, [message: "#{label}:#{e.line}: syntax error: #{e.message}"], __STACKTRACE__
+        reraise SyntaxError, [message: "#{label}:#{e.line - off}: syntax error: #{e.message}"], __STACKTRACE__
     end
   end
 
@@ -1157,7 +1164,7 @@ defmodule Corundum.Parser do
       "false" -> {node("false_node", l, %{}), skip1(st)}
       "self" -> {node("self_node", l, %{}), skip1(st)}
       "__FILE__" -> {node("string_node", l, %{"unescaped" => st.label}), skip1(st)}
-      "__LINE__" -> {node("integer_node", l, %{"value" => l}), skip1(st)}
+      "__LINE__" -> {node("integer_node", l, %{"value" => l - st.offset}), skip1(st)}
       "if" -> if_expr(st)
       "unless" -> unless_expr(st)
       k when k in ["while", "until"] -> loop_expr(k, st)
