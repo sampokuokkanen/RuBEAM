@@ -291,19 +291,20 @@ defmodule Corundum.Compiler do
   # (Hash, String…) self is usually a raw value, whose method is the
   # builtin's own; a subclass instance (an Obj) still dispatches virtually.
   defp self_dispatch(ctx, name, args) do
-    virtual = dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), args)
-
     if Values.builtin?(ctx.class) do
       {_, owner} = find_method(ctx, ctx.class, name)
+      [recv, aq, kw, bq] = args
+      {pre, aq, kw, bq} = once(aq, kw, bq)
+      args = [recv, aq, kw, bq]
 
-      quote do
+      block(pre ++ [quote do
         case rb_self do
-          %Corundum.Obj{mod: mm} when mm != nil -> unquote(virtual)
+          %Corundum.Obj{mod: mm} when mm != nil -> unquote(dyn_call(quote(do: mm), fname(name), args))
           _ -> unquote(dyn_call(owner.mod, fname(name), args))
         end
-      end
+      end])
     else
-      virtual
+      dyn_call(quote(do: :erlang.map_get(:mod, rb_self)), fname(name), args)
     end
   end
 
@@ -4661,12 +4662,14 @@ defmodule Corundum.Compiler do
         # an object dispatches through its module, anything else through RT
         recv == nil and ctx.kind == :instance and Values.builtin?(ctx.class) and m.inout == [] and
             find_method(ctx, ctx.class, name) != nil ->
-          quote do
+          {pre, aq, kw, bq} = once(aq, kw, bq)
+
+          block(pre ++ [quote do
             case rb_self do
               %Corundum.Obj{mod: mm} when mm != nil -> mm.unquote(fname(name))(rb_self, unquote(aq), unquote(kw), unquote(bq))
               _ -> {RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)), rb_self, []}
             end
-          end
+          end])
 
         recv == nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
           self_dispatch(ctx, name, [self_var(), aq, kw, bq])
@@ -4819,15 +4822,19 @@ defmodule Corundum.Compiler do
             # in a reopened builtin self may be a raw value ("x", nil, [1]): dispatch
             # through the extension table
             ctx.kind == :instance and Values.builtin?(ctx.class) and find_method(ctx, ctx.class, name) != nil ->
-              quote do
+              {pre, aq, kw, bq} = once(aq, kw, bq)
+
+              block(pre ++ [quote do
                 case rb_self do
                   %Corundum.Obj{mod: m} when m != nil -> m.unquote(fname(name))(rb_self, unquote(aq), unquote(kw), unquote(bq))
                   _ -> RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))
                 end
-              end
+              end])
 
             ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
-              case static_clauses(ctx, name, subclasses(ctx, ctx.class), [self_var(), aq, kw, bq]) do
+              among = subclasses(ctx, ctx.class)
+
+              case static_clauses(ctx, name, among, [self_var(), aq, kw, bq]) do
                 [_ | _] = clauses when length(clauses) == 1 ->
                   [{:->, _, [_, call]}] = clauses
                   call
@@ -4835,8 +4842,9 @@ defmodule Corundum.Compiler do
                 nil ->
                   self_dispatch(ctx, name, [self_var(), aq, kw, bq])
 
-                clauses ->
-                  {:case, [], [self_var(), [do: clauses]]}
+                _ ->
+                  {pre, aq, kw, bq} = once(aq, kw, bq)
+                  block(pre ++ [{:case, [], [self_var(), [do: static_clauses(ctx, name, among, [self_var(), aq, kw, bq])]]}])
               end
 
             ctx.kind == :class and name == "new" and find_method(ctx, ctx.class, "new", :smethods) == nil ->
@@ -5241,6 +5249,36 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # A call compiled as several branches (one for each kind of receiver) has its
+  # arguments and block evaluated once, before them: {statements, args, kw, block}.
+  # Written out in every branch, a block inside a block inside a block was
+  # compiled 27 times.
+  #
+  # Plain variables are named too when anything else is: in `f(x, x = 5)` the
+  # first argument is the old x.
+  defp once(aq, kw, bq) do
+    items = if(is_list(aq), do: aq, else: [aq]) ++ [kw, bq]
+
+    if Enum.all?(items, &(const_q?(&1) or var_q?(&1))) do
+      {[], aq, kw, bq}
+    else
+      {items, pre} =
+        Enum.map_reduce(items, [], fn q, pre ->
+          if const_q?(q), do: {q, pre}, else: (t = tmp(); {t, [quote(do: unquote(t) = unquote(q)) | pre]})
+        end)
+
+      {args, [kw, bq]} = Enum.split(items, -2)
+      {Enum.reverse(pre), if(is_list(aq), do: args, else: hd(args)), kw, bq}
+    end
+  end
+
+  defp const_q?(q) when is_atom(q) or is_number(q) or is_binary(q) or q == [], do: true
+  defp const_q?({k, x}) when k in [:sym, :symproc] and is_binary(x), do: true
+  defp const_q?(_), do: false
+
+  defp var_q?({name, _, c}) when is_atom(name) and is_atom(c), do: true
+  defp var_q?(_), do: false
+
   defp send_q(r, name, aq, kw, bq, ctx) do
     cond do
       MapSet.member?(ctx.user_names, name) ->
@@ -5255,6 +5293,8 @@ defmodule Corundum.Compiler do
               []
           end
 
+        {pre, aq, kw, bq} = once(aq, kw, bq)
+
         dispatch =
           (static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq]) ||
              quote do
@@ -5264,7 +5304,7 @@ defmodule Corundum.Compiler do
               _ -> RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))
             end
 
-        {:case, [], [r, [do: inline ++ dispatch]]}
+        block(pre ++ [{:case, [], [r, [do: inline ++ dispatch]]}])
 
       aq == [] and kw == nil and bq == nil and inline_core(name, r) != nil ->
         case inline_core(name, r) do
@@ -5291,14 +5331,15 @@ defmodule Corundum.Compiler do
       # builtin-only method on a String/Array: skip the generic dispatch layers
       kw == nil and not Map.has_key?(@no_direct, name) ->
         x = tmp()
+        {pre, aq, _, bq} = once(aq, nil, bq)
 
-        quote do
+        block(pre ++ [quote do
           case unquote(r) do
             unquote(x) when is_binary(unquote(x)) -> Corundum.Builtins.str_call(unquote(x), unquote(name), unquote(aq), unquote(bq), env())
             unquote(x) when is_list(unquote(x)) -> Corundum.Builtins.arr_call(unquote(x), unquote(name), unquote(aq), unquote(bq), env())
             unquote(x) -> RT.call(env(), unquote(x), unquote(name), unquote(aq), nil, unquote(bq))
           end
-        end
+        end])
 
       true ->
         quote(do: RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
