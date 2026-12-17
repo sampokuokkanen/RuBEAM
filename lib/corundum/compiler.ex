@@ -220,10 +220,17 @@ defmodule Corundum.Compiler do
 
     # the main module (last) holds top-level code that runs once: the Erlang
     # type optimizer is most of its compile time and buys nothing there.
-    # Biggest first, so it isn't the tail of the parallel compile.
     {:defmodule, meta, [al, [do: body]]} = List.last(mods)
     main = {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
-    mods = [main | Enum.drop(mods, -1)]
+
+    # Biggest first: the parallel compile is over when the last module is,
+    # and the classes differ a lot in size, so a big one found late leaves the
+    # other cores idle. Sorting by flat_size (30ms for all of them, and it
+    # ranks them like their compile time) instead of leaving the order to the
+    # codegen cut the compile of a Rails program from 13.9s to 9.8s.
+    mods =
+      [main | Enum.drop(mods, -1)]
+      |> Enum.sort_by(fn {:defmodule, _, [_, [do: body]]} -> -:erts_debug.flat_size(body) end)
 
     try do
       mods

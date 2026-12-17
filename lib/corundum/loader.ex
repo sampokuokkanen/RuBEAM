@@ -913,14 +913,92 @@ defmodule Corundum.Loader do
     _ -> nil
   end
 
+  # gem lookups served by the plain glob before the index is built
+  @gem_globs_before_index 4
+
   # like RubyGems' require: the newest installed gem whose lib/ has the file
   defp installed_gem_file(name) do
     if String.starts_with?(name, ".") or Path.type(name) == :absolute do
       nil
     else
+      file = with_ext(name)
+      # globbing every gem's lib/ for one name costs 0.15s with a few hundred
+      # gems installed, so the first few requires go that way: a program that
+      # needs one or two gem files shouldn't pay for the whole index
+      n = Process.get(:corundum_gem_lookups, 0)
+      Process.put(:corundum_gem_lookups, n + 1)
+
+      if n < @gem_globs_before_index do
+        glob_gem_file(file)
+      else
+        case gem_index() do
+          # no gems to index (`Path.wildcard` couldn't walk them): glob each time
+          nil -> glob_gem_file(file)
+          index -> Map.get(index, file)
+        end
+      end
+    end
+  end
+
+  defp glob_gem_file(file) do
+    gem_dirs()
+    |> Enum.flat_map(&Path.wildcard(Path.join([&1, "gems", "*", "lib", file])))
+    |> Enum.max_by(&gem_version/1, &>=/2, fn -> nil end)
+  end
+
+  # %{"active_support/core_ext/string/inflections.rb" => newest installed copy},
+  # walked once: the same trees the glob above looks at, so a name that isn't
+  # in the index isn't in any gem. Programs that require a gem's tree (a Rails
+  # app: 300+ lookups) spend 54s in the globs and ~1s here. The walks are
+  # ordered, so a name in two gem directories resolves to the same gem the
+  # glob picked (the first in `gems/*` order).
+  defp gem_index do
+    case Process.get(:corundum_gem_index, :unset) do
+      :unset ->
+        index = build_gem_index()
+
+        Process.put(:corundum_gem_index, index)
+        index
+
+      index ->
+        index
+    end
+  end
+
+  defp build_gem_index do
+    index =
       gem_dirs()
-      |> Enum.flat_map(&Path.wildcard(Path.join([&1, "gems", "*", "lib", with_ext(name)])))
-      |> Enum.max_by(&gem_version/1, &>=/2, fn -> nil end)
+      |> Enum.flat_map(fn dir ->
+        # one walk per gem, in parallel: the trees add up to ~30k files and a
+        # walk of all of them at once is slower than many small ones
+        Path.wildcard(Path.join([dir, "gems", "*"]))
+        |> Task.async_stream(
+          fn gem -> Path.wildcard(Path.join([gem, "lib", "**", "*"])) end,
+          timeout: :infinity,
+          ordered: true,
+          max_concurrency: System.schedulers_online() * 2
+        )
+        |> Enum.flat_map(fn
+          {:ok, files} -> files
+          _ -> []
+        end)
+      end)
+      |> Enum.filter(&String.ends_with?(&1, ".rb"))
+      |> Enum.group_by(&gem_lib_path/1)
+      |> Map.new(fn
+        {nil, _} -> {nil, nil}
+        {path, files} -> {path, Enum.max_by(files, &gem_version/1, &>=/2)}
+      end)
+      |> Map.delete(nil)
+
+    if index == %{}, do: nil, else: index
+  end
+
+  # ".../gems/rack-3.2.4/lib/rack/request.rb" -> "rack/request.rb"
+  defp gem_lib_path(path) do
+    case Regex.run(~r{/gems/[^/]+/lib/(.*)$}, path) do
+      [_, rel] -> rel
+      nil -> nil
     end
   end
 
