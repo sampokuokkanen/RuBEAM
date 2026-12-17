@@ -272,10 +272,11 @@ defmodule Corundum.Compiler do
     end
   end
 
+  @doc false
   # Code.compile_quoted without Elixir's type checker around it: that looks up
   # every module a module calls, on disk when it isn't compiled yet, one at a
   # time through the code server, to warn about code nobody wrote
-  defp compile_one(m, file), do: :elixir_compiler.quoted(m, file, fn _, _ -> :ok end)
+  def compile_one(m, file), do: :elixir_compiler.quoted(m, file, fn _, _ -> :ok end)
 
   defp generate(item, %{stmts: stmts, ctx: ctx, env: env}) do
     quoted =
