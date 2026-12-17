@@ -219,6 +219,9 @@ defmodule Corundum.Compiler do
     items = [:main | ctx.classes |> Enum.sort_by(fn {_, c} -> :erts_debug.flat_size({c.methods, c.smethods}) * -1 end) |> Enum.map(&elem(&1, 0))]
 
     try do
+      # (first: the others' calls to it are checked against it)
+      Process.put(:corundum_beams, compile_env(ctx, env) ++ Process.get(:corundum_beams, []))
+
       quoted =
         items
         |> Task.async_stream(
@@ -270,7 +273,7 @@ defmodule Corundum.Compiler do
       if item == :main do
         # it holds top-level code that runs once: the Erlang type optimizer is
         # most of its compile time and buys nothing there
-        {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx, env)
+        {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx)
         {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
       else
         class_module(Map.fetch!(ctx.classes, item), ctx, env)
@@ -739,23 +742,38 @@ defmodule Corundum.Compiler do
   # Modules
   # ===================================================================
 
-  # The program's env (its class table) is one literal, in the main module; class
-  # modules call it there rather than each carrying a copy.
-  # (not inlined: the program table is a big literal, and inlined at each of
-  # the main module's env() calls, the BEAM's validator checked it at every
-  # one, minutes for a big program; a local call returning a literal is
-  # nearly free)
-  defp env_def(env) do
-    quote do
-      defp env, do: unquote(Macro.escape(env))
-      def __env__, do: env()
-    end
+  # The program's env (its class table) and the names with the mutating calling
+  # convention are one literal each, in a module of their own that the others
+  # call. It's compiled from Core Erlang, where a term is a literal as it is:
+  # written as Elixir code, the table of a big program (a million words) took
+  # over a minute to expand, type check and fold back into the same literal.
+  defp env_module(main), do: Module.concat(main, "Env__")
+
+  defp compile_env(ctx, env) do
+    mod = env_module(ctx.main)
+    mut = Map.new(ctx.mut, fn {n, m} -> {n, m.inout} end)
+    fun = fn name, term -> {:cerl.c_fname(name, 0), :cerl.c_fun([], :cerl.abstract(term))} end
+    x = :cerl.c_var(:x)
+    # (what the Erlang compiler adds to a module written in Erlang)
+    info = fn args -> :cerl.c_call(:cerl.c_atom(:erlang), :cerl.c_atom(:get_module_info), [:cerl.c_atom(mod) | args]) end
+
+    defs = [
+      fun.(:__env__, env),
+      fun.(:__mut__, mut),
+      {:cerl.c_fname(:module_info, 0), :cerl.c_fun([], info.([]))},
+      {:cerl.c_fname(:module_info, 1), :cerl.c_fun([x], info.([x]))}
+    ]
+
+    core = :cerl.c_module(:cerl.c_atom(mod), Enum.map(defs, &elem(&1, 0)), defs)
+    {:ok, ^mod, beam} = :compile.forms(core, [:from_core, :binary, :no_copt])
+    {:module, ^mod} = :code.load_binary(mod, ~c"#{mod}", beam)
+    [{mod, beam}]
   end
 
   defp env_ref(main) do
     quote do
       @compile {:inline, env: 0}
-      defp env, do: unquote(main).__env__()
+      defp env, do: unquote(env_module(main)).__env__()
     end
   end
 
@@ -1023,7 +1041,7 @@ defmodule Corundum.Compiler do
   defp locals_in(l, f, acc) when is_list(l), do: Enum.reduce(l, acc, &locals_in(&1, f, &2))
   defp locals_in(_, _f, acc), do: acc
 
-  defp main_module(stmts, ctx, env) do
+  defp main_module(stmts, ctx) do
     ctx = %{ctx | module: ctx.main, kind: :main}
     top_defs = Enum.flat_map(ctx.top, fn {m, d} -> method_defs(d, fname(m), ctx) end)
 
@@ -1091,9 +1109,10 @@ defmodule Corundum.Compiler do
     quote do
       defmodule unquote(ctx.main) do
         @moduledoc false
-        unquote(env_def(env))
+        unquote(env_ref(ctx.main))
+        def __env__, do: env()
         # mutating methods: name -> positions of their inout args
-        def __mut__, do: unquote(Macro.escape(Map.new(ctx.mut, fn {n, m} -> {n, m.inout} end)))
+        def __mut__, do: unquote(env_module(ctx.main)).__mut__()
 
         def run do
           # the program's definitions run in this process (see Class#subclasses)
