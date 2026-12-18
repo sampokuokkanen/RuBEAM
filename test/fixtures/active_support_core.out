@@ -25,3 +25,7 @@ nil
 :quiet
 "cfbff0d1-9375-5685-968c-48ce8b15ae17"
 "no item found"
+[true, true, false, false, false, true, true, false, false, true, true, false, true, false, true, false, true, false, true, false]
+[false, false, true, true, true, false, false, true, true, false, false, true, false, true, false, true, false, true, false, true]
+false
+[1]

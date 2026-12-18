@@ -306,6 +306,7 @@ boot is known, so `Corundum.Lower` generates it at compile time as plain definit
 | `delegate :a, :b=, to: :target, prefix:, allow_nil:` / `Delegation.generate(self, […], to: :@value)` / `delegate_missing_to` | `def a(...) = target.a(...)` etc. (generated as source, parsed) |
 | `%w(year month).each { \|m\| define_method("#{m}!") { … } }`, `… { class_eval <<-RUBY … RUBY }` | unrolled; the folded heredoc is parsed as Ruby |
 | `alias_method :at_without_coercion, :at` then `alias_method :at, :at_with_coercion` | resolved in load order: aliases copy the definition current at that point, a later `def` replaces an earlier one |
+| `x.blank?`, `x.present?` (ActiveSupport's, on every core class) | answered inline for nil, true/false, numbers, String, Array, Hash and Symbol (`RT.blank?`); only an object calls its method. Done only while each core class's `blank?`/`present?` is still the one from `core_ext/object/blank.rb` |
 | `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super` |
 | `include Other` in a module | Other's methods copied in (own ones win), transitively |
 | `undef_method :x`, `ruby2_keywords`, `silence_redefinition_of_method` | `undef x`; no-ops |
@@ -423,6 +424,9 @@ been done so far:
   readers) is kept by the process that looked it up: 400 → 170 ns a call. Calls on objects of
   compiled classes are direct module calls (35 ns, YJIT's level).
 
+- **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
+  name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
+  time for `/posts`.
 - **Instance variable types** ([above](#instance-variable-types)): a call on an ivar that every
   class it can hold reads compiles to a direct call. 2.6% fewer reductions for `/posts`; most of
   Rails' ivars are set from parameters, which aren't typed yet.

@@ -17,3 +17,17 @@ begin
 rescue Enumerable::SoleItemExpectedError => e
   p e.message
 end
+
+# blank?/present? on core values are answered inline (Compiler.core_blank);
+# an object's own blank? still runs, and keeps what it memoizes
+class LazyBlank
+  def initialize = (@loaded = nil)
+  def blank? = (@loaded ||= [1]; @loaded.empty?)
+  def loaded = @loaded
+end
+class PlainBlank; end
+xs = [nil, false, true, 0, 1.5, "", " \t\n", "a", " x ", "　", "  ", "é", [], [nil], {}, {a: 1}, :"", :a, Hash.new(0), PlainBlank.new]
+p xs.map { |x| x.blank? }
+p xs.map { |x| x.present? }
+lb = LazyBlank.new
+p lb.blank?, lb.loaded

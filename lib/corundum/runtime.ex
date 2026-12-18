@@ -999,6 +999,33 @@ defmodule Corundum.Runtime do
   variable was wrong, and the change can't be stored back: an error, not a lost
   write.
   """
+  @doc """
+  ActiveSupport's `blank?` for a core value (Compiler.core_blank): nil, false,
+  an empty String/Array/Hash/Symbol or a string of whitespace ([[:space:]]).
+  """
+  def blank?(nil), do: true
+  def blank?(false), do: true
+  def blank?(true), do: false
+  def blank?(n) when is_number(n), do: false
+  def blank?(l) when is_list(l), do: l == []
+  def blank?({:hash, p}), do: p == []
+  def blank?({:dhash, p, _}), do: p == []
+  def blank?({:sym, s}), do: s == ""
+  def blank?(""), do: true
+  def blank?(<<c, _::binary>>) when c > 32 and c < 128, do: false
+  def blank?(s) when is_binary(s), do: str_blank?(s)
+
+  defp str_blank?(<<c, rest::binary>>) when c == 32 or (c >= 9 and c <= 13), do: str_blank?(rest)
+  defp str_blank?(<<>>), do: true
+  defp str_blank?(<<c, _::binary>>) when c < 128, do: false
+
+  # (Onigmo's [[:space:]] past ASCII; a string that isn't UTF-8 has none)
+  defp str_blank?(<<c::utf8, rest::binary>>)
+       when c in [0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000] or (c >= 0x2000 and c <= 0x200A),
+       do: str_blank?(rest)
+
+  defp str_blank?(_), do: false
+
   def typed_unchanged!({v, r2, outs}, r, args, pos, iv, name) do
     if r2 === r and Enum.map(outs, &unvec/1) == Enum.map(pos, &unvec(list_at(args, &1))) do
       v

@@ -4898,7 +4898,81 @@ defmodule Corundum.Compiler do
       end)
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
-    {core_read(call, name, slow) || slow, ctx}
+    {core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow, ctx}
+  end
+
+  # `x.blank?`, `x.present?`: ActiveSupport defines them on every core class,
+  # and some class's (a Relation's) loads and keeps its records, so every call
+  # went through the mutating protocol. While the core classes' are still
+  # ActiveSupport's own, a core value is answered here
+  @blank_classes ~w(NilClass FalseClass TrueClass String Array Hash Symbol Integer Float)
+
+  defp core_blank(call, name, slow, ctx) when name in ["blank?", "present?"] do
+    rq =
+      case call do
+        {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, [], nil, nil | _]} -> rq
+        {{:., _, [{:__aliases__, _, [:RT]}, :mcall]}, _, [_env, rq, _, [], nil, nil | _]} -> rq
+        _ -> nil
+      end
+
+    if rq != nil and blank_lowerable?(ctx) do
+      rt = tmp()
+      res = tmp()
+      x = Macro.unique_var(:x, __MODULE__)
+      kept = rebound(slow)
+
+      # the slow block reads the receiver again: through the temp
+      slow =
+        Macro.prewalk(slow, fn
+          ^call -> put_elem(call, 2, List.replace_at(elem(call, 2), if(match?({{:., _, [_, :mcall]}, _, _}, call), do: 1, else: 0), rt))
+          y -> y
+        end)
+
+      blank = quote(do: RT.blank?(unquote(x)))
+      v = if name == "blank?", do: blank, else: quote(do: not unquote(blank))
+
+      block([
+        quote(do: unquote(rt) = unquote(rq)),
+        quote do
+          {unquote(res), unquote_splicing(kept)} =
+            case unquote(rt) do
+              unquote(x) when not is_map(unquote(x)) and not is_function(unquote(x)) and
+                                (unquote(x) in [nil, true, false] or is_binary(unquote(x)) or is_list(unquote(x)) or is_number(unquote(x)) or
+                                   (is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :sym])) ->
+                {unquote(v), unquote_splicing(kept)}
+
+              _ ->
+                unquote(res) = unquote(slow)
+                {unquote(res), unquote_splicing(kept)}
+            end
+        end,
+        res
+      ])
+    end
+  end
+
+  defp core_blank(_, _, _, _), do: nil
+
+  defp blank_lowerable?(ctx) do
+    key = {:corundum_blank_lowerable, ctx.main}
+
+    case Process.get(key) do
+      nil ->
+        ok =
+          for c <- @blank_classes, n <- ["blank?", "present?"] do
+            Enum.find_value(chain(ctx, c), fn info -> info.methods[n] end)
+          end
+          |> Enum.all?(fn
+            %{"line" => l} -> match?({f, _} when is_binary(f), Corundum.Loader.decode_line(l)) and String.ends_with?(elem(Corundum.Loader.decode_line(l), 0), "active_support/core_ext/object/blank.rb")
+            _ -> false
+          end)
+
+        Process.put(key, ok)
+        ok
+
+      ok ->
+        ok
+    end
   end
 
   # --- calls on typed instance variables ---------------------------------------
