@@ -992,6 +992,26 @@ defmodule Corundum.Runtime do
   def to_vec(l) when is_list(l), do: PVec.from_list(l)
   def to_vec(x), do: x
 
+  @doc """
+  A call on an instance variable compiled as a read (Compiler.c_typed_ivar_call):
+  the value, when the call left the receiver and its arguments as they were.
+  When it changed them, the guess from the values the program assigns the
+  variable was wrong, and the change can't be stored back: an error, not a lost
+  write.
+  """
+  def typed_unchanged!({v, r2, outs}, r, args, pos, iv, name) do
+    if r2 === r and Enum.map(outs, &unvec/1) == Enum.map(pos, &unvec(list_at(args, &1))) do
+      v
+    else
+      RubyError.raise!(
+        "RuntimeError",
+        "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: every value the program " <>
+          "assigns #{iv} is of a class whose #{name} changes nothing. Something set #{iv} another way (instance_variable_set " <>
+          "with a computed name?); assign it with a plain `#{iv} = …` instead"
+      )
+    end
+  end
+
   def unvec({:vt, t}), do: Tuple.to_list(t)
   def unvec({:pv, _, _, _} = a), do: PVec.to_list(a)
   def unvec(x), do: x

@@ -217,6 +217,30 @@ changes is **aliasing**: `d = c; d.incr` leaves `c` alone, because no two variab
 object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate it
 (`ImmutableError`). Iterator blocks (`each`, `times`, `loop`…) run as loop bodies, so they can.
 
+### Instance variable types
+
+The analysis goes by name, so if any class's `include?` changes its receiver, `@set.include?(x)`
+returns `{value, receiver, inout args}` and `@set` is stored back, and so is `self`, which a block
+has to box. `Compiler.IvarTypes` works out what each ivar can hold, per class: the classes of every
+value assigned to it in that class, its ancestors and its descendants (literals, `X.new`, `dup`,
+results of core methods like `Hash#merge`, other ivars), plus `nil`. When each of those classes
+resolves the method to one that changes nothing (decided by a fixpoint together with the mutation
+pass), the call compiles as a read: a direct call per class (`C_Set.prb_include?`, or the core
+builtin for a Hash, Array or String) and nothing stored back.
+
+An ivar written in a way the pass can't follow is untyped and keeps the protocol: `attr_writer`,
+`obj.instance_variable_set`, `instance_eval`, its name in a string passed to `class_eval`, or an
+assigned value of unknown class (a parameter, most method results). A `instance_variable_set` with
+a computed name isn't seen; if it puts in something whose method does change it, the call raises
+(`RuntimeError: @set.include? changed @set … compiled as a read`) rather than lose the change.
+`CORUNDUM_DEBUG_IVAR=@a,@b` prints what each write of those ivars was typed as.
+
+In Rails it removes the box and dynamic dispatch from `Mime::Mimes#valid_symbols?` (105 times a
+request), but most ivars Rails reads are set from parameters, so the effect so far is small: 2.6%
+fewer reductions for `/posts`, within noise in time. It adds about 1.4 s to an uncached compile
+of the Rails app (the mutation pass: 3.2 → 4.6 s). `shims/set.rb` builds `@hash` from a literal so
+that it types.
+
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
 **without storing it**, because reads never mutate. `h[k] << x` does store.
 
@@ -399,8 +423,11 @@ been done so far:
   readers) is kept by the process that looked it up: 400 → 170 ns a call. Calls on objects of
   compiled classes are direct module calls (35 ns, YJIT's level).
 
-Next: what type an instance variable holds (`@row` is always an Array), so that reads of it
-compile to direct calls with nothing to store back.
+- **Instance variable types** ([above](#instance-variable-types)): a call on an ivar that every
+  class it can hold reads compiles to a direct call. 2.6% fewer reductions for `/posts`; most of
+  Rails' ivars are set from parameters, which aren't typed yet.
+
+Next: types for parameters and method results, so that more ivars type.
 
 ## Native shims: gems with C extensions
 

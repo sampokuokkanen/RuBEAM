@@ -40,9 +40,12 @@ and Corundum's own build; changed sources are noticed. `CORUNDUM_NO_CACHE=1` com
 | `CORUNDUM_DUMP_QUOTED=f.bin` | the quoted program as a binary term (any size); `:erlang.binary_to_term`, then `Macro.prewalk` for the `def`s you want and `Macro.to_string` |
 | `CORUNDUM_DEBUG=raise` | every Ruby exception raised, rescued or not, with an Elixir stack |
 | `CORUNDUM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
+| `CORUNDUM_DEBUG_IVAR=@a,@b` | each write of those ivars, by class, and the type it was given (`any`: untyped) |
 | `CORUNDUM_TIME=1` | time per compilation phase |
 | `CORUNDUM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
 | `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed, with totals by layer |
+| `CORUNDUM_PROFILE_CALLERS=<runs>` | with `CORUNDUM_PROFILE`: every call into the runtime, exactly counted, by callee, by caller and by pair, per run |
+| `CORUNDUM_REDUCTIONS=<n>` | the reductions (BEAM work) of each thread, averaged over the last n: compares two builds on a busy machine, where timing can't |
 
 Compiled Ruby methods are functions of `Corundum.Prog.<hash>.C_<Class>`: `rb_x`/`prb_x` for an
 instance method `x`, `rs_x`/`prs_x` for a class method, `orb_x` when the method is overridden. Code

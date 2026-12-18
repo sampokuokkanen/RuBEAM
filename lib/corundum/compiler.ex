@@ -66,6 +66,9 @@ defmodule Corundum.Compiler do
               const_lits: %{},
               # Swift-style mutation (see Corundum.Mutation)
               mut: %{},
+              # instance variables' classes and what the methods they reach change
+              # (Compiler.IvarTypes, Mutation.analyze_typed): %{ivars, effects}
+              ityping: nil,
               mut?: false,
               mconv: nil
   end
@@ -97,10 +100,12 @@ defmodule Corundum.Compiler do
   def compile!(ast, file \\ "nofile", main \\ nil, keep? \\ false) do
     main = main || Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
     stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
-    mut = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze(stmts) end)
+    {classes, top} = collect(stmts, main)
+    ivars = Corundum.Timing.phase("ivar types", fn -> Corundum.Compiler.IvarTypes.infer(stmts, classes) end)
+    typing = %{ivars: ivars, resolve: ivar_resolver(classes)}
+    {mut, effects} = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze_typed(stmts, typing) end)
     Corundum.Mutation.put(mut)
     if System.get_env("CORUNDUM_DEBUG_MUT"), do: IO.inspect(Map.take(mut, String.split(System.get_env("CORUNDUM_DEBUG_MUT"), ",")), label: "mut")
-    {classes, top} = collect(stmts, main)
     check_sealed(classes)
 
     rets =
@@ -114,6 +119,7 @@ defmodule Corundum.Compiler do
       user_names: user_names(classes),
       ext_names: ext_names(classes),
       mut: mut,
+      ityping: %{ivars: ivars, effects: effects},
       consts: for(%{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c),
       const_lits: const_lits(stmts)
     }
@@ -3033,7 +3039,7 @@ defmodule Corundum.Compiler do
            end
        end, ctx}
     else
-      c_mut_call(n, ctx)
+      if typed_read?(n, ctx), do: c_typed_ivar_call(n, ctx), else: c_mut_call(n, ctx)
     end
   end
   defp node("call_node", %{"receiver" => nil} = n, ctx), do: c_self_call(n, ctx)
@@ -4895,6 +4901,97 @@ defmodule Corundum.Compiler do
     {core_read(call, name, slow) || slow, ctx}
   end
 
+  # --- calls on typed instance variables ---------------------------------------
+  # `@symbols_set.include?(s)`, where `@symbols_set` only ever holds a Set and
+  # Set#include? changes nothing: a direct call whose receiver and arguments
+  # aren't stored back, though some other class's `include?` changes them
+
+  # the method a class's instances answer `name` with: {:def, def}, :builtin
+  # (a core value's own method), or :unknown (a method defined at run time, as
+  # ActiveRecord's attribute methods are)
+  defp ivar_resolver(classes) do
+    ctx = %{classes: classes}
+    builtin_mods = for m <- ["Enumerable", "Comparable"], info = classes[m], do: info
+
+    fn c, name ->
+      infos = chain(ctx, c) ++ if(Values.builtin?(c), do: builtin_mods, else: [])
+
+      found =
+        Enum.find_value(infos, fn info ->
+          cond do
+            Map.has_key?(info.methods, name) -> {:def, info.methods[name], info.name}
+            List.keymember?(info.attrs, name, 0) -> :attr
+            true -> nil
+          end
+        end)
+
+      case found do
+        {:def, %{"type" => "def_node"} = d, owner} -> {:def, d, owner}
+        {:def, _, _} -> :unknown
+        :attr -> :builtin
+        nil -> if Values.builtin?(c), do: :builtin, else: :unknown
+      end
+    end
+  end
+
+  # (the resolver is made where it's used: a closure over the class table in
+  # ctx would be copied with it, unshared, wherever ctx goes)
+  defp typed_read?(%{"receiver" => %{"type" => "instance_variable_read_node"}, "block" => nil} = n, %{ityping: t} = ctx)
+       when t != nil and ctx.class != nil,
+       do: Corundum.Mutation.typed_effect(n, %{ivars: t.ivars, resolve: ivar_resolver(ctx.classes)}, t.effects, ctx.class) == {false, []}
+
+  defp typed_read?(_, _), do: false
+
+  defp c_typed_ivar_call(n, ctx) do
+    name = n["name"]
+    iv = n["receiver"]["name"]
+    m = ctx.mut[name]
+    {aq, kw, ctx} = c_args(n["arguments"], ctx)
+    {rq, ctx} = c(n["receiver"], ctx)
+    {pre, aq, kw, nil} = once(aq, kw, nil)
+    r = tmp()
+
+    direct =
+      for c <- Enum.sort(Corundum.Compiler.IvarTypes.type_of(ctx.ityping.ivars, ctx.class, iv)), match?({:method, _}, find_method(ctx, c, name)), reduce: %{} do
+        acc -> Map.update(acc, elem(find_method(ctx, c, name), 1), [c], &[c | &1])
+      end
+      |> Enum.flat_map(fn {owner, cs} ->
+        call = target_call(owner.mod, fname(name), owner.methods[name], [r, aq, kw, nil])
+        quote(do: (%Corundum.Obj{class: c} when c in unquote(Enum.sort(cs)) -> elem(unquote(call), 0)))
+      end)
+
+    # a core value (no method of its own here: the analysis resolved `name` to
+    # the builtin, which changes nothing) is called as the builtin, as
+    # RT.obj_value_mcall would
+    types = Corundum.Compiler.IvarTypes.type_of(ctx.ityping.ivars, ctx.class, iv)
+    resolve = ivar_resolver(ctx.classes)
+    x = Macro.unique_var(:x, __MODULE__)
+    cargs = if kw == nil, do: aq, else: quote(do: Corundum.Interpreter.with_kw(unquote(aq), unquote(kw)))
+
+    core =
+      for {c, guard} <- [{"Hash", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash])},
+                         {"Array", quote(do: is_list(unquote(x)))},
+                         {"String", quote(do: is_binary(unquote(x)))}],
+          MapSet.member?(types, c),
+          resolve.(c, name) == :builtin and not Corundum.Builtins.mutator?(name) do
+        quote(do: (unquote(x) when unquote(guard) -> Corundum.Builtins.call(unquote(x), unquote(name), unquote(cargs), nil, env())))
+      end
+      |> Enum.flat_map(& &1)
+
+    generic =
+      cond do
+        name in @core_names -> quote(do: RT.mcall_core(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
+        MapSet.member?(ctx.ext_names, name) -> quote(do: RT.mcall(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
+        true -> quote(do: RT.obj_value_mcall(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(Corundum.Builtins.mutator?(name)), env()))
+      end
+
+    other = quote do
+      _ -> RT.typed_unchanged!(unquote(generic), unquote(r), unquote(aq), unquote(m.inout), unquote(iv), unquote(name))
+    end
+
+    {block(pre ++ [quote(do: unquote(r) = unquote(rq)), {:case, [], [r, [do: direct ++ core ++ other]]}]), ctx}
+  end
+
   # `x[k]`, `x.size`, `x.key?(k)`, `x.empty?` where some class's method of the
   # name mutates: on a plain Hash or Array (whose methods of these names are
   # sealed) it's a read, with nothing to rebind
@@ -4902,7 +4999,10 @@ defmodule Corundum.Compiler do
 
   defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, aq, nil, nil | _]}, name, slow)
        when is_map_key(@core_reads, name) and is_list(aq) do
-    if length(aq) == @core_reads[name] and Enum.all?(aq, &(not match?({:splat, _}, &1))) do
+    # (a receiver or argument read as a literal nil may be a variable not bound
+    # yet, `coder = Coder.new { coder.dump(x) }`, which the slow path binds and
+    # the fast one couldn't hand back)
+    if length(aq) == @core_reads[name] and rq != nil and nil not in aq and Enum.all?(aq, &(not match?({:splat, _}, &1))) do
       {pre, [rt | args]} =
         Enum.map_reduce([rq | aq], [], fn q, pre ->
           if const_q?(q) or var_q?(q), do: {q, pre}, else: (t = tmp(); {t, pre ++ [quote(do: unquote(t) = unquote(q))]})

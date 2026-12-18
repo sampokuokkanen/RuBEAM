@@ -10,12 +10,13 @@ class Set
   def self.[](*items) = new(items)
 
   def initialize(items = nil, &blk)
-    @hash = if items.nil?
-      {}
-    elsif blk
-      items.to_a.to_h { |x| [blk.call(x), true] }
+    # (built from a literal, so the compiler knows @hash is always a Hash:
+    # Compiler.IvarTypes)
+    @hash = {}
+    if blk
+      items&.each { |x| @hash[blk.call(x)] = true }
     else
-      items.to_a.to_h { |x| [x, true] }
+      items&.each { |x| @hash[x] = true }
     end
   end
 
@@ -155,7 +156,9 @@ class Set
   def delete_if(&blk) = reject!(&blk)
 
   def map!(&blk)
-    @hash = to_a.map(&blk).to_h { |x| [x, true] }
+    xs = to_a.map(&blk)
+    @hash = {}
+    xs.each { |x| @hash[x] = true }
     self
   end
 

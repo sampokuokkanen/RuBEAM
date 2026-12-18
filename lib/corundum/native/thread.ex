@@ -27,6 +27,7 @@ defmodule Corundum.Native.Thread do
         end
 
       Process.put(:corundum_thread_done, true)
+      Corundum.Timing.count_reductions()
       answer(outcome, owner, ref)
     end
 

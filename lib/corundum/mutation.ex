@@ -84,6 +84,95 @@ defmodule Corundum.Mutation do
   # `a == b` in the program a mutating call)
   @queries ~w(+ - * / % ** | & ^ ~ ! < > <= >= == != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
 
+  @typing :corundum_mut_typing
+  @owner :corundum_mut_owner
+
+  @doc """
+  `analyze/1` where some instance variables' classes are known
+  (Compiler.IvarTypes): `@x.m(…)` with `@x` a Set changes what Set's `m` changes,
+  not what every class's `m` does. `typing` is `%{ivars: %{"@x" => classes},
+  resolve: fn class, name -> {:def, def} | :builtin | :unknown end}`.
+  Returns `{info, effects}`, effects being each def's own `{self?, inout}`
+  (`typed_effect/3` reads them).
+  """
+  def analyze_typed(stmts, typing) do
+    defs = owned_defs(stmts, "Object", [])
+    base = dynamic_mutators(stmts)
+    uses = block_uses(defs, stmts)
+    Process.put(@typing, {typing, %{}})
+
+    try do
+      typed_fix(defs, base, base, uses, typing, %{})
+    after
+      Process.delete(@typing)
+      Process.delete(@owner)
+    end
+  end
+
+  # each round starts from the effects the last one found for each def, from
+  # none: they only grow, as the names do
+  # one fixpoint over the names and each def's effects together: a round reads
+  # the effects the last one found
+  defp typed_fix(defs, info, base, uses, typing, effects) do
+    Process.put(@typing, {typing, effects})
+    {new, found} = round(defs, info, base, uses)
+
+    if new == info and found == effects,
+      do: {info, effects},
+      else: typed_fix(defs, new, base, uses, typing, found)
+  end
+
+  # a module's methods are copied into each class including it: each copy is
+  # its own def (its ivars may hold other things there)
+  def def_key(d), do: def_key(d, d["__owner"])
+  def def_key(d, owner), do: {owner, d["line"], d["name"]}
+
+  # defs, each with the class whose code it is (as `collect/2`)
+  defp owned_defs(%{"type" => "class_node", "name" => c} = n, _, acc), do: n |> children() |> owned_defs(c, acc)
+  defp owned_defs(%{"type" => "def_node", "name" => "initialize"} = d, o, acc), do: d |> children() |> owned_defs(o, acc)
+  defp owned_defs(%{"type" => "def_node"} = d, o, acc), do: d |> children() |> owned_defs(o, [Map.put(d, "__owner", o) | acc])
+  defp owned_defs(%{"type" => _} = n, o, acc), do: n |> children() |> owned_defs(o, acc)
+  defp owned_defs(list, o, acc) when is_list(list), do: Enum.reduce(list, acc, &owned_defs(&1, o, &2))
+  defp owned_defs(_, _, acc), do: acc
+
+  @doc """
+  What a call on a typed ivar changes, `{self?, inout}`, from the methods it can
+  reach; nil when the receiver isn't a typed ivar or some class it may hold has
+  no method of that name the compiler knows (one defined at run time).
+  """
+  def typed_effect(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "instance_variable_read_node", "name" => iv}}, typing, effects, owner)
+      when typing != nil and owner != nil do
+    case Corundum.Compiler.IvarTypes.type_of(typing.ivars, owner, iv) do
+      %MapSet{} = classes ->
+        classes
+        |> Enum.reduce_while({false, []}, fn c, {s, io} ->
+          case typing.resolve.(c, name) do
+            {:def, d, downer} ->
+              {s2, io2} = Map.get(effects, def_key(d, downer), {false, []})
+              {:cont, {s or s2, Enum.sort(Enum.uniq(io ++ io2))}}
+
+            :builtin ->
+              {:cont, {s or mutator?(name) or Corundum.Builtins.mutator?(name), io}}
+
+            :unknown ->
+              {:halt, nil}
+          end
+        end)
+
+      _ ->
+        nil
+    end
+  end
+
+  def typed_effect(_, _, _, _), do: nil
+
+  defp typed_effect(c) do
+    case Process.get(@typing) do
+      {typing, effects} -> typed_effect(c, typing, effects, Process.get(@owner))
+      nil -> nil
+    end
+  end
+
   # per instance method: {name, does it use its block, its calls on self that get
   # a block: {name, the block's body, or :own for the method's own block}}
   defp block_uses(defs, stmts) do
@@ -168,20 +257,30 @@ defmodule Corundum.Mutation do
   end
 
   defp fix(defs, info, base, uses) do
-    new =
-      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), base, fn d, acc ->
+    {new, _} = round(defs, info, base, uses)
+    if new == info, do: info, else: fix(defs, new, base, uses)
+  end
+
+  # the names that mutate, given what `info` says of the calls in them; and what
+  # each def does on its own ({self?, inout}, by def_key)
+  defp round(defs, info, base, uses) do
+    {new, found} =
+      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), {base, %{}}, fn d, {acc, found} ->
         {self?, inout} = scan(d, info)
 
         if (dbg = System.get_env("CORUNDUM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
           do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(Corundum.Loader.decode_line(d["line"]))} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
 
-        if self? or inout != [] do
-          Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
-            Map.merge(old, %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))})
-          end)
-        else
-          acc
-        end
+        acc =
+          if self? or inout != [] do
+            Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
+              Map.merge(old, %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))})
+            end)
+          else
+            acc
+          end
+
+        {acc, if(self? or inout != [], do: Map.put(found, def_key(d), {self?, inout}), else: found)}
       end)
 
     # (what's shared stays so: each round starts from the base again)
@@ -189,8 +288,7 @@ defmodule Corundum.Mutation do
       acc -> Map.update(acc, n, %{self: true, inout: [], blk: true}, &Map.merge(&1, %{self: true, blk: true}))
     end
 
-    new = share(shared, uses)
-    if new == info, do: info, else: fix(defs, new, base, uses)
+    {share(shared, uses), found}
   end
 
   defp collect(%{"type" => "def_node", "name" => "initialize"} = d, acc), do: collect_children(d, acc)
@@ -202,6 +300,7 @@ defmodule Corundum.Mutation do
 
   # {mutates self?, inout positions} for one def
   defp scan(d, info) do
+    if Map.has_key?(d, "__owner"), do: Process.put(@owner, d["__owner"])
     req = req_params(d)
     body = d["body"]
     # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
@@ -232,7 +331,21 @@ defmodule Corundum.Mutation do
   defp self_mut_node?(%{"type" => t, "receiver" => %{"type" => "instance_variable_read_node"}}, _) when t in @index_writes,
     do: true
 
-  defp self_mut_node?(%{"type" => "call_node", "name" => name, "receiver" => r} = c, info) do
+  defp self_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => "instance_variable_read_node"}} = c, info) do
+    case typed_effect(c) do
+      nil ->
+        untyped_self_mut?(c, info)
+
+      {s, inout} ->
+        s or Enum.any?(inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1))) or
+          (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1)))
+    end
+  end
+
+  defp self_mut_node?(%{"type" => "call_node"} = c, info), do: untyped_self_mut?(c, info)
+  defp self_mut_node?(_, _), do: false
+
+  defp untyped_self_mut?(%{"name" => name, "receiver" => r} = c, info) do
     recv_self = r == nil or match?(%{"type" => "self_node"}, r)
     recv_ivar = match?(%{"type" => "instance_variable_read_node"}, r)
     m = Map.get(info, name)
@@ -250,15 +363,24 @@ defmodule Corundum.Mutation do
          reader_root(r) in [:self] ++ [:ivar] and not fresh_value?(r))
   end
 
-  defp self_mut_node?(_, _), do: false
-
   defp mutates_local?(node, p, info), do: any?(node, &local_mut_node?(&1, p, info))
 
   defp local_mut_node?(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => p}}, p, _)
        when t in @index_writes,
        do: true
 
-  defp local_mut_node?(%{"type" => "call_node", "name" => name, "receiver" => r} = c, p, info) do
+  defp local_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => "instance_variable_read_node"}} = c, p, info) do
+    case typed_effect(c) do
+      nil -> untyped_local_mut?(c, p, info)
+      {_, inout} -> Enum.any?(inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1))) or
+                      (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "local_variable_read_node", "name" => ^p}, &1)))
+    end
+  end
+
+  defp local_mut_node?(%{"type" => "call_node"} = c, p, info), do: untyped_local_mut?(c, p, info)
+  defp local_mut_node?(_, _, _), do: false
+
+  defp untyped_local_mut?(%{"name" => name, "receiver" => r} = c, p, info) do
     m = Map.get(info, name)
 
     (match?(%{"type" => "local_variable_read_node", "name" => ^p}, r) and (mutator?(name) or (m != nil and m.self))) or
@@ -268,9 +390,6 @@ defmodule Corundum.Mutation do
       ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
          reader_root(r) == {:local, p} and not fresh_value?(r))
   end
-
-
-  defp local_mut_node?(_, _, _), do: false
 
   @doc """
   The variable a reader chain starts from (`record` in `record.errors`):

@@ -35,6 +35,38 @@ defmodule Corundum.Timing do
   name contains `name` (so not the program's boot).
   """
   def profile(fun) do
+    if System.get_env("CORUNDUM_REDUCTIONS") do
+      reductions(fun)
+    else
+      profile0(fun)
+    end
+  end
+
+  # CORUNDUM_REDUCTIONS=n: the reductions of the threads (BEAM processes) the
+  # program starts, per thread over the last n. Work counted, not timed: what a
+  # change saves, on a machine too busy to time it
+  defp reductions(fun) do
+    :ets.new(:corundum_reductions, [:public, :named_table, :ordered_set])
+    :persistent_term.put(:corundum_reductions, true)
+
+    try do
+      fun.()
+    after
+      n = String.to_integer(System.get_env("CORUNDUM_REDUCTIONS"))
+      rs = :ets.tab2list(:corundum_reductions) |> Enum.map(&elem(&1, 1)) |> Enum.take(-n)
+      if rs != [], do: IO.puts(:stderr, "[reductions] #{div(Enum.sum(rs), length(rs))} per thread over the last #{length(rs)}, min #{Enum.min(rs)}")
+    end
+  end
+
+  @doc "(in a finished thread) its reductions, under CORUNDUM_REDUCTIONS"
+  def count_reductions do
+    if :persistent_term.get(:corundum_reductions, false) do
+      {:reductions, r} = Process.info(self(), :reductions)
+      :ets.insert(:corundum_reductions, {System.unique_integer([:monotonic]), r})
+    end
+  end
+
+  defp profile0(fun) do
     if System.get_env("CORUNDUM_PROFILE") do
       pid = self()
       :erlang.system_flag(:backtrace_depth, 500)
@@ -66,8 +98,14 @@ defmodule Corundum.Timing do
               under?(st, only),
               do: st
 
-        if found != [] and Process.get(:traced) == nil,
-          do: if(System.get_env("CORUNDUM_PROFILE_CALLS"), do: count_calls(), else: trace(pid))
+        if found != [] and Process.get(:traced) == nil do
+          cond do
+            System.get_env("CORUNDUM_PROFILE_CALLERS") -> count_callers()
+            System.get_env("CORUNDUM_PROFILE_CALLS") -> count_calls()
+            true -> trace(pid)
+          end
+        end
+
         sample(pid, found ++ acc)
     end
   end
@@ -78,6 +116,29 @@ defmodule Corundum.Timing do
     Process.put(:traced, :calls)
     for m <- counted(), do: :erlang.trace_pattern({m, :_, :_}, true, [:call_time])
     :erlang.trace(:all, true, [:call])
+  end
+
+  # CORUNDUM_PROFILE_CALLERS=1: calls into the runtime, counted by the
+  # function that made them (exact; the time each one takes isn't measured)
+  defp count_callers do
+    tracer = spawn(fn -> callers(%{}) end)
+    Process.put(:traced, {:callers, tracer})
+    ms = [{:_, [], [{:message, {:caller}}]}]
+
+    for m <- counted(), not String.starts_with?(Atom.to_string(m), ["Elixir.Corundum.Prog", "Elixir.Eval"]),
+        do: :erlang.trace_pattern({m, :_, :_}, ms, [:local])
+
+    :erlang.trace(:all, true, [:call, {:tracer, tracer}])
+  end
+
+  defp callers(acc) do
+    receive do
+      {:trace, _, :call, {m, f, a}, caller} ->
+        callers(Map.update(acc, {caller, {m, f, length(a)}}, 1, &(&1 + 1)))
+
+      {:report, to} ->
+        send(to, {:callers, acc})
+    end
   end
 
   defp counted do
@@ -146,6 +207,27 @@ defmodule Corundum.Timing do
   end
 
   defp report_traced(nil), do: :ok
+
+  defp report_traced({:callers, tracer}) do
+    :erlang.trace(:all, false, [:call])
+    send(tracer, {:report, self()})
+    acc = receive do: ({:callers, acc} -> acc)
+    n = String.to_integer(System.get_env("CORUNDUM_PROFILE_CALLERS"))
+    short = fn
+      {m, f, a} -> "#{m |> inspect() |> String.replace(~r/^Corundum\.Prog\.\w+\./, "")}.#{f}/#{a}"
+      x -> inspect(x)
+    end
+
+    by = fn key -> acc |> Enum.group_by(fn {k, _} -> key.(k) end, &elem(&1, 1)) |> Enum.map(fn {k, l} -> {k, Enum.sum(l)} end) |> Enum.sort_by(&(-elem(&1, 1))) end
+    total = acc |> Map.values() |> Enum.sum()
+    IO.puts(:stderr, "[callers] #{div(total, n)} runtime calls per run (#{n} runs)")
+    IO.puts(:stderr, "[callers] by callee, per run")
+    for {k, c} <- Enum.take(by.(&elem(&1, 1)), 40), do: IO.puts(:stderr, "  #{Float.round(c / n, 1)}  #{short.(k)}")
+    IO.puts(:stderr, "[callers] by caller, per run")
+    for {k, c} <- Enum.take(by.(&elem(&1, 0)), 60), do: IO.puts(:stderr, "  #{Float.round(c / n, 1)}  #{short.(k)}")
+    IO.puts(:stderr, "[callers] by pair, per run")
+    for {{a, b}, c} <- acc |> Enum.sort_by(&(-elem(&1, 1))) |> Enum.take(400), do: IO.puts(:stderr, "  #{Float.round(c / n, 1)}  #{short.(a)} -> #{short.(b)}")
+  end
 
   defp report_traced({tracer, _}) do
     send(tracer, {:report, self()})

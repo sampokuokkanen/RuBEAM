@@ -532,6 +532,35 @@ defmodule CompilerTest do
     assert out == ~s([1, 10, 30, nil, true, 2, 3, false, false, true]\n[2, 30, 30, nil, true, 2, 3, false, false, true]\n["xx", 1]\n["yy", 2]\n1\n)
   end
 
+  test "a call on an ivar whose every assigned class reads compiles as a read, and says so if something set it another way" do
+    {out, _} =
+      run_source("""
+      class Bag
+        def initialize = (@h = {})
+        def add(x) = (@h[x] = true; self)
+        def include?(x) = @h.key?(x)
+      end
+      class Other
+        def include?(x) = (@seen = x; true)
+      end
+      class Mimes
+        def initialize(xs) = (@set = Bag.new; xs.each { |x| @set.add(x) })
+        def all?(ys) = ys.all? { |y| @set.include?(y) }
+      end
+      m = Mimes.new([:a, :b])
+      p m.all?([:a, :b]), m.all?([:a, :c]), Other.new.include?(1)
+      n = "set"
+      m.instance_variable_set("@\#{n}", Other.new)
+      begin
+        m.all?([:a])
+      rescue => e
+        p e.message.include?("compiled as a read")
+      end
+      """)
+
+    assert out == "true\nfalse\ntrue\ntrue\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)
