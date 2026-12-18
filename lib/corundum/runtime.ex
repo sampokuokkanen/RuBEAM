@@ -1032,9 +1032,15 @@ defmodule Corundum.Runtime do
     else
       RubyError.raise!(
         "RuntimeError",
-        "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: every value the program " <>
-          "assigns #{iv} is of a class whose #{name} changes nothing. Something set #{iv} another way (instance_variable_set " <>
-          "with a computed name?); assign it with a plain `#{iv} = …` instead"
+        if String.starts_with?(to_string(iv), "@") do
+          "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: every value the program " <>
+            "assigns #{iv} is of a class whose #{name} changes nothing. Something set #{iv} another way (instance_variable_set " <>
+            "with a computed name?), or an RBS comment (`#: T`) gives it a type it doesn't have; assign it with a plain `#{iv} = …` " <>
+            "or correct the comment"
+        else
+          "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: the method's RBS comment " <>
+            "(`#: (…) -> …`) gives parameter #{iv} a type whose #{name} changes nothing. Correct the comment"
+        end
       )
     end
   end

@@ -241,6 +241,22 @@ fewer reductions for `/posts`, within noise in time. It adds about 1.4 s to an u
 of the Rails app (the mutation pass: 3.2 → 4.6 s). `shims/set.rb` builds `@hash` from a literal so
 that it types.
 
+**RBS comments** (`Compiler.Rbs`), read as [ZRuby](https://github.com/tenderlove/zruby) reads them,
+add types the assignments can't give. `#: (Array[String], TypeTable) -> void` above a def types its
+parameters (one it never assigns), and an ivar assigned from one takes that type;
+`@x = v #: T` and `attr_reader :x #: T` declare an ivar's type in its class, whatever else is
+assigned it; a call on a typed value gets an `attr_reader`'s ivar type or the def's declared return
+type. Calls on typed parameters compile as reads too, and the mutation pass uses them (so
+`Context#type_at` in ActiveModel, which passes its `indexes` parameter on, no longer counts as
+changing anything). A class named in a type includes its subclasses, but a core class is itself
+alone: `Hash[String, Integer]` means a Hash, not every Hash subclass some gem defines. Rails master
+has these comments on ActiveModel's attribute sets. A program's own signatures are checked when a
+method is entered (`TypeError`); a library's aren't, so a wrong one in Rails shows up only if a call
+compiled as a read changes its receiver, which raises (`… correct the comment`) instead of losing
+the change. For `/posts` this is another 1.2% fewer reductions, not measurable in time yet: most of
+what the protocol still costs there is `Type::Integer#deserialize(value)` and its kind, whose
+parameters have no comment.
+
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
 **without storing it**, because reads never mutate. `h[k] << x` does store.
 

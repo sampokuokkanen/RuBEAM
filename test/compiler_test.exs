@@ -561,6 +561,43 @@ defmodule CompilerTest do
     assert out == "true\nfalse\ntrue\ntrue\n"
   end
 
+  test "RBS comments type parameters and instance variables: calls through them compile as reads" do
+    {out, _} =
+      run_source("""
+      class Table
+        attr_reader :types #: Array[String]
+        def initialize(types) = (@types = types)
+        def at(i) = @types[i]
+      end
+      class Memo
+        def initialize = (@c = {})
+        def at(i) = (@c[i] ||= 1)
+      end
+      class Ctx
+        #: (Array[String], Table) -> void
+        def initialize(names, table)
+          @names = names
+          @types = table.types
+          @table = table
+        end
+
+        def type_at(i) = @types[i]
+        def tab(i) = @table.at(i)
+        #: (Table, Integer) -> untyped
+        def through(t, i) = t.at(i)
+      end
+      c = Ctx.new(%w(a b), Table.new(%w(x y)))
+      p [c.type_at(1), c.tab(0), c.through(Table.new(%w(z)), 0)]
+      begin
+        c.through(Memo.new, 0)
+      rescue TypeError => e
+        puts e.message
+      end
+      """)
+
+    assert out == "[\"y\", \"x\", \"z\"]\nthrough expects (Table, Integer) -> untyped, got (Memo, Integer)\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

@@ -86,6 +86,7 @@ defmodule Corundum.Mutation do
 
   @typing :corundum_mut_typing
   @owner :corundum_mut_owner
+  @def :corundum_mut_def
 
   @doc """
   `analyze/1` where some instance variables' classes are known
@@ -106,6 +107,7 @@ defmodule Corundum.Mutation do
     after
       Process.delete(@typing)
       Process.delete(@owner)
+      Process.delete(@def)
     end
   end
 
@@ -140,9 +142,11 @@ defmodule Corundum.Mutation do
   reach; nil when the receiver isn't a typed ivar or some class it may hold has
   no method of that name the compiler knows (one defined at run time).
   """
-  def typed_effect(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "instance_variable_read_node", "name" => iv}}, typing, effects, owner)
-      when typing != nil and owner != nil do
-    case Corundum.Compiler.IvarTypes.type_of(typing.ivars, owner, iv) do
+  def typed_effect(call, typing, effects, owner, defk \\ nil)
+
+  def typed_effect(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => rt} = r}, typing, effects, owner, defk)
+      when typing != nil and owner != nil and rt in ["instance_variable_read_node", "local_variable_read_node"] do
+    case recv_type(r, typing, owner, defk) do
       %MapSet{} = classes ->
         classes
         |> Enum.reduce_while({false, []}, fn c, {s, io} ->
@@ -164,11 +168,19 @@ defmodule Corundum.Mutation do
     end
   end
 
-  def typed_effect(_, _, _, _), do: nil
+  def typed_effect(_, _, _, _, _), do: nil
+
+  defp recv_type(%{"type" => "instance_variable_read_node", "name" => iv}, typing, owner, _),
+    do: Corundum.Compiler.IvarTypes.type_of(typing.ivars, owner, iv)
+
+  defp recv_type(%{"type" => "local_variable_read_node", "name" => p}, typing, owner, defk) when defk != nil,
+    do: Corundum.Compiler.IvarTypes.param_type(typing.ivars, owner, defk, p)
+
+  defp recv_type(_, _, _, _), do: nil
 
   defp typed_effect(c) do
     case Process.get(@typing) do
-      {typing, effects} -> typed_effect(c, typing, effects, Process.get(@owner))
+      {typing, effects} -> typed_effect(c, typing, effects, Process.get(@owner), Process.get(@def))
       nil -> nil
     end
   end
@@ -300,7 +312,7 @@ defmodule Corundum.Mutation do
 
   # {mutates self?, inout positions} for one def
   defp scan(d, info) do
-    if Map.has_key?(d, "__owner"), do: Process.put(@owner, d["__owner"])
+    if Map.has_key?(d, "__owner"), do: (Process.put(@owner, d["__owner"]); Process.put(@def, {d["line"], d["name"]}))
     req = req_params(d)
     body = d["body"]
     # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
@@ -331,13 +343,15 @@ defmodule Corundum.Mutation do
   defp self_mut_node?(%{"type" => t, "receiver" => %{"type" => "instance_variable_read_node"}}, _) when t in @index_writes,
     do: true
 
-  defp self_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => "instance_variable_read_node"}} = c, info) do
+  defp self_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => t}} = c, info) when t in ["instance_variable_read_node", "local_variable_read_node"] do
     case typed_effect(c) do
       nil ->
         untyped_self_mut?(c, info)
 
+      # (the receiver changing is self changing only when it's self's ivar)
       {s, inout} ->
-        s or Enum.any?(inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1))) or
+        (s and c["receiver"]["type"] == "instance_variable_read_node") or
+          Enum.any?(inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1))) or
           (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1)))
     end
   end
@@ -369,10 +383,11 @@ defmodule Corundum.Mutation do
        when t in @index_writes,
        do: true
 
-  defp local_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => "instance_variable_read_node"}} = c, p, info) do
+  defp local_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => t} = r} = c, p, info) when t in ["instance_variable_read_node", "local_variable_read_node"] do
     case typed_effect(c) do
       nil -> untyped_local_mut?(c, p, info)
-      {_, inout} -> Enum.any?(inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1))) or
+      {s, inout} -> (s and match?(%{"type" => "local_variable_read_node", "name" => ^p}, r)) or
+                      Enum.any?(inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1))) or
                       (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "local_variable_read_node", "name" => ^p}, &1)))
     end
   end

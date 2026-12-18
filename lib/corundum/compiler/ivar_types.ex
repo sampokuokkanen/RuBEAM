@@ -79,27 +79,77 @@ defmodule Corundum.Compiler.IvarTypes do
   The typing of a program, for `type_of/3`. `classes` is the compiler's class
   table.
   """
-  def infer(stmts, classes) do
+  def infer(stmts, classes, main_file \\ nil) do
     known = Process.get({Corundum.Compiler.Namespaces, :known}, MapSet.new())
     aliases = Process.get({Corundum.Compiler, :class_aliases}, %{})
     families = families(classes)
-    env = %{classes: classes, known: known, aliases: aliases, families: families}
+    desc = descendants(classes)
+    src = :ets.new(:corundum_rbs_lines, [:set, :private])
+    Process.put(:corundum_rbs_src, {src, main_file})
+    env = %{classes: classes, known: known, aliases: aliases, families: families, desc: desc}
 
-    {writes, poison} = Enum.reduce(stmts, {[], MapSet.new()}, &walk(&1, {[], "Object"}, &2))
+    try do
+      run(stmts, env)
+    after
+      :ets.delete(src)
+      Process.delete(:corundum_rbs_src)
+    end
+  end
+
+  defp run(stmts, env) do
+    {writes, poison} = Enum.reduce(stmts, {[], MapSet.new()}, &walk(&1, {[], "Object", %{}, 0}, &2))
     cells = fix(writes, %{}, env, 0)
 
     # CORUNDUM_DEBUG_IVAR=@a,@b: each write of those, and what it was typed as
     if dbg = System.get_env("CORUNDUM_DEBUG_IVAR") do
       wanted = String.split(dbg, ",")
 
-      for {owner, n, rhs, lex} <- writes, n in wanted do
-        t = rtype(rhs, lex, owner, cells, env)
+      for {owner, n, rhs, lex, vis} <- writes, n in wanted do
+        t = rtype(rhs, {lex, owner, vis}, cells, env)
         line = with {:expr, %{"line" => l}} <- rhs, do: inspect(Corundum.Loader.decode_line(l)), else: (_ -> "")
         IO.puts(:stderr, "[ivar] #{n} in #{inspect(owner)} #{line} #{show(t)}#{if MapSet.member?(poison, n), do: " (eval'd source names it)", else: ""}")
       end
     end
 
-    %{cells: cells, poison: poison, families: families}
+    {src, _} = Process.get(:corundum_rbs_src)
+
+    params =
+      for [owner, line, name, ts, lex] <- :ets.match(src, {{:params, :"$1", :"$2", :"$3"}, :"$4", :"$5"}), into: %{} do
+        {{owner, line, name}, for({p, terms} <- ts, (t = terms_type(terms, lex, env)) != :any, into: %{}, do: {p, t})}
+      end
+
+    %{cells: cells, poison: poison, families: env.families, params: params}
+  end
+
+  @doc """
+  What parameter `p` of the def `{line, name}` in class `k` holds, by the def's
+  RBS comment (a MapSet of class names, nil added), or nil. Only a parameter the
+  def never assigns and no block in it shadows: any read of the name is of it.
+  """
+  def param_type(%{params: params}, k, {line, name}, p) do
+    case params do
+      %{{^k, ^line, ^name} => %{^p => t}} -> MapSet.put(t, "NilClass")
+      _ -> nil
+    end
+  end
+
+  def param_type(_, _, _, _), do: nil
+
+  # each class's subclasses, at any depth (core classes included: `String`'s
+  # holds ActiveSupport::SafeBuffer)
+  defp descendants(classes) do
+    for {d, _} <- classes, a <- tl(chain_names(d, classes, true)), reduce: %{} do
+      acc -> Map.update(acc, a, [d], &[d | &1])
+    end
+  end
+
+  defp chain_names(nil, _, _), do: []
+
+  defp chain_names(k, classes, true) do
+    case classes[k] do
+      nil -> [k]
+      info -> [k | chain_names(info.sup, classes, true)]
+    end
   end
 
   defp show(:any), do: "any"
@@ -152,10 +202,15 @@ defmodule Corundum.Compiler.IvarTypes do
     end)
   end
 
+  # (an ivar its class declares, `@x = v #: T` or `attr_reader :x #: T`, has the
+  # declared type there, whatever else is assigned it: as in ZRuby)
   defp fix(writes, cells, env, n) do
+    declared = for {owner, name, {:decl, _}, _, _} <- writes, into: MapSet.new(), do: {owner, name}
+    writes = Enum.reject(writes, fn {owner, name, rhs, _, _} -> not match?({:decl, _}, rhs) and MapSet.member?(declared, {owner, name}) end)
+
     new =
-      Enum.reduce(writes, %{}, fn {owner, name, rhs, lex}, acc ->
-        t = rtype(rhs, lex, owner, cells, env)
+      Enum.reduce(writes, %{}, fn {owner, name, rhs, lex, vis}, acc ->
+        t = rtype(rhs, {lex, owner, vis}, cells, env)
         Map.update(acc, owner, %{name => t}, &Map.update(&1, name, t, fn old -> join(old, t) end))
       end)
 
@@ -166,9 +221,41 @@ defmodule Corundum.Compiler.IvarTypes do
     end
   end
 
-  defp rtype(:any, _, _, _, _), do: :any
-  defp rtype({:expr, node}, lex, owner, cells, env), do: ety(node, {lex, owner}, cells, env)
-  defp rtype({:class, c}, _, _, _, _), do: MapSet.new([c])
+  defp rtype(:any, _, _, _), do: :any
+  defp rtype({:expr, node}, scope, cells, env), do: ety(node, scope, cells, env)
+  defp rtype({:class, c}, _, _, _), do: MapSet.new([c])
+  defp rtype({:decl, terms}, {lex, _, _}, _, env), do: terms_type(terms, lex, env)
+
+  # an RBS type's classes, each with its subclasses (a value of a subclass is
+  # one of the class). A core class is itself alone: `Hash[String, Integer]`
+  # means a Hash, not every subclass of one some gem defines (I18n's Fallbacks,
+  # whose `[]` memoizes). One passed anyway still runs its own method, through
+  # the guarded call (Compiler.c_typed_ivar_call), which raises if it changed
+  # the value
+  defp terms_type(:any, _, _), do: :any
+
+  defp terms_type(terms, lex, env) do
+    Enum.reduce_while(terms, MapSet.new(), fn {:name, n}, acc ->
+      c =
+        cond do
+          n in Corundum.Compiler.Rbs.core() -> n
+          n == "Numeric" -> :numeric
+          n in ~w(Object BasicObject Kernel) -> nil
+          true -> resolve_name(n, lex, env)
+        end
+
+      case c do
+        nil -> {:halt, :any}
+        :numeric -> {:cont, MapSet.union(acc, MapSet.new(["Integer", "Float"]))}
+        c ->
+          cond do
+            c in Corundum.Compiler.Rbs.core() -> {:cont, MapSet.put(acc, c)}
+            match?(%{module?: true}, env.classes[c]) -> {:halt, :any}
+            true -> {:cont, MapSet.union(acc, MapSet.new([c | Map.get(env.desc, c, [])]))}
+          end
+      end
+    end)
+  end
 
   def join(:any, _), do: :any
   def join(_, :any), do: :any
@@ -180,7 +267,15 @@ defmodule Corundum.Compiler.IvarTypes do
   defp ety(nil, _, _, _), do: :any
   defp ety(%{"type" => t}, _, _, _) when is_map_key(@literal, t), do: MapSet.new([@literal[t]])
 
-  defp ety(%{"type" => "instance_variable_read_node", "name" => n}, {_, owner}, cells, env) do
+  # a parameter the def's RBS comment types, not assigned in the def
+  defp ety(%{"type" => "local_variable_read_node", "name" => n} = r, {lex, _, vis}, _, env) do
+    case Map.get(vis, {n, r["depth"] || 0}) do
+      nil -> :any
+      terms -> terms_type(terms, lex, env)
+    end
+  end
+
+  defp ety(%{"type" => "instance_variable_read_node", "name" => n}, {_, owner, _}, cells, env) do
     case read_type(owner, n, cells, env) do
       :any -> :any
       t -> MapSet.put(t, "NilClass")
@@ -201,7 +296,7 @@ defmodule Corundum.Compiler.IvarTypes do
 
   # `Set.new(...)`, `Hash.new { … }`: an instance of the class itself, unless
   # the class has a `new` of its own
-  defp ety(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => rt} = r}, {lex, _}, _, env)
+  defp ety(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => rt} = r}, {lex, _, _}, _, env)
        when rt in ["constant_read_node", "constant_path_node"] do
     case resolve(r, lex, env) do
       nil -> :any
@@ -228,8 +323,10 @@ defmodule Corundum.Compiler.IvarTypes do
         t
         |> MapSet.delete("NilClass")
         |> Enum.reduce_while(MapSet.new(), fn c, acc ->
-          case core_result(c, m, env) do
+          case core_result(c, m, env) || user_result(c, m, cells, env) do
             nil -> {:halt, :any}
+            :any -> {:halt, :any}
+            %MapSet{} = rs -> {:cont, MapSet.union(acc, rs)}
             rc -> {:cont, MapSet.put(acc, rc)}
           end
         end)
@@ -244,14 +341,95 @@ defmodule Corundum.Compiler.IvarTypes do
 
   defp ety(_, _, _, _), do: :any
 
+  # (a subclass of a core class that doesn't define the method: the core's, whose
+  # result is of the core class, `ArrayInquirer#map` an Array)
   defp core_result(c, m, env) do
-    with %{} = by <- @results[c],
+    core = Enum.find(chain_names(c, env.classes, true), &Map.has_key?(@results, &1))
+
+    with %{} = by <- @results[core],
          false <- user_method?(c, m, env) do
       Enum.find_value(by, fn {rc, ms} -> if m in ms, do: rc end)
     else
       _ -> nil
     end
   end
+
+  # a method of a program's class: an attr_reader gives its ivar, a def its RBS
+  # return type
+  defp user_result(c, m, cells, env) do
+    case Enum.find(chain(c, env), &(Map.has_key?(&1.methods, m) or List.keymember?(&1.attrs, m, 0))) do
+      nil ->
+        nil
+
+      info ->
+        case info.methods[m] do
+          %{"type" => "def_node"} = d ->
+            terms_type(returns(d), info.lex, env)
+
+          nil ->
+            case read_type(c, "@" <> m, cells, env) do
+              :any -> :any
+              t -> MapSet.put(t, "NilClass")
+            end
+
+          _ ->
+            nil
+        end
+    end
+  end
+
+  # a def's RBS return type, read once
+  defp returns(%{"line" => l} = d) do
+    {src, _} = Process.get(:corundum_rbs_src)
+
+    case :ets.lookup(src, {:ret, l, d["name"]}) do
+      [{_, t}] -> t
+      [] ->
+        t = case lines_of(d) do
+          nil -> :any
+          lines -> Corundum.Compiler.Rbs.returns(d, lines)
+        end
+
+        :ets.insert(src, {{:ret, l, d["name"]}, t})
+        t
+    end
+  end
+
+  # the source lines of the file a node is from (nil for code without a file)
+  defp lines_of(%{"line" => l}) do
+    {src, main} = Process.get(:corundum_rbs_src)
+
+    # (the main file's lines aren't tagged)
+    case Corundum.Loader.decode_line(l) do
+      {nil, _} when is_binary(main) -> {main, nil}
+      x -> x
+    end
+    |> case do
+      {file, _} when is_binary(file) ->
+        # (one line per key: a lookup copies only the line it asks for; a file
+        # without RBS comments isn't kept)
+        if :ets.insert_new(src, {{:file, file}, false}) do
+          with {:ok, b} <- File.read(file), {_, _} <- :binary.match(b, "#:") do
+            b |> String.split("\n") |> Enum.with_index(1) |> Enum.each(fn {line, i} -> :ets.insert(src, {{file, i}, line}) end)
+            :ets.insert(src, {{:file, file}, true})
+          end
+        end
+
+        if :ets.lookup_element(src, {:file, file}, 2) do
+          fn i ->
+            case :ets.lookup(src, {file, i}) do
+              [{_, line}] -> line
+              [] -> nil
+            end
+          end
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp lines_of(_), do: nil
 
   defp user_method?(c, m, env),
     do: Enum.any?(chain(c, env) ++ Enum.flat_map(["Enumerable", "Comparable"], &List.wrap(env.classes[&1])), &Map.has_key?(&1.methods, m))
@@ -263,8 +441,10 @@ defmodule Corundum.Compiler.IvarTypes do
 
   # the class a constant names, resolved in the lexical scopes like Ruby; nil
   # when it isn't a class the program or the core defines
-  defp resolve(node, lex, env) do
-    case Corundum.Compiler.Namespaces.path_name(node) do
+  defp resolve(node, lex, env), do: resolve_name(Corundum.Compiler.Namespaces.path_name(node), lex, env)
+
+  defp resolve_name(name, lex, env) do
+    case name do
       nil ->
         nil
 
@@ -328,7 +508,7 @@ defmodule Corundum.Compiler.IvarTypes do
             case last(body) do
               %{"type" => "self_node"} -> MapSet.new([c])
               nil -> :any
-              e -> ety(e, {info.lex, info.name}, cells, env)
+              e -> ety(e, {info.lex, info.name, %{}}, cells, env)
             end
 
           _ ->
@@ -347,11 +527,64 @@ defmodule Corundum.Compiler.IvarTypes do
   # {[{owner, name, rhs, lex}], names eval'd source mentions}; scope is
   # {lex, owner}, the owner :global where self may be any object
 
-  defp walk(%{"type" => "class_node"} = n, _scope, acc), do: children(n, {n["__lex"] || [n["name"]], n["name"]}, acc)
+  defp walk(%{"type" => "class_node"} = n, _scope, acc), do: children(n, {n["__lex"] || [n["name"]], n["name"], %{}, 0}, acc)
+
+  # a def's RBS comment types its parameters (those it never assigns)
+  defp walk(%{"type" => "def_node"} = n, {lex, owner, _, _}, acc) do
+    locals =
+      case lines_of(n) do
+        nil -> %{}
+        lines ->
+          assigned = assigned_locals(n["body"], MapSet.new())
+
+          for {p, terms} <- Corundum.Compiler.Rbs.params(n, lines), terms != :any, not MapSet.member?(assigned, p),
+              into: %{},
+              do: {p, {terms, 0}}
+      end
+
+    # (for the mutation analysis, which reads a name at any depth as the param)
+    if locals != %{} and owner != :global do
+      shadowed = block_bound(n["body"], MapSet.new())
+      ts = for {p, {terms, _}} <- locals, not MapSet.member?(shadowed, p), do: {p, terms}
+      {src, _} = Process.get(:corundum_rbs_src)
+      if ts != [], do: :ets.insert(src, {{:params, owner, n["line"], n["name"]}, ts, lex})
+    end
+
+    children(n, {lex, owner, locals, 0}, acc)
+  end
+
+  defp walk(%{"type" => t} = n, {lex, owner, locals, level}, acc) when t in ["block_node", "lambda_node"],
+    do: children(n, {lex, owner, locals, level + 1}, acc)
 
   defp walk(%{"type" => t, "name" => name, "value" => v} = n, scope, acc)
-       when t in ["instance_variable_write_node", "instance_variable_or_write_node", "instance_variable_and_write_node"],
-       do: children(n, scope, write(acc, scope, name, {:expr, v}))
+       when t in ["instance_variable_write_node", "instance_variable_or_write_node", "instance_variable_and_write_node"] do
+    # `@x = v #: T` declares the type
+    rhs =
+      with %{"line" => l} <- n,
+           lines when lines != nil <- lines_of(n),
+           terms when terms != nil <- Corundum.Compiler.Rbs.trailing(lines, elem(Corundum.Loader.decode_line(l), 1), name) do
+        {:decl, terms}
+      else
+        _ -> {:expr, v}
+      end
+
+    children(n, scope, write(acc, scope, name, rhs))
+  end
+
+  # `attr_reader :x #: T`, or `#: T` above it
+  defp walk(%{"type" => "call_node", "name" => "attr_reader", "receiver" => nil, "arguments" => %{"arguments" => args}, "line" => l} = n, scope, acc) do
+    acc =
+      with lines when lines != nil <- lines_of(n),
+           ln = elem(Corundum.Loader.decode_line(l), 1),
+           terms when terms != nil <- Corundum.Compiler.Rbs.trailing(lines, ln, "attr_reader") || Corundum.Compiler.Rbs.above(lines, ln, "attr_reader") do
+        for %{"type" => t, "unescaped" => a} <- args, t in ["symbol_node", "string_node"], reduce: acc,
+          do: (acc -> write(acc, scope, "@" <> a, {:decl, terms}))
+      else
+        _ -> acc
+      end
+
+    children(n, scope, acc)
+  end
 
   defp walk(%{"type" => t, "name" => name} = n, scope, acc)
        when t in ["instance_variable_operator_write_node", "instance_variable_target_node"],
@@ -402,10 +635,10 @@ defmodule Corundum.Compiler.IvarTypes do
   end
 
   # ivars named in source text eval'd at run time; blocks run with another self
-  defp walk(%{"type" => "call_node", "name" => m} = n, {lex, _} = scope, {w, p}) when m in @evals do
+  defp walk(%{"type" => "call_node", "name" => m} = n, {lex, _, _, _} = scope, {w, p}) when m in @evals do
     p = n |> strings() |> Enum.flat_map(&Regex.scan(~r/@[A-Za-z_]\w*/, &1)) |> Enum.reduce(p, fn [x], p -> MapSet.put(p, x) end)
     {w, p} = children(Map.delete(n, "block"), scope, {w, p})
-    walk(n["block"], if(m in @other_self, do: {lex, :global}, else: scope), {w, p})
+    walk(n["block"], if(m in @other_self, do: {lex, :global, %{}, 0}, else: scope), {w, p})
   end
 
   defp walk(%{"type" => _} = n, scope, acc), do: children(n, scope, acc)
@@ -422,9 +655,43 @@ defmodule Corundum.Compiler.IvarTypes do
 
   # a write through a receiver: self's own, or any object's
   defp on(%{"receiver" => r}, scope) when r == nil or :erlang.map_get("type", r) == "self_node", do: scope
-  defp on(_, {lex, _}), do: {lex, :global}
+  defp on(_, {lex, _, _, _}), do: {lex, :global, %{}, 0}
 
-  defp write({w, p}, {lex, owner}, name, rhs), do: {[{owner, name, rhs, lex} | w], p}
+  # (with the parameters visible there, by the depth a read of each has)
+  defp write({w, p}, {lex, owner, locals, level}, name, rhs) do
+    vis = Map.new(locals, fn {n, {terms, at}} -> {{n, level - at}, terms} end)
+    {[{owner, name, rhs, lex, vis} | w], p}
+  end
+
+  @block_params ~w(required_parameter_node optional_parameter_node rest_parameter_node keyword_parameter_node required_keyword_parameter_node optional_keyword_parameter_node keyword_rest_parameter_node block_parameter_node block_local_variable_node)
+
+  defp block_bound(%{"type" => t, "name" => n} = node, acc) when t in @block_params, do: block_children(node, MapSet.put(acc, n))
+  defp block_bound(%{"type" => _} = node, acc), do: block_children(node, acc)
+  defp block_bound(l, acc) when is_list(l), do: Enum.reduce(l, acc, &block_bound/2)
+  defp block_bound(_, acc), do: acc
+
+  defp block_children(node, acc) do
+    Enum.reduce(node, acc, fn
+      {_, %{"type" => _} = c}, acc -> block_bound(c, acc)
+      {_, l}, acc when is_list(l) -> block_bound(l, acc)
+      _, acc -> acc
+    end)
+  end
+
+  @local_writes ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node local_variable_and_write_node local_variable_target_node)
+
+  defp assigned_locals(%{"type" => t, "name" => n} = node, acc) when t in @local_writes, do: assigned_children(node, MapSet.put(acc, n))
+  defp assigned_locals(%{"type" => _} = node, acc), do: assigned_children(node, acc)
+  defp assigned_locals(l, acc) when is_list(l), do: Enum.reduce(l, acc, &assigned_locals/2)
+  defp assigned_locals(_, acc), do: acc
+
+  defp assigned_children(node, acc) do
+    Enum.reduce(node, acc, fn
+      {_, %{"type" => _} = c}, acc -> assigned_locals(c, acc)
+      {_, l}, acc when is_list(l) -> assigned_locals(l, acc)
+      _, acc -> acc
+    end)
+  end
 
   defp strings(%{"type" => t, "unescaped" => s}) when t in ["string_node", "x_string_node"] and is_binary(s), do: [s]
   defp strings(%{} = n), do: n |> Map.values() |> Enum.flat_map(&strings/1)
