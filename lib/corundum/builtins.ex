@@ -872,20 +872,20 @@ defmodule Corundum.Builtins do
 
   def call(_self, :throw, _, [tag | rest], _blk, _env), do: throw({:corundum_throw, tag, List.first(rest)})
 
-  def call({:class, c}, _name__m, name, args, blk, env), do: klass(c, name, args, blk, env)
+  def call({:class, c}, name__m, name, args, blk, env), do: klass(c, name__m, name, args, blk, env)
   def call({:io, dev} = io, _name__m, name, args, blk, env), do: io(io, dev, name, args, blk, env)
-  def call(r, _name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name, args, blk, env)
-  def call({:method, _, _} = m, _name__m, name, args, blk, env), do: meth(m, name, args, blk, env)
-  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner], do: meth(m, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name__m, name, args, blk, env)
+  def call({:method, _, _} = m, name__m, name, args, blk, env), do: meth(m, name__m, name, args, blk, env)
+  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner], do: meth(m, name__m, name, args, blk, env)
   def call(r, _name__m, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 
-  def call(r, _name__m, name, args, blk, env) when is_number(r), do: num(r, name, args, blk, env)
-  def call(r, _name__m, name, args, blk, env) when is_binary(r), do: string(r, name, args, blk, env)
-  def call({:sym, _} = r, _name__m, name, args, blk, env), do: sym(r, name, args, blk, env)
-  def call({:encoding, _} = e, _name__m, name, args, blk, env), do: encoding(e, name, args, blk, env)
-  def call(r, _name__m, name, args, blk, env) when is_list(r), do: arr(r, name, args, blk, env)
-  def call({:hash, _} = r, _name__m, name, args, blk, env), do: hsh(r, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_number(r), do: num(r, name__m, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_binary(r), do: string(r, name__m, name, args, blk, env)
+  def call({:sym, _} = r, name__m, name, args, blk, env), do: sym(r, name__m, name, args, blk, env)
+  def call({:encoding, _} = e, name__m, name, args, blk, env), do: encoding(e, name__m, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_list(r), do: arr(r, name__m, name, args, blk, env)
+  def call({:hash, _} = r, name__m, name, args, blk, env), do: hsh(r, name__m, name, args, blk, env)
 
   def call({:enum, a, kind}, n__m, n, off, blk, env) when n__m in [:with_index, :each_with_index] and blk != nil do
     start = if n == "with_index", do: List.first(off) || 0, else: 0
@@ -907,7 +907,7 @@ defmodule Corundum.Builtins do
   end
 
   def call({:enum, a, _kind}, n__m, _n, [], blk, _env) when n__m in [:to_a, :entries, :force] and blk == nil, do: a
-  def call({:enum, a, _}, _name__m, name, args, blk, env), do: arr(a, name, args, blk, env)
+  def call({:enum, a, _}, name__m, name, args, blk, env), do: arr(a, name__m, name, args, blk, env)
 
   def call({:dhash, p, d} = h, :"[]", _, [k], _, env) do
     case Values.h_get(p, k) do
@@ -926,16 +926,16 @@ defmodule Corundum.Builtins do
   # these return the hash itself or a copy, with its default
   def call({:dhash, p, d} = h, name__m, name, args, blk, env)
       when name__m in ~w(dup clone freeze itself to_h to_hash compare_by_identity merge update each each_pair each_key each_value each_entry)a do
-    case hsh({:hash, p}, name, args, blk, env) do
+    case hsh({:hash, p}, name__m, name, args, blk, env) do
       {:hash, ^p} -> h
       {:hash, p2} when name != "to_h" or blk == nil -> {:dhash, p2, d}
       other -> other
     end
   end
 
-  def call({:dhash, p, _}, _name__m, name, args, blk, env), do: hsh({:hash, p}, name, args, blk, env)
-  def call({:range, _, _, _} = r, _name__m, name, args, blk, env), do: rng(r, name, args, blk, env)
-  def call({:future, _} = r, _name__m, name, args, blk, env), do: future(r, name, args, blk, env)
+  def call({:dhash, p, _}, name__m, name, args, blk, env), do: hsh({:hash, p}, name__m, name, args, blk, env)
+  def call({:range, _, _, _} = r, name__m, name, args, blk, env), do: rng(r, name__m, name, args, blk, env)
+  def call({:future, _} = r, name__m, name, args, blk, env), do: future(r, name__m, name, args, blk, env)
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # a method the value doesn't have goes to the class's method_missing
     # (StringInquirer#ab?), when it defines one
@@ -945,24 +945,24 @@ defmodule Corundum.Builtins do
        else: value_result(r, v, name, call(v, name__m, name, args, blk, env))
   end
 
-  def call(%Obj{} = r, _name__m, name, args, blk, env), do: obj(r, name, args, blk, env)
+  def call(%Obj{} = r, name__m, name, args, blk, env), do: obj(r, name__m, name, args, blk, env)
 
   def call({:regex, _, _} = r, name__m, name, args, blk, env) when name__m in ~w(is_a? kind_of? instance_of? class nil? hash frozen? respond_to? then tap dup itself eql? equal? !=)a,
-    do: generic(r, name, args, blk, env)
+    do: generic(r, name__m, name, args, blk, env)
 
   def call({:regex, _, _} = r, _name__m, name, args, blk, env), do: Corundum.Regexp.re(r, name, args, blk, env)
-  def call({:match, _, _, _} = r, _name__m, name, args, blk, env) do
+  def call({:match, _, _, _} = r, name__m, name, args, blk, env) do
     case Corundum.Regexp.md(r, name, args, blk, env) do
-      :__not_md__ -> generic(r, name, args, blk, env)
+      :__not_md__ -> generic(r, name__m, name, args, blk, env)
       v -> v
     end
   end
-  def call(r, _name__m, name, args, blk, env) when is_function(r), do: prc(r, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_function(r), do: prc(r, name__m, name, args, blk, env)
 
-  def call(r, _name__m, name, args, blk, env) when is_struct(r, Proc) or elem(r, 0) in [:symproc, :compose],
-    do: prc(r, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_struct(r, Proc) or elem(r, 0) in [:symproc, :compose],
+    do: prc(r, name__m, name, args, blk, env)
 
-  def call(r, _name__m, name, args, blk, env), do: generic(r, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env), do: generic(r, name__m, name, args, blk, env)
 
   # a method found by lookup, as an entry of a dynamic method table
   defp dyn_entry({:dynamic, e}), do: e
