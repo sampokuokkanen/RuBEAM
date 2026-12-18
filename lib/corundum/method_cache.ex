@@ -16,6 +16,9 @@ defmodule Corundum.MethodCache do
   # names can come from outside (`respond_to?(params[:x])`)
   @max 100_000
 
+  @doc "moves on when a method is defined, removed or included at run time"
+  def version, do: :counters.get(elem(state(), 1), 1)
+
   def changed, do: :counters.add(elem(state(), 1), 1, 1)
 
   @doc "the method `find` finds, for this program, kind of receiver, class and name"
@@ -32,17 +35,22 @@ defmodule Corundum.MethodCache do
     end
   end
 
+  defp keep(_t, k, v, found) do
+    Process.put(k, {v, found})
+    found
+  end
+
   defp shared(t, k, v, program, name, find) do
     case :ets.lookup(t, k) do
+      # (the process may keep the method itself: defining one moves the version on)
       [{_, ^v, {:dynamic_in, owner}}] ->
         case Runtime.dyn_table(program.main, owner) do
-          %{^name => e} -> {:dynamic, e}
+          %{^name => e} -> keep(t, k, v, {:dynamic, e})
           _ -> plain(find.())
         end
 
       [{_, ^v, found}] ->
-        Process.put(k, {v, found})
-        found
+        keep(t, k, v, found)
 
       _ ->
         case find.() do

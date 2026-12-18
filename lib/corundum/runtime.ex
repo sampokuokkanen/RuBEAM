@@ -375,6 +375,20 @@ defmodule Corundum.Runtime do
   returns `{value, self, inout args}`).
   """
   def missing_method(env, mod, fun, [s, a, k, b] = args, mut) do
+    # what it found, kept by this process until a method is defined at run time
+    v = Corundum.MethodCache.version()
+    key = {:corundum_missing, mod, fun, is_struct(s, Obj)}
+
+    how =
+      case Process.get(key) do
+        {^v, how} -> how
+        _ -> (how = missing_how(env, mod, fun, s, mut); Process.put(key, {v, how}); how)
+      end
+
+    run_missing(how, env, mod, fun, args, s, a, k, b)
+  end
+
+  defp missing_how(env, mod, fun, s, mut) do
     case Atom.to_string(fun) do
       "rb_" <> rest ->
         {name, plain?} =
@@ -387,35 +401,47 @@ defmodule Corundum.Runtime do
         case is_struct(s, Obj) and I.user_method(s, name, env.program, true) do
           # Object's, inherited: the class has no stub for it (Compiler.forwarded?)
           {:compiled, owner, f, _} when owner != mod ->
-            apply(owner, if(is_list(inout), do: String.to_atom("rb_" <> name), else: f), [s, a, k, b])
+            {:apply, owner, if(is_list(inout), do: String.to_atom("rb_" <> name), else: f)}
 
           # defined while the program booted (define_method, module_eval)
-          {:dynamic, e} ->
-            {v, new, _} = mutating_dyn(env, s, e, a, k, b)
-            if is_list(inout), do: {v, new, outs(inout, a)}, else: v
-
+          {:dynamic, e} -> {:dynamic, e, inout}
           # an attr_writer whose name another class's mutating method shares
-          {:writer, iv} ->
-            v = hd(a)
-            new = Corundum.Holder.put(s, iv, v)
-            if is_list(inout), do: {v, new, outs(inout, a)}, else: v
-
-          {:reader, iv} ->
-            v = Corundum.Holder.get(s.ivars, iv)
-            if is_list(inout), do: {v, s, outs(inout, a)}, else: v
-
-          _ when is_list(inout) ->
-            {v, s} = via_missing(env, s, name, a, k, b) || value_super(env, s, name, a, k, b)
-            {v, s, outs(inout, a)}
-
-          _ ->
-            obj_builtin(env, s, name, a, k, b)
+          {:writer, iv} -> {:writer, iv, inout}
+          {:reader, iv} -> {:reader, iv, inout}
+          _ when is_list(inout) -> {:value_super, name, inout}
+          _ -> {:builtin, name}
         end
 
       _ ->
-        :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+        :undef
     end
   end
+
+  defp run_missing({:apply, owner, f}, _env, _mod, _fun, _args, s, a, k, b), do: apply(owner, f, [s, a, k, b])
+
+  defp run_missing({:dynamic, e, inout}, env, _mod, _fun, _args, s, a, k, b) do
+    {v, new, _} = mutating_dyn(env, s, e, a, k, b)
+    if is_list(inout), do: {v, new, outs(inout, a)}, else: v
+  end
+
+  defp run_missing({:writer, iv, inout}, _env, _mod, _fun, _args, s, a, _k, _b) do
+    v = hd(a)
+    new = Corundum.Holder.put(s, iv, v)
+    if is_list(inout), do: {v, new, outs(inout, a)}, else: v
+  end
+
+  defp run_missing({:reader, iv, inout}, _env, _mod, _fun, _args, s, a, _k, _b) do
+    v = Corundum.Holder.get(s.ivars, iv)
+    if is_list(inout), do: {v, s, outs(inout, a)}, else: v
+  end
+
+  defp run_missing({:value_super, name, inout}, env, _mod, _fun, _args, s, a, k, b) do
+    {v, s} = via_missing(env, s, name, a, k, b) || value_super(env, s, name, a, k, b)
+    {v, s, outs(inout, a)}
+  end
+
+  defp run_missing({:builtin, name}, env, _mod, _fun, _args, s, a, k, b), do: obj_builtin(env, s, name, a, k, b)
+  defp run_missing(:undef, _env, mod, fun, args, _s, _a, _k, _b), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
 
   def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
 

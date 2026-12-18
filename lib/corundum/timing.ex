@@ -99,6 +99,19 @@ defmodule Corundum.Timing do
     rows = Enum.filter(rows, &(elem(&1, 1) > 0))
     total = rows |> Enum.map(&elem(&1, 2)) |> Enum.sum()
 
+    # by layer: the program's own code, code eval'd at run time, the runtime's modules
+    layer = fn {{m, _, _}, _, _} ->
+      case Atom.to_string(m) do
+        "Elixir.Corundum.Prog." <> _ -> "compiled Ruby"
+        "Elixir.Eval" <> _ -> "eval'd Ruby"
+        "Elixir.Corundum." <> rest -> "Corundum." <> hd(String.split(rest, "."))
+        other -> other
+      end
+    end
+
+    for {l, rs} <- rows |> Enum.group_by(layer) |> Enum.sort_by(fn {_, rs} -> -Enum.sum(Enum.map(rs, &elem(&1, 2))) end),
+        do: IO.puts(:stderr, "[calls] layer #{l}: #{rs |> Enum.map(&elem(&1, 1)) |> Enum.sum()} calls, #{div(rs |> Enum.map(&elem(&1, 2)) |> Enum.sum(), 1000)} ms")
+
     for {title, i} <- [{"time", 2}, {"count", 1}] do
       IO.puts(:stderr, "[calls] by #{title}: calls, us, share of #{div(total, 1000)} ms")
 
