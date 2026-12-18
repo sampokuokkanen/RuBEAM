@@ -1,0 +1,8 @@
+<h1><%= @title %></h1>
+<table>
+  <thead><tr><th>Title</th><th>Votes</th></tr></thead>
+  <tbody>
+    <%= render partial: "posts/row", collection: @posts, as: :post %>
+  </tbody>
+</table>
+<p><%= @posts.size %> posts, <%= vote_label(@posts.sum(&:votes)) %> in all.</p>

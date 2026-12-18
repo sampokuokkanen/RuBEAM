@@ -1,0 +1,4 @@
+<tr class="<%= post.votes > 10 ? "hot" : "cold" %>">
+  <td><%= link_to post.title, "/posts/#{post.id}" %></td>
+  <td><%= vote_label(post.votes) %></td>
+</tr>

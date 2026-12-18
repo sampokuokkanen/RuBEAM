@@ -1,0 +1,26 @@
+#!/bin/zsh
+# Every Rails script against its recorded CRuby output (test/rails/*.out).
+#   zsh test/rails/run.sh [name ...]
+# RAILS: a Rails master checkout (default ~/corundum-vendor/rails-master).
+cd "${0:A:h}/../.."
+V=${RAILS:-~/corundum-vendor/rails-master}
+AR="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/activerecord/lib"
+AP="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/actionview/lib -I $V/actionpack/lib"
+OUT=$(mktemp -d)
+names=($@)
+[ $#names -eq 0 ] && names=(am_basics arel_basics ar_basics ar_pool routes_basics routes_dsl concern_base controller_api rails_json views_basic)
+fail=0
+for f in $names; do
+  case $f in
+    am_*|arel*|concern*|ar_*) I=$AR ;;
+    rails_json) I="-I $V/activerecord/lib $AP" ;;
+    *) I=$AP ;;
+  esac
+  ./corundum --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
+  if grep -v "^$" test/rails/$f.out | diff -q - $OUT/$f.out >/dev/null; then
+    echo "$f same"
+  else
+    echo "$f DIFFERENT (output and errors in $OUT)"; tail -3 $OUT/$f.err | cut -c1-300; fail=1
+  fi
+done
+exit $fail

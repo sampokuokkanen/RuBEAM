@@ -1,0 +1,99 @@
+# Working on Corundum
+
+Corundum compiles Ruby, with value semantics, to the BEAM. It is written in Elixir. Read the README
+first: it is the specification of what Ruby means here (the rules table) and the record of how each
+part works. The current goal is running Rails master, unmodified, as fast as possible.
+
+## Standing decisions
+
+- **Rails master only**, used as it is. What doesn't suit Corundum is changed in
+  `shims/patches/<gem path>.rb` (replaces the file) or `.after.rb` (appended to it), never in the
+  Rails checkout. A patch says why, in a comment.
+- **Elixir master** on OTP 28, from source. **SQLite** through exqlite.
+- CRuby is the oracle: a Rails script's output is recorded from CRuby in `test/rails/<name>.out`,
+  and Corundum must print the same.
+- When a Ruby or Rails feature can't be supported under value semantics, it raises with a message
+  that says what to do instead. It never silently does something else.
+
+## Build and test
+
+```sh
+export PATH=$HOME/elixir/bin:$PATH
+mix escript.build                 # ./corundum
+mix test                          # ~40 s
+zsh test/rails/run.sh             # every Rails script vs CRuby's output; or: zsh test/rails/run.sh views_basic
+```
+
+Run both test suites before every commit. Rails scripts need `-I` flags for each Rails library;
+`test/rails/run.sh` shows them. In zsh, a variable holding several flags is split with `$=I`.
+Give long runs `</dev/null` so nothing waits on stdin. Set
+`ERL_CRASH_DUMP=/tmp/erl_crash.dump` so crash dumps don't land in the repository.
+
+Compiled programs are cached in `~/.cache/corundum` (`CORUNDUM_CACHE_DIR`), keyed by the entry file, the load path
+and Corundum's own build; changed sources are noticed. `CORUNDUM_NO_CACHE=1` compiles from scratch.
+
+## Seeing what happens
+
+| | |
+|---|---|
+| `./corundum --show-elixir f.rb` | the generated Elixir (small programs) |
+| `CORUNDUM_DUMP_QUOTED=f.bin` | the quoted program as a binary term (any size); `:erlang.binary_to_term`, then `Macro.prewalk` for the `def`s you want and `Macro.to_string` |
+| `CORUNDUM_DEBUG=raise` | every Ruby exception raised, rescued or not, with an Elixir stack |
+| `CORUNDUM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
+| `CORUNDUM_TIME=1` | time per compilation phase |
+| `CORUNDUM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
+| `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed, with totals by layer |
+
+Compiled Ruby methods are functions of `Corundum.Prog.<hash>.C_<Class>`: `rb_x`/`prb_x` for an
+instance method `x`, `rs_x`/`prs_x` for a class method, `orb_x` when the method is overridden. Code
+eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>` modules.
+
+## Measuring performance
+
+- **Time requests in fresh processes.** The server runs each request in a new process, so a
+  benchmark that loops in one process measures something else: its process dictionary grows (the
+  boot leaves 40 MB there) and every collection copies it. `zsh bench/rails/request.sh` does it
+  right; `BIN=ruby` gives CRuby's numbers. `zsh bench/rails/load.sh` serves the app and loads it with
+  wrk.
+- **Check the machine is idle** (`uptime`): a load average over 2 makes numbers useless. Compare two
+  builds by alternating them (old, new, old, new), several rounds each, and take the best of each.
+- **The sampler is biased.** `CORUNDUM_PROFILE` reads stacks with `Process.info`, which sees a
+  process where it was descheduled: NIF calls and receives show up more than they cost. A method
+  ending in a tail call isn't on the stack: profile the loop that calls it. Treat its percentages
+  as hints, and confirm by timing the operation in a loop (see `bench/rails/`).
+- **The call profiler counts exactly but times poorly**: each traced call costs about 0.1 µs, so
+  many small calls look expensive. Use it for counts.
+
+## What costs what
+
+- **`persistent_term.put` of an existing key makes the VM scan every process.** Class-level state
+  (`@x` on a class, `@@x`, `class_attribute`) is kept there, so writing it per request is a bug.
+  Adding a new key copies the whole table.
+- **A call whose name may mutate** (the analysis goes by name: if any class's `size` mutates, every
+  `x.size` might) returns `{value, receiver, inout args}`, and the caller stores the receiver back
+  (`Corundum.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). It's the main cost left in
+  Rails requests.
+- **Holders** (`include Corundum::Holder`) keep an object's state in the process dictionary, so
+  copies share it: connections, requests, controllers, views, the output buffer.
+- **Dynamic dispatch** (receiver's class unknown at compile time): objects call their class
+  module's function directly. Class receivers and methods defined at run time go through
+  `MethodCache` (shared ETS table, versioned; each process keeps a copy of what it read).
+- **Sealed methods** (`lib/corundum/sealed.ex`): core methods compiled inline, which a program can't
+  redefine. Adding to the list is how a core read gets a fast path. Rails must not redefine them.
+- **exqlite calls run on dirty schedulers** (about 1.6 µs per call): batch them.
+
+## Known problems
+
+- A bare `private` later in the same reopening of a class, in a patch, makes the earlier methods
+  of that reopening private. Put private methods in a separate reopening.
+- `super` from a method eval'd at run time doesn't match the compiled calling convention.
+  `shims/patches/action_view/layouts.after.rb` avoids it for layouts.
+
+## Writing
+
+- **Commit messages:** the subject says what changed and the measured effect ("…: 7-10% more
+  requests/s"). The body is a short list of the changes. Commit milestones on `main`.
+- **README:** keep it current. Each feature's section says how it works, what it costs, and what
+  isn't supported yet, with numbers measured on an idle machine.
+- **Code comments** say why, not what. Don't reformat files you didn't change (`mix format` on a
+  whole file rewrites unrelated lines).

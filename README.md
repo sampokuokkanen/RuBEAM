@@ -13,7 +13,25 @@ mix escript.build
 
 A hand-written lexer and parser in Elixir reads Ruby syntax (no Ruby needed). The compiler
 turns the AST into Elixir quoted code, which `Code.compile_quoted/2` loads as BEAM modules.
-No dependencies.
+One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLite.
+
+## Setting up
+
+- **Elixir master** (built from source; the code uses recent compiler APIs) on **OTP 28**.
+  Development so far: Elixir `de7e28da8a06` (2026-12-15), OTP 28.3.
+- `mix deps.get && mix escript.build`. exqlite compiles its NIF and the SQLite amalgamation, so a
+  C compiler is needed (Xcode command line tools on macOS).
+- `mix test`: the compiler, interpreter and parser tests. The parser oracle test uses `ruby` (Prism)
+  and skips itself without it.
+- **For Rails:** a checkout of Rails master, by default at `~/corundum-vendor/rails-master`
+  (`RAILS=…` elsewhere). Rails is used as it is, never edited: what doesn't suit is in
+  `shims/patches/`. Tested at `fa4220e52bb9` (2026-12-15). `zsh test/rails/run.sh` runs every
+  script in `test/rails/` and compares its output with CRuby's, recorded in the `.out` files.
+- **For comparisons:** Ruby 4.0.10 with the Rails gems' own dependencies (`concurrent-ruby`, `i18n`,
+  `rack`, `sqlite3`, …), `falcon` for the HTTP benchmark, `wrk`, `hyperfine`.
+
+Compiled programs are cached in `~/.cache/corundum` (by entry file, load path and Corundum build; a changed source file is noticed); the first run of a
+Rails script compiles for a minute or two, later runs load in about a second.
 
 The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
 Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
@@ -347,6 +365,43 @@ view method that calls the controller. A controller's layout is found by a metho
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
 error line numbers, and templates added while the server runs.
 
+## Rails performance
+
+`bench/rails/` is a small HTML app: a layout, a list of 10 posts with a partial per row, and one
+post, from routes through ActionController::Base and ERB to ActiveRecord on SQLite.
+`bench/rails/request.sh` times one request, each in a fresh process as the server runs them.
+`bench/rails/load.sh` serves it and loads it with `wrk` (`BIN=ruby` for CRuby with YJIT under
+Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
+
+| | Corundum | CRuby 4.0 YJIT |
+|---|---:|---:|
+| `/posts`, one request | 1.8–1.9 ms | 0.20 ms |
+| `/posts/3`, one request | 1.0 ms | 0.15 ms |
+| `/posts`, 8 cores, 32 connections | 2,400 requests/s | 10,000 requests/s (8 processes) |
+| `/posts/3`, 8 cores, 32 connections | 3,700 requests/s | 13,000 requests/s |
+
+Rails is about 10× slower here than on YJIT. Little of that is one place: a request makes about
+2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
+from value semantics: a call to a method whose name may mutate returns
+`{value, receiver, inout args}`, the receiver is stored back, and objects with identity
+(controller, view, output buffer) read and write their state in the process dictionary. What's
+been done so far:
+
+- **Reads of a Hash or Array where some `[]` may mutate.** About 40 of Rails' `[]` methods count
+  as mutating (several memoize, and the analysis goes by name), so every `h[k]` went through the
+  mutating protocol. Where the receiver is a plain Hash or Array, `[]`, `size`, `key?` and `empty?`
+  are now read inline.
+- **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
+  switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.
+- **Storing back only what changed**, which also fixed `Notifications.instrument` rebuilding its
+  subscription snapshot on every call (6.8 → 1.3 µs).
+- **Method lookup.** A method defined at run time (`define_method`, `class_eval`: Rails' attribute
+  readers) is kept by the process that looked it up: 400 → 170 ns a call. Calls on objects of
+  compiled classes are direct module calls (35 ns, YJIT's level).
+
+Next: what type an instance variable holds (`@row` is always an Array), so that reads of it
+compile to direct calls with nothing to store back.
+
 ## Native shims: gems with C extensions
 
 A Ruby C extension is written against libruby (mutable objects with identity, Ruby's GC, calls
@@ -491,6 +546,11 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `lib/corundum/lower.ex`: compile-time lowering of class-level state and ActiveSupport macros
 - `lib/corundum/pack.ex`: `Array#pack` / `String#unpack`
 - `lib/corundum/native/files.ex`: `File`/`Dir` class methods; `lib/corundum/method_tables.ex`: builtin `respond_to?`
+- `lib/corundum/views.ex`, `lib/corundum/native/view.ex`: ERB templates compiled with the program, iodata output
+- `lib/corundum/holder.ex`: objects with identity (state in the process dictionary)
+- `lib/corundum/method_cache.ex`: dynamic dispatch's lookups; `lib/corundum/sealed.ex`: core methods that can't be redefined
+- `lib/corundum/timing.ex`: `CORUNDUM_TIME`, `CORUNDUM_PROFILE`, `CORUNDUM_PROFILE_CALLS`
+- `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark
 
 ## Not yet
 

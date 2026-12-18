@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title><%= @title %> | Blog</title>
+  </head>
+  <body>
+    <header><a href="/posts">Blog</a></header>
+    <main>
+<%= yield %>
+    </main>
+    <footer>Served at <%= Time.now.year %></footer>
+  </body>
+</html>

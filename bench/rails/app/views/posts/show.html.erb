@@ -1,0 +1,8 @@
+<article id="post-<%= post_id = @post.id %>">
+  <h1><%= @post.title %></h1>
+  <p><%= vote_label(@post.votes) %></p>
+  <% if @post.votes > 10 %>
+  <p class="hot">Popular!</p>
+  <% end %>
+  <p><a href="/posts">Back</a></p>
+</article>
