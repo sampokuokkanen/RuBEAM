@@ -57,6 +57,7 @@ defmodule Corundum.Eval do
       do: RubyError.raise!("NotImplementedError", "module_eval: only method definitions are supported (#{hd(other)["type"]} #{hd(other)["name"]})")
 
     if defs != [] do
+      Corundum.Mutation.put_defined(Compiler.defined_names(ctx.classes, %{}) ++ Enum.map(defs, & &1["name"]))
       mut = Corundum.Mutation.analyze_more(defs, ctx.mut)
       prev = Corundum.Mutation.get()
       Corundum.Mutation.put(mut)

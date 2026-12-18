@@ -43,10 +43,25 @@ defmodule Corundum.Mutation do
   def get, do: Process.get(@key, %{})
   def lookup(name), do: Map.get(get(), name)
 
+  # A `!` name mutates when a builtin's method of the name does (`map!`), or
+  # when the program defines no method of the name: the call reaches
+  # method_missing or a method defined at run time (ActiveModel's
+  # `title_will_change!`), which may change the receiver. One the program
+  # defines (`save!`, `fetch_value_at!`) mutates only as its definitions do,
+  # which the analysis sees.
   def mutator?(name) do
-    name in @mutators or
-      ((String.ends_with?(name, "!") or String.ends_with?(name, "=")) and name not in @not_setters)
+    name in @mutators or Corundum.MethodTables.core_bang?(name) or undefined_bang?(name) or
+      (String.ends_with?(name, "=") and name not in @not_setters)
   end
+
+  @bangs :corundum_defined_bangs
+
+  @doc "Records the `!` names among the program's method names (see mutator?/1)"
+  def put_defined(names), do: Process.put(@bangs, MapSet.new(for n <- names, String.ends_with?(n, "!"), do: n))
+
+  # (before put_defined: every `!` name)
+  def undefined_bang?(name),
+    do: String.ends_with?(name, "!") and name != "!" and not MapSet.member?(Process.get(@bangs) || MapSet.new(), name)
 
   @doc "Analyze a list of top-level statements (classes, modules, defs anywhere inside)."
   def analyze(stmts) do

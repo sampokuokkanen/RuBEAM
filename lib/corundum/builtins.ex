@@ -680,7 +680,8 @@ defmodule Corundum.Builtins do
                send public_send __send__)
 
   @doc "Can a method of this name change a builtin value (see mutate/5)?"
-  def mutator?(name), do: name in @mutators or String.ends_with?(name, ["!", "="])
+  def mutator?(name),
+    do: name in @mutators or Corundum.MethodTables.core_bang?(name) or Corundum.Mutation.undefined_bang?(name) or String.ends_with?(name, "=")
 
   # Entry points for compiled code that already knows the receiver's type.
   def str_call(s, name, args, blk, env), do: string(s, name, args, blk, env)

@@ -619,6 +619,31 @@ defmodule CompilerTest do
     assert out == "[true, true, false, 2, nil, true]\n"
   end
 
+  test "a ! method mutates as the program defines it; one nobody defines goes to method_missing, which may change the receiver" do
+    {out, _} =
+      run_source(~S"""
+      class Counter
+        def initialize = (@n = 0; @log = [])
+        attr_reader :n, :log
+        def bump! = (@n += 1)
+        def peek! = @n * 10
+        def method_missing(name, *args)
+          name.end_with?("!") ? (@log << name) : super
+        end
+        def respond_to_missing?(name, all = false) = name.end_with?("!") || super
+      end
+      c = Counter.new
+      c.bump!
+      c.bump!
+      p c.peek!, c.n
+      c.reset!
+      [1].each { c.bump! }
+      p c.n, c.log
+      """)
+
+    assert out == "20\n2\n3\n[:reset!]\n"
+  end
+
   test "a method that reassigns its parameter hands the caller back the object it passed, though another class's method of the name changes its argument" do
     {out, _} =
       run_source(~S"""

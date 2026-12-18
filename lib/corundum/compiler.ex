@@ -103,6 +103,7 @@ defmodule Corundum.Compiler do
     main = main || Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
     stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
     {classes, top} = collect(stmts, main)
+    Corundum.Mutation.put_defined(defined_names(classes, top))
     ivars = Corundum.Timing.phase("ivar types", fn -> Corundum.Compiler.IvarTypes.infer(stmts, classes, file) end)
     typing = %{ivars: ivars, resolve: ivar_resolver(classes)}
     {mut, effects} = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze_typed(stmts, typing) end)
@@ -472,6 +473,10 @@ defmodule Corundum.Compiler do
   defp self_recv(%{"type" => _} = n, skip), do: Map.new(n, fn {k, v} -> {k, self_recv(v, skip)} end)
   defp self_recv(list, skip) when is_list(list), do: Enum.map(list, &self_recv(&1, skip))
   defp self_recv(other, _skip), do: other
+
+  @doc false
+  def defined_names(classes, top),
+    do: Map.keys(top) ++ Enum.flat_map(classes, fn {_, c} -> Map.keys(c.methods) ++ Map.keys(c.smethods) end)
 
   defp collect(stmts, main) do
     # every class the program defines, for superclass resolution: an
@@ -1673,8 +1678,7 @@ defmodule Corundum.Compiler do
   defp ann(q, _), do: q
 
   defp mutator?(name) do
-    name in @mutators or
-      (String.ends_with?(name, "!") and name not in @not_setters) or
+    name in @mutators or Corundum.MethodTables.core_bang?(name) or Corundum.Mutation.undefined_bang?(name) or
       (String.ends_with?(name, "=") and name not in @not_setters)
   end
 

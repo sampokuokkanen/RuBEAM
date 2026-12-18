@@ -42,6 +42,18 @@ defmodule Corundum.MethodTables do
   def responds?("Enumerator", m), do: MapSet.member?(@enumerator, m)
   def responds?(_, _), do: nil
 
+  @core_bangs [@enumerable, @array, @hash, @string, @integer, @float, @symbol, @range, @nilclass, @trueclass, @falseclass,
+               @proc, @regexp, @matchdata, @encoding, @method, @enumerator]
+              |> Enum.flat_map(&MapSet.to_list/1)
+              |> Enum.filter(&(String.ends_with?(&1, "!") and &1 != "!"))
+              |> MapSet.new()
+
+  @doc """
+  Does some builtin class have a method of this `!` name (`map!`, `gsub!`)?
+  The program's own (`save!`, `fetch_value_at!`) the mutation analysis sees.
+  """
+  def core_bang?(m), do: MapSet.member?(@core_bangs, m)
+
   # what every class and module answers; a class, these too
   @public_object MapSet.new(~w(! != !~ <=> == === __id__ __send__ class clone define_singleton_method display dup enum_for eql?
               equal? extend freeze frozen? hash inspect instance_eval instance_exec instance_of?
