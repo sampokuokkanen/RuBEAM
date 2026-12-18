@@ -472,7 +472,9 @@ been done so far:
   per-type functions (`arr`, `string`, `num`, `hsh`, `klass`, `generic`, …) select their clause
   on the name as an atom, which the VM jumps on: any method 55–80 ns (`join` 580 → 300), the
   conversion (`binary_to_existing_atom`, about 35 ns) included. Bodies still get the name as a
-  string. Together, `/posts` 4–6% faster.
+  string. Compiled code passes the atom along where it names the method literally
+  (`obj_value_mcall`, inlined core reads), so those calls skip the conversion. Together, `/posts`
+  6–9% faster.
 
 - **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
   instance method that can't change its object, so the write was lost: every

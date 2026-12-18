@@ -36,10 +36,10 @@ defmodule Corundum.Runtime do
   value's method of this name may change it. (Programs have classes whose `[]`
   or `size` does, so half of these calls are `hash[key]` and the like.)
   """
-  def obj_value_mcall(%Obj{mod: m} = r, fun, _name, args, kw, blk, _pos, _mut?, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
+  def obj_value_mcall(%Obj{mod: m} = r, fun, _ma, _name, args, kw, blk, _pos, _mut?, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
 
   # (Hash#[] and Array#[] can't be redefined: Corundum.Sealed)
-  def obj_value_mcall({:hash, p} = r, _fun, "[]", [k] = args, nil, nil, pos, _mut?, _env) do
+  def obj_value_mcall({:hash, p} = r, _fun, :"[]", _, [k] = args, nil, nil, pos, _mut?, _env) do
     v =
       case List.keyfind(p, k, 0) do
         {_, v} -> v
@@ -49,25 +49,25 @@ defmodule Corundum.Runtime do
     {v, r, outs(pos, args)}
   end
 
-  def obj_value_mcall({:hash, p} = r, _fun, n, [k] = args, nil, nil, pos, _mut?, _env) when n in ["key?", "has_key?", "include?", "member?"],
+  def obj_value_mcall({:hash, p} = r, _fun, ma, _, [k] = args, nil, nil, pos, _mut?, _env) when ma in [:key?, :has_key?, :include?, :member?],
     do: {List.keymember?(p, k, 0), r, outs(pos, args)}
 
-  def obj_value_mcall({:hash, p} = r, _fun, n, [], nil, nil, pos, _mut?, _env) when n in ["size", "length"], do: {length(p), r, outs(pos, [])}
-  def obj_value_mcall({:hash, p} = r, _fun, "empty?", [], nil, nil, pos, _mut?, _env), do: {p == [], r, outs(pos, [])}
+  def obj_value_mcall({:hash, p} = r, _fun, ma, _, [], nil, nil, pos, _mut?, _env) when ma in [:size, :length], do: {length(p), r, outs(pos, [])}
+  def obj_value_mcall({:hash, p} = r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env), do: {p == [], r, outs(pos, [])}
 
-  def obj_value_mcall(r, _fun, "[]", [i] = args, nil, nil, pos, _mut?, _env) when is_list(r) and is_integer(i),
+  def obj_value_mcall(r, _fun, :"[]", _, [i] = args, nil, nil, pos, _mut?, _env) when is_list(r) and is_integer(i),
     do: {list_at(r, i), r, outs(pos, args)}
 
-  def obj_value_mcall(r, _fun, n, [], nil, nil, pos, _mut?, _env) when is_list(r) and n in ["size", "length"], do: {length(r), r, outs(pos, [])}
-  def obj_value_mcall(r, _fun, "empty?", [], nil, nil, pos, _mut?, _env) when is_list(r), do: {r == [], r, outs(pos, [])}
+  def obj_value_mcall(r, _fun, ma, _, [], nil, nil, pos, _mut?, _env) when is_list(r) and ma in [:size, :length], do: {length(r), r, outs(pos, [])}
+  def obj_value_mcall(r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env) when is_list(r), do: {r == [], r, outs(pos, [])}
 
-  def obj_value_mcall(r, _fun, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :class),
+  def obj_value_mcall(r, _fun, _ma, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :class),
     do: mcall(env, r, name, args, kw, blk, pos)
 
-  def obj_value_mcall(r, _fun, name, args, kw, blk, pos, false, env),
-    do: {Builtins.call(r, name, wk(args, kw), blk, env), r, outs(pos, args)}
+  def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, false, env),
+    do: {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
 
-  def obj_value_mcall(r, _fun, name, args, kw, blk, pos, true, env), do: builtin_mcall(env, r, name, args, kw, blk, outs(pos, args))
+  def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, true, env), do: builtin_mcall(env, r, ma, name, args, kw, blk, outs(pos, args))
 
   # Interpreter.with_kw without the call when there are no keywords (most calls)
   @compile {:inline, wk: 2}
@@ -200,7 +200,7 @@ defmodule Corundum.Runtime do
     outs = outs(pos, args)
 
     case ext(env, r, name) do
-      nil -> builtin_mcall(env, r, name, args, kw, blk, outs)
+      nil -> builtin_mcall(env, r, Builtins.ma(name), name, args, kw, blk, outs)
       {mod, plain, mut} -> ext_mcall(env, mod, plain, mut, r, name, args, kw, blk, outs)
     end
   end
@@ -226,10 +226,10 @@ defmodule Corundum.Runtime do
       else: {apply(mod, plain, [r, args, kw, blk]), r, outs}
   end
 
-  defp builtin_mcall(env, r, name, args, kw, blk, outs) do
-    case Builtins.mutate(r, name, wk(args, kw), blk, env) do
+  defp builtin_mcall(env, r, ma, name, args, kw, blk, outs) do
+    case Builtins.mutate(r, ma, name, wk(args, kw), blk, env) do
       {ret, new} -> {ret, new, outs}
-      :none -> {Builtins.call(r, name, wk(args, kw), blk, env), r, outs}
+      :none -> {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs}
     end
   end
 

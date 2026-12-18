@@ -391,7 +391,9 @@ defmodule Corundum.Builtins do
 
   # x.replace(other): the value becomes other (same type)
   # `obj.public_send(:name=, v)`: the method may update obj (a setter)
-  def mutate(%Obj{} = o, n, [m | rest], blk, env) when n in ["send", "public_send", "__send__"] and (is_binary(m) or is_tuple(m)) do
+  def mutate(r, n, args, blk, env), do: mutate(r, ma(n), n, args, blk, env)
+
+  def mutate(%Obj{} = o, n__m, _n, [m | rest], blk, env) when n__m in [:send, :public_send, :__send__] and (is_binary(m) or is_tuple(m)) do
     name = if is_binary(m), do: m, else: elem(m, 1)
 
     {args, kw} =
@@ -404,28 +406,28 @@ defmodule Corundum.Builtins do
     {v, new}
   end
 
-  def mutate(%Obj{} = o, "instance_variable_set", [n, v], _, _), do: {v, Corundum.Holder.put(o, String.to_atom(const_str(n)), v)}
+  def mutate(%Obj{} = o, :instance_variable_set, _, [n, v], _, _), do: {v, Corundum.Holder.put(o, String.to_atom(const_str(n)), v)}
 
-  def mutate(%Obj{} = o, "remove_instance_variable", [n], _, _) do
+  def mutate(%Obj{} = o, :remove_instance_variable, _, [n], _, _) do
     k = String.to_atom(const_str(n))
     if not Corundum.Holder.key?(o.ivars, k), do: err("NameError", "instance variable #{k} not defined for #{o.class}")
     {Corundum.Holder.get(o.ivars, k), Corundum.Holder.drop(o, k)}
   end
 
-  def mutate(%Obj{} = e, "set_backtrace", [bt], _, _), do: {bt, %{e | ivars: Map.put(e.ivars, :__backtrace, bt)}}
-  def mutate(a, "replace", [o], _, _) when is_list(a) and is_list(o), do: {o, o}
-  def mutate({:hash, _}, "replace", [{:hash, _} = o], _, _), do: {o, o}
-  def mutate(a, op, [x], _, _) when is_list(a) and op in ["<<", "push", "append"],
+  def mutate(%Obj{} = e, :set_backtrace, _, [bt], _, _), do: {bt, %{e | ivars: Map.put(e.ivars, :__backtrace, bt)}}
+  def mutate(a, :replace, _, [o], _, _) when is_list(a) and is_list(o), do: {o, o}
+  def mutate({:hash, _}, :replace, _, [{:hash, _} = o], _, _), do: {o, o}
+  def mutate(a, op__m, _op, [x], _, _) when is_list(a) and op__m in [:"<<", :push, :append],
     do: (n = a ++ [x]; {n, n})
 
-  def mutate(a, op, xs, _, _) when is_list(a) and op in ["push", "append"], do: (n = a ++ xs; {n, n})
-  def mutate(a, op, xs, _, _) when is_list(a) and op in ["unshift", "prepend"], do: (n = xs ++ a; {n, n})
-  def mutate(a, "concat", ls, _, _) when is_list(a), do: (n = a ++ Enum.concat(ls); {n, n})
+  def mutate(a, op__m, _op, xs, _, _) when is_list(a) and op__m in [:push, :append], do: (n = a ++ xs; {n, n})
+  def mutate(a, op__m, _op, xs, _, _) when is_list(a) and op__m in [:unshift, :prepend], do: (n = xs ++ a; {n, n})
+  def mutate(a, :concat, _, ls, _, _) when is_list(a), do: (n = a ++ Enum.concat(ls); {n, n})
   # a[1, 2] = [9] / a[0..1] = x: the span is replaced by v's elements
-  def mutate(a, "[]=", [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, span(length(a), i, n), v)}
-  def mutate(a, "[]=", [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
+  def mutate(a, :"[]=", _, [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, span(length(a), i, n), v)}
+  def mutate(a, :"[]=", _, [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
 
-  def mutate(a, "slice!", args, _, env) when is_list(a) do
+  def mutate(a, :slice!, _, args, _, env) when is_list(a) do
     got = arr(a, :"[]", "[]", args, nil, env)
 
     sp =
@@ -439,7 +441,7 @@ defmodule Corundum.Builtins do
   end
 
   # s[0] = x, s[1, 2] = x, s[1..] = x, s["sub"] = x, s[/re/] = x
-  def mutate(s, "[]=", args, _, env) when is_binary(s) and length(args) in [2, 3] do
+  def mutate(s, :"[]=", _, args, _, env) when is_binary(s) and length(args) in [2, 3] do
     {at, [v]} = Enum.split(args, -1)
 
     case str_span(s, at, env) do
@@ -448,45 +450,45 @@ defmodule Corundum.Builtins do
     end
   end
 
-  def mutate(s, "slice!", args, _, env) when is_binary(s) do
+  def mutate(s, :slice!, _, args, _, env) when is_binary(s) do
     case str_span(s, args, env) do
       nil -> {nil, s}
       {i, n} -> {String.slice(s, i, n), String.slice(s, 0, i) <> String.slice(s, i + n, String.length(s))}
     end
   end
 
-  def mutate(s, "prepend", xs, _, _) when is_binary(s), do: (n = Enum.join(xs) <> s; {n, n})
+  def mutate(s, :prepend, _, xs, _, _) when is_binary(s), do: (n = Enum.join(xs) <> s; {n, n})
 
-  def mutate(a, "[]=", [i, v], _, _) when is_list(a) and is_integer(i), do: {v, set_at(a, i, v)}
-  def mutate(a, "pop", [], _, _) when is_list(a), do: {List.last(a), Enum.drop(a, -1)}
-  def mutate([], "shift", [], _, _), do: {nil, []}
-  def mutate([h | t], "shift", [], _, _), do: {h, t}
-  def mutate(a, "shift", [n], _, _) when is_list(a) and is_integer(n) and n >= 0, do: Enum.split(a, n)
-  def mutate(a, "pop", [n], _, _) when is_list(a) and is_integer(n) and n >= 0,
+  def mutate(a, :"[]=", _, [i, v], _, _) when is_list(a) and is_integer(i), do: {v, set_at(a, i, v)}
+  def mutate(a, :pop, _, [], _, _) when is_list(a), do: {List.last(a), Enum.drop(a, -1)}
+  def mutate([], :shift, _, [], _, _), do: {nil, []}
+  def mutate([h | t], :shift, _, [], _, _), do: {h, t}
+  def mutate(a, :shift, _, [n], _, _) when is_list(a) and is_integer(n) and n >= 0, do: Enum.split(a, n)
+  def mutate(a, :pop, _, [n], _, _) when is_list(a) and is_integer(n) and n >= 0,
     do: (k = max(length(a) - n, 0); {Enum.drop(a, k), Enum.take(a, k)})
-  def mutate(a, op, [n], _, _) when is_list(a) and op in ["shift", "pop"] and is_integer(n), do: err("ArgumentError", "negative array size")
+  def mutate(a, op__m, _op, [n], _, _) when is_list(a) and op__m in [:shift, :pop] and is_integer(n), do: err("ArgumentError", "negative array size")
 
   # with a block: its value when there's nothing to delete
-  def mutate(v, "delete", [x], blk, env) when blk != nil and (is_list(v) or (is_tuple(v) and elem(v, 0) == :hash)) do
+  def mutate(v, :delete, _, [x], blk, env) when blk != nil and (is_list(v) or (is_tuple(v) and elem(v, 0) == :hash)) do
     found? = if is_list(v), do: Enum.any?(v, &(&1 == x)), else: I.call(v, "key?", [x], nil, nil, env)
-    if found?, do: mutate(v, "delete", [x], nil, env), else: {I.call_block(blk, [x], env), v}
+    if found?, do: mutate(v, :delete, "delete", [x], nil, env), else: {I.call_block(blk, [x], env), v}
   end
 
-  def mutate(a, "delete", [x], _, _) when is_list(a),
+  def mutate(a, :delete, _, [x], _, _) when is_list(a),
     do: if(Enum.any?(a, &(&1 == x)), do: {x, Enum.reject(a, &(&1 == x))}, else: {nil, a})
 
-  def mutate(a, "delete_at", [i], _, _) when is_list(a), do: {Enum.at(a, i), List.delete_at(a, i)}
-  def mutate(a, "clear", [], _, _) when is_list(a), do: {[], []}
-  def mutate(a, "replace", [b], _, _) when is_list(a) and is_list(b), do: {b, b}
+  def mutate(a, :delete_at, _, [i], _, _) when is_list(a), do: {Enum.at(a, i), List.delete_at(a, i)}
+  def mutate(a, :clear, _, [], _, _) when is_list(a), do: {[], []}
+  def mutate(a, :replace, _, [b], _, _) when is_list(a) and is_list(b), do: {b, b}
 
-  def mutate(s, op, [x], _, env) when is_binary(s) and op in ["<<", "concat"],
+  def mutate(s, op__m, _op, [x], _, env) when is_binary(s) and op__m in [:"<<", :concat],
     do: (n = s <> str(x, env); {n, n})
 
-  def mutate(s, "replace", [x], _, _) when is_binary(s) and is_binary(x), do: {x, x}
-  def mutate(s, "clear", [], _, _) when is_binary(s), do: {"", ""}
+  def mutate(s, :replace, _, [x], _, _) when is_binary(s) and is_binary(x), do: {x, x}
+  def mutate(s, :clear, _, [], _, _) when is_binary(s), do: {"", ""}
 
   # Array#insert(index, *objs): a negative index inserts after that element
-  def mutate(a, "insert", [i | xs], _, _) when is_list(a) and is_integer(i) do
+  def mutate(a, :insert, _, [i | xs], _, _) when is_list(a) and is_integer(i) do
     len = length(a)
     at = if i < 0, do: len + i + 1, else: i
     if at < 0, do: err("IndexError", "index #{i} too small for array; minimum: -#{len + 1}")
@@ -497,7 +499,7 @@ defmodule Corundum.Builtins do
   end
 
   # String#insert(index, other): a negative index counts from the end, inserting after it
-  def mutate(s, "insert", [i, x], _, _) when is_binary(s) and is_integer(i) and is_binary(x) do
+  def mutate(s, :insert, _, [i, x], _, _) when is_binary(s) and is_integer(i) and is_binary(x) do
     len = String.length(s)
     at = if i < 0, do: len + i + 1, else: i
     if at < 0 or at > len, do: err("IndexError", "index #{i} out of string")
@@ -507,36 +509,36 @@ defmodule Corundum.Builtins do
   end
 
   # Hash#default= / default_proc=: switch between a plain and a defaulted hash
-  def mutate({tag, p, _}, op, [v], _, env) when tag == :dhash and op in ["default=", "default_proc="],
-    do: mutate({:hash, p}, op, [v], nil, env)
+  def mutate({tag, p, _}, op__m, op, [v], _, env) when tag == :dhash and op__m in [:"default=", :"default_proc="],
+    do: mutate({:hash, p}, op__m, op, [v], nil, env)
 
-  def mutate({:hash, p}, "default=", [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:value, v}}); {v, n})
-  def mutate({:hash, p}, "default_proc=", [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:block, v}}); {v, n})
+  def mutate({:hash, p}, :"default=", _, [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:value, v}}); {v, n})
+  def mutate({:hash, p}, :"default_proc=", _, [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:block, v}}); {v, n})
 
-  def mutate({:dhash, p, d}, op, args, blk, env) do
-    case mutate({:hash, p}, op, args, blk, env) do
+  def mutate({:dhash, p, d}, op__m, op, args, blk, env) do
+    case mutate({:hash, p}, op__m, op, args, blk, env) do
       {r, {:hash, p2}} -> {r, {:dhash, p2, d}}
       other -> other
     end
   end
 
-  def mutate({:hash, p}, op, [k, v], _, _) when op in ["[]=", "store"], do: {v, {:hash, Values.h_put(p, k, v)}}
+  def mutate({:hash, p}, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, {:hash, Values.h_put(p, k, v)}}
 
-  def mutate({:hash, p}, "delete", [k], _, _) do
+  def mutate({:hash, p}, :delete, _, [k], _, _) do
     case Values.h_get(p, k) do
       {:ok, v} -> {v, {:hash, Values.h_delete(p, k)}}
       :error -> {nil, {:hash, p}}
     end
   end
 
-  def mutate({:hash, _} = h, op, others, blk, env) when op in ["merge!", "update"],
-    do: (n = call(h, "merge", others, blk, env); {n, n})
+  def mutate({:hash, _} = h, op__m, _op, others, blk, env) when op__m in [:merge!, :update],
+    do: (n = call(h, :merge, "merge", others, blk, env); {n, n})
 
-  def mutate({:hash, _}, "clear", [], _, _), do: {{:hash, []}, {:hash, []}}
+  def mutate({:hash, _}, :clear, _, [], _, _), do: {{:hash, []}, {:hash, []}}
 
   # obj.instance_eval { ... } / instance_exec(args) { ... }: run the block with
   # self = obj; a self-block (see the compiler) returns the updated obj
-  def mutate(recv, op, args, blk, env) when op in ["instance_eval", "instance_exec"] and blk != nil do
+  def mutate(recv, op__m, op, args, blk, env) when op__m in [:instance_eval, :instance_exec] and blk != nil do
     bargs = if op == "instance_eval", do: [recv], else: args
 
     case blk do
@@ -546,14 +548,14 @@ defmodule Corundum.Builtins do
   end
 
   # an instance of `class X < Hash` (or Array/String): builtin methods act on the value
-  def mutate(%Obj{ivars: %{__value__: v}} = o, op, args, blk, env) do
-    case mutate(v, op, args, blk, env) do
+  def mutate(%Obj{ivars: %{__value__: v}} = o, op__m, op, args, blk, env) do
+    case mutate(v, op__m, op, args, blk, env) do
       :none -> :none
       {ret, new} -> {if(ret === new, do: put_value(o, new), else: ret), put_value(o, new)}
     end
   end
 
-  def mutate(%Obj{} = o, op, [v], _, env) do
+  def mutate(%Obj{} = o, _op__m, op, [v], _, env) do
     if String.ends_with?(op, "=") do
       attr = String.trim_trailing(op, "=")
 
@@ -573,19 +575,19 @@ defmodule Corundum.Builtins do
   end
 
   # delete_if/keep_if: reject!/select! that always return the receiver
-  def mutate(r, op, [], blk, env) when op in ["delete_if", "keep_if"] and blk != nil and (is_list(r) or is_tuple(r)) do
+  def mutate(r, op__m, op, [], blk, env) when op__m in [:delete_if, :keep_if] and blk != nil and (is_list(r) or is_tuple(r)) do
     n = I.call(r, if(op == "delete_if", do: "reject", else: "select"), [], nil, blk, env)
     {n, n}
   end
 
-  def mutate({:hash, p} = h, "shift", [], _, _) do
+  def mutate({:hash, p} = h, :shift, _, [], _, _) do
     case Values.to_list(h) do
       [] -> {nil, h}
       [[k, v] | _] -> {[k, v], {:hash, Values.h_delete(p, k)}}
     end
   end
 
-  def mutate(recv, op, args, blk, env), do: bang(recv, op, args, blk, env)
+  def mutate(recv, _op__m, op, args, blk, env), do: bang(recv, op, args, blk, env)
 
   # {start, count} of an index, start+length or range in n elements; nil outside
   defp span(n, {:range, a, b, ex}) do
@@ -612,8 +614,8 @@ defmodule Corundum.Builtins do
   end
 
   defp str_span(s, [x | _] = at, env) when is_binary(x) or (is_tuple(x) and elem(x, 0) == :regex) do
-    with got when is_binary(got) <- call(s, "[]", at, nil, env),
-         i when is_integer(i) <- call(s, "index", [x], nil, env),
+    with got when is_binary(got) <- call(s, :"[]", "[]", at, nil, env),
+         i when is_integer(i) <- call(s, :index, "index", [x], nil, env),
          do: {i, String.length(got)}
   end
 
@@ -804,47 +806,50 @@ defmodule Corundum.Builtins do
   # the method's name as an atom, to select a clause on (a jump, where a string
   # is compared with one clause after another): nil when no atom has that name,
   # as then no clause names it either (and none is made from outside input)
-  defp ma(n) when is_binary(n) do
+  @doc false
+  def ma(n) when is_binary(n) do
     :erlang.binary_to_existing_atom(n, :utf8)
   rescue
     ArgumentError -> nil
   end
 
-  defp ma(n), do: n
+  def ma(n), do: n
 
   # The calls a Rails request makes most, answered before the per-type clause
   # lists: those are matched one clause at a time on the method's name, so
   # reaching a method costs 100-300 ns. Each does what its clause below does.
-  def call(s, n, [], _, _) when is_binary(s) and n in ["to_s", "to_str", "freeze", "+@", "-@", "dup"], do: s
-  def call(s, "empty?", [], _, _) when is_binary(s), do: s == ""
-  def call(r, "nil?", [], _, _) when not is_struct(r, Obj), do: r == nil
-  def call(%Obj{ivars: iv} = r, "nil?", [], _, _) when not is_map_key(iv, :__value__), do: (_ = r; false)
-  def call(%Obj{ivars: iv} = r, "class", [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.class_of(r)}
-  def call(%Obj{ivars: iv} = r, n, [o], _, _) when n in ["equal?", "eql?"] and not is_map_key(iv, :__value__), do: r === o
-  def call(i, "to_i", [], _, _) when is_integer(i), do: i
-  def call({:sym, s}, "to_s", [], _, _), do: s
-  def call(nil, "to_s", [], _, _), do: ""
-  def call({:hash, p}, "[]", [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
-  def call({:hash, p}, n, [k], _, _) when n in ["key?", "has_key?", "include?", "member?"], do: List.keymember?(p, k, 0)
+  def call(r, n, args, blk, env), do: call(r, ma(n), n, args, blk, env)
 
-  def call({:hash, p} = h, "fetch", [k] = args, blk, env) do
+  def call(s, n__m, _n, [], _, _) when is_binary(s) and n__m in [:to_s, :to_str, :freeze, :"+@", :"-@", :dup], do: s
+  def call(s, :empty?, _, [], _, _) when is_binary(s), do: s == ""
+  def call(r, :nil?, _, [], _, _) when not is_struct(r, Obj), do: r == nil
+  def call(%Obj{ivars: iv} = r, :nil?, _, [], _, _) when not is_map_key(iv, :__value__), do: (_ = r; false)
+  def call(%Obj{ivars: iv} = r, :class, _, [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.class_of(r)}
+  def call(%Obj{ivars: iv} = r, n__m, _n, [o], _, _) when n__m in [:equal?, :eql?] and not is_map_key(iv, :__value__), do: r === o
+  def call(i, :to_i, _, [], _, _) when is_integer(i), do: i
+  def call({:sym, s}, :to_s, _, [], _, _), do: s
+  def call(nil, :to_s, _, [], _, _), do: ""
+  def call({:hash, p}, :"[]", _, [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
+  def call({:hash, p}, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?], do: List.keymember?(p, k, 0)
+
+  def call({:hash, p} = h, :fetch, _, [k] = args, blk, env) do
     case Values.h_get(p, k) do
       {:ok, v} -> v
       :error -> hsh(h, :fetch, "fetch", args, blk, env)
     end
   end
 
-  def call(a, "fetch", [i] = args, blk, env) when is_list(a) and is_integer(i) do
+  def call(a, :fetch, _, [i] = args, blk, env) when is_list(a) and is_integer(i) do
     case Enum.fetch(a, i) do
       {:ok, v} -> v
       :error -> arr(a, :fetch, "fetch", args, blk, env)
     end
   end
 
-  def call(a, "any?", [], nil, _) when is_list(a), do: Enum.any?(a, &t?/1)
-  def call(a, "first", [], _, _) when is_list(a), do: List.first(a)
+  def call(a, :any?, _, [], nil, _) when is_list(a), do: Enum.any?(a, &t?/1)
+  def call(a, :first, _, [], _, _) when is_list(a), do: List.first(a)
 
-  def call({:class, c}, "superclass", [], blk, env) do
+  def call({:class, c}, :superclass, _, [], blk, env) do
     case env.program.classes[c] do
       %{superclass: s} -> s && {:class, s}
       _ -> klass(c, :superclass, "superclass", [], blk, env)
@@ -853,9 +858,9 @@ defmodule Corundum.Builtins do
 
   # Kernel#catch / #throw, from any self: an Erlang throw carrying the tag
   # Comparable#clamp: two bounds (nil: none) or a range
-  def call(r, "clamp", [{:range, lo, hi, _}], _, env), do: clamp(r, lo, hi, env)
-  def call(r, "clamp", [lo, hi], _, env), do: clamp(r, lo, hi, env)
-  def call(_self, "catch", args, blk, env) when blk != nil do
+  def call(r, :clamp, _, [{:range, lo, hi, _}], _, env), do: clamp(r, lo, hi, env)
+  def call(r, :clamp, _, [lo, hi], _, env), do: clamp(r, lo, hi, env)
+  def call(_self, :catch, _, args, blk, env) when blk != nil do
     tag = List.first(args) || {:catch_tag, make_ref()}
 
     try do
@@ -865,24 +870,24 @@ defmodule Corundum.Builtins do
     end
   end
 
-  def call(_self, "throw", [tag | rest], _blk, _env), do: throw({:corundum_throw, tag, List.first(rest)})
+  def call(_self, :throw, _, [tag | rest], _blk, _env), do: throw({:corundum_throw, tag, List.first(rest)})
 
-  def call({:class, c}, name, args, blk, env), do: klass(c, name, args, blk, env)
-  def call({:io, dev} = io, name, args, blk, env), do: io(io, dev, name, args, blk, env)
-  def call(r, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name, args, blk, env)
-  def call({:method, _, _} = m, name, args, blk, env), do: meth(m, name, args, blk, env)
-  def call({:unbound_method, _, _, _} = m, name, args, blk, env) when name in ["bind", "bind_call", "owner"], do: meth(m, name, args, blk, env)
-  def call(r, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
+  def call({:class, c}, _name__m, name, args, blk, env), do: klass(c, name, args, blk, env)
+  def call({:io, dev} = io, _name__m, name, args, blk, env), do: io(io, dev, name, args, blk, env)
+  def call(r, _name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name, args, blk, env)
+  def call({:method, _, _} = m, _name__m, name, args, blk, env), do: meth(m, name, args, blk, env)
+  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner], do: meth(m, name, args, blk, env)
+  def call(r, _name__m, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 
-  def call(r, name, args, blk, env) when is_number(r), do: num(r, name, args, blk, env)
-  def call(r, name, args, blk, env) when is_binary(r), do: string(r, name, args, blk, env)
-  def call({:sym, _} = r, name, args, blk, env), do: sym(r, name, args, blk, env)
-  def call({:encoding, _} = e, name, args, blk, env), do: encoding(e, name, args, blk, env)
-  def call(r, name, args, blk, env) when is_list(r), do: arr(r, name, args, blk, env)
-  def call({:hash, _} = r, name, args, blk, env), do: hsh(r, name, args, blk, env)
+  def call(r, _name__m, name, args, blk, env) when is_number(r), do: num(r, name, args, blk, env)
+  def call(r, _name__m, name, args, blk, env) when is_binary(r), do: string(r, name, args, blk, env)
+  def call({:sym, _} = r, _name__m, name, args, blk, env), do: sym(r, name, args, blk, env)
+  def call({:encoding, _} = e, _name__m, name, args, blk, env), do: encoding(e, name, args, blk, env)
+  def call(r, _name__m, name, args, blk, env) when is_list(r), do: arr(r, name, args, blk, env)
+  def call({:hash, _} = r, _name__m, name, args, blk, env), do: hsh(r, name, args, blk, env)
 
-  def call({:enum, a, kind}, n, off, blk, env) when n in ["with_index", "each_with_index"] and blk != nil do
+  def call({:enum, a, kind}, n__m, n, off, blk, env) when n__m in [:with_index, :each_with_index] and blk != nil do
     start = if n == "with_index", do: List.first(off) || 0, else: 0
     pairs = Enum.with_index(a, start) |> Enum.map(fn {x, i} -> [x, i] end)
     pick = fn res -> Enum.map(res, &hd/1) end
@@ -901,26 +906,26 @@ defmodule Corundum.Builtins do
     end
   end
 
-  def call({:enum, a, _kind}, n, [], blk, _env) when n in ["to_a", "entries", "force"] and blk == nil, do: a
-  def call({:enum, a, _}, name, args, blk, env), do: arr(a, name, args, blk, env)
+  def call({:enum, a, _kind}, n__m, _n, [], blk, _env) when n__m in [:to_a, :entries, :force] and blk == nil, do: a
+  def call({:enum, a, _}, _name__m, name, args, blk, env), do: arr(a, name, args, blk, env)
 
-  def call({:dhash, p, d} = h, "[]", [k], _, env) do
+  def call({:dhash, p, d} = h, :"[]", _, [k], _, env) do
     case Values.h_get(p, k) do
       {:ok, v} -> v
       :error -> dhash_default(h, d, k, env)
     end
   end
 
-  def call({:dhash, _, {:value, v}}, "default", [], _, _), do: v
-  def call({:dhash, _, {:value, _}}, "default", [_], _, _), do: nil
-  def call({:dhash, _, {:block, _}}, "default", [], _, _), do: nil
-  def call({:dhash, _, {:block, b}} = h, "default", [k], _, env), do: I.call_block(b, [h, k], env)
-  def call({:dhash, _, {:block, b}}, "default_proc", [], _, _), do: b
-  def call({:dhash, _, _}, "default_proc", [], _, _), do: nil
+  def call({:dhash, _, {:value, v}}, :default, _, [], _, _), do: v
+  def call({:dhash, _, {:value, _}}, :default, _, [_], _, _), do: nil
+  def call({:dhash, _, {:block, _}}, :default, _, [], _, _), do: nil
+  def call({:dhash, _, {:block, b}} = h, :default, _, [k], _, env), do: I.call_block(b, [h, k], env)
+  def call({:dhash, _, {:block, b}}, :default_proc, _, [], _, _), do: b
+  def call({:dhash, _, _}, :default_proc, _, [], _, _), do: nil
 
   # these return the hash itself or a copy, with its default
-  def call({:dhash, p, d} = h, name, args, blk, env)
-      when name in ~w(dup clone freeze itself to_h to_hash compare_by_identity merge update each each_pair each_key each_value each_entry) do
+  def call({:dhash, p, d} = h, name__m, name, args, blk, env)
+      when name__m in ~w(dup clone freeze itself to_h to_hash compare_by_identity merge update each each_pair each_key each_value each_entry)a do
     case hsh({:hash, p}, name, args, blk, env) do
       {:hash, ^p} -> h
       {:hash, p2} when name != "to_h" or blk == nil -> {:dhash, p2, d}
@@ -928,36 +933,36 @@ defmodule Corundum.Builtins do
     end
   end
 
-  def call({:dhash, p, _}, name, args, blk, env), do: hsh({:hash, p}, name, args, blk, env)
-  def call({:range, _, _, _} = r, name, args, blk, env), do: rng(r, name, args, blk, env)
-  def call({:future, _} = r, name, args, blk, env), do: future(r, name, args, blk, env)
-  def call(%Obj{ivars: %{__value__: v}} = r, name, args, blk, env) when name not in @value_obj_methods do
+  def call({:dhash, p, _}, _name__m, name, args, blk, env), do: hsh({:hash, p}, name, args, blk, env)
+  def call({:range, _, _, _} = r, _name__m, name, args, blk, env), do: rng(r, name, args, blk, env)
+  def call({:future, _} = r, _name__m, name, args, blk, env), do: future(r, name, args, blk, env)
+  def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # a method the value doesn't have goes to the class's method_missing
     # (StringInquirer#ab?), when it defines one
     if Corundum.MethodTables.responds?(Values.class_of(v), name) == false and
          I.user_method(r, "method_missing", env.program, false) != nil,
        do: I.call(r, "method_missing", [{:sym, name} | args], nil, blk, env),
-       else: value_result(r, v, name, call(v, name, args, blk, env))
+       else: value_result(r, v, name, call(v, name__m, name, args, blk, env))
   end
 
-  def call(%Obj{} = r, name, args, blk, env), do: obj(r, name, args, blk, env)
+  def call(%Obj{} = r, _name__m, name, args, blk, env), do: obj(r, name, args, blk, env)
 
-  def call({:regex, _, _} = r, name, args, blk, env) when name in ~w(is_a? kind_of? instance_of? class nil? hash frozen? respond_to? then tap dup itself eql? equal? !=),
+  def call({:regex, _, _} = r, name__m, name, args, blk, env) when name__m in ~w(is_a? kind_of? instance_of? class nil? hash frozen? respond_to? then tap dup itself eql? equal? !=)a,
     do: generic(r, name, args, blk, env)
 
-  def call({:regex, _, _} = r, name, args, blk, env), do: Corundum.Regexp.re(r, name, args, blk, env)
-  def call({:match, _, _, _} = r, name, args, blk, env) do
+  def call({:regex, _, _} = r, _name__m, name, args, blk, env), do: Corundum.Regexp.re(r, name, args, blk, env)
+  def call({:match, _, _, _} = r, _name__m, name, args, blk, env) do
     case Corundum.Regexp.md(r, name, args, blk, env) do
       :__not_md__ -> generic(r, name, args, blk, env)
       v -> v
     end
   end
-  def call(r, name, args, blk, env) when is_function(r), do: prc(r, name, args, blk, env)
+  def call(r, _name__m, name, args, blk, env) when is_function(r), do: prc(r, name, args, blk, env)
 
-  def call(r, name, args, blk, env) when is_struct(r, Proc) or elem(r, 0) in [:symproc, :compose],
+  def call(r, _name__m, name, args, blk, env) when is_struct(r, Proc) or elem(r, 0) in [:symproc, :compose],
     do: prc(r, name, args, blk, env)
 
-  def call(r, name, args, blk, env), do: generic(r, name, args, blk, env)
+  def call(r, _name__m, name, args, blk, env), do: generic(r, name, args, blk, env)
 
   # a method found by lookup, as an entry of a dynamic method table
   defp dyn_entry({:dynamic, e}), do: e
@@ -1630,21 +1635,21 @@ defmodule Corundum.Builtins do
     end
 
     Enum.find(from..0//-1, fn i ->
-      if is_binary(pat), do: String.starts_with?(String.slice(s, i, len), pat), else: call(s, "index", [pat, i], nil, env) == i
+      if is_binary(pat), do: String.starts_with?(String.slice(s, i, len), pat), else: call(s, :index, "index", [pat, i], nil, env) == i
     end)
   end
 
   defp string(s, :partition, _, [sep], _, env) do
-    case call(s, "index", [sep], nil, env) do
+    case call(s, :index, "index", [sep], nil, env) do
       nil -> [s, "", ""]
-      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(s, "[]", [sep], nil, env)))
+      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(s, :"[]", "[]", [sep], nil, env)))
     end
   end
 
   defp string(s, :rpartition, _, [sep], _, env) do
-    case call(s, "rindex", [sep], nil, env) do
+    case call(s, :rindex, "rindex", [sep], nil, env) do
       nil -> ["", "", s]
-      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(String.slice(s, i, String.length(s)), "[]", [sep], nil, env)))
+      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(String.slice(s, i, String.length(s)), :"[]", "[]", [sep], nil, env)))
     end
   end
 

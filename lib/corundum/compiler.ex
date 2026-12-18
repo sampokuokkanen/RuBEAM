@@ -4851,7 +4851,7 @@ defmodule Corundum.Compiler do
 
             true ->
               quote do
-                RT.obj_value_mcall(unquote(rq), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout),
+                RT.obj_value_mcall(unquote(rq), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout),
                   unquote(Corundum.Builtins.mutator?(name)), env())
               end
           end
@@ -4969,7 +4969,7 @@ defmodule Corundum.Compiler do
   defp core_blank(call, name, slow, ctx) when name in ["blank?", "present?"] do
     rq =
       case call do
-        {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, [], nil, nil | _]} -> rq
+        {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, [], nil, nil | _]} -> rq
         {{:., _, [{:__aliases__, _, [:RT]}, :mcall]}, _, [_env, rq, _, [], nil, nil | _]} -> rq
         _ -> nil
       end
@@ -5131,7 +5131,8 @@ defmodule Corundum.Compiler do
       cond do
         name in @core_names -> quote(do: RT.mcall_core(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
         MapSet.member?(ctx.ext_names, name) -> quote(do: RT.mcall(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
-        true -> quote(do: RT.obj_value_mcall(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(Corundum.Builtins.mutator?(name)), env()))
+        # (core_read and core_blank match this call's arguments by position)
+        true -> quote(do: RT.obj_value_mcall(unquote(r), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(Corundum.Builtins.mutator?(name)), env()))
       end
 
     other = quote do
@@ -5142,7 +5143,7 @@ defmodule Corundum.Compiler do
   end
 
   # a typed core receiver's read, inline where core_read would inline it
-  defp core_typed("Array", "[]", x, [k], nil, _), do: quote(do: (if is_integer(unquote(k)), do: RT.list_at(unquote(x), unquote(k)), else: Corundum.Builtins.call(unquote(x), "[]", [unquote(k)], nil, env())))
+  defp core_typed("Array", "[]", x, [k], nil, _), do: quote(do: (if is_integer(unquote(k)), do: RT.list_at(unquote(x), unquote(k)), else: Corundum.Builtins.call(unquote(x), :"[]", "[]", [unquote(k)], nil, env())))
   defp core_typed("Hash", "[]", x, [k], nil, cargs) do
     quote do
       case unquote(x) do
@@ -5153,21 +5154,22 @@ defmodule Corundum.Compiler do
           end
 
         _ ->
-          Corundum.Builtins.call(unquote(x), "[]", unquote(cargs), nil, env())
+          Corundum.Builtins.call(unquote(x), :"[]", "[]", unquote(cargs), nil, env())
       end
     end
   end
 
   defp core_typed("Array", n, x, [], nil, _) when n in ["size", "length"], do: quote(do: length(unquote(x)))
   defp core_typed("Array", "empty?", x, [], nil, _), do: quote(do: unquote(x) == [])
-  defp core_typed(_, name, x, _, _, cargs), do: quote(do: Corundum.Builtins.call(unquote(x), unquote(name), unquote(cargs), nil, env()))
+  defp core_typed(_, name, x, _, _, cargs), do: quote(do: Corundum.Builtins.call(unquote(x), unquote(String.to_atom(name)), unquote(name), unquote(cargs), nil, env()))
 
   # `x[k]`, `x.size`, `x.key?(k)`, `x.empty?` where some class's method of the
   # name mutates: on a plain Hash or Array (whose methods of these names are
   # sealed) it's a read, with nothing to rebind
   @core_reads %{"[]" => 1, "size" => 0, "length" => 0, "empty?" => 0, "key?" => 1, "has_key?" => 1, "member?" => 1, "include?" => 1}
 
-  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, aq, nil, nil | _]}, name, slow)
+  # (arguments: receiver, fun, name as an atom, name, args, kw, block, …)
+  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, aq, nil, nil | _]}, name, slow)
        when is_map_key(@core_reads, name) and is_list(aq) do
     # (a receiver or argument read as a literal nil may be a variable not bound
     # yet, `coder = Coder.new { coder.dump(x) }`, which the slow path binds and
@@ -5181,7 +5183,7 @@ defmodule Corundum.Compiler do
 
       # the slow block reads the receiver and arguments again: through the temps
       slow = Macro.prewalk(slow, fn
-        {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]} = f, m, [^rq, fun, nm, ^aq | rest]} -> {f, m, [rt, fun, nm, args | rest]}
+        {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]} = f, m, [^rq, fun, ma, nm, ^aq | rest]} -> {f, m, [rt, fun, ma, nm, args | rest]}
         x -> x
       end)
 
