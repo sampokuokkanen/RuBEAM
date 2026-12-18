@@ -797,6 +797,45 @@ defmodule Corundum.Builtins do
   defp value_result(o, _v, name, ret) when name in ~w(dup clone), do: put_value(o, ret)
   defp value_result(_o, _v, _name, ret), do: ret
 
+  # The calls a Rails request makes most, answered before the per-type clause
+  # lists: those are matched one clause at a time on the method's name, so
+  # reaching a method costs 100-300 ns. Each does what its clause below does.
+  def call(s, n, [], _, _) when is_binary(s) and n in ["to_s", "to_str", "freeze", "+@", "-@", "dup"], do: s
+  def call(s, "empty?", [], _, _) when is_binary(s), do: s == ""
+  def call(r, "nil?", [], _, _) when not is_struct(r, Obj), do: r == nil
+  def call(%Obj{ivars: iv} = r, "nil?", [], _, _) when not is_map_key(iv, :__value__), do: (_ = r; false)
+  def call(%Obj{ivars: iv} = r, "class", [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.class_of(r)}
+  def call(%Obj{ivars: iv} = r, n, [o], _, _) when n in ["equal?", "eql?"] and not is_map_key(iv, :__value__), do: r === o
+  def call(i, "to_i", [], _, _) when is_integer(i), do: i
+  def call({:sym, s}, "to_s", [], _, _), do: s
+  def call(nil, "to_s", [], _, _), do: ""
+  def call({:hash, p}, "[]", [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
+  def call({:hash, p}, n, [k], _, _) when n in ["key?", "has_key?", "include?", "member?"], do: List.keymember?(p, k, 0)
+
+  def call({:hash, p} = h, "fetch", [k] = args, blk, env) do
+    case Values.h_get(p, k) do
+      {:ok, v} -> v
+      :error -> hsh(h, "fetch", args, blk, env)
+    end
+  end
+
+  def call(a, "fetch", [i] = args, blk, env) when is_list(a) and is_integer(i) do
+    case Enum.fetch(a, i) do
+      {:ok, v} -> v
+      :error -> arr(a, "fetch", args, blk, env)
+    end
+  end
+
+  def call(a, "any?", [], nil, _) when is_list(a), do: Enum.any?(a, &t?/1)
+  def call(a, "first", [], _, _) when is_list(a), do: List.first(a)
+
+  def call({:class, c}, "superclass", [], blk, env) do
+    case env.program.classes[c] do
+      %{superclass: s} -> s && {:class, s}
+      _ -> klass(c, "superclass", [], blk, env)
+    end
+  end
+
   # Kernel#catch / #throw, from any self: an Erlang throw carrying the tag
   # Comparable#clamp: two bounds (nil: none) or a range
   def call(r, "clamp", [{:range, lo, hi, _}], _, env), do: clamp(r, lo, hi, env)

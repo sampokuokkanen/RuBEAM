@@ -454,6 +454,23 @@ been done so far:
   the shared table and stored it again); the table is now also published as one persistent term
   once lookups stop adding rows, read without copying: `/posts` 8% faster. Calls on objects of
   compiled classes are direct module calls (35 ns, YJIT's level).
+- **Where a request's time goes.** `bench/rails/phases.rb` times each piece alone, each in a fresh
+  process (µs, best of 3×300; CRuby with YJIT on the same file):
+
+  | | Corundum | CRuby |
+  |---|---:|---:|
+  | `Post.find(3)` | 252 | 75 |
+  | `Post.order(:id).to_a`, 10 rows | 497 | 119 |
+  | routing + controller, `render plain:` | 356 | 78 |
+  | `GET /posts/3` | 866 | 143 |
+  | `GET /posts` | 1,545 | 190 |
+
+  A loaded row costs about 27 µs here against 5 µs, and calls into core methods are part of why:
+  `Builtins` matches a method's name against one clause after another, so reaching `size` on an
+  Array costs about 180 ns (`each`, near the top, 15). The calls Rails makes most are answered
+  first (`first`, `any?`, `nil?`, `to_s`, `Hash#[]`/`key?`/`fetch`: 180 → 30 ns); `/posts` 2–4%
+  faster.
+
 - **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
   instance method that can't change its object, so the write was lost: every
   `Ractors.store_if_absent(:k) { Concurrent::Map.new }` built its map (and the caches in it) again

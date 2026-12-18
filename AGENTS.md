@@ -58,6 +58,9 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   boot leaves 40 MB there) and every collection copies it. `zsh bench/rails/request.sh` does it
   right; `BIN=ruby` gives CRuby's numbers. `zsh bench/rails/load.sh` serves the app and loads it with
   wrk.
+- **`bench/rails/phases.rb`** times the pieces of a request alone (a query, routing and the
+  controller, the full pages), against CRuby on the same file; `PIECE=<substring>` runs one, to
+  profile it.
 - **Check the machine is idle** (`uptime`): a load average over 2 makes numbers useless. Compare two
   builds by alternating them (old, new, old, new), several rounds each, and take the best of each.
 - **The sampler is biased.** `CORUNDUM_PROFILE` reads stacks with `Process.info`, which sees a
