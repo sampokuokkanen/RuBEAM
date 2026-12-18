@@ -365,9 +365,10 @@ defmodule Corundum.Compiler do
   defp mutates_params?(stmts, params, ctx) do
     ps = MapSet.new(params)
 
-    # `build(x)`, and build changes its argument
+    # `build(x)`, and build changes its argument (not a call compiled as a read:
+    # `@set.include?(s)` on a typed ivar changes nothing)
     passed = fn c ->
-      Enum.any?((ctx.mut[c["name"]] || %{inout: []}).inout, fn i ->
+      not typed_read?(c, ctx) and Enum.any?((ctx.mut[c["name"]] || %{inout: []}).inout, fn i ->
         a = Corundum.Mutation.arg_at(c, i)
         is_map(a) and a["type"] == "local_variable_read_node" and MapSet.member?(ps, a["name"])
       end)
