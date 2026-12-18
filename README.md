@@ -356,7 +356,8 @@ anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's 
 only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `concurrent-ruby`'s `Map`/atomics.
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
-Not there yet: `class_attribute`, `ActiveSupport::Concern`'s `included do`/`class_methods`, TimeWithZone
+`class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks
+up to the defining class; `test/rails/class_attr.rb`). Not there yet: `ActiveSupport::Concern`'s `included do`/`class_methods`, TimeWithZone
 (`super` into builtin class methods, `SafeBuffer`'s loops over `String` methods), BigDecimal.
 
 ## ActiveRecord on SQLite
@@ -473,8 +474,16 @@ been done so far:
   on the name as an atom, which the VM jumps on: any method 55–80 ns (`join` 580 → 300), the
   conversion (`binary_to_existing_atom`, about 35 ns) included. Bodies still get the name as a
   string. Compiled code passes the atom along where it names the method literally
-  (`obj_value_mcall`, inlined core reads), so those calls skip the conversion. Together, `/posts`
-  6–9% faster.
+  (`obj_value_mcall`, inlined core reads), and `Builtins.call` hands it on to the per-type
+  functions, so those calls skip the conversion. Together, `/posts` 6–9% faster.
+
+- **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
+  superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's
+  `__ca_x_box` through the method cache, plus `==` and `superclass`. Records read several of these
+  as they are built (`strict_loading_by_default`, `inheritance_column`), so they took about 18% of
+  `Post.instantiate`. `RT.class_attr` reads each class's box from its `persistent_term` key:
+  `instantiate` 9.8 → 7.8 µs, `Post.new` 19 → 16 µs, `Post.order(:id)` 34 → 29 µs, and 5% fewer
+  reductions for `/posts` (measured at a load average of 7, so the times are rough).
 
 - **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
   instance method that can't change its object, so the write was lost: every

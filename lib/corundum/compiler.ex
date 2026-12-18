@@ -80,7 +80,7 @@ defmodule Corundum.Compiler do
   @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
-  @kernel_names ~w(gem __corundum_undef __corundum_undef? puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
+  @kernel_names ~w(gem __corundum_undef __corundum_undef? __corundum_ca puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
                    sleep rand srand Integer Float String Array Hash Rational catch throw block_given? exit abort at_exit
                    spawn gets freeze frozen? send public_send __send__ respond_to? is_a? kind_of? instance_of? tap then
                    itself object_id class dup clone inspect to_s hash nil? __method__ __native__ binding caller
@@ -2896,6 +2896,12 @@ defmodule Corundum.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => "__corundum_undef?", "arguments" => %{"arguments" => [x]}}, ctx) do
     {x, ctx} = c(x, ctx)
     {quote(do: unquote(x) === :__corundum_undef__), ctx}
+  end
+
+  # a class_attribute's box, from self up to the class that defined it (Lower)
+  defp node("call_node", %{"receiver" => nil, "name" => "__corundum_ca", "arguments" => %{"arguments" => [k, box, owner]}}, ctx) do
+    {kq, ctx} = c(k, ctx)
+    {quote(do: RT.class_attr(unquote(ctx.main), unquote(kq), unquote(String.to_atom(box["unescaped"] || box["value"])), unquote(owner["unescaped"]), env())), ctx}
   end
 
   defp node("call_node", %{"receiver" => nil, "name" => "__native__", "block" => nil} = n, ctx) do

@@ -734,6 +734,17 @@ defmodule Corundum.Runtime do
   def civar(_main, %Obj{ivars: iv}, name), do: Corundum.Holder.get(iv, name)
   def civar(_main, _, _), do: nil
 
+  @doc "a class_attribute's box ([value]) on the class or the nearest superclass up to `owner`, or nil"
+  def class_attr(main, {:class, c} = k, box, owner, env) do
+    case :persistent_term.get({:corundum_civar, main, c, box}, nil) do
+      nil when c == owner -> nil
+      nil -> class_attr(main, Builtins.call(k, :superclass, "superclass", [], nil, env), box, owner, env)
+      b -> b
+    end
+  end
+
+  def class_attr(_main, _k, _box, _owner, _env), do: nil
+
   def set_civar(main, {:class, c}, name, v) do
     key = {:corundum_civar, main, c, name}
     if :persistent_term.get(key, :__unset) !== v, do: :persistent_term.put(key, Corundum.Native.SharedMap.share(v))

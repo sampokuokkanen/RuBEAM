@@ -1052,7 +1052,9 @@ defmodule Corundum.Lower do
 
   # `class_attribute :x, default: v`: inheritable class-level state. Each class
   # keeps its own value boxed in class-level @__ca_x (so nil can be set); the
-  # reader walks up the superclasses to the defining one, then the default.
+  # reader walks up the superclasses to the defining one, then the default
+  # (RT.class_attr: reading each class's box through a call to its
+  # `__ca_x_box` cost a method lookup per class).
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "class_attribute"} = c, owner) do
     case macro_args(c) do
       {:ok, names, opts} ->
@@ -1069,13 +1071,8 @@ defmodule Corundum.Lower do
             """
             def self.__ca_#{n}_box = #{box}
             def self.#{n}
-              k = self
-              while k
-                b = k.__ca_#{n}_box
-                return b[0] if b
-                break if k == ::#{owner}
-                k = k.superclass
-              end
+              b = __corundum_ca(self, :#{box}, "#{owner}")
+              return b[0] if b
               CA_DEFAULT__
             end
             def self.#{n}=(value)

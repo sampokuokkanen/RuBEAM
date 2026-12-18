@@ -45,6 +45,8 @@ defmodule Corundum.Builtins do
   end
 
   defp k("__native__", args, _, _), do: {:ok, Corundum.Native.call(args)}
+  # (a class_attribute's reader: Lower)
+  defp k("__corundum_ca", [k, {:sym, box}, owner], _, env), do: {:ok, Corundum.Runtime.class_attr(env.program.main, k, String.to_atom(box), owner, env)}
   # gem activation: requires are resolved when the program is compiled
   defp k("gem", [_ | _], _, _), do: {:ok, true}
   # see Desugar: parameter defaults that assign locals

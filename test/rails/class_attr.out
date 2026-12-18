@@ -1,0 +1,6 @@
+[:red, :red, :red, nil]
+[:red, :blue, :blue]
+[:red, :blue, nil, false]
+[3, 3, 3, 3, true]
+[:green, :blue, nil]
+[:pink, :blue, false, false]
