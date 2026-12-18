@@ -619,6 +619,36 @@ defmodule CompilerTest do
     assert out == "[true, true, false, 2, nil, true]\n"
   end
 
+  test "a class method's @h[k] ||= v memoizes, in threads and blocks too; St[k] op= on a class calls its [] and []=" do
+    {out, _} =
+      run_source(~S"""
+      class Store
+        @s = {}
+        @lock = Mutex.new
+        def self.get(k, &b) = (@s[k] ||= b.call)
+        def self.locked(k, &b) = @lock.synchronize { @s[k] ||= b.call }
+        def self.all = @s
+      end
+      class St
+        def self.[](k) = (@h ||= {})[k]
+        def self.[]=(k, v)
+          (@h ||= {})[k] = v
+        end
+      end
+      2.times { Thread.new { Store.get(:a) { puts "built a"; 1 } }.join }
+      2.times { Store.locked(:b) { puts "built b"; 2 } }
+      p Store.get(:a) { 3 }, Store.all
+      p(St[:n] ||= 1, St[:n] ||= 2, St[:n] += 5, St[:m] = 7, St[:m])
+      class Box
+        attr_reader :v
+        def initialize(v = 0) = (@v = v)
+      end
+      p Box.new(4).v, Array.new(2, :q), Hash.new(7)[:z]
+      """)
+
+    assert out == "built a\nbuilt b\n1\n{a: 1, b: 2}\n1\n1\n6\n7\n7\n4\n[:q, :q]\n7\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

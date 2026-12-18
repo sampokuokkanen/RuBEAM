@@ -168,6 +168,10 @@ defmodule Corundum.Runtime do
             rs = String.to_atom("rs_" <> name)
             if function_exported?(mod, rs, 4), do: {:mut, mod, rs}, else: {:plain, mod, fun}
 
+          # (none, private ones included: Interpreter.call would find none either)
+          nil ->
+            :none
+
           _ ->
             :call
         end
@@ -176,6 +180,7 @@ defmodule Corundum.Runtime do
     case found do
       {:mut, mod, f} -> apply(mod, f, [r, args, kw, blk])
       {:plain, mod, f} -> {apply(mod, f, [r, args, kw, blk]), r, outs(pos, args)}
+      :none -> {I.no_user_method(r, name, args, kw, blk, env), r, outs(pos, args)}
       _ -> {call(env, r, name, args, kw, blk), r, outs(pos, args)}
     end
   end

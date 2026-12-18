@@ -2864,6 +2864,16 @@ defmodule Corundum.Compiler do
 
   # --- calls -------------------------------------------------------------
   # native shims (Corundum.Native): `__native__(:Mod, :fun, args...)`
+  # the sentinels of hoisted defaults (Desugar): never a method, so never dispatched
+  # (in a Hash subclass's method a receiverless call would look up self's class)
+  defp node("call_node", %{"receiver" => nil, "name" => "__corundum_undef", "arguments" => nil}, ctx),
+    do: {:__corundum_undef__, ctx}
+
+  defp node("call_node", %{"receiver" => nil, "name" => "__corundum_undef?", "arguments" => %{"arguments" => [x]}}, ctx) do
+    {x, ctx} = c(x, ctx)
+    {quote(do: unquote(x) === :__corundum_undef__), ctx}
+  end
+
   defp node("call_node", %{"receiver" => nil, "name" => "__native__", "block" => nil} = n, ctx) do
     {aq, nil, ctx} = c_args(n["arguments"], ctx)
 
@@ -3219,7 +3229,9 @@ defmodule Corundum.Compiler do
   end
 
   defp node("index_operator_write_node", n, ctx), do: c_index_write(n, ctx, n["binary_operator"])
-  defp node("index_or_write_node", %{"receiver" => %{"type" => "instance_variable_read_node"}} = n, %{init?: false, mut?: false} = ctx) do
+  # (in a class method `@h` is class-level state, which the write must reach:
+  # `@local_storage[key] ||= block.call` memoizes across calls and requests)
+  defp node("index_or_write_node", %{"receiver" => %{"type" => "instance_variable_read_node"}} = n, %{init?: false, mut?: false, kind: :instance} = ctx) do
     {r, ctx} = c(n["receiver"], ctx)
     {aq, _, ctx} = c_args(n["arguments"], ctx)
     {rhs, ctx} = c(n["value"], ctx)
@@ -4786,6 +4798,21 @@ defmodule Corundum.Compiler do
           {_, owner} = find_method(ctx, c, name, :smethods)
           target_call(owner.mod, sname(name), owner.smethods[name], [{:class, c}, aq, kw, bq])
 
+        # `Concurrent::Map.new`, the class without its own `new`: built directly,
+        # as a call of a name that can't mutate would be (RT.mcall looked it up,
+        # then Interpreter.call again); arguments come back as they went
+        (c = recv && class_receiver(recv, ctx)) && name == "new" && is_list(aq) &&
+            Enum.all?(m.inout, &(&1 < length(aq) and &1 >= -length(aq))) ->
+          {pre, aq, kw, bq} = once(aq, kw, bq)
+          outs = Enum.map(m.inout, &Enum.at(aq, &1))
+
+          made =
+            if c in ~w(Hash Array String Object Range Proc Regexp),
+              do: quote(do: Corundum.Interpreter.construct(unquote(c), unquote(aq), unquote(kw), unquote(bq), env())),
+              else: class_call(c, "new", aq, kw, bq, ctx)
+
+          block(pre ++ [quote(do: {unquote(made), {:class, unquote(c)}, unquote(outs)})])
+
         true ->
           cond do
             name in @core_names ->
@@ -5769,6 +5796,14 @@ defmodule Corundum.Compiler do
   # `x << y`, `h[k] = v`, `o.a = 1`, `s.upcase!` — copy-on-write + rebind the receiver variable
   defp c_mutating(n, ctx) do
     cond do
+      # a compiled class method on a class named by a constant: a class is no
+      # value to store back, so it's an ordinary call (as `St[k]` is), without
+      # the two lookups RT.mutating makes
+      c = static_smethod(n["receiver"], n["name"], ctx) ->
+        {aq, kw, ctx} = c_args(n["arguments"], ctx)
+        {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+        {with_break(class_value_call(c, n["name"], aq, kw, bq, ctx), tag), ctx}
+
       vec_mut?(n, ctx) -> c_vec_mut(n, ctx, :value)
       rev_append?(n, ctx.rev) -> c_rev_append(n, ctx)
       true -> c_mutating_cow(n, ctx)
@@ -6002,7 +6037,63 @@ defmodule Corundum.Compiler do
      ]), ctx}
   end
 
-  defp c_index_write_cow(n, ctx, op) do
+  # a class's own method, for its value: a name that may mutate has an entry
+  # returning {value, receiver, inout args} (see c_mut_call); a class is no value
+  # to store back, and RT.mutating dropped what it changed in arguments too
+  defp class_value_call(c, name, aq, kw, bq, ctx) do
+    q = class_call(c, name, aq, kw, bq, ctx)
+    if Map.has_key?(ctx.mut, name), do: quote(do: elem(unquote(q), 0)), else: q
+  end
+
+  defp static_smethod(recv, name, ctx) do
+    with c when is_binary(c) <- class_receiver(recv, ctx),
+         {_, _} <- find_method(ctx, c, name, :smethods),
+         do: c,
+         else: (_ -> nil)
+  end
+
+  # `St[k] ||= v`, St a class with compiled [] and []=: direct calls
+  defp c_index_write_cow(n, ctx, op) when op == :or or is_binary(op) do
+    c = n["block"] == nil and static_smethod(n["receiver"], "[]", ctx) && static_smethod(n["receiver"], "[]=", ctx)
+
+    if c do
+      {aq, _, ctx} = c_args(n["arguments"], ctx)
+      {rhs, ctx} = c(n["value"], ctx)
+      {cur, val} = {tmp(), tmp()}
+
+      # (each index evaluated once; a literal list keeps the positional entry)
+      {binds, idx, idx_set} =
+        if is_list(aq) do
+          ts = Enum.map(aq, fn _ -> tmp() end)
+          {Enum.zip_with(ts, aq, fn t, a -> quote(do: unquote(t) = unquote(a)) end), ts, ts ++ [val]}
+        else
+          t = tmp()
+          {[quote(do: unquote(t) = unquote(aq))], t, quote(do: unquote(t) ++ [unquote(val)])}
+        end
+
+      value =
+        case op do
+          :or -> quote(do: unquote(cur) || unquote(rhs))
+          o -> quote(do: RT.op(env(), unquote(o), unquote(cur), unquote(rhs)))
+        end
+
+      set = class_value_call(c, "[]=", idx_set, nil, nil, ctx)
+
+      {block(binds ++ [
+         quote(do: unquote(cur) = unquote(class_value_call(c, "[]", idx, nil, nil, ctx))),
+         quote(do: unquote(val) = unquote(value)),
+         # (`x[k] ||= v` doesn't write a value that's there)
+         if(op == :or, do: quote(do: if(unquote(cur), do: nil, else: unquote(set))), else: set),
+         val
+       ]), ctx}
+    else
+      c_index_write_cow2(n, ctx, op)
+    end
+  end
+
+  defp c_index_write_cow(n, ctx, op), do: c_index_write_cow2(n, ctx, op)
+
+  defp c_index_write_cow2(n, ctx, op) do
     {r, ctx} = c(n["receiver"], ctx)
     {aq, _, ctx} = c_args(n["arguments"], ctx)
     {rhs, ctx} = c(n["value"], ctx)

@@ -428,12 +428,12 @@ Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
 
 | | Corundum | CRuby 4.0 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 1.8–1.9 ms | 0.20 ms |
-| `/posts/3`, one request | 1.0 ms | 0.15 ms |
+| `/posts`, one request | 1.4 ms | 0.20 ms |
+| `/posts/3`, one request | 0.8 ms | 0.15–0.19 ms |
 | `/posts`, 8 cores, 32 connections | 2,400 requests/s | 10,000 requests/s (8 processes) |
 | `/posts/3`, 8 cores, 32 connections | 3,700 requests/s | 13,000 requests/s |
 
-Rails is about 10× slower here than on YJIT. Little of that is one place: a request makes about
+Rails is about 5–7× slower here than on YJIT (the requests/s rows are older). Little of that is one place: a request makes about
 2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
 from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
@@ -454,6 +454,14 @@ been done so far:
   the shared table and stored it again); the table is now also published as one persistent term
   once lookups stop adding rows, read without copying: `/posts` 8% faster. Calls on objects of
   compiled classes are direct module calls (35 ns, YJIT's level).
+- **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
+  instance method that can't change its object, so the write was lost: every
+  `Ractors.store_if_absent(:k) { Concurrent::Map.new }` built its map (and the caches in it) again
+  on each request. It now stores the class-level state, once per key. Calls on a class named by a
+  constant also skip the method cache where the compiler knows the method: `Klass.new` under the
+  mutating protocol, `St[k] = v` and `St[k] ||= v` on a class with its own `[]`/`[]=`, and the
+  sentinels of hoisted defaults, which went to `method_missing` in Hash subclasses. Lookups per
+  `/posts/3` request: 455 → 318; `/posts` 1.58 → 1.38 ms, `/posts/3` 0.91 → 0.78 ms.
 
 - **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
   name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less

@@ -987,18 +987,16 @@ defmodule Corundum.Interpreter do
 
   def call(recv, name, args, kw, blk, env) do
     case user_method(recv, name, env.program, false) do
-      nil ->
-        case {recv, name} do
-          {{:class, c}, "new"} -> construct(c, args, kw, blk, env)
-          # the original constructor, kept by `alias_method :create, :new`
-          {{:class, c}, "__orig_new"} -> construct(c, args, kw, blk, env)
-          _ -> Builtins.call(recv, name, with_kw(args, kw), blk, env)
-        end
-
-      m ->
-        invoke_value(m, recv, args, kw, blk, env)
+      nil -> no_user_method(recv, name, args, kw, blk, env)
+      m -> invoke_value(m, recv, args, kw, blk, env)
     end
   end
+
+  @doc "a call whose receiver's class has no user method of that name"
+  def no_user_method({:class, c}, "new", args, kw, blk, env), do: construct(c, args, kw, blk, env)
+  # the original constructor, kept by `alias_method :create, :new`
+  def no_user_method({:class, c}, "__orig_new", args, kw, blk, env), do: construct(c, args, kw, blk, env)
+  def no_user_method(recv, name, args, kw, blk, env), do: Builtins.call(recv, name, with_kw(args, kw), blk, env)
 
   def user_method({:class, c}, name, %{main: _} = program, allow_private),
     do: MethodCache.method(program, {:class, c, name, allow_private}, name, fn -> find_class_method(c, name, program, allow_private) end)
