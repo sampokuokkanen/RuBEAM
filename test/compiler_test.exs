@@ -619,6 +619,32 @@ defmodule CompilerTest do
     assert out == "[true, true, false, 2, nil, true]\n"
   end
 
+  test "a method that reassigns its parameter hands the caller back the object it passed, though another class's method of the name changes its argument" do
+    {out, _} =
+      run_source(~S"""
+      class Other
+        def build(a, b = []) = (a << 1; b << 2; nil)
+      end
+      class Mine
+        def build(a, b = [:d])
+          a = {wrapped: a} if a.is_a?(Array)
+          b = b + [:x]
+          [a, b]
+        end
+      end
+      x = [0]
+      y = [5]
+      p Mine.new.build(x, y), x, y
+      p Mine.new.build(x), x
+      o = [0]
+      Other.new.build(o, y)
+      p o, y
+      2.times { p Mine.new.build(x).first.class }
+      """)
+
+    assert out == "[{wrapped: [0]}, [5, :x]]\n[0]\n[5]\n[{wrapped: [0]}, [:d, :x]]\n[0]\n[0, 1]\n[5, 2]\nHash\nHash\n"
+  end
+
   test "a class method's @h[k] ||= v memoizes, in threads and blocks too; St[k] op= on a class calls its [] and []=" do
     {out, _} =
       run_source(~S"""

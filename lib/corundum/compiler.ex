@@ -1249,6 +1249,8 @@ defmodule Corundum.Compiler do
     minfo = if ctx.init?, do: nil, else: Map.get(ctx.mut, name)
 
     # mutating convention: return {value, self, [inout params]}
+    reassigned = if minfo, do: Corundum.Mutation.reassigned(d["body"]), else: MapSet.new()
+
     mconv =
       if minfo do
         positional = ps.req ++ Enum.map(ps.opt, &elem(&1, 0))
@@ -1258,10 +1260,19 @@ defmodule Corundum.Compiler do
           case {Enum.at(positional, i), ps.rest} do
             # (`rest` as bound: the method may have changed its *args)
             {nil, r} when r != nil -> quote(do: Enum.at(rest, unquote(i - length(positional))))
+            # a parameter the method reassigns (another class's method of this
+            # name changes its argument; `attributes = builder.build(attributes)`
+            # here): the caller's object is the one passed, not the local's last value
+            {p, _} when is_binary(p) -> if MapSet.member?(reassigned, p), do: in_var(p), else: v(p)
             {p, _} -> p && v(p)
           end
         end)
       end
+
+    in_binds =
+      for i <- if(minfo, do: minfo.inout, else: []), p = Enum.at(ps.req ++ Enum.map(ps.opt, &elem(&1, 0)), i),
+          is_binary(p) and MapSet.member?(reassigned, p),
+          do: quote(do: unquote(in_var(p)) = unquote(v(p)))
 
     mctx = %{
       ctx
@@ -1295,7 +1306,7 @@ defmodule Corundum.Compiler do
     # which the loop pays anyway) so every a[i] in the loop is O(log n).
     entry = Map.get(ctx.vec_entry, vec_key(ctx, name)) || mctx.vecs
     vec_params = Enum.filter(all_params, &MapSet.member?(entry, &1))
-    body = block(Enum.map(vec_params, &quote(do: unquote(v(&1)) = RT.to_vec(unquote(v(&1))))) ++ [body])
+    body = block(in_binds ++ Enum.map(vec_params, &quote(do: unquote(v(&1)) = RT.to_vec(unquote(v(&1))))) ++ [body])
 
     body = if ctx.init?, do: block([body, self_var()]), else: body
     body = if shares?, do: block([quote(do: unquote(sbox()) = RT.take_sbox(rb_self)), body]), else: body
@@ -1609,6 +1620,9 @@ defmodule Corundum.Compiler do
   # ===================================================================
   # Helpers
   # ===================================================================
+
+  # a parameter's value as the method received it
+  defp in_var(name), do: Macro.var(String.to_atom("rb_in_" <> name), nil)
 
   defp v("__self__"), do: self_var()
   defp v(name), do: Macro.var(String.to_atom("r_" <> name), nil)

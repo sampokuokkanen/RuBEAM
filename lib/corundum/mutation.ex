@@ -452,6 +452,9 @@ defmodule Corundum.Mutation do
   def arg_at(_, _), do: nil
 
   # `p ||= default` only rebinds when the caller passed nil: p can still be inout
+  @doc "the locals a method body assigns (`p ||= x` aside), not looking into nested definitions"
+  def reassigned(body), do: writes(body, MapSet.new())
+
   defp writes(%{"type" => "local_variable_or_write_node"} = node, acc), do: writes_children(node, acc)
   defp writes(%{"type" => t, "name" => n} = node, acc) when t in @local_writes, do: writes_children(node, MapSet.put(acc, n))
   defp writes(%{"type" => t}, acc) when t in ~w(def_node class_node module_node), do: acc
