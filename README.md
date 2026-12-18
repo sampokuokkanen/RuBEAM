@@ -449,7 +449,10 @@ been done so far:
 - **Storing back only what changed**, which also fixed `Notifications.instrument` rebuilding its
   subscription snapshot on every call (6.8 → 1.3 µs).
 - **Method lookup.** A method defined at run time (`define_method`, `class_eval`: Rails' attribute
-  readers) is kept by the process that looked it up: 400 → 170 ns a call. Calls on objects of
+  readers) is kept by the process that looked it up: 400 → 170 ns a call. Each request is a new
+  process, so that copy started empty every time (about 360 lookups a request copied a row out of
+  the shared table and stored it again); the table is now also published as one persistent term
+  once lookups stop adding rows, read without copying: `/posts` 8% faster. Calls on objects of
   compiled classes are direct module calls (35 ns, YJIT's level).
 
 - **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the

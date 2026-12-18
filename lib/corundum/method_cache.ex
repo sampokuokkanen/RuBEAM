@@ -9,12 +9,21 @@ defmodule Corundum.MethodCache do
 
   Rows stay small, as ETS copies them out: a method made at run time (with what
   it captured) is kept as the class whose table has it, not as itself.
+
+  Each request runs in a new process, whose own copy (the process dictionary)
+  starts empty, so it would look up every method in the table and keep it
+  again. The table is also published as one persistent term, read without
+  copying: after a lookup adds a row, the table's owner publishes it again
+  (at most every half second, and only while rows are being added, which is
+  while the program warms up; a put makes the VM scan every process).
   """
 
   alias Corundum.Runtime
 
   # names can come from outside (`respond_to?(params[:x])`)
   @max 100_000
+  @snap {__MODULE__, :snapshot}
+  @every 500
 
   @doc "moves on when a method is defined, removed or included at run time"
   def version, do: :counters.get(elem(state(), 1), 1)
@@ -30,10 +39,25 @@ defmodule Corundum.MethodCache do
     # (this process's copy first: a lookup in the process dictionary costs a
     # fraction of one in the shared table, which copies the row out)
     case Process.get(k) do
-      {^v, found} -> found
-      _ -> shared(t, k, v, program, name, find)
+      {^v, found} ->
+        found
+
+      _ ->
+        case :persistent_term.get(@snap, nil) do
+          {^v, %{^k => found}} -> resolve(found, program, name, find)
+          _ -> shared(t, k, v, program, name, find)
+        end
     end
   end
+
+  defp resolve({:dynamic_in, owner}, program, name, find) do
+    case Runtime.dyn_table(program.main, owner) do
+      %{^name => e} -> {:dynamic, e}
+      _ -> plain(find.())
+    end
+  end
+
+  defp resolve(found, _, _, _), do: found
 
   defp keep(_t, k, v, found) do
     Process.put(k, {v, found})
@@ -76,8 +100,29 @@ defmodule Corundum.MethodCache do
   def plain(m), do: m
 
   defp put(t, k, v, found) do
-    if :ets.info(t, :size) < @max, do: :ets.insert(t, {k, v, found})
+    if :ets.info(t, :size) < @max do
+      :ets.insert(t, {k, v, found})
+      :counters.put(elem(state(), 1), 2, 1)
+    end
+
     found
+  end
+
+  # the table's owner: publishes the rows of the current version when some were
+  # added since it last did
+  defp publisher(t, c) do
+    receive do
+    after
+      @every ->
+        if :counters.get(c, 2) == 1 do
+          :counters.put(c, 2, 0)
+          v = :counters.get(c, 1)
+          rows = :ets.select(t, [{{:"$1", v, :"$2"}, [], [{{:"$1", :"$2"}}]}])
+          :persistent_term.put(@snap, {v, Map.new(rows)})
+        end
+
+        publisher(t, c)
+    end
   end
 
   defp state do
@@ -87,16 +132,19 @@ defmodule Corundum.MethodCache do
     end
   end
 
+  # (counter 1: the version; 2: rows added since the last publish)
   defp start do
     me = self()
+    c = :counters.new(2, [])
 
     spawn(fn ->
-      send(me, {__MODULE__, :ets.new(__MODULE__, [:set, :public, read_concurrency: true])})
-      Process.sleep(:infinity)
+      t = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])
+      send(me, {__MODULE__, t})
+      publisher(t, c)
     end)
 
     t = receive do: ({__MODULE__, t} -> t)
-    s = {t, :counters.new(1, [])}
+    s = {t, c}
     :persistent_term.put(__MODULE__, s)
     s
   end
