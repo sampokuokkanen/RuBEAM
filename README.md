@@ -262,9 +262,11 @@ blank?`), self is that class or a subclass of it, so a bare `empty?` or `getbyte
 when no such class of the program changes anything in it (a name the program never defines must
 be the core class's own; a Kernel function like `format` stays untyped). A constant has the type of
 what's assigned it (`BLANK_RE = /…/` is a Regexp), looked up from the class's namespace outward.
-Neither shows in request time yet: ActiveSupport's `String#blank?` still counts as changing self
-through its rescue branch (`ENCODED_BLANKS[encoding].match?(self)`, an untyped receiver), and
-`Hash#blank?` because some Hash subclass's `empty?` changes it. They matter once parameters are typed
+Neither shows in request time yet. ActiveSupport's `String#blank?` counted as changing self through
+its rescue branch (`ENCODED_BLANKS[encoding].match?(self)`, an untyped receiver);
+`shims/patches/active_support/core_ext/object/blank.after.rb` drops that branch, which only served
+other encodings (a binary string beyond ASCII is never blank, as in CRuby; it raised here before).
+`Hash#blank?` still counts, because some Hash subclass's `empty?` changes it. They matter once parameters are typed
 from their callers, so that `Type::Integer#deserialize(value)` can see what `value.blank?` does.
 
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default

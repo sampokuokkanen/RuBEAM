@@ -31,3 +31,5 @@ p xs.map { |x| x.blank? }
 p xs.map { |x| x.present? }
 lb = LazyBlank.new
 p lb.blank?, lb.loaded
+# a binary string beyond ASCII is never blank (shims/patches/…/blank.after.rb)
+p ["\xA0".b, "\xFF\xFE".b, "  "].map(&:blank?)
