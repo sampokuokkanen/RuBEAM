@@ -680,6 +680,14 @@ defmodule Corundum.Runtime do
     end)
   end
 
+  def memo_error(iv, method) do
+    RubyError.raise!(
+      "ImmutableError",
+      "can't store into #{iv}[...] in '#{method}': here self is a value the method can't change, so the entry would be lost. " <>
+        "Keep the cache at class level, or make the class a holder (include Corundum::Holder)"
+    )
+  end
+
   def temp_mutation_error(name),
     do: RubyError.raise!("ImmutableError", "can't call '#{name}' on a temporary value: there's no variable to rebind. Assign the result instead")
 

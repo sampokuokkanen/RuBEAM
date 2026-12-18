@@ -649,6 +649,20 @@ defmodule CompilerTest do
     assert out == "built a\nbuilt b\n1\n{a: 1, b: 2}\n1\n1\n6\n7\n7\n4\n[:q, :q]\n7\n"
   end
 
+  test "an escaping block changing an ivar's value through a call raises instead of losing the change" do
+    out =
+      err(~S"""
+      class B
+        def initialize = (@h = {})
+        def getter = ->(k) { @h[k] ||= k * 2 }
+      end
+      g = B.new.getter
+      g.call(1)
+      """)
+
+    assert out =~ "can't assign @h here: a block holds a copy of self"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

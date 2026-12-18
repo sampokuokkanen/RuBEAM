@@ -3231,11 +3231,33 @@ defmodule Corundum.Compiler do
   defp node("index_operator_write_node", n, ctx), do: c_index_write(n, ctx, n["binary_operator"])
   # (in a class method `@h` is class-level state, which the write must reach:
   # `@local_storage[key] ||= block.call` memoizes across calls and requests)
-  defp node("index_or_write_node", %{"receiver" => %{"type" => "instance_variable_read_node"}} = n, %{init?: false, mut?: false, kind: :instance} = ctx) do
+  # here self can't change: a holder keeps the new entry, anything else raises
+  # (the entry would be lost)
+  defp node("index_or_write_node", %{"receiver" => %{"type" => "instance_variable_read_node", "name" => iv}} = n, %{init?: false, mut?: false, kind: :instance} = ctx) do
     {r, ctx} = c(n["receiver"], ctx)
     {aq, _, ctx} = c_args(n["arguments"], ctx)
     {rhs, ctx} = c(n["value"], ctx)
-    {quote(do: RT.call(env(), unquote(r), "[]", unquote(aq), nil, nil) || unquote(rhs)), ctx}
+    {h, idx, v, h2} = {tmp(), tmp(), tmp(), tmp()}
+
+    store =
+      quote do
+        {_, unquote(h2), _} = RT.mutating(env(), unquote(h), "[]=", unquote(idx) ++ [unquote(v)], nil, nil)
+        Corundum.Holder.put(rb_self, unquote(String.to_atom(iv)), unquote(h2))
+        unquote(v)
+      end
+
+    fail = quote(do: RT.memo_error(unquote(iv), unquote(ctx.method)))
+
+    {quote do
+       unquote(h) = unquote(r)
+       unquote(idx) = unquote(aq)
+
+       RT.call(env(), unquote(h), "[]", unquote(idx), nil, nil) ||
+         (
+           unquote(v) = unquote(rhs)
+           unquote(if Corundum.Holder.mode(), do: quote(do: if(Corundum.Holder.holder?(rb_self), do: unquote(store), else: unquote(fail))), else: fail)
+         )
+     end, ctx}
   end
 
   defp node("index_or_write_node", n, ctx), do: c_index_write(n, ctx, :or)
@@ -5892,6 +5914,11 @@ defmodule Corundum.Compiler do
 
       %{"type" => "instance_variable_read_node", "name" => iv} ->
         cond do
+          # an escaping block holds a copy of self (as set_ivar): a holder keeps
+          # the change, anything else would lose it
+          ctx.kind == :instance and ctx.in_block and not ctx.self_boxed and not Map.get(ctx, :self_block, false) ->
+            {block([head, quote(do: if(unquote(kind) == :mutated, do: unquote(ivar_put_or(iv, new, quote(do: RT.block_ivar_error(unquote(iv)))))))]), ctx}
+
           (ctx.init? or ctx.mut?) and ctx.kind == :instance ->
             {block([head, quote(do: rb_self = unquote(ivar_put(String.to_atom(iv), new)))]), ctx}
 

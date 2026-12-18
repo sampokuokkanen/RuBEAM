@@ -215,7 +215,7 @@ Objects are values, but Ruby code that mutates them keeps working. A whole-progr
 So `traverse_sequences(a, b, callbacks)` followed by `callbacks.diffs` works as in Ruby. What
 changes is **aliasing**: `d = c; d.incr` leaves `c` alone, because no two variables share an
 object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate it
-(`ImmutableError`). Iterator blocks (`each`, `times`, `loop`…) run as loop bodies, so they can.
+(`ImmutableError`, also for `@h[k] = v` or `@a << x` there; a holder keeps the change). Iterator blocks (`each`, `times`, `loop`…) run as loop bodies, so they can.
 
 ### Instance variable types
 
