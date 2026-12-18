@@ -21,7 +21,7 @@ defmodule Corundum.Runtime do
   # for before the builtin one)
   defp value_call(%Obj{} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
   defp value_call({:class, _} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
-  defp value_call(r, name, args, kw, blk, env), do: Builtins.call(r, name, I.with_kw(args, kw), blk, env)
+  defp value_call(r, name, args, kw, blk, env), do: Builtins.call(r, name, wk(args, kw), blk, env)
 
   @doc "a method name some of the program's classes have (as `fun` in their modules)"
   def obj_call(%Obj{mod: m} = r, fun, _name, args, kw, blk, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
@@ -65,12 +65,21 @@ defmodule Corundum.Runtime do
     do: mcall(env, r, name, args, kw, blk, pos)
 
   def obj_value_mcall(r, _fun, name, args, kw, blk, pos, false, env),
-    do: {Builtins.call(r, name, I.with_kw(args, kw), blk, env), r, outs(pos, args)}
+    do: {Builtins.call(r, name, wk(args, kw), blk, env), r, outs(pos, args)}
 
   def obj_value_mcall(r, _fun, name, args, kw, blk, pos, true, env), do: builtin_mcall(env, r, name, args, kw, blk, outs(pos, args))
 
+  # Interpreter.with_kw without the call when there are no keywords (most calls)
+  @compile {:inline, wk: 2}
+  defp wk(args, nil), do: args
+  defp wk(args, kw), do: I.with_kw(args, kw)
+
+  # (the positions a call hands back: mostly the first few, as a list literal)
   defp outs([], _), do: []
-  defp outs(pos, args), do: for(i <- pos, do: list_at(args, i))
+  defp outs([0], [a | _]), do: [a]
+  defp outs([0, 1], [a, b | _]), do: [a, b]
+  defp outs([0, 1, 2], [a, b, c | _]), do: [a, b, c]
+  defp outs([i | rest], args), do: [list_at(args, i) | outs(rest, args)]
 
   def list_at(l, i) when i < 0 do
     n = length(l)
@@ -102,7 +111,7 @@ defmodule Corundum.Runtime do
   def call(env, {:class, _} = r, name, args, kw, blk), do: I.call(r, name, args, kw, blk, env)
   def call(env, r, name, args, kw, blk) do
     case ext(env, r, name) do
-      nil -> Builtins.call(r, name, I.with_kw(args, kw), blk, env)
+      nil -> Builtins.call(r, name, wk(args, kw), blk, env)
       {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
     end
   end
@@ -218,9 +227,9 @@ defmodule Corundum.Runtime do
   end
 
   defp builtin_mcall(env, r, name, args, kw, blk, outs) do
-    case Builtins.mutate(r, name, I.with_kw(args, kw), blk, env) do
+    case Builtins.mutate(r, name, wk(args, kw), blk, env) do
       {ret, new} -> {ret, new, outs}
-      :none -> {Builtins.call(r, name, I.with_kw(args, kw), blk, env), r, outs}
+      :none -> {Builtins.call(r, name, wk(args, kw), blk, env), r, outs}
     end
   end
 
@@ -332,14 +341,14 @@ defmodule Corundum.Runtime do
   def call_dyn(_env, recv, {:fn, mod, fun, true}, args, kw, blk), do: elem(apply(mod, fun, [recv, args, kw, blk]), 0)
   def call_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: apply(mod, fun, [recv, args, kw, blk])
 
-  def call_dyn(env, recv, {:block, b}, args, kw, _blk), do: elem(run_as_method(env, recv, b, I.with_kw(args, kw)), 0)
+  def call_dyn(env, recv, {:block, b}, args, kw, _blk), do: elem(run_as_method(env, recv, b, wk(args, kw)), 0)
 
   # a block with self = recv (its second form, see Compiler.self_block_fun)
   defp run_as_method(_env, recv, %Corundum.Proc{body: {:self_compiled, _, sf}}, args), do: sf.(recv, args)
   defp run_as_method(env, recv, b, args), do: {I.call_block(b, args, env), recv}
 
   def mutating_dyn(env, recv, {:block, b}, args, kw, _blk) do
-    {v, new} = run_as_method(env, recv, b, I.with_kw(args, kw))
+    {v, new} = run_as_method(env, recv, b, wk(args, kw))
     {v, new, if(new === recv, do: :called, else: :mutated)}
   end
 
@@ -355,7 +364,7 @@ defmodule Corundum.Runtime do
 
   def mutating_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: {apply(mod, fun, [recv, args, kw, blk]), recv, :called}
 
-  def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, I.with_kw(args, kw), blk, env)
+  def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, wk(args, kw), blk, env)
 
   @doc """
   `super` (or an inherited method) into the builtin class of a value subclass
@@ -363,7 +372,7 @@ defmodule Corundum.Runtime do
   `{value, self}`, self updated when the builtin method mutates the value.
   """
   def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk) do
-    case Builtins.mutate(s, name, I.with_kw(args, kw), blk, env) do
+    case Builtins.mutate(s, name, wk(args, kw), blk, env) do
       :none -> {obj_builtin(env, s, name, args, kw, blk), s}
       {ret, new} -> {ret, new}
     end
@@ -502,7 +511,7 @@ defmodule Corundum.Runtime do
     if I.user_method(recv, name, env.program, false) do
       {call(env, recv, name, args, kw, blk), recv, :called}
     else
-      case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+      case Builtins.mutate(recv, name, wk(args, kw), blk, env) do
         :none -> {call(env, recv, name, args, kw, blk), recv, :called}
         {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
       end
@@ -532,7 +541,7 @@ defmodule Corundum.Runtime do
           {v, new, if(new === recv, do: :same, else: :mutated)}
       end
     else
-      case via_missing(env, recv, name, args, kw, blk) || Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+      case via_missing(env, recv, name, args, kw, blk) || Builtins.mutate(recv, name, wk(args, kw), blk, env) do
         :none -> {call(env, recv, name, args, kw, blk), recv, :called}
         {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
       end
@@ -553,7 +562,7 @@ defmodule Corundum.Runtime do
   defp via_missing(_, _, _, _, _, _), do: nil
 
   defp builtin_mutating(env, recv, name, args, kw, blk) do
-    case Builtins.mutate(recv, name, I.with_kw(args, kw), blk, env) do
+    case Builtins.mutate(recv, name, wk(args, kw), blk, env) do
       :none -> {call(env, recv, name, args, kw, blk), recv, :called}
       {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
     end
@@ -737,7 +746,7 @@ defmodule Corundum.Runtime do
   def value_init(_env, obj, _base, [], nil, nil), do: obj
 
   def value_init(env, %Obj{ivars: iv} = obj, base, args, kw, blk),
-    do: %{obj | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, I.with_kw(args, kw || []), blk, env))}
+    do: %{obj | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, wk(args, kw || []), blk, env))}
 
   def kw_or_nil([]), do: nil
   def kw_or_nil(kw), do: kw
@@ -872,7 +881,7 @@ defmodule Corundum.Runtime do
   # initialize sets the wrapped value
   def super_default_init(env, %Obj{ivars: %{__value__: v} = iv} = self, sup, args, kw) when args != [] or kw not in [nil, []] do
     base = Corundum.Values.value_base(sup, env.program) || Corundum.Values.class_of(v)
-    %{self | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, I.with_kw(args, kw || []), nil, env))}
+    %{self | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, wk(args, kw || []), nil, env))}
   end
 
   def super_default_init(env, %Obj{} = self, sup, args, kw) do

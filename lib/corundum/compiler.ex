@@ -2448,7 +2448,13 @@ defmodule Corundum.Compiler do
   defp node("local_variable_read_node", %{"name" => name}, ctx) do
     cond do
       not MapSet.member?(ctx.vars, name) -> {nil, ctx}
-      MapSet.member?(ctx.vecs, name) -> {quote(do: RT.unvec(unquote(v(name)))), ctx}
+      # (a parameter that's a vec only where it's indexed in a loop usually
+      # arrives as a list: no call then)
+      MapSet.member?(ctx.vecs, name) ->
+        {quote(do: (case unquote(v(name)) do
+                      l when is_list(l) -> l
+                      o -> RT.unvec(o)
+                    end)), ctx}
       true -> {v(name), ctx}
     end
   end
