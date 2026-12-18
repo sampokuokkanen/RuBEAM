@@ -4891,7 +4891,95 @@ defmodule Corundum.Compiler do
         end
       end)
 
-    {block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret]), ctx}
+    slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
+    {core_read(call, name, slow) || slow, ctx}
+  end
+
+  # `x[k]`, `x.size`, `x.key?(k)`, `x.empty?` where some class's method of the
+  # name mutates: on a plain Hash or Array (whose methods of these names are
+  # sealed) it's a read, with nothing to rebind
+  @core_reads %{"[]" => 1, "size" => 0, "length" => 0, "empty?" => 0, "key?" => 1, "has_key?" => 1, "member?" => 1, "include?" => 1}
+
+  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, aq, nil, nil | _]}, name, slow)
+       when is_map_key(@core_reads, name) and is_list(aq) do
+    if length(aq) == @core_reads[name] and Enum.all?(aq, &(not match?({:splat, _}, &1))) do
+      {pre, [rt | args]} =
+        Enum.map_reduce([rq | aq], [], fn q, pre ->
+          if const_q?(q) or var_q?(q), do: {q, pre}, else: (t = tmp(); {t, pre ++ [quote(do: unquote(t) = unquote(q))]})
+        end)
+        |> then(fn {items, pre} -> {pre, items} end)
+
+      # the slow block reads the receiver and arguments again: through the temps
+      slow = Macro.prewalk(slow, fn
+        {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]} = f, m, [^rq, fun, nm, ^aq | rest]} -> {f, m, [rt, fun, nm, args | rest]}
+        x -> x
+      end)
+
+      kept = rebound(slow)
+      {p, l} = {Macro.unique_var(:p, __MODULE__), Macro.unique_var(:l, __MODULE__)}
+      res = tmp()
+
+      clauses =
+        case {name, args} do
+          {"[]", [k]} ->
+            quote do
+              {:hash, unquote(p)} ->
+                {case List.keyfind(unquote(p), unquote(k), 0) do
+                   {_, v} -> v
+                   nil -> nil
+                 end, unquote_splicing(kept)}
+
+              unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_at(unquote(l), unquote(k)), unquote_splicing(kept)}
+            end
+
+          {n, []} when n in ["size", "length"] ->
+            quote do
+              {:hash, unquote(p)} -> {length(unquote(p)), unquote_splicing(kept)}
+              unquote(l) when is_list(unquote(l)) -> {length(unquote(l)), unquote_splicing(kept)}
+            end
+
+          {"empty?", []} ->
+            quote do
+              {:hash, unquote(p)} -> {unquote(p) == [], unquote_splicing(kept)}
+              unquote(l) when is_list(unquote(l)) -> {unquote(l) == [], unquote_splicing(kept)}
+            end
+
+          {_, [k]} ->
+            quote do
+              {:hash, unquote(p)} -> {List.keymember?(unquote(p), unquote(k), 0), unquote_splicing(kept)}
+            end
+        end
+
+      other = quote do
+        _ -> (unquote(res) = unquote(slow); {unquote(res), unquote_splicing(kept)})
+      end
+
+      block(pre ++ [
+        quote(do: {unquote(res), unquote_splicing(kept)} = case(unquote(rt), do: unquote(clauses ++ other))),
+        res
+      ])
+    end
+  end
+
+  defp core_read(_, _, _), do: nil
+
+  # the Ruby variables (and self) a block of generated code assigns
+  defp rebound(q) do
+    {_, vs} =
+      Macro.prewalk(q, [], fn
+        {:=, _, [lhs, _]} = x, acc ->
+          {_, acc} = Macro.prewalk(lhs, acc, fn
+            {n, _, c} = v, acc when is_atom(n) and is_atom(c) ->
+              s = Atom.to_string(n)
+              if s == "rb_self" or String.starts_with?(s, "r_"), do: {v, [v | acc]}, else: {v, acc}
+            y, acc -> {y, acc}
+          end)
+          {x, acc}
+
+        x, acc -> {x, acc}
+      end)
+
+    Enum.uniq_by(vs, &elem(&1, 0))
   end
 
   defp revec(l, q, ctx), do: if(MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(q))), else: q)

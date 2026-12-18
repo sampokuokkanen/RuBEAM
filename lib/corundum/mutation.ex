@@ -173,7 +173,7 @@ defmodule Corundum.Mutation do
         {self?, inout} = scan(d, info)
 
         if (dbg = System.get_env("CORUNDUM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
-          do: IO.inspect({d["name"], d["line"], d["body"] |> inspect(limit: 12) |> String.slice(0, 400)}, label: "mutating def")
+          do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(Corundum.Loader.decode_line(d["line"]))} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
 
         if self? or inout != [] do
           Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->

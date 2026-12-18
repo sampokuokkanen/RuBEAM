@@ -133,6 +133,7 @@ defmodule Corundum.Native.SQLite do
       end
 
     [n] = step(db, stmt)
+    drop_rows(stmt)
     ok!(NIF.reset(stmt))
     n
   end
@@ -166,6 +167,7 @@ defmodule Corundum.Native.SQLite do
   # (the statement's closed flag is the Ruby object's: nothing is kept for a
   # finalized statement)
   def finalize(db, stmt) do
+    drop_rows(stmt)
     ok!(NIF.release(db, stmt))
     :ets.delete(table(), {stmt, :done})
     :ets.delete(table(), {stmt, :columns})
@@ -175,6 +177,7 @@ defmodule Corundum.Native.SQLite do
   def done(stmt), do: get_state(stmt, :done, false)
 
   def reset(stmt) do
+    drop_rows(stmt)
     ok!(NIF.reset(stmt))
     put_state(stmt, :done, false)
     nil
@@ -234,14 +237,35 @@ defmodule Corundum.Native.SQLite do
     if done(stmt), do: nil, else: do_step(db, stmt)
   end
 
+  # Rows come from SQLite a chunk at a time (each NIF call here runs on a dirty
+  # scheduler, so one per row costs more than the row): the rest of the chunk
+  # waits in the stepping process until the next steps or a reset.
+  @chunk 64
+
   defp do_step(db, stmt) do
-    case NIF.step(db, stmt) do
-      {:row, row} -> row
-      :done -> (put_state(stmt, :done, true); nil)
-      :busy -> RubyError.raise!("SQLite3::BusyException", "database is locked")
-      {:error, reason} -> raise_error(reason, "SQLException")
+    case Process.get({__MODULE__, :rows, stmt}) do
+      {[row | rest], last?} ->
+        Process.put({__MODULE__, :rows, stmt}, {rest, last?})
+        row
+
+      {[], true} ->
+        Process.delete({__MODULE__, :rows, stmt})
+        put_state(stmt, :done, true)
+        nil
+
+      _ ->
+        case NIF.multi_step(db, stmt, @chunk) do
+          {:rows, rows} -> Process.put({__MODULE__, :rows, stmt}, {:lists.reverse(rows), false})
+          {:done, rows} -> Process.put({__MODULE__, :rows, stmt}, {:lists.reverse(rows), true})
+          :busy -> RubyError.raise!("SQLite3::BusyException", "database is locked")
+          {:error, reason} -> raise_error(reason, "SQLException")
+        end
+
+        do_step(db, stmt)
     end
   end
+
+  defp drop_rows(stmt), do: Process.delete({__MODULE__, :rows, stmt})
 
   def columns(db, stmt) do
     case get_state(stmt, :columns, nil) do

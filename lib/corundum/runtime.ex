@@ -49,6 +49,18 @@ defmodule Corundum.Runtime do
     {v, r, outs(pos, args)}
   end
 
+  def obj_value_mcall({:hash, p} = r, _fun, n, [k] = args, nil, nil, pos, _mut?, _env) when n in ["key?", "has_key?", "include?", "member?"],
+    do: {List.keymember?(p, k, 0), r, outs(pos, args)}
+
+  def obj_value_mcall({:hash, p} = r, _fun, n, [], nil, nil, pos, _mut?, _env) when n in ["size", "length"], do: {length(p), r, outs(pos, [])}
+  def obj_value_mcall({:hash, p} = r, _fun, "empty?", [], nil, nil, pos, _mut?, _env), do: {p == [], r, outs(pos, [])}
+
+  def obj_value_mcall(r, _fun, "[]", [i] = args, nil, nil, pos, _mut?, _env) when is_list(r) and is_integer(i),
+    do: {list_at(r, i), r, outs(pos, args)}
+
+  def obj_value_mcall(r, _fun, n, [], nil, nil, pos, _mut?, _env) when is_list(r) and n in ["size", "length"], do: {length(r), r, outs(pos, [])}
+  def obj_value_mcall(r, _fun, "empty?", [], nil, nil, pos, _mut?, _env) when is_list(r), do: {r == [], r, outs(pos, [])}
+
   def obj_value_mcall(r, _fun, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :class),
     do: mcall(env, r, name, args, kw, blk, pos)
 
@@ -58,7 +70,16 @@ defmodule Corundum.Runtime do
   def obj_value_mcall(r, _fun, name, args, kw, blk, pos, true, env), do: builtin_mcall(env, r, name, args, kw, blk, outs(pos, args))
 
   defp outs([], _), do: []
-  defp outs(pos, args), do: Enum.map(pos, &Enum.at(args, &1))
+  defp outs(pos, args), do: for(i <- pos, do: list_at(args, i))
+
+  def list_at(l, i) when i < 0 do
+    n = length(l)
+    if i + n >= 0, do: :lists.nth(i + n + 1, l), else: nil
+  end
+
+  def list_at([x | _], 0), do: x
+  def list_at([_ | t], i), do: list_at(t, i - 1)
+  def list_at([], _), do: nil
 
   @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
   def obj_core_call(%Obj{mod: m} = r, fun, name, args, kw, blk, env) when m != nil do
@@ -74,6 +95,10 @@ defmodule Corundum.Runtime do
   def obj_core_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
 
   def call(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
+  # (sealed: Corundum.Sealed)
+  def call(_env, {:class, _} = r, op, [x], nil, nil) when op in ["==", "equal?"], do: r == x
+  def call(_env, {:class, _} = r, "!=", [x], nil, nil), do: r != x
+  def call(env, {:class, _} = r, "superclass", [], nil, nil), do: Builtins.call(r, "superclass", [], nil, env)
   def call(env, {:class, _} = r, name, args, kw, blk), do: I.call(r, name, args, kw, blk, env)
   def call(env, r, name, args, kw, blk) do
     case ext(env, r, name) do
@@ -132,23 +157,33 @@ defmodule Corundum.Runtime do
   def mcall(_env, %Obj{mod: m} = r, name, args, kw, blk, _pos) when m != nil,
     do: apply(m, String.to_atom("rb_" <> name), [r, args, kw, blk])
 
-  def mcall(env, {:class, _} = r, name, args, kw, blk, pos) do
-    case I.user_method(r, name, env.program, true) do
-      {:compiled, mod, fun, _} ->
-        # a singleton method's mutating entry (rs_x), or Module's instance
-        # method (`class Module; def module_parent`) called on a class
-        rs = String.to_atom("rs_" <> name)
-        f = if function_exported?(mod, rs, 4), do: rs, else: fun
-        res = apply(mod, f, [r, args, kw, blk])
-        if f == rs, do: res, else: {res, r, Enum.map(pos, &Enum.at(args, &1))}
-      _ -> {call(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+  def mcall(env, {:class, c} = r, name, args, kw, blk, pos) do
+    # (what the lookup finds, cached as the function to call: Corundum.MethodCache)
+    found =
+      Corundum.MethodCache.method(env.program, {:mcall, c, name}, name, fn ->
+        case I.user_method(r, name, env.program, true) do
+          {:compiled, mod, fun, _} ->
+            # a singleton method's mutating entry (rs_x), or Module's instance
+            # method (`class Module; def module_parent`) called on a class
+            rs = String.to_atom("rs_" <> name)
+            if function_exported?(mod, rs, 4), do: {:mut, mod, rs}, else: {:plain, mod, fun}
+
+          _ ->
+            :call
+        end
+      end)
+
+    case found do
+      {:mut, mod, f} -> apply(mod, f, [r, args, kw, blk])
+      {:plain, mod, f} -> {apply(mod, f, [r, args, kw, blk]), r, outs(pos, args)}
+      _ -> {call(env, r, name, args, kw, blk), r, outs(pos, args)}
     end
   end
 
   # a user method's name (e.g. `delete`) called on a builtin value: the builtin
   # mutation (`@hash.delete(k)` inside a class that defines its own delete)
   def mcall(env, r, name, args, kw, blk, pos) when not is_struct(r, Obj) do
-    outs = Enum.map(pos, &Enum.at(args, &1))
+    outs = outs(pos, args)
 
     case ext(env, r, name) do
       nil -> builtin_mcall(env, r, name, args, kw, blk, outs)
@@ -157,7 +192,7 @@ defmodule Corundum.Runtime do
   end
 
   def mcall(env, r, name, args, kw, blk, pos),
-    do: {call(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+    do: {call(env, r, name, args, kw, blk), r, outs(pos, args)}
 
   @doc "mcall for a name Object has too (see obj_core_call)"
   def mcall_core(env, %Obj{mod: m} = r, name, args, kw, blk, pos) when m != nil do
@@ -165,7 +200,7 @@ defmodule Corundum.Runtime do
 
     if :erlang.function_exported(m, fun, 4),
       do: apply(m, fun, [r, args, kw, blk]),
-      else: {obj_builtin(env, r, name, args, kw, blk), r, Enum.map(pos, &Enum.at(args, &1))}
+      else: {obj_builtin(env, r, name, args, kw, blk), r, outs(pos, args)}
   end
 
   def mcall_core(env, r, name, args, kw, blk, pos), do: mcall(env, r, name, args, kw, blk, pos)
@@ -357,21 +392,21 @@ defmodule Corundum.Runtime do
           # defined while the program booted (define_method, module_eval)
           {:dynamic, e} ->
             {v, new, _} = mutating_dyn(env, s, e, a, k, b)
-            if is_list(inout), do: {v, new, Enum.map(inout, &Enum.at(a, &1))}, else: v
+            if is_list(inout), do: {v, new, outs(inout, a)}, else: v
 
           # an attr_writer whose name another class's mutating method shares
           {:writer, iv} ->
             v = hd(a)
             new = Corundum.Holder.put(s, iv, v)
-            if is_list(inout), do: {v, new, Enum.map(inout, &Enum.at(a, &1))}, else: v
+            if is_list(inout), do: {v, new, outs(inout, a)}, else: v
 
           {:reader, iv} ->
             v = Corundum.Holder.get(s.ivars, iv)
-            if is_list(inout), do: {v, s, Enum.map(inout, &Enum.at(a, &1))}, else: v
+            if is_list(inout), do: {v, s, outs(inout, a)}, else: v
 
           _ when is_list(inout) ->
             {v, s} = via_missing(env, s, name, a, k, b) || value_super(env, s, name, a, k, b)
-            {v, s, Enum.map(inout, &Enum.at(a, &1))}
+            {v, s, outs(inout, a)}
 
           _ ->
             obj_builtin(env, s, name, a, k, b)
@@ -584,6 +619,11 @@ defmodule Corundum.Runtime do
   # class's writer; the class value itself doesn't change
   def write_through(env, {:class, c} = outer, r, new, kind, m) do
     cond do
+      # unchanged (a method guessed mutating by its name): a writer of its own
+      # may do more than store (`notifier=` records the subscriptions again)
+      kind == :maybe and :persistent_term.get({:corundum_civar, env.program.main, c, String.to_atom("@" <> r)}, :__corundum_undef__) === new ->
+        {nil, outer, :same}
+
       I.user_method(outer, r <> "=", env.program, true) != nil ->
         I.call(outer, r <> "=", [new], nil, nil, env)
         {nil, outer, :same}

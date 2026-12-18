@@ -800,7 +800,7 @@ defmodule Corundum.Interpreter do
 
           _ ->
             v = if self_call?, do: call_self(name, args, kw, blk, env), else: call(recv, name, args, kw, blk, env)
-            {v, recv, Enum.map(m.inout, &Enum.at(args, &1))}
+            {v, recv, Enum.map(m.inout, &Corundum.Runtime.list_at(args, &1))}
         end
       end)
 

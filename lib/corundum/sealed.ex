@@ -13,7 +13,7 @@ defmodule Corundum.Sealed do
   @compare ~w(== != < > <= >=)
   @always ~w(! is_a? kind_of?)
   # a class is equal only to itself (calls on a class that may be any class)
-  @class_ops ~w(== != equal?)
+  @class_ops ~w(== != equal? superclass)
 
   @sealed %{
             "Integer" => @arith ++ @compare ++ ~w(times upto downto),
@@ -24,7 +24,7 @@ defmodule Corundum.Sealed do
             "TrueClass" => ~w(== !=),
             "FalseClass" => ~w(== !=),
             "Array" => ~w([] []= << size length empty? first last each each_with_index each_index reverse_each),
-            "Hash" => ~w([] each each_pair each_key each_value),
+            "Hash" => ~w([] each each_pair each_key each_value key? has_key? include? member? size length empty?),
             "Range" => ~w(each),
             "Proc" => [],
             "Module" => @class_ops,

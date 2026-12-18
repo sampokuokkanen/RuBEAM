@@ -509,6 +509,29 @@ defmodule CompilerTest do
     assert out == "3\n7\n16\n"
   end
 
+  test "x[k], x.size, x.key?(k), x.empty? where some [] memoizes: Hash and Array read, objects still rebind" do
+    {out, _} =
+      run_source("""
+      class Memo
+        def initialize = (@c = {})
+        def [](k) = (@c[k] ||= k.to_s * 2)
+        def size = @c.size
+      end
+      class Box
+        def initialize(h, a, m) = (@h = h; @a = a; @m = m)
+        def all(k, i) = [@h[k], @a[i], @a[-1], @a[9], @h.key?(k), @h.size, @a.size, @a.empty?, @h.empty?, @h.include?(k)]
+        def mem(k) = [@m[k], @m.size]
+      end
+      b = Box.new({a: 1, "b" => 2}, [10, 20, 30], Memo.new)
+      p b.all(:a, 0), b.all("b", 2), b.mem(:x), b.mem(:y)
+      m = Memo.new
+      m[:z]
+      p m.size
+      """)
+
+    assert out == ~s([1, 10, 30, nil, true, 2, 3, false, false, true]\n[2, 30, 30, nil, true, 2, 3, false, false, true]\n["xx", 1]\n["yy", 2]\n1\n)
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

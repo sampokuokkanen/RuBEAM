@@ -41,13 +41,20 @@ defmodule Corundum.Holder do
   def get(ivars, key), do: Map.get(state(ivars), key)
   def key?(ivars, key), do: is_map_key(state(ivars), key)
 
+  # (most writes put back what was there: a call that may have changed the ivar)
   def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
-    k = {:corundum_holder, id}
-    Process.put(k, Map.put(state_of(id), key, v))
-    o
+    case state_of(id) do
+      %{^key => ^v} -> o
+      st -> (Process.put({:corundum_holder, id}, Map.put(st, key, v)); o)
+    end
   end
 
-  def put(%Obj{ivars: iv} = o, key, v), do: %{o | ivars: Map.put(iv, key, v)}
+  def put(%Obj{ivars: iv} = o, key, v) do
+    case iv do
+      %{^key => ^v} -> o
+      _ -> %{o | ivars: Map.put(iv, key, v)}
+    end
+  end
 
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
     k = {:corundum_holder, id}

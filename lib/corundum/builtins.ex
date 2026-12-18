@@ -2044,7 +2044,7 @@ defmodule Corundum.Builtins do
   defp arr(a, "&", [b], _, _), do: a |> Enum.filter(fn x -> Enum.any?(b, &(&1 == x)) end) |> Enum.uniq()
   defp arr(a, "|", [b], _, _), do: Enum.uniq(a ++ b)
   defp arr(a, n, [i], _, _) when n in ["[]", "at", "slice"] and is_integer(i) and i >= 0, do: list_at(a, i)
-  defp arr(a, n, [i], _, _) when n in ["[]", "at", "slice"] and is_integer(i), do: Enum.at(a, i)
+  defp arr(a, n, [i], _, _) when n in ["[]", "at", "slice"] and is_integer(i), do: Corundum.Runtime.list_at(a, i)
   defp arr(a, n, [i, l], _, _) when n in ["[]", "slice"] and is_integer(i), do: Enum.slice(a, i, l)
 
   defp arr(a, n, [{:range, x, y, ex}], _, _) when n in ["[]", "slice"],

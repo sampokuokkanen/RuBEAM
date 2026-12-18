@@ -24,6 +24,15 @@ defmodule Corundum.MethodCache do
     v = :counters.get(c, 1)
     k = {program.main, key}
 
+    # (this process's copy first: a lookup in the process dictionary costs a
+    # fraction of one in the shared table, which copies the row out)
+    case Process.get(k) do
+      {^v, found} -> found
+      _ -> shared(t, k, v, program, name, find)
+    end
+  end
+
+  defp shared(t, k, v, program, name, find) do
     case :ets.lookup(t, k) do
       [{_, ^v, {:dynamic_in, owner}}] ->
         case Runtime.dyn_table(program.main, owner) do
@@ -32,6 +41,7 @@ defmodule Corundum.MethodCache do
         end
 
       [{_, ^v, found}] ->
+        Process.put(k, {v, found})
         found
 
       _ ->
