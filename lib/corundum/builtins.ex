@@ -221,7 +221,7 @@ defmodule Corundum.Builtins do
   end
 
   defp io(io, dev, "<<", [x], _, env), do: (IO.write(dev, str(x, env)); io)
-  defp io(_io, dev, "printf", [f | args], blk, env), do: (IO.write(dev, string(f, "%", [args], blk, env)); nil)
+  defp io(_io, dev, "printf", [f | args], blk, env), do: (IO.write(dev, string(f, :"%", "%", [args], blk, env)); nil)
   defp io(_io, dev, "p", args, _, env), do: (Enum.each(args, &IO.puts(dev, insp(&1, env))); nil)
   defp io(io, _dev, n, _, _, _) when n in ["flush", "fsync"], do: io
   defp io(_io, _dev, n, _, _, _) when n in ["sync", "binmode?"], do: true
@@ -426,7 +426,7 @@ defmodule Corundum.Builtins do
   def mutate(a, "[]=", [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
 
   def mutate(a, "slice!", args, _, env) when is_list(a) do
-    got = arr(a, "[]", args, nil, env)
+    got = arr(a, :"[]", "[]", args, nil, env)
 
     sp =
       case args do
@@ -691,43 +691,45 @@ defmodule Corundum.Builtins do
                         instance_exec instance_eval define_singleton_method equal? display)
 
   # --- Method objects {:method, receiver, name} -------------------------------
-  defp meth({:method, r, n}, c, args, blk, env) when c in ["call", "()", "[]", "===", "yield"], do: I.call(r, n, args, nil, blk, env)
-  defp meth(m, "to_proc", [], _, _), do: m
-  defp meth({:method, _, n}, "name", [], _, _), do: {:sym, n}
-  defp meth({:method, r, _}, "receiver", [], _, _), do: r
-  defp meth({:unbound_method, "Kernel", n, :builtin}, "bind_call", [r | args], blk, env), do: Corundum.Runtime.obj_builtin(env, r, n, args, nil, blk)
-  defp meth({:unbound_method, _, n, _}, "bind_call", [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
-  defp meth({:unbound_method, _, n, _}, "bind", [r], _, _), do: {:method, r, n}
-  defp meth({:unbound_method, "Kernel", _, _}, "owner", [], _, _), do: {:class, "Kernel"}
-  defp meth({:unbound_method, c, n, _}, "owner", [], blk, env), do: meth({:method, %Obj{class: c}, n}, "owner", [], blk, env)
+  defp meth(r, n, args, blk, env), do: meth(r, ma(n), n, args, blk, env)
+
+  defp meth({:method, r, n}, c__m, _c, args, blk, env) when c__m in [:call, :"()", :"[]", :"===", :yield], do: I.call(r, n, args, nil, blk, env)
+  defp meth(m, :to_proc, _, [], _, _), do: m
+  defp meth({:method, _, n}, :name, _, [], _, _), do: {:sym, n}
+  defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
+  defp meth({:unbound_method, "Kernel", n, :builtin}, :bind_call, _, [r | args], blk, env), do: Corundum.Runtime.obj_builtin(env, r, n, args, nil, blk)
+  defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
+  defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
+  defp meth({:unbound_method, "Kernel", _, _}, :owner, _, [], _, _), do: {:class, "Kernel"}
+  defp meth({:unbound_method, c, n, _}, :owner, _, [], blk, env), do: meth({:method, %Obj{class: c}, n}, :owner, "owner", [], blk, env)
 
   # the class whose body (or included module's copy) defines it; a class's own
   # method is its singleton class's
-  defp meth({:method, {:class, c}, n}, "owner", [], _, env) do
+  defp meth({:method, {:class, c}, n}, :owner, _, [], _, env) do
     case defining(c, env, &(is_map_key(&1.smethods, n) or is_map_key(Corundum.Runtime.dyn_table(env.program.main, Corundum.Runtime.singleton_key(&1.name)), n))) do
       nil -> {:class, "Class"}
       k -> {:class, "#<Class:#{k}>"}
     end
   end
 
-  defp meth({:method, r, n}, "owner", [], _, env) do
+  defp meth({:method, r, n}, :owner, _, [], _, env) do
     {:class, defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or is_map_key(Corundum.Runtime.dyn_table(env.program.main, &1.name), n) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)}
   end
 
-  defp meth({:method, r, n}, "parameters", [], _, env) do
+  defp meth({:method, r, n}, :parameters, _, [], _, env) do
     for {k, name} <- method_params(r, n, env), do: if(name, do: [{:sym, Atom.to_string(k)}, {:sym, name}], else: [{:sym, Atom.to_string(k)}])
   end
 
-  defp meth({:method, r, n}, "arity", [], _, env) do
+  defp meth({:method, r, n}, :arity, _, [], _, env) do
     kinds = Enum.map(method_params(r, n, env), &elem(&1, 0))
     req = Enum.count(kinds, &(&1 == :req)) + if(:keyreq in kinds, do: 1, else: 0)
     optional? = :opt in kinds or :rest in kinds or (:keyreq not in kinds and (:key in kinds or :keyrest in kinds))
     if optional?, do: -req - 1, else: req
   end
 
-  defp meth({:method, r, n}, c, [], _, _) when c in ["inspect", "to_s"], do: "#<Method: #{Values.class_of(r)}##{n}>"
-  defp meth(m, "==", [o], _, _), do: m == o
-  defp meth(m, c, args, blk, env), do: generic(m, c, args, blk, env)
+  defp meth({:method, r, n}, c__m, _c, [], _, _) when c__m in [:inspect, :to_s], do: "#<Method: #{Values.class_of(r)}##{n}>"
+  defp meth(m, :"==", _, [o], _, _), do: m == o
+  defp meth(m, c__m, c, args, blk, env), do: generic(m, c__m, c, args, blk, env)
 
   # (builtin methods: `*`, as for C functions with optional arguments)
   defp method_params(r, n, env) do
@@ -742,29 +744,31 @@ defmodule Corundum.Builtins do
   defp sign_of(x) when x in [:neg_infinity], do: -1
   defp sign_of(x) when is_number(x), do: if(x < 0, do: -1, else: if(x > 0, do: 1, else: 0))
 
-  defp inf(i, n, [], _, _) when n in ["to_s", "inspect"], do: if(i == :infinity, do: "Infinity", else: "-Infinity")
-  defp inf(i, "-@", [], _, _), do: neg_inf(i)
-  defp inf(i, n, [], _, _) when n in ["+@", "to_f", "abs"], do: if(n == "abs", do: :infinity, else: i)
-  defp inf(i, "infinite?", [], _, _), do: sign_of(i)
-  defp inf(_, n, [], _, _) when n in ["finite?", "nan?", "zero?", "integer?"], do: false
-  defp inf(i, "positive?", [], _, _), do: i == :infinity
-  defp inf(i, "negative?", [], _, _), do: i == :neg_infinity
-  defp inf(i, n, [], _, _) when n in ["to_i", "floor", "ceil", "round", "truncate", "to_r"],
+  defp inf(r, n, args, blk, env), do: inf(r, ma(n), n, args, blk, env)
+
+  defp inf(i, n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: if(i == :infinity, do: "Infinity", else: "-Infinity")
+  defp inf(i, :"-@", _, [], _, _), do: neg_inf(i)
+  defp inf(i, n__m, n, [], _, _) when n__m in [:"+@", :to_f, :abs], do: if(n == "abs", do: :infinity, else: i)
+  defp inf(i, :infinite?, _, [], _, _), do: sign_of(i)
+  defp inf(_, n__m, _n, [], _, _) when n__m in [:finite?, :nan?, :zero?, :integer?], do: false
+  defp inf(i, :positive?, _, [], _, _), do: i == :infinity
+  defp inf(i, :negative?, _, [], _, _), do: i == :neg_infinity
+  defp inf(i, n__m, _n, [], _, _) when n__m in [:to_i, :floor, :ceil, :round, :truncate, :to_r],
     do: err("FloatDomainError", if(i == :infinity, do: "Infinity", else: "-Infinity"))
 
-  defp inf(i, "class", [], _, _), do: (_ = i; {:class, "Float"})
-  defp inf(i, n, [], _, _) when n in ["hash", "object_id"], do: :erlang.phash2(i)
-  defp inf(i, "<=>", [b], _, env) when is_number(b) or b in [:infinity, :neg_infinity], do: I.compare(i, b, env)
-  defp inf(_, "<=>", [_], _, _), do: nil
-  defp inf(i, op, [b], _, env) when op in ~w(< > <= >=) and (is_number(b) or b in [:infinity, :neg_infinity]), do: cmp_op(op, I.compare(i, b, env))
-  defp inf(i, op, [b], _, _) when op in ["==", "===", "eql?", "equal?"], do: i == b
-  defp inf(i, "!=", [b], _, _), do: i != b
-  defp inf(i, "+", [b], _, _) when is_number(b) or b == i, do: i
-  defp inf(i, "-", [b], _, _) when is_number(b) or b != i, do: i
-  defp inf(i, "*", [b], _, _) when is_number(b) and b != 0, do: if(sign_of(b) < 0, do: neg_inf(i), else: i)
-  defp inf(i, "/", [b], _, _) when is_number(b), do: if(sign_of(b) < 0, do: neg_inf(i), else: i)
-  defp inf(i, n, args, blk, env) when n in ["clamp", "between?", "coerce", "fdiv", "divmod"], do: generic(i, n, args, blk, env)
-  defp inf(i, n, args, blk, env), do: generic(i, n, args, blk, env)
+  defp inf(i, :class, _, [], _, _), do: (_ = i; {:class, "Float"})
+  defp inf(i, n__m, _n, [], _, _) when n__m in [:hash, :object_id], do: :erlang.phash2(i)
+  defp inf(i, :"<=>", _, [b], _, env) when is_number(b) or b in [:infinity, :neg_infinity], do: I.compare(i, b, env)
+  defp inf(_, :"<=>", _, [_], _, _), do: nil
+  defp inf(i, op__m, op, [b], _, env) when op__m in ~w(< > <= >=)a and (is_number(b) or b in [:infinity, :neg_infinity]), do: cmp_op(op, I.compare(i, b, env))
+  defp inf(i, op__m, _op, [b], _, _) when op__m in [:"==", :"===", :eql?, :equal?], do: i == b
+  defp inf(i, :"!=", _, [b], _, _), do: i != b
+  defp inf(i, :"+", _, [b], _, _) when is_number(b) or b == i, do: i
+  defp inf(i, :"-", _, [b], _, _) when is_number(b) or b != i, do: i
+  defp inf(i, :"*", _, [b], _, _) when is_number(b) and b != 0, do: if(sign_of(b) < 0, do: neg_inf(i), else: i)
+  defp inf(i, :"/", _, [b], _, _) when is_number(b), do: if(sign_of(b) < 0, do: neg_inf(i), else: i)
+  defp inf(i, n__m, n, args, blk, env) when n__m in [:clamp, :between?, :coerce, :fdiv, :divmod], do: generic(i, n__m, n, args, blk, env)
+  defp inf(i, n__m, n, args, blk, env), do: generic(i, n__m, n, args, blk, env)
 
   defp num_inf(a, op, i, env) when op in ~w(< > <= >=), do: cmp_op(op, I.compare(a, i, env))
   defp num_inf(a, "<=>", i, env), do: I.compare(a, i, env)
@@ -797,6 +801,17 @@ defmodule Corundum.Builtins do
   defp value_result(o, _v, name, ret) when name in ~w(dup clone), do: put_value(o, ret)
   defp value_result(_o, _v, _name, ret), do: ret
 
+  # the method's name as an atom, to select a clause on (a jump, where a string
+  # is compared with one clause after another): nil when no atom has that name,
+  # as then no clause names it either (and none is made from outside input)
+  defp ma(n) when is_binary(n) do
+    :erlang.binary_to_existing_atom(n, :utf8)
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp ma(n), do: n
+
   # The calls a Rails request makes most, answered before the per-type clause
   # lists: those are matched one clause at a time on the method's name, so
   # reaching a method costs 100-300 ns. Each does what its clause below does.
@@ -815,14 +830,14 @@ defmodule Corundum.Builtins do
   def call({:hash, p} = h, "fetch", [k] = args, blk, env) do
     case Values.h_get(p, k) do
       {:ok, v} -> v
-      :error -> hsh(h, "fetch", args, blk, env)
+      :error -> hsh(h, :fetch, "fetch", args, blk, env)
     end
   end
 
   def call(a, "fetch", [i] = args, blk, env) when is_list(a) and is_integer(i) do
     case Enum.fetch(a, i) do
       {:ok, v} -> v
-      :error -> arr(a, "fetch", args, blk, env)
+      :error -> arr(a, :fetch, "fetch", args, blk, env)
     end
   end
 
@@ -832,7 +847,7 @@ defmodule Corundum.Builtins do
   def call({:class, c}, "superclass", [], blk, env) do
     case env.program.classes[c] do
       %{superclass: s} -> s && {:class, s}
-      _ -> klass(c, "superclass", [], blk, env)
+      _ -> klass(c, :superclass, "superclass", [], blk, env)
     end
   end
 
@@ -957,27 +972,29 @@ defmodule Corundum.Builtins do
   # --- Class -------------------------------------------------------------
   # an anonymous module (`Module.new`): no name, and only methods defined at
   # run time (module_eval of source, define_method)
-  defp klass("#<" <> _, "name", [], _, _), do: nil
-  defp klass(c, n, [], _, _) when n in ["name", "to_s", "inspect"], do: c
+  defp klass(r, n, args, blk, env), do: klass(r, ma(n), n, args, blk, env)
 
-  defp klass("Module", "new", [], nil, _), do: {:class, "#<Module:0x#{String.pad_leading(Integer.to_string(System.unique_integer([:positive]), 16), 16, "0")}>"}
+  defp klass("#<" <> _, :name, _, [], _, _), do: nil
+  defp klass(c, n__m, _n, [], _, _) when n__m in [:name, :to_s, :inspect], do: c
+
+  defp klass("Module", :new, _, [], nil, _), do: {:class, "#<Module:0x#{String.pad_leading(Integer.to_string(System.unique_integer([:positive]), 16), 16, "0")}>"}
 
   # a class's own instance variables
-  defp klass(c, "instance_variable_set", [n, v], nil, env), do: Corundum.Runtime.set_civar(env.program.main, {:class, c}, String.to_atom(const_str(n)), v)
-  defp klass(c, "instance_variable_get", [n], nil, env), do: Corundum.Runtime.civar(env.program.main, {:class, c}, String.to_atom(const_str(n)))
+  defp klass(c, :instance_variable_set, _, [n, v], nil, env), do: Corundum.Runtime.set_civar(env.program.main, {:class, c}, String.to_atom(const_str(n)), v)
+  defp klass(c, :instance_variable_get, _, [n], nil, env), do: Corundum.Runtime.civar(env.program.main, {:class, c}, String.to_atom(const_str(n)))
 
-  defp klass(c, "instance_variable_defined?", [n], nil, env),
+  defp klass(c, :instance_variable_defined?, _, [n], nil, env),
     do: :persistent_term.get({:corundum_civar, env.program.main, c, String.to_atom(const_str(n))}, :__undef) != :__undef
 
   # an object without initialize
-  defp klass(c, "allocate", [], nil, env) when is_map_key(env.program.classes, c) do
+  defp klass(c, :allocate, _, [], nil, env) when is_map_key(env.program.classes, c) do
     ivars = if "Corundum::Holder" in Values.ancestors(c, env.program), do: Corundum.Holder.new(), else: %{}
     %Obj{class: c, mod: env.program.classes[c].mod, ivars: ivars}
   end
 
   # only methods made at run time (a model's generated attribute methods):
   # compiled classes are fixed
-  defp klass(c, n, names, nil, env) when n in ["undef_method", "remove_method"] do
+  defp klass(c, n__m, n, names, nil, env) when n__m in [:undef_method, :remove_method] do
     for name <- names, m = const_str(name), not Corundum.Runtime.drop_dyn(env.program.main, c, m) do
       if I.user_method(%Obj{class: c}, m, env.program, true) != nil,
         do: err("NotImplementedError", "#{n}: '#{m}' is compiled into #{c} and can't be removed at run time"),
@@ -988,7 +1005,7 @@ defmodule Corundum.Builtins do
   end
 
   # `subclass.class_eval { @active_key = … }`: the block with self = the class
-  defp klass(c, n, args, blk, env) when blk != nil and n in ~w(class_eval module_eval class_exec module_exec instance_eval instance_exec) do
+  defp klass(c, n__m, n, args, blk, env) when blk != nil and n__m in ~w(class_eval module_eval class_exec module_exec instance_eval instance_exec)a do
     me = {:class, c}
     bargs = if n in ~w(class_exec module_exec instance_exec), do: args, else: [me]
 
@@ -998,7 +1015,7 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp klass(c, n, [src | rest], nil, env) when n in ["module_eval", "class_eval"] and is_binary(src) do
+  defp klass(c, n__m, _n, [src | rest], nil, env) when n__m in [:module_eval, :class_eval] and is_binary(src) do
     {file, line} =
       case rest do
         [f, l | _] when is_binary(f) and is_integer(l) -> {f, l}
@@ -1011,7 +1028,7 @@ defmodule Corundum.Builtins do
 
   # `delegate(*computed_names, to: :scope)` (CollectionProxy): the forwarding
   # methods as source, compiled in one module_eval (literal lists are lowered)
-  defp klass(c, "delegate", args, nil, env) do
+  defp klass(c, :delegate, _, args, nil, env) do
     {names, opts} =
       case List.last(args) do
         {:hash, pairs} -> {Enum.drop(args, -1), Map.new(pairs, fn {{:sym, k}, v} -> {k, v} end)}
@@ -1048,9 +1065,9 @@ defmodule Corundum.Builtins do
 
   # `Kernel.instance_method(:method).bind_call(obj, …)`: the builtin, whatever
   # obj's class defines under that name
-  defp klass("Kernel", "instance_method", [name], _, env), do: {:unbound_method, "Kernel", Corundum.Runtime.method_name(name, env), :builtin}
+  defp klass("Kernel", :instance_method, _, [name], _, env), do: {:unbound_method, "Kernel", Corundum.Runtime.method_name(name, env), :builtin}
 
-  defp klass(c, "instance_method", [name], _, env) do
+  defp klass(c, :instance_method, _, [name], _, env) do
     n = Corundum.Runtime.method_name(name, env)
 
     case I.user_method(%Obj{class: c}, n, env.program, true) || Corundum.MethodCache.plain(Corundum.Runtime.dyn_method(env.program, c, n)) do
@@ -1060,11 +1077,11 @@ defmodule Corundum.Builtins do
   end
 
   # `owner.define_method(:name, other.instance_method(:x))`
-  defp klass(c, "define_method", [name, {:unbound_method, _, _, m}], nil, env),
+  defp klass(c, :define_method, _, [name, {:unbound_method, _, _, m}], nil, env),
     do: Corundum.Runtime.put_dyn(env.program.main, c, Corundum.Runtime.method_name(name, env), dyn_entry(m))
 
   # `define_method(name, &block)`: a block made elsewhere, as a method
-  defp klass(c, n, args, blk, env) when n in ["define_method", "define_singleton_method"] and args != [] do
+  defp klass(c, n__m, n, args, blk, env) when n__m in [:define_method, :define_singleton_method] and args != [] do
     case blk || Enum.at(args, 1) do
       b when is_struct(b, Corundum.Proc) or is_function(b) ->
         c = if n == "define_method", do: c, else: Corundum.Runtime.singleton_key(c)
@@ -1076,7 +1093,7 @@ defmodule Corundum.Builtins do
   end
 
   # at run time (boot): the new name points at the method `old` is now
-  defp klass(c, "alias_method", [new, old], nil, env) do
+  defp klass(c, :alias_method, _, [new, old], nil, env) do
     o = Corundum.Runtime.method_name(old, env)
 
     case I.user_method(%Obj{class: c}, o, env.program, true) do
@@ -1086,7 +1103,7 @@ defmodule Corundum.Builtins do
   end
 
   # `include Module.new` at run time (generated method modules)
-  defp klass(c, "include", [_ | _] = mods, nil, env) do
+  defp klass(c, :include, _, [_ | _] = mods, nil, env) do
     for {:class, "#<" <> _ = m} <- mods, do: Corundum.Runtime.dyn_include(env.program.main, c, m)
 
     if Enum.all?(mods, &match?({:class, "#<" <> _}, &1)),
@@ -1097,15 +1114,15 @@ defmodule Corundum.Builtins do
   # `define_method(name) { … }` with a computed name, at load time (boot): the
   # block was compiled as the hidden method `target` taking the block's
   # captured locals first (see Lower); the class's dynamic table points to it
-  defp klass(c, "__define_method", [name, target, caps], _, env),
+  defp klass(c, :__define_method, _, [name, target, caps], _, env),
     do: Corundum.Runtime.define_method(env, c, name, target, caps)
 
   # `klass.define_singleton_method(name) { … }` (see Lower)
-  defp klass(c, "__define_singleton_method", [name, target, caps], _, env),
+  defp klass(c, :__define_singleton_method, _, [name, target, caps], _, env),
     do: Corundum.Runtime.define_method(env, Corundum.Runtime.singleton_key(c), name, target, caps)
   # `superclass <= Base`: true when c is o or descends from (or includes) it,
   # false the other way around, nil when unrelated
-  defp klass(c, op, [{:class, o}], _, env) when op in ["<", "<=", ">", ">="] do
+  defp klass(c, op__m, op, [{:class, o}], _, env) when op__m in [:"<", :"<=", :">", :">="] do
     {a, b} = if op in ["<", "<="], do: {c, o}, else: {o, c}
 
     cond do
@@ -1116,62 +1133,62 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp klass(_c, op, [other], _, _env) when op in ["<", "<=", ">", ">="],
+  defp klass(_c, op__m, _op, [other], _, _env) when op__m in [:"<", :"<=", :">", :">="],
     do: err("TypeError", "compared with non class/module (#{inspect(other)})")
 
   # Class#inherited and friends: Ruby's defaults do nothing (hooks `super` into them)
-  defp klass(_c, hook, [_], _, _env) when hook in ~w(inherited method_added singleton_method_added), do: nil
+  defp klass(_c, hook__m, _hook, [_], _, _env) when hook__m in ~w(inherited method_added singleton_method_added)a, do: nil
 
   # Corundum has no singleton class objects: a class stands for its own
   # (`deprecate_methods(singleton_class, …)`, `singleton_class.include?(M)`);
   # class-level definitions on it are compiled from `class << self`
-  defp klass(c, "singleton_class", [], _, _env), do: {:class, c}
+  defp klass(c, :singleton_class, _, [], _, _env), do: {:class, c}
 
-  defp klass(c, "superclass", [], _, env), do: (s = env.program.classes[c].superclass) && {:class, s}
+  defp klass(c, :superclass, _, [], _, env), do: (s = env.program.classes[c].superclass) && {:class, s}
 
   # constant reflection (compiled programs record constant names per module)
-  defp klass(c, "constants", _, _, env),
+  defp klass(c, :constants, _, _, _, env),
     do: env.program |> Map.get(:const_names, %{}) |> Map.get(c, []) |> Enum.map(&{:sym, &1})
 
   # Ruby's const_get looks in the class, its ancestors (included modules:
   # `Person.const_get("PresenceValidator")` finds Validations::PresenceValidator),
   # then Object
-  defp klass(c, "const_get", [name | rest], _, env) do
+  defp klass(c, :const_get, _, [name | rest], _, env) do
     case find_const(c, const_str(name), rest != [false], env) do
       {:ok, v} -> v
       nil -> err("NameError", "uninitialized constant #{if c == "Object", do: const_str(name), else: c <> "::" <> const_str(name)}")
     end
   end
 
-  defp klass(c, "const_defined?", [name | rest], _, env),
+  defp klass(c, :const_defined?, _, [name | rest], _, env),
     do: find_const(c, const_str(name), rest != [false], env) != nil
 
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
-  defp klass(_c, v, _names, _, _env) when v in ["private_constant", "public_constant"], do: nil
+  defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant], do: nil
 
-  defp klass(c, "const_set", [name, v], _, env) do
+  defp klass(c, :const_set, _, [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))
     :persistent_term.put({env.program.main, full}, Corundum.Native.SharedMap.share(v))
     v
   end
-  defp klass(c, "===", [x], _, env), do: Values.is_a?(x, c, env.program)
-  defp klass(c, "include?", [{:class, m}], _, env), do: m != c and m in Values.ancestors(c, env.program)
+  defp klass(c, :"===", _, [x], _, env), do: Values.is_a?(x, c, env.program)
+  defp klass(c, :include?, _, [{:class, m}], _, env), do: m != c and m in Values.ancestors(c, env.program)
 
   # the ancestors that aren't superclasses
-  defp klass(c, "included_modules", [], _, env) do
+  defp klass(c, :included_modules, _, [], _, env) do
     supers = Stream.unfold(c, fn nil -> nil; k -> {k, env.program.classes[k] && env.program.classes[k].superclass} end) |> Enum.to_list()
     for a <- Values.ancestors(c, env.program), a not in supers, a != "BasicObject", do: {:class, a}
   end
 
-  defp klass(c, "ancestors", [], _, env), do: Enum.map(Values.ancestors(c, env.program), &{:class, &1})
+  defp klass(c, :ancestors, _, [], _, env), do: Enum.map(Values.ancestors(c, env.program), &{:class, &1})
 
   # `String.method_defined?(:encode)`: user methods, then the core method tables
   # (visibility isn't tracked: every method counts as public)
-  defp klass(_c, "protected_method_defined?", [_ | _], _, _env), do: false
-  defp klass(c, "private_method_defined?", [m | _], _, env), do: {:sym, const_str(m)} in klass(c, "private_instance_methods", [], nil, env)
+  defp klass(_c, :protected_method_defined?, _, [_ | _], _, _env), do: false
+  defp klass(c, :private_method_defined?, _, [m | _], _, env), do: {:sym, const_str(m)} in klass(c, :private_instance_methods, "private_instance_methods", [], nil, env)
 
-  defp klass(c, n, [m | _], _, env) when n in ["method_defined?", "public_method_defined?", "instance_method_defined?"] do
+  defp klass(c, n__m, _n, [m | _], _, env) when n__m in [:method_defined?, :public_method_defined?, :instance_method_defined?] do
     name = case m do
       {:sym, x} -> x
       x when is_binary(x) -> x
@@ -1184,10 +1201,10 @@ defmodule Corundum.Builtins do
       end)
   end
 
-  defp klass(c, "public_instance_methods", args, blk, env), do: klass(c, "instance_methods", args, blk, env)
+  defp klass(c, :public_instance_methods, _, args, blk, env), do: klass(c, :instance_methods, "instance_methods", args, blk, env)
 
   # (protected methods count as private ones: the two aren't told apart)
-  defp klass(c, n, args, _, env) when n in ["instance_methods", "private_instance_methods"] do
+  defp klass(c, n__m, n, args, _, env) when n__m in [:instance_methods, :private_instance_methods] do
     private? = fn k, m -> match?(%{privates: %MapSet{}}, env.program.classes[k]) and MapSet.member?(env.program.classes[k].privates, m) end
 
     own = fn k ->
@@ -1202,11 +1219,11 @@ defmodule Corundum.Builtins do
     classes |> Enum.flat_map(own) |> Enum.reject(&String.starts_with?(&1, "__")) |> Enum.uniq() |> Enum.map(&{:sym, &1})
   end
 
-  defp klass("Future", "all", [fs], _, _), do: Enum.map(fs, &await/1)
-  defp klass("Regexp", n, args, _, _) when n in ~w(new compile escape quote union), do: Corundum.Regexp.klass(n, args)
-  defp klass("Process", "clock_gettime", [clock], _, _), do: klass("Process", "clock_gettime", [clock, {:sym, "float_second"}], nil, nil)
+  defp klass("Future", :all, _, [fs], _, _), do: Enum.map(fs, &await/1)
+  defp klass("Regexp", n__m, n, args, _, _) when n__m in ~w(new compile escape quote union)a, do: Corundum.Regexp.klass(n, args)
+  defp klass("Process", :clock_gettime, _, [clock], _, _), do: klass("Process", :clock_gettime, "clock_gettime", [clock, {:sym, "float_second"}], nil, nil)
 
-  defp klass("Process", "clock_gettime", [clock, {:sym, unit}], _, _) do
+  defp klass("Process", :clock_gettime, _, [clock, {:sym, unit}], _, _) do
     ns = if clock == 0, do: :os.system_time(:nanosecond), else: :erlang.monotonic_time(:nanosecond)
 
     case unit do
@@ -1220,38 +1237,38 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp klass("Process", "pid", [], _, _), do: List.to_integer(:os.getpid())
+  defp klass("Process", :pid, _, [], _, _), do: List.to_integer(:os.getpid())
   # the hierarchy is closed: known from the program. While the program runs
   # its definitions (boot), a class counts once its definition has run, as in
   # Ruby (`reload_schema_from_cache` walks the subclasses defined so far);
   # processes that didn't run them see them all
-  defp klass(c, "subclasses", [], _, env) do
+  defp klass(c, :subclasses, _, [], _, env) do
     booting? = Process.get(:corundum_booting) == true
 
     for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or Process.get({:corundum_class_defined, n}) == true, do: {:class, n})
     |> Enum.sort()
   end
 
-  defp klass(c, "descendants", [], blk, env) do
-    klass(c, "subclasses", [], blk, env)
-    |> Enum.flat_map(fn {:class, n} = k -> [k | klass(n, "descendants", [], blk, env)] end)
+  defp klass(c, :descendants, _, [], blk, env) do
+    klass(c, :subclasses, "subclasses", [], blk, env)
+    |> Enum.flat_map(fn {:class, n} = k -> [k | klass(n, :descendants, "descendants", [], blk, env)] end)
   end
 
-  defp klass(c, "respond_to?", [m | rest], _, env) do
+  defp klass(c, :respond_to?, _, [m | rest], _, env) do
     name = const_str(m)
     # (a top-level method is a private one of every object)
     I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
       if(Values.module?(c, env.program), do: Corundum.MethodTables.module?(name), else: Corundum.MethodTables.class?(name))
   end
 
-  defp klass("Dir", n, [p | _], blk, env) when n in ["foreach", "each_child"] do
+  defp klass("Dir", n__m, n, [p | _], blk, env) when n__m in [:foreach, :each_child] do
     names = Corundum.Native.Files.call("Dir", if(n == "foreach", do: "entries", else: "children"), [p])
     if blk == nil, do: {:enum, names, "each"}, else: (Enum.each(names, &yield1(blk, &1, env)); nil)
   end
 
   # File.open/new: an Erlang file device (a process holding the position), so
   # reads and seeks don't change the Ruby value. With a block it's closed after.
-  defp klass("File", n, [path | rest], blk, env) when n in ["open", "new"] do
+  defp klass("File", n__m, n, [path | rest], blk, env) when n__m in [:open, :new] do
     mode = case rest do [m | _] when is_binary(m) -> m; _ -> "r" end
     dev = Corundum.Native.Files.open_device(path, mode)
 
@@ -1267,34 +1284,34 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp klass(c, name, args, _, _) when c in ["File", "Dir"], do: Corundum.Native.Files.call(c, name, args)
+  defp klass(c, _name__m, name, args, _, _) when c in ["File", "Dir"], do: Corundum.Native.Files.call(c, name, args)
   # IO.read(path) / IO.readlines / IO.binread: the File class methods
-  defp klass("IO", name, args, _, _) when name in ["read", "binread", "readlines", "write", "binwrite", "foreach"],
+  defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite, :foreach],
     do: Corundum.Native.Files.call("File", name, args)
 
   # Hash[[[k, v], ...]], Hash[k, v, ...], Hash[hash]
-  defp klass("Hash", "[]", [{:hash, _} = h], _, _), do: h
-  defp klass("Hash", "[]", [{:dhash, p, _}], _, _), do: {:hash, p}
-  defp klass("Hash", "[]", [%Obj{ivars: %{__value__: {tag, p, _}}}], _, _) when tag == :dhash, do: {:hash, p}
-  defp klass("Hash", "[]", [%Obj{ivars: %{__value__: {:hash, _} = h}}], _, _), do: h
-  defp klass("Hash", "[]", [l], _, _) when is_list(l), do: {:hash, l |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
-  defp klass("Hash", "[]", kvs, _, _) when rem(length(kvs), 2) == 0,
+  defp klass("Hash", :"[]", _, [{:hash, _} = h], _, _), do: h
+  defp klass("Hash", :"[]", _, [{:dhash, p, _}], _, _), do: {:hash, p}
+  defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {tag, p, _}}}], _, _) when tag == :dhash, do: {:hash, p}
+  defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:hash, _} = h}}], _, _), do: h
+  defp klass("Hash", :"[]", _, [l], _, _) when is_list(l), do: {:hash, l |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
+  defp klass("Hash", :"[]", _, kvs, _, _) when rem(length(kvs), 2) == 0,
     do: {:hash, kvs |> Enum.chunk_every(2) |> Enum.map(fn [k, v] -> {k, v} end) |> dedup_pairs()}
 
-  defp klass("Hash", "[]", _, _, _), do: err("ArgumentError", "odd number of arguments for Hash")
-  defp klass("Array", "[]", xs, _, _), do: xs
-  defp klass("Range", "new", [a, b], _, _), do: {:range, a, b, false}
-  defp klass("Range", "new", [a, b, excl], _, _), do: {:range, a, b, excl not in [nil, false]}
+  defp klass("Hash", :"[]", _, _, _, _), do: err("ArgumentError", "odd number of arguments for Hash")
+  defp klass("Array", :"[]", _, xs, _, _), do: xs
+  defp klass("Range", :new, _, [a, b], _, _), do: {:range, a, b, false}
+  defp klass("Range", :new, _, [a, b, excl], _, _), do: {:range, a, b, excl not in [nil, false]}
 
-  defp klass("Encoding", "name_list", [], _, _), do: Corundum.Encoding.name_list()
-  defp klass("Encoding", "find", [name], _, _), do: Corundum.Encoding.find(name)
-  defp klass("Encoding", "default_external", [], _, _), do: {:encoding, "UTF-8"}
-  defp klass("Encoding", "default_internal", [], _, _), do: nil
+  defp klass("Encoding", :name_list, _, [], _, _), do: Corundum.Encoding.name_list()
+  defp klass("Encoding", :find, _, [name], _, _), do: Corundum.Encoding.find(name)
+  defp klass("Encoding", :default_external, _, [], _, _), do: {:encoding, "UTF-8"}
+  defp klass("Encoding", :default_internal, _, [], _, _), do: nil
   # Math converts its arguments with to_f (BigDecimal, Rational, …)
-  defp klass("Math", f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
+  defp klass("Math", _f__m, f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
 
-  defp klass("Integer", "sqrt", [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
-  defp klass(c, n, a, b, env), do: generic({:class, c}, n, a, b, env)
+  defp klass("Integer", :sqrt, _, [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
+  defp klass(c, n__m, n, a, b, env), do: generic({:class, c}, n__m, n, a, b, env)
 
   defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity], do: x
   defp math_float(nil, _env), do: err("TypeError", "can't convert nil into Float")
@@ -1314,128 +1331,130 @@ defmodule Corundum.Builtins do
   defp math(f, args, blk, env), do: generic({:class, "Math"}, f, args, blk, env)
 
   # --- Numbers -----------------------------------------------------------
-  defp num(a, "+", [b], _, _) when is_number(b), do: a + b
-  defp num(a, "to_int", [], _, _), do: trunc(a)
-  defp num(a, ">>", [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bsr(a, b)
-  defp num(a, "<<", [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bsl(a, b)
-  defp num(a, "&", [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.band(a, b)
-  defp num(a, "|", [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bor(a, b)
-  defp num(a, "^", [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bxor(a, b)
-  defp num(a, "~", [], _, _) when is_integer(a), do: Bitwise.bnot(a)
-  defp num(a, "-", [b], _, _) when is_number(b), do: a - b
-  defp num(a, "*", [b], _, _) when is_number(b), do: a * b
+  defp num(r, n, args, blk, env), do: num(r, ma(n), n, args, blk, env)
 
-  defp num(a, "/", [b], _, _) when is_integer(a) and is_integer(b),
+  defp num(a, :"+", _, [b], _, _) when is_number(b), do: a + b
+  defp num(a, :to_int, _, [], _, _), do: trunc(a)
+  defp num(a, :">>", _, [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bsr(a, b)
+  defp num(a, :"<<", _, [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bsl(a, b)
+  defp num(a, :"&", _, [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.band(a, b)
+  defp num(a, :"|", _, [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bor(a, b)
+  defp num(a, :"^", _, [b], _, _) when is_integer(a) and is_integer(b), do: Bitwise.bxor(a, b)
+  defp num(a, :"~", _, [], _, _) when is_integer(a), do: Bitwise.bnot(a)
+  defp num(a, :"-", _, [b], _, _) when is_number(b), do: a - b
+  defp num(a, :"*", _, [b], _, _) when is_number(b), do: a * b
+
+  defp num(a, :"/", _, [b], _, _) when is_integer(a) and is_integer(b),
     do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.floor_div(a, b))
 
-  defp num(a, "/", [b], _, _) when is_number(b),
+  defp num(a, :"/", _, [b], _, _) when is_number(b),
     do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: a / b)
 
-  defp num(a, "%", [b], _, _) when is_integer(a) and is_integer(b),
+  defp num(a, :"%", _, [b], _, _) when is_integer(a) and is_integer(b),
     do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.mod(a, b))
 
-  defp num(a, "%", [b], _, _) when is_number(b), do: a - b * Float.floor(a / b)
-  defp num(a, "**", [b], _, _) when is_integer(a) and is_integer(b) and b >= 0, do: Integer.pow(a, b)
-  defp num(a, "**", [b], _, _) when is_number(b), do: :math.pow(a, b)
-  defp num(a, "<", [b], _, _) when is_number(b), do: a < b
-  defp num(a, ">", [b], _, _) when is_number(b), do: a > b
-  defp num(a, "<=", [b], _, _) when is_number(b), do: a <= b
-  defp num(a, ">=", [b], _, _) when is_number(b), do: a >= b
-  defp num(a, "<=>", [b], _, env) when is_number(b), do: I.compare(a, b, env)
+  defp num(a, :"%", _, [b], _, _) when is_number(b), do: a - b * Float.floor(a / b)
+  defp num(a, :"**", _, [b], _, _) when is_integer(a) and is_integer(b) and b >= 0, do: Integer.pow(a, b)
+  defp num(a, :"**", _, [b], _, _) when is_number(b), do: :math.pow(a, b)
+  defp num(a, :"<", _, [b], _, _) when is_number(b), do: a < b
+  defp num(a, :">", _, [b], _, _) when is_number(b), do: a > b
+  defp num(a, :"<=", _, [b], _, _) when is_number(b), do: a <= b
+  defp num(a, :">=", _, [b], _, _) when is_number(b), do: a >= b
+  defp num(a, :"<=>", _, [b], _, env) when is_number(b), do: I.compare(a, b, env)
   # `3 == BigDecimal("3")`: Numeric#== asks the other side
-  defp num(a, "==", [%Corundum.Obj{} = b], _, env), do: Values.truthy(I.call(b, "==", [a], nil, nil, env))
+  defp num(a, :"==", _, [%Corundum.Obj{} = b], _, env), do: Values.truthy(I.call(b, "==", [a], nil, nil, env))
 
   # `1 + BigDecimal("1.5")`: the other operand's #coerce gives the pair to retry with
-  defp num(a, op, [%Corundum.Obj{} = b], _, env) when op in ~w(+ - * / % ** < > <= >= <=> div divmod fdiv quo) do
+  defp num(a, op__m, op, [%Corundum.Obj{} = b], _, env) when op__m in ~w(+ - * / % ** < > <= >= <=> div divmod fdiv quo)a do
     case I.call(b, "coerce", [a], nil, nil, env) do
       [x, y] -> I.call(x, op, [y], nil, nil, env)
       _ -> err("TypeError", "#{Values.class_of(b)} can't be coerced into #{Values.class_of(a)}")
     end
   end
 
-  defp num(_, "<=>", [_], _, _), do: nil
+  defp num(_, :"<=>", _, [_], _, _), do: nil
 
-  defp num(a, op, [b], _, _) when op in ~w(+ - * / % **),
+  defp num(a, op__m, _op, [b], _, _) when op__m in ~w(+ - * / % **)a,
     do: err("TypeError", "#{Values.class_of(b)} can't be coerced into #{Values.class_of(a)}")
 
-  defp num(a, op, [b], _, env) when op in ~w(< > <= >=),
+  defp num(a, op__m, _op, [b], _, env) when op__m in ~w(< > <= >=)a,
     do: err("ArgumentError", "comparison of #{Values.class_of(a)} with #{insp(b, env)} failed")
 
-  defp num(a, "-@", [], _, _), do: -a
-  defp num(a, "+@", [], _, _), do: a
-  defp num(a, "abs", [], _, _), do: abs(a)
-  defp num(a, n, [], _, _) when n in ["to_i", "truncate"], do: trunc(a)
-  defp num(a, "to_f", [], _, _), do: a * 1.0
-  defp num(a, n, [], _, _) when n in ["to_s", "inspect"], do: Values.num_to_s(a)
-  defp num(a, "to_s", [base], _, _) when is_integer(a), do: String.downcase(Integer.to_string(a, base))
-  defp num(a, "round", [], _, _), do: round(a)
-  defp num(a, "round", [d], _, _) when is_integer(a) and d >= 0, do: a
-  defp num(a, "round", [d], _, _), do: Float.round(a * 1.0, d)
+  defp num(a, :"-@", _, [], _, _), do: -a
+  defp num(a, :"+@", _, [], _, _), do: a
+  defp num(a, :abs, _, [], _, _), do: abs(a)
+  defp num(a, n__m, _n, [], _, _) when n__m in [:to_i, :truncate], do: trunc(a)
+  defp num(a, :to_f, _, [], _, _), do: a * 1.0
+  defp num(a, n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: Values.num_to_s(a)
+  defp num(a, :to_s, _, [base], _, _) when is_integer(a), do: String.downcase(Integer.to_string(a, base))
+  defp num(a, :round, _, [], _, _), do: round(a)
+  defp num(a, :round, _, [d], _, _) when is_integer(a) and d >= 0, do: a
+  defp num(a, :round, _, [d], _, _), do: Float.round(a * 1.0, d)
   # finite numbers (infinities are their own values: see inf/5)
-  defp num(_, n, [], _, _) when n in ["nan?", "infinite?"], do: (if n == "nan?", do: false, else: nil)
-  defp num(_, "finite?", [], _, _), do: true
-  defp num(a, "floor", [], _, _), do: floor(a)
-  defp num(a, "ceil", [], _, _), do: ceil(a)
-  defp num(a, "even?", [], _, _) when is_integer(a), do: rem(a, 2) == 0
-  defp num(a, "odd?", [], _, _) when is_integer(a), do: rem(a, 2) != 0
-  defp num(n, "nonzero?", [], _, _), do: if(n == 0, do: nil, else: n)
-  defp num(a, "zero?", [], _, _), do: a == 0
-  defp num(a, "positive?", [], _, _), do: a > 0
-  defp num(a, "negative?", [], _, _), do: a < 0
-  defp num(a, "integer?", [], _, _), do: is_integer(a)
-  defp num(a, n, [], _, _) when n in ["succ", "next"], do: a + 1
-  defp num(a, "pred", [], _, _), do: a - 1
+  defp num(_, n__m, n, [], _, _) when n__m in [:nan?, :infinite?], do: (if n == "nan?", do: false, else: nil)
+  defp num(_, :finite?, _, [], _, _), do: true
+  defp num(a, :floor, _, [], _, _), do: floor(a)
+  defp num(a, :ceil, _, [], _, _), do: ceil(a)
+  defp num(a, :even?, _, [], _, _) when is_integer(a), do: rem(a, 2) == 0
+  defp num(a, :odd?, _, [], _, _) when is_integer(a), do: rem(a, 2) != 0
+  defp num(n, :nonzero?, _, [], _, _), do: if(n == 0, do: nil, else: n)
+  defp num(a, :zero?, _, [], _, _), do: a == 0
+  defp num(a, :positive?, _, [], _, _), do: a > 0
+  defp num(a, :negative?, _, [], _, _), do: a < 0
+  defp num(a, :integer?, _, [], _, _), do: is_integer(a)
+  defp num(a, n__m, _n, [], _, _) when n__m in [:succ, :next], do: a + 1
+  defp num(a, :pred, _, [], _, _), do: a - 1
   # without an encoding: one byte (0..255); with one (strings are UTF-8): the code point
-  defp num(a, "chr", [], _, _) when is_integer(a) and a in 0..255, do: <<a>>
-  defp num(a, "chr", [], _, _) when is_integer(a), do: err("RangeError", "#{a} out of char range")
+  defp num(a, :chr, _, [], _, _) when is_integer(a) and a in 0..255, do: <<a>>
+  defp num(a, :chr, _, [], _, _) when is_integer(a), do: err("RangeError", "#{a} out of char range")
 
-  defp num(a, "chr", [_enc], _, _) when is_integer(a) do
+  defp num(a, :chr, _, [_enc], _, _) when is_integer(a) do
     if a in 0..0x10FFFF and a not in 0xD800..0xDFFF,
       do: <<a::utf8>>,
       else: err("RangeError", "invalid codepoint 0x#{Integer.to_string(a, 16)} in UTF-8")
   end
-  defp num(a, "fdiv", [b], _, _), do: a / b
+  defp num(a, :fdiv, _, [b], _, _), do: a / b
   # floored division (Integer#div, Float#div -> Integer)
-  defp num(a, "div", [b], _, _) when is_integer(a) and is_integer(b), do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.floor_div(a, b))
-  defp num(a, "div", [b], _, _), do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: floor(a / b))
-  defp num(a, "modulo", [b], _, env), do: num(a, "%", [b], nil, env)
-  defp num(a, "divmod", [b], _, env), do: [num(a, "/", [b], nil, env) |> floor(), num(a, "%", [b], nil, env)]
-  defp num(a, "gcd", [b], _, _), do: Integer.gcd(a, b)
-  defp num(a, "anybits?", [m], _, _) when is_integer(a), do: Bitwise.band(a, m) != 0
-  defp num(a, "allbits?", [m], _, _) when is_integer(a), do: Bitwise.band(a, m) == m
-  defp num(a, "nobits?", [m], _, _) when is_integer(a), do: Bitwise.band(a, m) == 0
-  defp num(a, n, [], _, _) when is_integer(a) and n in ["numerator", "ord"], do: a
-  defp num(a, "denominator", [], _, _) when is_integer(a), do: 1
-  defp num(a, "real", [], _, _), do: a
-  defp num(a, "size", [], _, _) when is_integer(a), do: max(8, length(Integer.digits(abs(a), 256)))
+  defp num(a, :div, _, [b], _, _) when is_integer(a) and is_integer(b), do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.floor_div(a, b))
+  defp num(a, :div, _, [b], _, _), do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: floor(a / b))
+  defp num(a, :modulo, _, [b], _, env), do: num(a, :"%", "%", [b], nil, env)
+  defp num(a, :divmod, _, [b], _, env), do: [num(a, :"/", "/", [b], nil, env) |> floor(), num(a, :"%", "%", [b], nil, env)]
+  defp num(a, :gcd, _, [b], _, _), do: Integer.gcd(a, b)
+  defp num(a, :anybits?, _, [m], _, _) when is_integer(a), do: Bitwise.band(a, m) != 0
+  defp num(a, :allbits?, _, [m], _, _) when is_integer(a), do: Bitwise.band(a, m) == m
+  defp num(a, :nobits?, _, [m], _, _) when is_integer(a), do: Bitwise.band(a, m) == 0
+  defp num(a, n__m, _n, [], _, _) when is_integer(a) and n__m in [:numerator, :ord], do: a
+  defp num(a, :denominator, _, [], _, _) when is_integer(a), do: 1
+  defp num(a, :real, _, [], _, _), do: a
+  defp num(a, :size, _, [], _, _) when is_integer(a), do: max(8, length(Integer.digits(abs(a), 256)))
   # bits needed in two's complement, sign excluded: (-1).bit_length == 0
   # Integer#[]: the bit at a position (two's complement, so -1[100] is 1)
-  defp num(a, "[]", [i], _, _) when is_integer(a) and is_integer(i), do: if(i < 0, do: 0, else: Bitwise.band(Bitwise.bsr(a, i), 1))
-  defp num(a, "[]", [i], _, _) when is_integer(a), do: err("TypeError", "no implicit conversion of #{if i == nil, do: "nil", else: Values.class_of(i)} into Integer")
+  defp num(a, :"[]", _, [i], _, _) when is_integer(a) and is_integer(i), do: if(i < 0, do: 0, else: Bitwise.band(Bitwise.bsr(a, i), 1))
+  defp num(a, :"[]", _, [i], _, _) when is_integer(a), do: err("TypeError", "no implicit conversion of #{if i == nil, do: "nil", else: Values.class_of(i)} into Integer")
 
-  defp num(a, "bit_length", [], _, _) when is_integer(a), do: if(a < 0, do: bit_len(-a - 1), else: bit_len(a))
-  defp num(a, "lcm", [b], _, _), do: div(abs(a * b), Integer.gcd(a, b))
-  defp num(a, "digits", [], _, _), do: a |> Integer.digits() |> Enum.reverse()
-  defp num(a, "chr", [], _, _), do: <<a::utf8>>
-  defp num(a, "between?", [lo, hi], _, _), do: a >= lo and a <= hi
+  defp num(a, :bit_length, _, [], _, _) when is_integer(a), do: if(a < 0, do: bit_len(-a - 1), else: bit_len(a))
+  defp num(a, :lcm, _, [b], _, _), do: div(abs(a * b), Integer.gcd(a, b))
+  defp num(a, :digits, _, [], _, _), do: a |> Integer.digits() |> Enum.reverse()
+  defp num(a, :chr, _, [], _, _), do: <<a::utf8>>
+  defp num(a, :between?, _, [lo, hi], _, _), do: a >= lo and a <= hi
 
-  defp num(a, "times", [], nil, _), do: Values.to_list({:range, 0, a, true})
+  defp num(a, :times, _, [], nil, _), do: Values.to_list({:range, 0, a, true})
 
-  defp num(a, "times", [], blk, env),
+  defp num(a, :times, _, [], blk, env),
     do: (Enum.each(Values.to_list({:range, 0, a, true}), &yield1(blk, &1, env)); a)
 
-  defp num(a, "upto", [b], blk, env), do: rng({:range, a, b, false}, "each", [], blk, env)
+  defp num(a, :upto, _, [b], blk, env), do: rng({:range, a, b, false}, :each, "each", [], blk, env)
 
-  defp num(a, "downto", [b], blk, env) do
+  defp num(a, :downto, _, [b], blk, env) do
     xs = if b > a, do: [], else: Enum.to_list(a..b//-1)
     if blk, do: (Enum.each(xs, &yield1(blk, &1, env)); a), else: xs
   end
 
   # step(limit = nil, by = 1) / step(by:, to:): a list without a block
-  defp num(a, "step", [{:hash, kw}], blk, env),
-    do: num(a, "step", [kwget(kw, "to"), kwget(kw, "by") || 1], blk, env)
+  defp num(a, :step, _, [{:hash, kw}], blk, env),
+    do: num(a, :step, "step", [kwget(kw, "to"), kwget(kw, "by") || 1], blk, env)
 
-  defp num(a, "step", args, blk, env) when length(args) <= 2 do
+  defp num(a, :step, _, args, blk, env) when length(args) <= 2 do
     {limit, by} =
       case args do
         [] -> {nil, 1}
@@ -1460,45 +1479,47 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp num(a, n, args, blk, env), do: generic(a, n, args, blk, env)
+  defp num(a, n__m, n, args, blk, env), do: generic(a, n__m, n, args, blk, env)
 
   defp kwget(kw, k), do: Enum.find_value(kw, fn {{:sym, ^k}, v} -> v; _ -> nil end)
 
   # --- String ------------------------------------------------------------
   # String methods given a Regexp go to Corundum.Regexp (Elixir Regex underneath)
-  defp string(s, n, [{:regex, _, _} | _] = args, blk, env)
-       when n in ~w(=~ !~ match match? [] slice index scan split sub gsub start_with?),
+  defp string(r, n, args, blk, env), do: string(r, ma(n), n, args, blk, env)
+
+  defp string(s, n__m, n, [{:regex, _, _} | _] = args, blk, env)
+       when n__m in ~w(=~ !~ match match? [] slice index scan split sub gsub start_with?)a,
        do: Corundum.Regexp.str(s, n, args, blk, env)
 
-  defp string(s, "=~", [nil], _, _), do: (_ = s; nil)
-  defp string(s, "+", [o], _, _) when is_binary(o), do: s <> o
-  defp string(_, "+", [o], _, _), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into String")
-  defp string(s, "*", [n], _, _) when is_integer(n), do: String.duplicate(s, n)
-  defp string(s, "%", [args], _, env), do: format(s, if(is_list(args), do: args, else: [args]), env)
-  defp string(s, op, [o], _, _) when is_binary(o) and op in ~w(< > <= >=), do: apply(Kernel, String.to_existing_atom(op), [s, o])
-  defp string(s, "<=>", [o], _, env) when is_binary(o), do: I.compare(s, o, env)
-  defp string(s, n, [], _, _) when n in ["length", "size"], do: Corundum.Str.length(s)
-  defp string(s, "bytesize", [], _, _), do: byte_size(s)
+  defp string(s, :"=~", _, [nil], _, _), do: (_ = s; nil)
+  defp string(s, :"+", _, [o], _, _) when is_binary(o), do: s <> o
+  defp string(_, :"+", _, [o], _, _), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into String")
+  defp string(s, :"*", _, [n], _, _) when is_integer(n), do: String.duplicate(s, n)
+  defp string(s, :"%", _, [args], _, env), do: format(s, if(is_list(args), do: args, else: [args]), env)
+  defp string(s, op__m, op, [o], _, _) when is_binary(o) and op__m in ~w(< > <= >=)a, do: apply(Kernel, String.to_existing_atom(op), [s, o])
+  defp string(s, :"<=>", _, [o], _, env) when is_binary(o), do: I.compare(s, o, env)
+  defp string(s, n__m, _n, [], _, _) when n__m in [:length, :size], do: Corundum.Str.length(s)
+  defp string(s, :bytesize, _, [], _, _), do: byte_size(s)
   # +"x" / -"x" (unfrozen / frozen copies): strings are values, so both are the string
-  defp string(s, op, [], _, _) when op in ["+@", "-@", "dup", "freeze"], do: s
+  defp string(s, op__m, _op, [], _, _) when op__m in [:"+@", :"-@", :dup, :freeze], do: s
 
-  defp string(s, "byteslice", [start, len], _, _) when is_integer(start) and is_integer(len) do
+  defp string(s, :byteslice, _, [start, len], _, _) when is_integer(start) and is_integer(len) do
     size = byte_size(s)
     start = if start < 0, do: size + start, else: start
     if start < 0 or start > size or len < 0, do: nil, else: binary_part(s, start, min(len, size - start))
   end
 
-  defp string(s, "byteslice", [i], _, _) when is_integer(i) do
-    case string(s, "byteslice", [i, 1], nil, nil) do
+  defp string(s, :byteslice, _, [i], _, _) when is_integer(i) do
+    case string(s, :byteslice, "byteslice", [i, 1], nil, nil) do
       "" -> nil
       r -> r
     end
   end
 
-  defp string(s, "clamp", [{:range, lo, hi, _}], _, env), do: clamp(s, lo, hi, env)
-  defp string(s, "clamp", [lo, hi], _, env), do: clamp(s, lo, hi, env)
+  defp string(s, :clamp, _, [{:range, lo, hi, _}], _, env), do: clamp(s, lo, hi, env)
+  defp string(s, :clamp, _, [lo, hi], _, env), do: clamp(s, lo, hi, env)
 
-  defp string(s, "byteslice", [{:range, a, b, excl}], _, _) do
+  defp string(s, :byteslice, _, [{:range, a, b, excl}], _, _) do
     size = byte_size(s)
     a = if a == nil, do: 0, else: a
     a = if a < 0, do: size + a, else: a
@@ -1509,26 +1530,26 @@ defmodule Corundum.Builtins do
       excl -> b - 1
       true -> b
     end
-    string(s, "byteslice", [a, max(b - a + 1, 0)], nil, nil)
+    string(s, :byteslice, "byteslice", [a, max(b - a + 1, 0)], nil, nil)
   end
-  defp string(s, "upcase", [], _, _), do: String.upcase(s)
-  defp string(s, "downcase", [], _, _), do: String.downcase(s)
-  defp string(s, "capitalize", [], _, _), do: String.capitalize(s)
-  defp string(s, "reverse", [], _, _), do: String.reverse(s)
-  defp string(s, "strip", [], _, _), do: String.trim(s)
-  defp string(s, "lstrip", [], _, _), do: String.trim_leading(s)
-  defp string(s, "rstrip", [], _, _), do: String.trim_trailing(s)
-  defp string("", "chop", [], _, _), do: ""
-  defp string(s, "chop", [], _, _), do: if(String.ends_with?(s, "\r\n"), do: binary_part(s, 0, byte_size(s) - 2), else: String.slice(s, 0..-2//1))
-  defp string(s, "chomp", [], _, _), do: s |> String.replace_suffix("\n", "") |> String.replace_suffix("\r", "")
-  defp string(s, "chomp", [nil], _, _), do: s
+  defp string(s, :upcase, _, [], _, _), do: String.upcase(s)
+  defp string(s, :downcase, _, [], _, _), do: String.downcase(s)
+  defp string(s, :capitalize, _, [], _, _), do: String.capitalize(s)
+  defp string(s, :reverse, _, [], _, _), do: String.reverse(s)
+  defp string(s, :strip, _, [], _, _), do: String.trim(s)
+  defp string(s, :lstrip, _, [], _, _), do: String.trim_leading(s)
+  defp string(s, :rstrip, _, [], _, _), do: String.trim_trailing(s)
+  defp string("", :chop, _, [], _, _), do: ""
+  defp string(s, :chop, _, [], _, _), do: if(String.ends_with?(s, "\r\n"), do: binary_part(s, 0, byte_size(s) - 2), else: String.slice(s, 0..-2//1))
+  defp string(s, :chomp, _, [], _, _), do: s |> String.replace_suffix("\n", "") |> String.replace_suffix("\r", "")
+  defp string(s, :chomp, _, [nil], _, _), do: s
   # chomp("") removes all trailing line breaks
-  defp string(s, "chomp", [""], _, _), do: String.replace(s, ~r/(\r?\n)+\z/, "")
-  defp string(s, "chomp", [suffix], _, _) when is_binary(suffix), do: String.replace_suffix(s, suffix, "")
-  defp string(s, "chars", [], _, _), do: String.graphemes(s)
+  defp string(s, :chomp, _, [""], _, _), do: String.replace(s, ~r/(\r?\n)+\z/, "")
+  defp string(s, :chomp, _, [suffix], _, _) when is_binary(suffix), do: String.replace_suffix(s, suffix, "")
+  defp string(s, :chars, _, [], _, _), do: String.graphemes(s)
   # Strings are always UTF-8 (Corundum.Encoding): other encodings appear only as
   # the source or target of encode, at the boundary.
-  defp string(s, "encode", args, _, _) do
+  defp string(s, :encode, _, args, _, _) do
     {args, opts} = enc_opts(args)
 
     case args do
@@ -1538,50 +1559,50 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp string(s, "force_encoding", [enc], _, _), do: Corundum.Encoding.force(s, enc)
-  defp string(s, "encoding", [], _, _), do: {:encoding, Corundum.Encoding.of(s)}
+  defp string(s, :force_encoding, _, [enc], _, _), do: Corundum.Encoding.force(s, enc)
+  defp string(s, :encoding, _, [], _, _), do: {:encoding, Corundum.Encoding.of(s)}
   # a byte string (for encode's source) is just the same bytes
-  defp string(s, "b", [], _, _), do: s
-  defp string(s, "bytesize", [], _, _), do: byte_size(s)
-  defp string(s, "valid_encoding?", [], _, _), do: String.valid?(s)
-  defp string(s, "ascii_only?", [], _, _), do: :binary.bin_to_list(s) |> Enum.all?(&(&1 < 128))
-  defp string(s, "scrub", [], _, _), do: String.replace_invalid(s, "\uFFFD")
-  defp string(s, "scrub", [rep], _, _) when is_binary(rep), do: String.replace_invalid(s, rep)
-  defp string(s, "unicode_normalize", [], _, _), do: :unicode.characters_to_nfc_binary(s)
-  defp string(s, "unicode_normalize", [{:sym, f}], _, _), do: apply(:unicode, :"characters_to_#{f}_binary", [s])
-  defp string(s, "codepoints", [], _, _), do: String.to_charlist(s)
-  defp string(s, "unpack", ["U*"], _, _), do: String.to_charlist(s)
-  defp string(s, "unpack", ["C*"], _, _), do: :binary.bin_to_list(s)
-  defp string(s, "bytes", [], _, _), do: :binary.bin_to_list(s)
+  defp string(s, :b, _, [], _, _), do: s
+  defp string(s, :bytesize, _, [], _, _), do: byte_size(s)
+  defp string(s, :valid_encoding?, _, [], _, _), do: String.valid?(s)
+  defp string(s, :ascii_only?, _, [], _, _), do: :binary.bin_to_list(s) |> Enum.all?(&(&1 < 128))
+  defp string(s, :scrub, _, [], _, _), do: String.replace_invalid(s, "\uFFFD")
+  defp string(s, :scrub, _, [rep], _, _) when is_binary(rep), do: String.replace_invalid(s, rep)
+  defp string(s, :unicode_normalize, _, [], _, _), do: :unicode.characters_to_nfc_binary(s)
+  defp string(s, :unicode_normalize, _, [{:sym, f}], _, _), do: apply(:unicode, :"characters_to_#{f}_binary", [s])
+  defp string(s, :codepoints, _, [], _, _), do: String.to_charlist(s)
+  defp string(s, :unpack, _, ["U*"], _, _), do: String.to_charlist(s)
+  defp string(s, :unpack, _, ["C*"], _, _), do: :binary.bin_to_list(s)
+  defp string(s, :bytes, _, [], _, _), do: :binary.bin_to_list(s)
 
-  defp string(s, "getbyte", [i], _, _) when is_integer(i) do
+  defp string(s, :getbyte, _, [i], _, _) when is_integer(i) do
     j = if i < 0, do: byte_size(s) + i, else: i
     if j >= 0 and j < byte_size(s), do: :binary.at(s, j)
   end
   # hex: "H*" (whole string, high nibble first) / "H2H2…" (one byte each)
-  defp string(s, "unpack1", ["H*"], _, _), do: Base.encode16(s, case: :lower)
-  defp string(s, "unpack", ["H*"], _, _), do: [Base.encode16(s, case: :lower)]
+  defp string(s, :unpack1, _, ["H*"], _, _), do: Base.encode16(s, case: :lower)
+  defp string(s, :unpack, _, ["H*"], _, _), do: [Base.encode16(s, case: :lower)]
 
-  defp string(s, "unpack", [fmt], _, _) when is_binary(fmt) and fmt != "", do: Corundum.Pack.unpack(s, fmt)
-  defp string(s, "unpack1", [fmt], _, _) when is_binary(fmt) and fmt != "", do: List.first(Corundum.Pack.unpack(s, fmt))
-  defp string(s, "lines", [], _, _), do: Regex.split(~r/(?<=\n)/, s, trim: true)
-  defp string(s, "lines", [{:hash, _} = kw], _, _), do: lines_chomp(s, kw)
+  defp string(s, :unpack, _, [fmt], _, _) when is_binary(fmt) and fmt != "", do: Corundum.Pack.unpack(s, fmt)
+  defp string(s, :unpack1, _, [fmt], _, _) when is_binary(fmt) and fmt != "", do: List.first(Corundum.Pack.unpack(s, fmt))
+  defp string(s, :lines, _, [], _, _), do: Regex.split(~r/(?<=\n)/, s, trim: true)
+  defp string(s, :lines, _, [{:hash, _} = kw], _, _), do: lines_chomp(s, kw)
 
   # without a block: the lines (an array stands in for the enumerator)
-  defp string(s, "each_line", args, nil, env) when args == [] or (length(args) == 1 and elem(hd(args), 0) == :hash),
-    do: string(s, "lines", args, nil, env)
+  defp string(s, :each_line, _, args, nil, env) when args == [] or (length(args) == 1 and elem(hd(args), 0) == :hash),
+    do: string(s, :lines, "lines", args, nil, env)
 
-  defp string(s, "each_line", args, blk, env) when args == [] or (length(args) == 1 and elem(hd(args), 0) == :hash) do
-    Enum.each(string(s, "lines", args, nil, env), &yield1(blk, &1, env))
+  defp string(s, :each_line, _, args, blk, env) when args == [] or (length(args) == 1 and elem(hd(args), 0) == :hash) do
+    Enum.each(string(s, :lines, "lines", args, nil, env), &yield1(blk, &1, env))
     s
   end
-  defp string(s, "split", [], _, _), do: String.split(s)
-  defp string(s, "split", [nil], _, _), do: String.split(s)
-  defp string(s, "split", [sep], _, _) when is_binary(sep), do: string(s, "split", [sep, 0], nil, nil)
+  defp string(s, :split, _, [], _, _), do: String.split(s)
+  defp string(s, :split, _, [nil], _, _), do: String.split(s)
+  defp string(s, :split, _, [sep], _, _) when is_binary(sep), do: string(s, :split, "split", [sep, 0], nil, nil)
 
   # limit > 0: at most `limit` fields; < 0: keep trailing empty fields; 0: drop them.
   # " " is awk-style: runs of whitespace, leading whitespace ignored.
-  defp string(s, "split", [sep, limit], _, _) when is_binary(sep) and is_integer(limit) do
+  defp string(s, :split, _, [sep, limit], _, _) when is_binary(sep) and is_integer(limit) do
     parts =
       cond do
         limit == 1 -> if s == "", do: [], else: [s]
@@ -1598,9 +1619,9 @@ defmodule Corundum.Builtins do
       true -> parts
     end
   end
-  defp string(s, "include?", [o], _, _) when is_binary(o), do: String.contains?(s, o)
+  defp string(s, :include?, _, [o], _, _) when is_binary(o), do: String.contains?(s, o)
   # the last position the pattern matches at
-  defp string(s, "rindex", [pat | rest], _, env) do
+  defp string(s, :rindex, _, [pat | rest], _, env) do
     len = String.length(s)
     from = case rest do
       [] -> len
@@ -1613,28 +1634,28 @@ defmodule Corundum.Builtins do
     end)
   end
 
-  defp string(s, "partition", [sep], _, env) do
+  defp string(s, :partition, _, [sep], _, env) do
     case call(s, "index", [sep], nil, env) do
       nil -> [s, "", ""]
       i -> split3(s, i, if(is_binary(sep), do: sep, else: call(s, "[]", [sep], nil, env)))
     end
   end
 
-  defp string(s, "rpartition", [sep], _, env) do
+  defp string(s, :rpartition, _, [sep], _, env) do
     case call(s, "rindex", [sep], nil, env) do
       nil -> ["", "", s]
       i -> split3(s, i, if(is_binary(sep), do: sep, else: call(String.slice(s, i, String.length(s)), "[]", [sep], nil, env)))
     end
   end
 
-  defp string(s, "between?", [lo, hi], _, env), do: I.compare(s, lo, env) >= 0 and I.compare(s, hi, env) <= 0
-  defp string(s, "start_with?", os, _, _), do: String.starts_with?(s, os)
-  defp string(s, "delete_prefix", [p], _, _), do: (if String.starts_with?(s, p), do: binary_part(s, byte_size(p), byte_size(s) - byte_size(p)), else: s)
-  defp string(s, "delete_suffix", [p], _, _), do: (if String.ends_with?(s, p), do: binary_part(s, 0, byte_size(s) - byte_size(p)), else: s)
-  defp string(s, "end_with?", os, _, _), do: String.ends_with?(s, os)
-  defp string(s, "empty?", [], _, _), do: s == ""
+  defp string(s, :between?, _, [lo, hi], _, env), do: I.compare(s, lo, env) >= 0 and I.compare(s, hi, env) <= 0
+  defp string(s, :start_with?, _, os, _, _), do: String.starts_with?(s, os)
+  defp string(s, :delete_prefix, _, [p], _, _), do: (if String.starts_with?(s, p), do: binary_part(s, byte_size(p), byte_size(s) - byte_size(p)), else: s)
+  defp string(s, :delete_suffix, _, [p], _, _), do: (if String.ends_with?(s, p), do: binary_part(s, 0, byte_size(s) - byte_size(p)), else: s)
+  defp string(s, :end_with?, _, os, _, _), do: String.ends_with?(s, os)
+  defp string(s, :empty?, _, [], _, _), do: s == ""
 
-  defp string(s, "index", [o], _, _) do
+  defp string(s, :index, _, [o], _, _) do
     case :binary.match(s, o) do
       {i, _} -> String.length(binary_part(s, 0, i))
       :nomatch -> nil
@@ -1642,7 +1663,7 @@ defmodule Corundum.Builtins do
   end
 
   # index(needle, start): start is a character offset (negative from the end)
-  defp string(s, "index", [o, start], _, _) when is_binary(o) and is_integer(start) do
+  defp string(s, :index, _, [o, start], _, _) when is_binary(o) and is_integer(start) do
     len = String.length(s)
     st = if start < 0, do: len + start, else: start
 
@@ -1658,14 +1679,14 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp string(s, "to_i", [], _, _) do
+  defp string(s, :to_i, _, [], _, _) do
     case Integer.parse(String.trim_leading(s)) do
       {n, _} -> n
       :error -> 0
     end
   end
 
-  defp string(s, "to_i", [base], _, _) when is_integer(base) and base in 2..36 do
+  defp string(s, :to_i, _, [base], _, _) when is_integer(base) and base in 2..36 do
     t = String.trim_leading(s) |> String.replace("_", "")
     # an optional 0x/0b/0o prefix matching the base
     t =
@@ -1682,43 +1703,43 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp string(s, "to_f", [], _, _) do
+  defp string(s, :to_f, _, [], _, _) do
     case Float.parse(String.trim_leading(s)) do
       {f, _} -> f
       :error -> 0.0
     end
   end
 
-  defp string(s, n, [], _, _) when n in ["to_s", "to_str"], do: s
-  defp string(s, n, [], _, _) when n in ["to_sym", "intern"], do: {:sym, s}
-  defp string(s, "inspect", [], _, _), do: Corundum.Str.inspect(s)
+  defp string(s, n__m, _n, [], _, _) when n__m in [:to_s, :to_str], do: s
+  defp string(s, n__m, _n, [], _, _) when n__m in [:to_sym, :intern], do: {:sym, s}
+  defp string(s, :inspect, _, [], _, _), do: Corundum.Str.inspect(s)
 
   # Ruby character sets ("a-z", "^0-9"): every set must match (intersection)
-  defp string(s, "delete", [_ | _] = sets, _, _) when is_binary(hd(sets)),
+  defp string(s, :delete, _, [_ | _] = sets, _, _) when is_binary(hd(sets)),
     do: s |> String.graphemes() |> Enum.reject(&in_sets?(&1, sets)) |> Enum.join()
 
-  defp string(s, "count", [_ | _] = sets, _, _) when is_binary(hd(sets)),
+  defp string(s, :count, _, [_ | _] = sets, _, _) when is_binary(hd(sets)),
     do: s |> String.graphemes() |> Enum.count(&in_sets?(&1, sets))
   # runs of the same character (in the sets, when given) collapse to one
-  defp string(s, "squeeze", sets, _, _) when sets == [] or is_binary(hd(sets)) do
+  defp string(s, :squeeze, _, sets, _, _) when sets == [] or is_binary(hd(sets)) do
     s
     |> String.graphemes()
     |> Enum.chunk_by(& &1)
     |> Enum.map_join(fn [c | _] = run -> if sets == [] or in_sets?(c, sets), do: c, else: Enum.join(run) end)
   end
 
-  defp string(s, "swapcase", [], _, _),
+  defp string(s, :swapcase, _, [], _, _),
     do: s |> String.graphemes() |> Enum.map_join(fn c -> if (u = String.upcase(c)) != c, do: u, else: String.downcase(c) end)
 
-  defp string(s, "chr", [], _, _), do: String.first(s) || ""
-  defp string(s, "dedup", [], _, _), do: s
-  defp string(s, "grapheme_clusters", [], _, _), do: String.graphemes(s)
-  defp string(s, "unicode_normalized?", [], _, _), do: :unicode.characters_to_nfc_binary(s) == s
-  defp string(s, "sum", bits, _, _), do: rem(Enum.sum(:binary.bin_to_list(s)), Integer.pow(2, List.first(bits, 16)))
+  defp string(s, :chr, _, [], _, _), do: String.first(s) || ""
+  defp string(s, :dedup, _, [], _, _), do: s
+  defp string(s, :grapheme_clusters, _, [], _, _), do: String.graphemes(s)
+  defp string(s, :unicode_normalized?, _, [], _, _), do: :unicode.characters_to_nfc_binary(s) == s
+  defp string(s, :sum, _, bits, _, _), do: rem(Enum.sum(:binary.bin_to_list(s)), Integer.pow(2, List.first(bits, 16)))
 
-  defp string(s, "each_codepoint", [], nil, _), do: {:enum, String.to_charlist(s), "map"}
+  defp string(s, :each_codepoint, _, [], nil, _), do: {:enum, String.to_charlist(s), "map"}
 
-  defp string(s, "oct", [], _, _) do
+  defp string(s, :oct, _, [], _, _) do
     t = String.trim_leading(s)
     {sign, t} = if String.starts_with?(t, "-"), do: {-1, String.slice(t, 1..-1//1)}, else: {1, String.trim_leading(t, "+")}
 
@@ -1736,12 +1757,12 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp string(s, n, [], _, _) when n in ["succ", "next"], do: Corundum.Str.succ(s)
-  defp string(s, "upto", [b | ex], nil, _), do: Corundum.Str.upto(s, b, ex == [true])
-  defp string(s, "upto", [b | ex], blk, env), do: (Enum.each(Corundum.Str.upto(s, b, ex == [true]), &yield1(blk, &1, env)); s)
+  defp string(s, n__m, _n, [], _, _) when n__m in [:succ, :next], do: Corundum.Str.succ(s)
+  defp string(s, :upto, _, [b | ex], nil, _), do: Corundum.Str.upto(s, b, ex == [true])
+  defp string(s, :upto, _, [b | ex], blk, env), do: (Enum.each(Corundum.Str.upto(s, b, ex == [true]), &yield1(blk, &1, env)); s)
 
   # casecmp folds ASCII only; casecmp? folds Unicode
-  defp string(s, "casecmp", [o], _, _) when is_binary(o) do
+  defp string(s, :casecmp, _, [o], _, _) when is_binary(o) do
     a = ascii_downcase(s)
     b = ascii_downcase(o)
     cond do
@@ -1751,11 +1772,11 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp string(s, "casecmp?", [o], _, _) when is_binary(o), do: String.downcase(s) == String.downcase(o)
-  defp string(_s, n, [_], _, _) when n in ["casecmp", "casecmp?"], do: nil
+  defp string(s, :casecmp?, _, [o], _, _) when is_binary(o), do: String.downcase(s) == String.downcase(o)
+  defp string(_s, n__m, _n, [_], _, _) when n__m in [:casecmp, :casecmp?], do: nil
 
   # inspect, with non-ASCII characters as \uXXXX
-  defp string(s, "dump", [], _, _) do
+  defp string(s, :dump, _, [], _, _) do
     s
     |> Corundum.Str.inspect()
     # control characters as \xNN (inspect writes \u00NN)
@@ -1767,41 +1788,41 @@ defmodule Corundum.Builtins do
       c -> "\\u{" <> Integer.to_string(c, 16) <> "}"
     end)
   end
-  defp string(s, "ord", [], _, _), do: s |> String.to_charlist() |> hd()
-  defp string(s, n, [i], _, _) when n in ["[]", "slice"] and is_integer(i), do: Corundum.Str.at(s, i)
-  defp string(s, n, [i, l], _, _) when n in ["[]", "slice"] and is_integer(i) and is_integer(l), do: Corundum.Str.slice(s, i, l)
+  defp string(s, :ord, _, [], _, _), do: s |> String.to_charlist() |> hd()
+  defp string(s, n__m, _n, [i], _, _) when n__m in [:"[]", :slice] and is_integer(i), do: Corundum.Str.at(s, i)
+  defp string(s, n__m, _n, [i, l], _, _) when n__m in [:"[]", :slice] and is_integer(i) and is_integer(l), do: Corundum.Str.slice(s, i, l)
 
-  defp string(s, n, [{:range, a, b, ex}], _, _) when n in ["[]", "slice"],
+  defp string(s, n__m, _n, [{:range, a, b, ex}], _, _) when n__m in [:"[]", :slice],
     do: String.slice(s, range_to_elixir(a, b, ex))
 
-  defp string(s, n, [o], _, _) when n in ["[]", "slice"] and is_binary(o),
+  defp string(s, n__m, _n, [o], _, _) when n__m in [:"[]", :slice] and is_binary(o),
     do: if(String.contains?(s, o), do: o, else: nil)
 
-  defp string(s, "sub", [p, r], _, _) when is_binary(p), do: String.replace(s, p, r, global: false)
-  defp string(s, "gsub", [p, r], _, _) when is_binary(p), do: String.replace(s, p, r)
-  defp string(s, "tr", [from, to], _, _), do: tr(s, from, to)
+  defp string(s, :sub, _, [p, r], _, _) when is_binary(p), do: String.replace(s, p, r, global: false)
+  defp string(s, :gsub, _, [p, r], _, _) when is_binary(p), do: String.replace(s, p, r)
+  defp string(s, :tr, _, [from, to], _, _), do: tr(s, from, to)
 
   # Ruby 4.1: `tr(hash)`, each character mapped by the hash (single-character keys)
-  defp string(s, "tr", [{:hash, pairs}], _, _) do
+  defp string(s, :tr, _, [{:hash, pairs}], _, _) do
     map = Map.new(pairs)
     s |> String.graphemes() |> Enum.map_join(&Map.get(map, &1, &1))
   end
-  defp string(s, "ljust", [n | pad], _, _), do: String.pad_trailing(s, n, List.first(pad) || " ")
-  defp string(s, "rjust", [n | pad], _, _), do: String.pad_leading(s, n, List.first(pad) || " ")
+  defp string(s, :ljust, _, [n | pad], _, _), do: String.pad_trailing(s, n, List.first(pad) || " ")
+  defp string(s, :rjust, _, [n | pad], _, _), do: String.pad_leading(s, n, List.first(pad) || " ")
 
-  defp string(s, "center", [n | pad], _, _) do
+  defp string(s, :center, _, [n | pad], _, _) do
     total = max(n - String.length(s), 0)
     left = div(total, 2)
     p = List.first(pad) || " "
     String.pad_trailing(String.pad_leading(s, String.length(s) + left, p), n, p)
   end
 
-  defp string(s, "each_char", [], nil, _), do: String.graphemes(s)
-  defp string(s, "each_byte", [], nil, _), do: :binary.bin_to_list(s)
-  defp string(s, "each_char", [], blk, env), do: (Enum.each(String.graphemes(s), &yield1(blk, &1, env)); s)
-  defp string(s, "each_byte", [], blk, env), do: (Enum.each(:binary.bin_to_list(s), &yield1(blk, &1, env)); s)
-  defp string(s, "hex", [], _, _), do: s |> Integer.parse(16) |> then(fn {n, _} -> n; :error -> 0 end)
-  defp string(s, n, args, blk, env), do: generic(s, n, args, blk, env)
+  defp string(s, :each_char, _, [], nil, _), do: String.graphemes(s)
+  defp string(s, :each_byte, _, [], nil, _), do: :binary.bin_to_list(s)
+  defp string(s, :each_char, _, [], blk, env), do: (Enum.each(String.graphemes(s), &yield1(blk, &1, env)); s)
+  defp string(s, :each_byte, _, [], blk, env), do: (Enum.each(:binary.bin_to_list(s), &yield1(blk, &1, env)); s)
+  defp string(s, :hex, _, [], _, _), do: s |> Integer.parse(16) |> then(fn {n, _} -> n; :error -> 0 end)
+  defp string(s, n__m, n, args, blk, env), do: generic(s, n__m, n, args, blk, env)
 
   defp drop_trailing_empty(parts),
     do: parts |> Enum.reverse() |> Enum.drop_while(&(&1 == "")) |> Enum.reverse()
@@ -1843,61 +1864,67 @@ defmodule Corundum.Builtins do
 
   # --- Symbol ------------------------------------------------------------
   # Encoding objects: {:encoding, canonical_name}
-  defp encoding({:encoding, n}, m, [], _, _) when m in ["to_s", "name"], do: n
-  defp encoding({:encoding, "ASCII-8BIT"}, "inspect", [], _, _), do: "#<Encoding:BINARY (ASCII-8BIT)>"
-  defp encoding({:encoding, n}, "inspect", [], _, _), do: "#<Encoding:#{n}>"
-  defp encoding({:encoding, n}, "ascii_compatible?", [], _, _), do: n not in ["UTF-16LE", "UTF-16BE", "UTF-16", "UTF-32LE", "UTF-32BE"]
-  defp encoding({:encoding, n}, "dummy?", [], _, _), do: n in ["UTF-16", "UTF-32", "UTF-7", "ISO-2022-JP"]
-  defp encoding(e, m, args, blk, env), do: generic(e, m, args, blk, env)
+  defp encoding(r, n, args, blk, env), do: encoding(r, ma(n), n, args, blk, env)
 
-  defp sym({:sym, s}, n, [], _, _) when n in ["to_s", "name", "id2name"], do: s
-  defp sym(r, "to_sym", [], _, _), do: r
-  defp sym({:sym, s}, "to_proc", [], _, _), do: {:symproc, s}
-  defp sym({:sym, s}, "inspect", [], _, _), do: ":" <> s
-  defp sym({:sym, s}, n, [], _, _) when n in ["length", "size"], do: String.length(s)
-  defp sym({:sym, s}, "upcase", [], _, _), do: {:sym, String.upcase(s)}
-  defp sym({:sym, a}, "<=>", [{:sym, b}], _, env), do: I.compare(a, b, env)
-  defp sym(_, "<=>", [_], _, _), do: nil
-  defp sym(a, "between?", [lo, hi], _, env), do: I.compare(a, lo, env) >= 0 and I.compare(a, hi, env) <= 0
-  defp sym({:sym, s}, n, [{:regex, _, _} | _] = args, blk, env) when n in ["=~", "!~", "match", "match?"],
-    do: string(s, n, args, blk, env)
+  defp encoding({:encoding, n}, m__m, _m, [], _, _) when m__m in [:to_s, :name], do: n
+  defp encoding({:encoding, "ASCII-8BIT"}, :inspect, _, [], _, _), do: "#<Encoding:BINARY (ASCII-8BIT)>"
+  defp encoding({:encoding, n}, :inspect, _, [], _, _), do: "#<Encoding:#{n}>"
+  defp encoding({:encoding, n}, :ascii_compatible?, _, [], _, _), do: n not in ["UTF-16LE", "UTF-16BE", "UTF-16", "UTF-32LE", "UTF-32BE"]
+  defp encoding({:encoding, n}, :dummy?, _, [], _, _), do: n in ["UTF-16", "UTF-32", "UTF-7", "ISO-2022-JP"]
+  defp encoding(e, m__m, m, args, blk, env), do: generic(e, m__m, m, args, blk, env)
+
+  defp sym(r, n, args, blk, env), do: sym(r, ma(n), n, args, blk, env)
+
+  defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:to_s, :name, :id2name], do: s
+  defp sym(r, :to_sym, _, [], _, _), do: r
+  defp sym({:sym, s}, :to_proc, _, [], _, _), do: {:symproc, s}
+  defp sym({:sym, s}, :inspect, _, [], _, _), do: ":" <> s
+  defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:length, :size], do: String.length(s)
+  defp sym({:sym, s}, :upcase, _, [], _, _), do: {:sym, String.upcase(s)}
+  defp sym({:sym, a}, :"<=>", _, [{:sym, b}], _, env), do: I.compare(a, b, env)
+  defp sym(_, :"<=>", _, [_], _, _), do: nil
+  defp sym(a, :between?, _, [lo, hi], _, env), do: I.compare(a, lo, env) >= 0 and I.compare(a, hi, env) <= 0
+  defp sym({:sym, s}, n__m, n, [{:regex, _, _} | _] = args, blk, env) when n__m in [:"=~", :"!~", :match, :match?],
+    do: string(s, n__m, n, args, blk, env)
 
   # String-like queries answer from the name; case changes and succ give a Symbol
-  defp sym({:sym, s}, n, args, blk, env)
-       when n in ~w(start_with? end_with? [] slice empty? =~ match match? encoding casecmp casecmp?),
-       do: string(s, n, Enum.map(args, fn {:sym, x} when n in ~w(casecmp casecmp?) -> x; a -> a end), blk, env)
+  defp sym({:sym, s}, n__m, n, args, blk, env)
+       when n__m in ~w(start_with? end_with? [] slice empty? =~ match match? encoding casecmp casecmp?)a,
+       do: string(s, n__m, n, Enum.map(args, fn {:sym, x} when n in ~w(casecmp casecmp?) -> x; a -> a end), blk, env)
 
-  defp sym({:sym, s}, n, [], blk, env) when n in ~w(downcase capitalize swapcase succ next),
-    do: {:sym, string(s, n, [], blk, env)}
-  defp sym(r, n, args, blk, env), do: generic(r, n, args, blk, env)
+  defp sym({:sym, s}, n__m, n, [], blk, env) when n__m in ~w(downcase capitalize swapcase succ next)a,
+    do: {:sym, string(s, n__m, n, [], blk, env)}
+  defp sym(r, n__m, n, args, blk, env), do: generic(r, n__m, n, args, blk, env)
 
   # --- Array -------------------------------------------------------------
-  defp arr(a, "each", [], nil, _), do: a
-  defp arr(a, "each", [], blk, env), do: (Enum.each(a, &yield1(blk, &1, env)); a)
+  defp arr(r, n, args, blk, env), do: arr(r, ma(n), n, args, blk, env)
 
-  defp arr(a, "each_with_index", [], nil, _), do: Enum.with_index(a, fn x, i -> [x, i] end)
+  defp arr(a, :each, _, [], nil, _), do: a
+  defp arr(a, :each, _, [], blk, env), do: (Enum.each(a, &yield1(blk, &1, env)); a)
 
-  defp arr(a, "each_with_index", [], blk, env),
+  defp arr(a, :each_with_index, _, [], nil, _), do: Enum.with_index(a, fn x, i -> [x, i] end)
+
+  defp arr(a, :each_with_index, _, [], blk, env),
     do: (Enum.each(Enum.with_index(a), fn {x, i} -> I.call_block(blk, [x, i], env) end); a)
 
-  defp arr(a, n, off, blk, env) when n in ["with_index", "map_with_index"] and blk != nil,
+  defp arr(a, n__m, _n, off, blk, env) when n__m in [:with_index, :map_with_index] and blk != nil,
     do: a |> Enum.with_index(List.first(off) || 0) |> Enum.map(fn {x, i} -> I.call_block(blk, [x, i], env) end)
 
-  defp arr(a, n, [], nil, _) when n in ["map", "collect", "each_entry"], do: a
+  defp arr(a, n__m, _n, [], nil, _) when n__m in [:map, :collect, :each_entry], do: a
   # select/reject/filter_map/... without a block: an enumerator that remembers
   # the pending operation, so `.with_index { }` / `.each_with_index { }` apply it
-  defp arr(a, n, [], nil, _) when n in ["select", "filter", "reject", "filter_map", "flat_map", "find", "partition", "group_by", "min_by", "max_by", "sort_by"],
+  defp arr(a, n__m, n, [], nil, _) when n__m in [:select, :filter, :reject, :filter_map, :flat_map, :find, :partition, :group_by, :min_by, :max_by, :sort_by],
     do: {:enum, a, n}
-  defp arr(a, n, [], blk, env) when n in ["map", "collect"], do: Enum.map(a, &yield1(blk, &1, env))
-  defp arr(a, "flat_map", [], blk, env), do: Enum.flat_map(a, &Values.to_list(yield1(blk, &1, env)))
-  defp arr(a, n, [], blk, env) when n in ["select", "filter", "find_all"], do: Enum.filter(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "reject", [], blk, env), do: Enum.reject(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, n__m, _n, [], blk, env) when n__m in [:map, :collect], do: Enum.map(a, &yield1(blk, &1, env))
+  defp arr(a, :flat_map, _, [], blk, env), do: Enum.flat_map(a, &Values.to_list(yield1(blk, &1, env)))
+  defp arr(a, n__m, _n, [], blk, env) when n__m in [:select, :filter, :find_all], do: Enum.filter(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :reject, _, [], blk, env), do: Enum.reject(a, &t?(yield1(blk, &1, env)))
 
-  defp arr(a, "filter_map", [], blk, env),
+  defp arr(a, :filter_map, _, [], blk, env),
     do: Enum.flat_map(a, fn x -> (v = yield1(blk, x, env)) |> t?() |> if(do: [v], else: []) end)
 
   # one element at a time, so `$~` in the block is that element's match
-  defp arr(a, n, [pat], blk, env) when n in ["grep", "grep_v"] do
+  defp arr(a, n__m, n, [pat], blk, env) when n__m in [:grep, :grep_v] do
     want = n == "grep"
 
     Enum.flat_map(a, fn x ->
@@ -1907,11 +1934,11 @@ defmodule Corundum.Builtins do
     end)
   end
 
-  defp arr(a, n, [], blk, env) when n in ["find", "detect"], do: Enum.find(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, n, [x], nil, _) when n in ["index", "find_index"], do: Enum.find_index(a, &(&1 == x))
-  defp arr(a, n, [], blk, env) when n in ["index", "find_index"], do: Enum.find_index(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, n__m, _n, [], blk, env) when n__m in [:find, :detect], do: Enum.find(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, n__m, _n, [x], nil, _) when n__m in [:index, :find_index], do: Enum.find_index(a, &(&1 == x))
+  defp arr(a, n__m, _n, [], blk, env) when n__m in [:index, :find_index], do: Enum.find_index(a, &t?(yield1(blk, &1, env)))
 
-  defp arr(a, n, args, blk, env) when n in ["reduce", "inject"] do
+  defp arr(a, n__m, _n, args, blk, env) when n__m in [:reduce, :inject] do
     case {args, blk} do
       {[], b} when b != nil -> reduce_list(a, b, env)
       {[init], b} when b != nil -> Enum.reduce(a, init, &I.call_block(b, [&2, &1], env))
@@ -1920,7 +1947,7 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp arr(a, "sum", args, blk, env) do
+  defp arr(a, :sum, _, args, blk, env) do
     init = List.first(args) || 0
 
     Enum.reduce(a, init, fn x, acc ->
@@ -1929,51 +1956,51 @@ defmodule Corundum.Builtins do
     end)
   end
 
-  defp arr(a, n, [], nil, _) when n in ["length", "size", "count"], do: length(a)
-  defp arr(a, "count", [x], nil, _), do: Enum.count(a, &(&1 == x))
-  defp arr(a, "count", [], blk, env), do: Enum.count(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "empty?", [], _, _), do: a == []
-  defp arr(a, "any?", [], nil, _), do: Enum.any?(a, &t?/1)
-  defp arr(a, "any?", [], blk, env), do: Enum.any?(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "any?", [p], nil, env), do: Enum.any?(a, &t?(I.call(p, "===", [&1], nil, nil, env)))
-  defp arr(a, "all?", [], nil, _), do: Enum.all?(a, &t?/1)
-  defp arr(a, "all?", [], blk, env), do: Enum.all?(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "all?", [p], nil, env), do: Enum.all?(a, &t?(I.call(p, "===", [&1], nil, nil, env)))
-  defp arr(a, "none?", args, blk, env), do: not arr(a, "any?", args, blk, env)
-  defp arr(a, "one?", [], blk, env), do: Enum.count(a, &t?(if blk, do: yield1(blk, &1, env), else: &1)) == 1
-  defp arr(a, n, [x], _, _) when n in ["include?", "member?"], do: Enum.any?(a, &(&1 == x))
-  defp arr(a, "intersect?", [b], _, env), do: arr(a, "&", [b], nil, env) != []
-  defp arr(a, "each_index", [], nil, _), do: Enum.to_list(0..(length(a) - 1)//1)
-  defp arr(a, "chain", os, _, _), do: a ++ Enum.flat_map(os, &Values.to_list/1)
+  defp arr(a, n__m, _n, [], nil, _) when n__m in [:length, :size, :count], do: length(a)
+  defp arr(a, :count, _, [x], nil, _), do: Enum.count(a, &(&1 == x))
+  defp arr(a, :count, _, [], blk, env), do: Enum.count(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :empty?, _, [], _, _), do: a == []
+  defp arr(a, :any?, _, [], nil, _), do: Enum.any?(a, &t?/1)
+  defp arr(a, :any?, _, [], blk, env), do: Enum.any?(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :any?, _, [p], nil, env), do: Enum.any?(a, &t?(I.call(p, "===", [&1], nil, nil, env)))
+  defp arr(a, :all?, _, [], nil, _), do: Enum.all?(a, &t?/1)
+  defp arr(a, :all?, _, [], blk, env), do: Enum.all?(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :all?, _, [p], nil, env), do: Enum.all?(a, &t?(I.call(p, "===", [&1], nil, nil, env)))
+  defp arr(a, :none?, _, args, blk, env), do: not arr(a, :any?, "any?", args, blk, env)
+  defp arr(a, :one?, _, [], blk, env), do: Enum.count(a, &t?(if blk, do: yield1(blk, &1, env), else: &1)) == 1
+  defp arr(a, n__m, _n, [x], _, _) when n__m in [:include?, :member?], do: Enum.any?(a, &(&1 == x))
+  defp arr(a, :intersect?, _, [b], _, env), do: arr(a, :"&", "&", [b], nil, env) != []
+  defp arr(a, :each_index, _, [], nil, _), do: Enum.to_list(0..(length(a) - 1)//1)
+  defp arr(a, :chain, _, os, _, _), do: a ++ Enum.flat_map(os, &Values.to_list/1)
 
-  defp arr(a, "transpose", [], _, _) do
+  defp arr(a, :transpose, _, [], _, _) do
     if Enum.uniq_by(a, &length/1) |> length() > 1, do: err("IndexError", "element size differs")
     Enum.zip_with(a, & &1)
   end
 
-  defp arr(a, "first", [], _, _), do: List.first(a)
-  defp arr(a, "first", [n], _, _), do: Enum.take(a, n)
-  defp arr(a, "last", [], _, _), do: List.last(a)
-  defp arr(a, "last", [n], _, _), do: Enum.take(a, -n)
-  defp arr(a, "take", [n], _, _), do: Enum.take(a, n)
-  defp arr(a, "drop", [n], _, _), do: Enum.drop(a, n)
-  defp arr(a, "take_while", [], blk, env), do: Enum.take_while(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "drop_while", [], blk, env), do: Enum.drop_while(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "min", [], nil, env), do: Enum.min(a, sorter(env), fn -> nil end)
-  defp arr(a, "max", [], nil, env), do: Enum.max(a, fn x, y -> I.compare(x, y, env) >= 0 end, fn -> nil end)
-  defp arr(a, "min", [n], nil, env), do: a |> Enum.sort(sorter(env)) |> Enum.take(n)
-  defp arr(a, "max", [n], nil, env), do: a |> Enum.sort(sorter(env)) |> Enum.reverse() |> Enum.take(n)
-  defp arr(a, "minmax", [], nil, env), do: [arr(a, "min", [], nil, env), arr(a, "max", [], nil, env)]
-  defp arr(a, "min_by", [], blk, env), do: Enum.min_by(a, &yield1(blk, &1, env), sorter(env), fn -> nil end)
+  defp arr(a, :first, _, [], _, _), do: List.first(a)
+  defp arr(a, :first, _, [n], _, _), do: Enum.take(a, n)
+  defp arr(a, :last, _, [], _, _), do: List.last(a)
+  defp arr(a, :last, _, [n], _, _), do: Enum.take(a, -n)
+  defp arr(a, :take, _, [n], _, _), do: Enum.take(a, n)
+  defp arr(a, :drop, _, [n], _, _), do: Enum.drop(a, n)
+  defp arr(a, :take_while, _, [], blk, env), do: Enum.take_while(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :drop_while, _, [], blk, env), do: Enum.drop_while(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :min, _, [], nil, env), do: Enum.min(a, sorter(env), fn -> nil end)
+  defp arr(a, :max, _, [], nil, env), do: Enum.max(a, fn x, y -> I.compare(x, y, env) >= 0 end, fn -> nil end)
+  defp arr(a, :min, _, [n], nil, env), do: a |> Enum.sort(sorter(env)) |> Enum.take(n)
+  defp arr(a, :max, _, [n], nil, env), do: a |> Enum.sort(sorter(env)) |> Enum.reverse() |> Enum.take(n)
+  defp arr(a, :minmax, _, [], nil, env), do: [arr(a, :min, "min", [], nil, env), arr(a, :max, "max", [], nil, env)]
+  defp arr(a, :min_by, _, [], blk, env), do: Enum.min_by(a, &yield1(blk, &1, env), sorter(env), fn -> nil end)
 
-  defp arr(a, "max_by", [], blk, env),
+  defp arr(a, :max_by, _, [], blk, env),
     do: Enum.max_by(a, &yield1(blk, &1, env), fn x, y -> I.compare(x, y, env) >= 0 end, fn -> nil end)
 
-  defp arr(a, "sort", [], nil, env), do: Enum.sort(a, sorter(env))
-  defp arr(a, "sort", [], blk, env), do: Enum.sort(a, &(I.call_block(blk, [&1, &2], env) <= 0))
-  defp arr(a, "sort_by", [], blk, env), do: Enum.sort_by(a, &yield1(blk, &1, env), sorter(env))
+  defp arr(a, :sort, _, [], nil, env), do: Enum.sort(a, sorter(env))
+  defp arr(a, :sort, _, [], blk, env), do: Enum.sort(a, &(I.call_block(blk, [&1, &2], env) <= 0))
+  defp arr(a, :sort_by, _, [], blk, env), do: Enum.sort_by(a, &yield1(blk, &1, env), sorter(env))
 
-  defp arr(a, "group_by", [], blk, env) do
+  defp arr(a, :group_by, _, [], blk, env) do
     # Build in a native map (O(n log n)); emit pairs in first-seen key order.
     {m, order} =
       Enum.reduce(a, {%{}, []}, fn x, {m, order} ->
@@ -1988,10 +2015,10 @@ defmodule Corundum.Builtins do
     {:hash, order |> Enum.reverse() |> Enum.map(&{&1, Enum.reverse(Map.fetch!(m, &1))})}
   end
 
-  defp arr(a, "partition", [], blk, env),
+  defp arr(a, :partition, _, [], blk, env),
     do: a |> Enum.split_with(&t?(yield1(blk, &1, env))) |> Tuple.to_list()
 
-  defp arr(a, "tally", [], _, _) do
+  defp arr(a, :tally, _, [], _, _) do
     {m, order} =
       Enum.reduce(a, {%{}, []}, fn x, {m, order} ->
         case m do
@@ -2004,7 +2031,7 @@ defmodule Corundum.Builtins do
   end
 
   # runs split where the block (on neighbours) says so
-  defp arr(a, n, [], blk, env) when n in ["chunk_while", "slice_when"] and blk != nil do
+  defp arr(a, n__m, n, [], blk, env) when n__m in [:chunk_while, :slice_when] and blk != nil do
     split? = fn x, y ->
       r = Values.truthy(yield2(blk, x, y, env))
       if n == "chunk_while", do: not r, else: r
@@ -2024,13 +2051,13 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp arr(a, "each_slice", [n], nil, _), do: Enum.chunk_every(a, n)
-  defp arr(a, "each_slice", [n], blk, env), do: (Enum.each(Enum.chunk_every(a, n), &yield1(blk, &1, env)); a)
-  defp arr(a, "each_cons", [n], nil, _), do: Enum.chunk_every(a, n, 1, :discard)
-  defp arr(a, "uniq", [], nil, _), do: Enum.uniq(a)
-  defp arr(a, "uniq", [], blk, env), do: Enum.uniq_by(a, &yield1(blk, &1, env))
+  defp arr(a, :each_slice, _, [n], nil, _), do: Enum.chunk_every(a, n)
+  defp arr(a, :each_slice, _, [n], blk, env), do: (Enum.each(Enum.chunk_every(a, n), &yield1(blk, &1, env)); a)
+  defp arr(a, :each_cons, _, [n], nil, _), do: Enum.chunk_every(a, n, 1, :discard)
+  defp arr(a, :uniq, _, [], nil, _), do: Enum.uniq(a)
+  defp arr(a, :uniq, _, [], blk, env), do: Enum.uniq_by(a, &yield1(blk, &1, env))
 
-  defp arr(a, "product", others, blk, env) do
+  defp arr(a, :product, _, others, blk, env) do
     combos =
       Enum.reduce(Enum.reverse([a | Enum.map(others, &Values.to_list/1)]), [[]], fn xs, acc ->
         for x <- xs, rest <- acc, do: [x | rest]
@@ -2039,18 +2066,18 @@ defmodule Corundum.Builtins do
     if blk, do: (Enum.each(combos, &I.call_block(blk, [&1], env)); a), else: combos
   end
 
-  defp arr(a, "zip", others, _, _) do
+  defp arr(a, :zip, _, others, _, _) do
     Enum.with_index(a, fn x, i -> [x | Enum.map(others, &Enum.at(Values.to_list(&1), i))] end)
   end
 
-  defp arr(a, "reverse", [], _, _), do: Enum.reverse(a)
-  defp arr(a, "to_ary", [], _, _), do: a
-  defp arr(a, "compact", [], _, _), do: Enum.reject(a, &is_nil/1)
+  defp arr(a, :reverse, _, [], _, _), do: Enum.reverse(a)
+  defp arr(a, :to_ary, _, [], _, _), do: a
+  defp arr(a, :compact, _, [], _, _), do: Enum.reject(a, &is_nil/1)
   # Ruby's flatten also expands objects that define to_ary
-  defp arr(a, "flatten", [], _, env), do: arr(a, "flatten", [-1], nil, env)
-  defp arr(a, "flatten", [0], _, _), do: a
+  defp arr(a, :flatten, _, [], _, env), do: arr(a, :flatten, "flatten", [-1], nil, env)
+  defp arr(a, :flatten, _, [0], _, _), do: a
 
-  defp arr(a, "flatten", [d], _, env) when is_integer(d) do
+  defp arr(a, :flatten, _, [d], _, env) when is_integer(d) do
     {out, more?} =
       Enum.flat_map_reduce(a, false, fn x, more? ->
         case ary(x, env) do
@@ -2059,42 +2086,42 @@ defmodule Corundum.Builtins do
         end
       end)
 
-    if more?, do: arr(out, "flatten", [d - 1], nil, env), else: out
+    if more?, do: arr(out, :flatten, "flatten", [d - 1], nil, env), else: out
   end
 
-  defp arr(a, "rotate", args, _, _) do
+  defp arr(a, :rotate, _, args, _, _) do
     case a do
       [] -> []
       _ -> (n = Integer.mod(List.first(args) || 1, length(a)); Enum.drop(a, n) ++ Enum.take(a, n))
     end
   end
 
-  defp arr(a, "+", [b], _, _) when is_list(b), do: a ++ b
-  defp arr(a, "-", [b], _, _) when is_list(b), do: Enum.reject(a, fn x -> Enum.any?(b, &(&1 == x)) end)
-  defp arr(a, "*", [n], _, _) when is_integer(n), do: a |> List.duplicate(n) |> Enum.concat()
-  defp arr(a, "*", [s], _, env) when is_binary(s), do: arr(a, "join", [s], nil, env)
+  defp arr(a, :"+", _, [b], _, _) when is_list(b), do: a ++ b
+  defp arr(a, :"-", _, [b], _, _) when is_list(b), do: Enum.reject(a, fn x -> Enum.any?(b, &(&1 == x)) end)
+  defp arr(a, :"*", _, [n], _, _) when is_integer(n), do: a |> List.duplicate(n) |> Enum.concat()
+  defp arr(a, :"*", _, [s], _, env) when is_binary(s), do: arr(a, :join, "join", [s], nil, env)
   # Enumerable#to_set: the Set shim (shims/set.rb) must be loaded
-  defp arr(a, "to_set", [], _, env), do: Corundum.Interpreter.call({:class, "Set"}, "new", [a], nil, nil, env)
+  defp arr(a, :to_set, _, [], _, env), do: Corundum.Interpreter.call({:class, "Set"}, "new", [a], nil, nil, env)
 
   # pack: codepoints (U) and bytes (C/c); the inverse of String#unpack
-  defp arr(a, "pack", [fmt], _, _) when fmt in ["U*", "U"], do: for(c <- a, into: "", do: <<c::utf8>>)
-  defp arr(a, "pack", [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: Corundum.Pack.pack(a, fmt)
-  defp arr(a, "pack", [fmt], _, _) when fmt in ["C*", "c*", "C", "c"], do: for(c <- a, into: "", do: <<c::8>>)
-  defp arr(a, "&", [b], _, _), do: a |> Enum.filter(fn x -> Enum.any?(b, &(&1 == x)) end) |> Enum.uniq()
-  defp arr(a, "|", [b], _, _), do: Enum.uniq(a ++ b)
-  defp arr(a, n, [i], _, _) when n in ["[]", "at", "slice"] and is_integer(i) and i >= 0, do: list_at(a, i)
-  defp arr(a, n, [i], _, _) when n in ["[]", "at", "slice"] and is_integer(i), do: Corundum.Runtime.list_at(a, i)
-  defp arr(a, n, [i, l], _, _) when n in ["[]", "slice"] and is_integer(i), do: Enum.slice(a, i, l)
+  defp arr(a, :pack, _, [fmt], _, _) when fmt in ["U*", "U"], do: for(c <- a, into: "", do: <<c::utf8>>)
+  defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: Corundum.Pack.pack(a, fmt)
+  defp arr(a, :pack, _, [fmt], _, _) when fmt in ["C*", "c*", "C", "c"], do: for(c <- a, into: "", do: <<c::8>>)
+  defp arr(a, :"&", _, [b], _, _), do: a |> Enum.filter(fn x -> Enum.any?(b, &(&1 == x)) end) |> Enum.uniq()
+  defp arr(a, :"|", _, [b], _, _), do: Enum.uniq(a ++ b)
+  defp arr(a, n__m, _n, [i], _, _) when n__m in [:"[]", :at, :slice] and is_integer(i) and i >= 0, do: list_at(a, i)
+  defp arr(a, n__m, _n, [i], _, _) when n__m in [:"[]", :at, :slice] and is_integer(i), do: Corundum.Runtime.list_at(a, i)
+  defp arr(a, n__m, _n, [i, l], _, _) when n__m in [:"[]", :slice] and is_integer(i), do: Enum.slice(a, i, l)
 
-  defp arr(a, n, [{:range, x, y, ex}], _, _) when n in ["[]", "slice"],
+  defp arr(a, n__m, _n, [{:range, x, y, ex}], _, _) when n__m in [:"[]", :slice],
     do: Enum.slice(a, range_to_elixir(x, y, ex))
 
-  defp arr(a, "dig", [i | rest], _, env) do
+  defp arr(a, :dig, _, [i | rest], _, env) do
     v = Enum.at(a, i)
     if rest == [] or v == nil, do: v, else: I.call(v, "dig", rest, nil, nil, env)
   end
 
-  defp arr(a, "fetch", [i | default], blk, env) do
+  defp arr(a, :fetch, _, [i | default], blk, env) do
     case {Enum.fetch(a, i), default, blk} do
       {{:ok, v}, _, _} -> v
       {:error, [d], _} -> d
@@ -2103,20 +2130,20 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp arr(a, "values_at", is, _, _), do: Enum.map(is, &Enum.at(a, &1))
-  defp arr(a, "join", [], _, env), do: arr(a, "join", [""], nil, env)
-  defp arr(a, "join", [sep], _, env), do: a |> List.flatten() |> Enum.map_join(sep, &str(&1, env))
-  defp arr(a, n, [], _, _) when n in ["to_a", "entries"], do: a
-  defp arr(a, "to_h", [], nil, _), do: {:hash, Values.h_from_lists(a)}
-  defp arr(a, "to_h", [], blk, env), do: {:hash, Values.h_from_lists(Enum.map(a, &yield1(blk, &1, env)))}
-  defp arr([], "sample", [], _, _), do: nil
-  defp arr(a, "sample", [], _, _), do: Enum.random(a)
-  defp arr(a, "shuffle", [], _, _), do: Enum.shuffle(a)
-  defp arr(a, "<=>", [b], _, env) when is_list(b), do: I.compare(a, b, env)
-  defp arr(a, "inspect", [], _, env), do: "[" <> Enum.map_join(a, ", ", &insp(&1, env)) <> "]"
-  defp arr(a, "to_s", [], _, env), do: arr(a, "inspect", [], nil, env)
+  defp arr(a, :values_at, _, is, _, _), do: Enum.map(is, &Enum.at(a, &1))
+  defp arr(a, :join, _, [], _, env), do: arr(a, :join, "join", [""], nil, env)
+  defp arr(a, :join, _, [sep], _, env), do: a |> List.flatten() |> Enum.map_join(sep, &str(&1, env))
+  defp arr(a, n__m, _n, [], _, _) when n__m in [:to_a, :entries], do: a
+  defp arr(a, :to_h, _, [], nil, _), do: {:hash, Values.h_from_lists(a)}
+  defp arr(a, :to_h, _, [], blk, env), do: {:hash, Values.h_from_lists(Enum.map(a, &yield1(blk, &1, env)))}
+  defp arr([], :sample, _, [], _, _), do: nil
+  defp arr(a, :sample, _, [], _, _), do: Enum.random(a)
+  defp arr(a, :shuffle, _, [], _, _), do: Enum.shuffle(a)
+  defp arr(a, :"<=>", _, [b], _, env) when is_list(b), do: I.compare(a, b, env)
+  defp arr(a, :inspect, _, [], _, env), do: "[" <> Enum.map_join(a, ", ", &insp(&1, env)) <> "]"
+  defp arr(a, :to_s, _, [], _, env), do: arr(a, :inspect, "inspect", [], nil, env)
 
-  defp arr(a, "pmap", [], blk, env) do
+  defp arr(a, :pmap, _, [], blk, env) do
     a
     |> Task.async_stream(fn x -> safely(fn -> yield1(blk, x, env) end) end,
       timeout: :infinity,
@@ -2125,11 +2152,11 @@ defmodule Corundum.Builtins do
     |> Enum.map(&unwrap/1)
   end
 
-  defp arr(_, "each_with_object", _, _, _),
+  defp arr(_, :each_with_object, _, _, _, _),
     do: err("ImmutableError", "each_with_object needs a mutable memo; use reduce / to_h / group_by / tally instead")
 
   # find-minimum (block gives true/false) or find-any (block gives a number)
-  defp arr(a, n, [], blk, env) when n in ["bsearch", "bsearch_index"] and blk != nil do
+  defp arr(a, n__m, n, [], blk, env) when n__m in [:bsearch, :bsearch_index] and blk != nil do
     t = List.to_tuple(a)
 
     i =
@@ -2153,7 +2180,7 @@ defmodule Corundum.Builtins do
 
   # runs of equal block values: [[value, [items]], …]; nil and :_separator drop
   # the item, :_alone keeps it in a run of its own
-  defp arr(a, "chunk", [], blk, env) when blk != nil do
+  defp arr(a, :chunk, _, [], blk, env) when blk != nil do
     a
     |> Enum.map(&{yield1(blk, &1, env), &1})
     |> Enum.chunk_while(nil, fn {k, x}, acc ->
@@ -2170,20 +2197,20 @@ defmodule Corundum.Builtins do
     |> then(&{:enum, &1, "each"})
   end
 
-  defp arr(a, "collect_concat", [], blk, env), do: arr(a, "flat_map", [], blk, env)
+  defp arr(a, :collect_concat, _, [], blk, env), do: arr(a, :flat_map, "flat_map", [], blk, env)
 
-  defp arr(a, "cycle", [n], blk, env) when is_integer(n) and blk != nil,
+  defp arr(a, :cycle, _, [n], blk, env) when is_integer(n) and blk != nil,
     do: (for(_ <- 1..n//1, x <- a, do: yield1(blk, x, env)); nil)
 
-  defp arr(a, "cycle", [], blk, env) when blk != nil and a != [],
+  defp arr(a, :cycle, _, [], blk, env) when blk != nil and a != [],
     do: Stream.cycle(a) |> Enum.each(&yield1(blk, &1, env))
 
-  defp arr(a, "difference", others, _, _), do: Enum.reduce(others, a, fn o, acc -> Enum.reject(acc, &(&1 in o)) end)
-  defp arr(a, "intersection", others, _, _), do: Enum.reduce(others, Enum.uniq(a), fn o, acc -> Enum.filter(acc, &(&1 in o)) end)
-  defp arr(a, "union", others, _, _), do: Enum.uniq(a ++ Enum.concat(others))
-  defp arr(a, "deconstruct", [], _, _), do: a
+  defp arr(a, :difference, _, others, _, _), do: Enum.reduce(others, a, fn o, acc -> Enum.reject(acc, &(&1 in o)) end)
+  defp arr(a, :intersection, _, others, _, _), do: Enum.reduce(others, Enum.uniq(a), fn o, acc -> Enum.filter(acc, &(&1 in o)) end)
+  defp arr(a, :union, _, others, _, _), do: Enum.uniq(a ++ Enum.concat(others))
+  defp arr(a, :deconstruct, _, [], _, _), do: a
 
-  defp arr(a, "fetch_values", idx, blk, env) do
+  defp arr(a, :fetch_values, _, idx, blk, env) do
     len = length(a)
 
     Enum.map(idx, fn i ->
@@ -2197,22 +2224,22 @@ defmodule Corundum.Builtins do
     end)
   end
 
-  defp arr(a, "minmax_by", [], blk, env) when blk != nil,
-    do: [arr(a, "min_by", [], blk, env), arr(a, "max_by", [], blk, env)]
+  defp arr(a, :minmax_by, _, [], blk, env) when blk != nil,
+    do: [arr(a, :min_by, "min_by", [], blk, env), arr(a, :max_by, "max_by", [], blk, env)]
 
-  defp arr(a, "permutation", args, blk, env) do
+  defp arr(a, :permutation, _, args, blk, env) do
     n = List.first(args, length(a))
     perms = if n < 0 or n > length(a), do: [], else: permutations(a, n)
     if blk, do: (Enum.each(perms, &yield1(blk, &1, env)); a), else: {:enum, perms, "each"}
   end
 
-  defp arr(a, "rindex", [x], nil, _), do: last_index(a, &(&1 == x))
-  defp arr(a, "rindex", [], blk, env) when blk != nil, do: last_index(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, "reverse_each", [], nil, _), do: {:enum, Enum.reverse(a), "each"}
-  defp arr(a, "reverse_each", [], blk, env), do: (a |> Enum.reverse() |> Enum.each(&yield1(blk, &1, env)); a)
-  defp arr(a, "rfind", [], blk, env) when blk != nil, do: a |> Enum.reverse() |> Enum.find(&t?(yield1(blk, &1, env)))
+  defp arr(a, :rindex, _, [x], nil, _), do: last_index(a, &(&1 == x))
+  defp arr(a, :rindex, _, [], blk, env) when blk != nil, do: last_index(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :reverse_each, _, [], nil, _), do: {:enum, Enum.reverse(a), "each"}
+  defp arr(a, :reverse_each, _, [], blk, env), do: (a |> Enum.reverse() |> Enum.each(&yield1(blk, &1, env)); a)
+  defp arr(a, :rfind, _, [], blk, env) when blk != nil, do: a |> Enum.reverse() |> Enum.find(&t?(yield1(blk, &1, env)))
 
-  defp arr(a, n, args, blk, env), do: generic(a, n, args, blk, env)
+  defp arr(a, n__m, n, args, blk, env), do: generic(a, n__m, n, args, blk, env)
 
   defp bsearch(_t, lo, hi, best, _f) when lo >= hi, do: best
 
@@ -2256,10 +2283,12 @@ defmodule Corundum.Builtins do
                 find_index max min minmax one? tally take_while drop_while entries reverse_each each_entry minmax_by
                 each_cons chunk_while slice_when cycle chunk collect_concat)
 
-  defp hsh(h, "fetch_values", keys, blk, env) do
+  defp hsh(r, n, args, blk, env), do: hsh(r, ma(n), n, args, blk, env)
+
+  defp hsh(h, :fetch_values, _, keys, blk, env) do
     Enum.map(keys, fn k ->
-      case hsh(h, "key?", [k], nil, env) do
-        true -> hsh(h, "[]", [k], nil, env)
+      case hsh(h, :key?, "key?", [k], nil, env) do
+        true -> hsh(h, :"[]", "[]", [k], nil, env)
         _ when blk != nil -> yield1(blk, k, env)
         _ -> err("KeyError", "key not found: #{I.inspect_value(k, env)}")
       end
@@ -2267,14 +2296,14 @@ defmodule Corundum.Builtins do
   end
 
   # values have no identity: keys compare by value either way
-  defp hsh(h, "compare_by_identity", [], _, _), do: h
-  defp hsh(_h, "compare_by_identity?", [], _, _), do: false
-  defp hsh(h, "flatten", [], _, _), do: h |> Values.to_list() |> Enum.concat()
-  defp hsh(h, "to_proc", [], _, env), do: fn [k | _] -> hsh(h, "[]", [k], nil, env) end
+  defp hsh(h, :compare_by_identity, _, [], _, _), do: h
+  defp hsh(_h, :compare_by_identity?, _, [], _, _), do: false
+  defp hsh(h, :flatten, _, [], _, _), do: h |> Values.to_list() |> Enum.concat()
+  defp hsh(h, :to_proc, _, [], _, env), do: fn [k | _] -> hsh(h, :"[]", "[]", [k], nil, env) end
 
-  defp hsh({:hash, p}, "[]", [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
+  defp hsh({:hash, p}, :"[]", _, [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
 
-  defp hsh({:hash, p}, "fetch", [k | default], blk, env) do
+  defp hsh({:hash, p}, :fetch, _, [k | default], blk, env) do
     case {Values.h_get(p, k), default, blk} do
       {{:ok, v}, _, _} -> v
       {:error, [d], _} -> d
@@ -2283,41 +2312,41 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp hsh({:hash, _} = h, "dig", [k | rest], _, env) do
-    v = hsh(h, "[]", [k], nil, env)
+  defp hsh({:hash, _} = h, :dig, _, [k | rest], _, env) do
+    v = hsh(h, :"[]", "[]", [k], nil, env)
     if rest == [] or v == nil, do: v, else: I.call(v, "dig", rest, nil, nil, env)
   end
 
-  defp hsh({:hash, p}, n, [k], _, _) when n in ["key?", "has_key?", "include?", "member?"], do: List.keymember?(p, k, 0)
-  defp hsh({:hash, p}, n, [v], _, _) when n in ["value?", "has_value?"], do: Enum.any?(p, fn {_, x} -> x == v end)
-  defp hsh({:hash, p}, "key", [v], _, _), do: Enum.find_value(p, fn {k, x} -> if x == v, do: k end)
-  defp hsh({:hash, p}, "keys", [], _, _), do: Enum.map(p, &elem(&1, 0))
-  defp hsh({:hash, p}, "values", [], _, _), do: Enum.map(p, &elem(&1, 1))
-  defp hsh(h, "values_at", ks, _, env), do: Enum.map(ks, &hsh(h, "[]", [&1], nil, env))
-  defp hsh({:hash, p}, n, [], nil, _) when n in ["size", "length", "count"], do: length(p)
-  defp hsh({:hash, p}, "empty?", [], _, _), do: p == []
+  defp hsh({:hash, p}, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?], do: List.keymember?(p, k, 0)
+  defp hsh({:hash, p}, n__m, _n, [v], _, _) when n__m in [:value?, :has_value?], do: Enum.any?(p, fn {_, x} -> x == v end)
+  defp hsh({:hash, p}, :key, _, [v], _, _), do: Enum.find_value(p, fn {k, x} -> if x == v, do: k end)
+  defp hsh({:hash, p}, :keys, _, [], _, _), do: Enum.map(p, &elem(&1, 0))
+  defp hsh({:hash, p}, :values, _, [], _, _), do: Enum.map(p, &elem(&1, 1))
+  defp hsh(h, :values_at, _, ks, _, env), do: Enum.map(ks, &hsh(h, "[]", [&1], nil, env))
+  defp hsh({:hash, p}, n__m, _n, [], nil, _) when n__m in [:size, :length, :count], do: length(p)
+  defp hsh({:hash, p}, :empty?, _, [], _, _), do: p == []
 
-  defp hsh({:hash, p} = h, n, [], blk, env) when n in ["each", "each_pair"] and blk != nil,
+  defp hsh({:hash, p} = h, n__m, _n, [], blk, env) when n__m in [:each, :each_pair] and blk != nil,
     do: (Enum.each(p, fn {k, v} -> I.call_block(blk, [[k, v]], env) end); h)
 
   # without a block: an enumerator over the [key, value] pairs
-  defp hsh({:hash, p}, n, [], nil, _) when n in ["each", "each_pair"], do: {:enum, Enum.map(p, fn {k, v} -> [k, v] end), "map"}
+  defp hsh({:hash, p}, n__m, _n, [], nil, _) when n__m in [:each, :each_pair], do: {:enum, Enum.map(p, fn {k, v} -> [k, v] end), "map"}
 
-  defp hsh({:hash, p}, "each_key", [], nil, _), do: Enum.map(p, &elem(&1, 0))
-  defp hsh({:hash, p}, "each_value", [], nil, _), do: Enum.map(p, &elem(&1, 1))
-  defp hsh({:hash, p} = h, "each_key", [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 0), env)); h)
-  defp hsh({:hash, p} = h, "each_value", [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 1), env)); h)
+  defp hsh({:hash, p}, :each_key, _, [], nil, _), do: Enum.map(p, &elem(&1, 0))
+  defp hsh({:hash, p}, :each_value, _, [], nil, _), do: Enum.map(p, &elem(&1, 1))
+  defp hsh({:hash, p} = h, :each_key, _, [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 0), env)); h)
+  defp hsh({:hash, p} = h, :each_value, _, [], blk, env), do: (Enum.each(p, &yield1(blk, elem(&1, 1), env)); h)
 
-  defp hsh({:hash, p}, n, [], blk, env) when n in ["select", "filter"] and blk != nil,
+  defp hsh({:hash, p}, n__m, _n, [], blk, env) when n__m in [:select, :filter] and blk != nil,
     do: {:hash, Enum.filter(p, fn {k, v} -> t?(I.call_block(blk, [[k, v]], env)) end)}
 
-  defp hsh({:hash, p}, "reject", [], blk, env) when blk != nil,
+  defp hsh({:hash, p}, :reject, _, [], blk, env) when blk != nil,
     do: {:hash, Enum.reject(p, fn {k, v} -> t?(I.call_block(blk, [[k, v]], env)) end)}
 
-  defp hsh({:hash, _}, "default", [_], _, _), do: nil
-  defp hsh({:hash, _}, n, [], _, _) when n in ["default", "default_proc"], do: nil
+  defp hsh({:hash, _}, :default, _, [_], _, _), do: nil
+  defp hsh({:hash, _}, n__m, _n, [], _, _) when n__m in [:default, :default_proc], do: nil
 
-  defp hsh({:hash, p}, "merge", others, blk, env) do
+  defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =
       Enum.reduce(others, p, fn other, acc ->
         {:hash, q} =
@@ -2339,26 +2368,26 @@ defmodule Corundum.Builtins do
     {:hash, merged}
   end
 
-  defp hsh({:hash, p}, "transform_values", [], blk, env),
+  defp hsh({:hash, p}, :transform_values, _, [], blk, env),
     do: {:hash, Enum.map(p, fn {k, v} -> {k, yield1(blk, v, env)} end)}
 
-  defp hsh({:hash, p}, "transform_keys", [], blk, env),
+  defp hsh({:hash, p}, :transform_keys, _, [], blk, env),
     do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [yield1(blk, k, env), v] end))}
 
-  defp hsh(h, "to_h", [], nil, _), do: h
-  defp hsh(h, "to_hash", [], _, _), do: h
+  defp hsh(h, :to_h, _, [], nil, _), do: h
+  defp hsh(h, :to_hash, _, [], _, _), do: h
 
-  defp hsh({:hash, p}, "to_h", [], blk, env),
+  defp hsh({:hash, p}, :to_h, _, [], blk, env),
     do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> I.call_block(blk, [[k, v]], env) end))}
 
-  defp hsh({:hash, p}, "invert", [], _, _), do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [v, k] end))}
-  defp hsh({:hash, p}, "slice", ks, _, _), do: {:hash, Enum.filter(p, fn {k, _} -> k in ks end)}
-  defp hsh({:hash, p}, "except", ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> k in ks end)}
-  defp hsh({:hash, p}, "compact", [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
-  defp hsh({:hash, p}, "==", [{:hash, q}], _, _), do: Enum.sort(p) == Enum.sort(q)
-  defp hsh({:hash, p}, "hash", [], _, _), do: :erlang.phash2(Enum.sort(p))
+  defp hsh({:hash, p}, :invert, _, [], _, _), do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [v, k] end))}
+  defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, Enum.filter(p, fn {k, _} -> k in ks end)}
+  defp hsh({:hash, p}, :except, _, ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> k in ks end)}
+  defp hsh({:hash, p}, :compact, _, [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
+  defp hsh({:hash, p}, :"==", _, [{:hash, q}], _, _), do: Enum.sort(p) == Enum.sort(q)
+  defp hsh({:hash, p}, :hash, _, [], _, _), do: :erlang.phash2(Enum.sort(p))
 
-  defp hsh({:hash, p}, n, [], _, env) when n in ["inspect", "to_s"] do
+  defp hsh({:hash, p}, n__m, _n, [], _, env) when n__m in [:inspect, :to_s] do
     inner =
       Enum.map_join(p, ", ", fn
         {{:sym, k}, v} -> "#{k}: #{insp(v, env)}"
@@ -2368,76 +2397,79 @@ defmodule Corundum.Builtins do
     "{" <> inner <> "}"
   end
 
-  defp hsh(h, n, args, blk, env) when n in @hash_enum, do: arr(Values.to_list(h), n, args, blk, env)
-  defp hsh(h, n, args, blk, env), do: generic(h, n, args, blk, env)
+  defp hsh(h, n__m, n, args, blk, env) when n in @hash_enum, do: arr(Values.to_list(h), n__m, n, args, blk, env)
+  defp hsh(h, n__m, n, args, blk, env), do: generic(h, n__m, n, args, blk, env)
 
   # --- Range -------------------------------------------------------------
   # a range of objects (Dates…): its elements by succ / <=>, for iteration
-  defp rng({:range, %Obj{} = a, %Obj{} = b, ex} = r, n, args, blk, env)
-       when n not in ["first", "begin", "min", "last", "end", "max", "include?", "member?", "cover?", "===",
-                       "exclude_end?", "inspect", "to_s", "==", "eql?", "hash", "class", "is_a?", "kind_of?", "frozen?", "respond_to?"] do
+  defp rng(r, n, args, blk, env), do: rng(r, ma(n), n, args, blk, env)
+
+  defp rng({:range, %Obj{} = a, %Obj{} = b, ex} = r, n__m, n, args, blk, env)
+       when n__m not in [:first, :begin, :min, :last, :end, :max, :include?, :member?, :cover?, :"===", :exclude_end?, :inspect, :to_s, :"==", :eql?, :hash, :class, :is_a?, :kind_of?, :frozen?, :respond_to?] do
     if Corundum.MethodTables.responds?("Enumerable", n) or n in ["each", "step", "reverse_each", "size", "count", "to_a"],
-      do: arr(obj_range(a, b, ex, env), n, args, blk, env),
-      else: generic(r, n, args, blk, env)
+      do: arr(obj_range(a, b, ex, env), n__m, n, args, blk, env),
+      else: generic(r, n__m, n, args, blk, env)
   end
 
-  defp rng({:range, %Obj{}, %Obj{}, _} = r, n, [x], _, env) when n in ["include?", "member?", "cover?", "==="] do
+  defp rng({:range, %Obj{}, %Obj{}, _} = r, n__m, _n, [x], _, env) when n__m in [:include?, :member?, :cover?, :"==="] do
     {:range, a, b, ex} = r
     lo = I.compare(a, x, env)
     hi = I.compare(x, b, env)
     lo != nil and hi != nil and lo <= 0 and (hi < 0 or (hi == 0 and not ex))
   end
 
-  defp rng({:range, a, _, _}, n, [], _, _) when n in ["first", "begin", "min"], do: a
+  defp rng({:range, a, _, _}, n__m, _n, [], _, _) when n__m in [:first, :begin, :min], do: a
   # (1..), (1..Float::INFINITY): lazily
-  defp rng({:range, a, b, _}, "first", [n], _, _) when is_integer(a) and b in [nil, :infinity], do: Enum.to_list(a..(a + n - 1)//1)
-  defp rng({:range, _, b, _}, n, [], _, _) when b in [nil, :infinity] and n in ["size", "count"], do: :infinity
-  defp rng({:range, _, b, false}, n, [], _, _) when n in ["last", "max"], do: b
-  defp rng({:range, _, b, true}, "max", [], _, _), do: b - 1
-  defp rng({:range, _, b, _}, "end", [], _, _), do: b
-  defp rng({:range, _, _, ex}, "exclude_end?", [], _, _), do: ex
+  defp rng({:range, a, b, _}, :first, _, [n], _, _) when is_integer(a) and b in [nil, :infinity], do: Enum.to_list(a..(a + n - 1)//1)
+  defp rng({:range, _, b, _}, n__m, _n, [], _, _) when b in [nil, :infinity] and n__m in [:size, :count], do: :infinity
+  defp rng({:range, _, b, false}, n__m, _n, [], _, _) when n__m in [:last, :max], do: b
+  defp rng({:range, _, b, true}, :max, _, [], _, _), do: b - 1
+  defp rng({:range, _, b, _}, :end, _, [], _, _), do: b
+  defp rng({:range, _, _, ex}, :exclude_end?, _, [], _, _), do: ex
 
-  defp rng({:range, a, b, ex}, n, [x], _, env) when n in ["include?", "member?", "cover?", "==="] do
+  defp rng({:range, a, b, ex}, n__m, _n, [x], _, env) when n__m in [:include?, :member?, :cover?, :"==="] do
     (is_number(x) or is_binary(x)) and (a == nil or I.compare(a, x, env) <= 0) and
       (b == nil or if(ex, do: I.compare(x, b, env) < 0, else: I.compare(x, b, env) <= 0))
   end
 
-  defp rng({:range, a, b, ex}, n, [], nil, _) when n in ["size", "count"] and is_integer(a) and is_integer(b),
+  defp rng({:range, a, b, ex}, n__m, _n, [], nil, _) when n__m in [:size, :count] and is_integer(a) and is_integer(b),
     do: max(0, b - a + if(ex, do: 0, else: 1))
 
-  defp rng({:range, a, b, ex} = r, "sum", [], nil, _) when is_integer(a) and is_integer(b) do
+  defp rng({:range, a, b, ex} = r, :sum, _, [], nil, _) when is_integer(a) and is_integer(b) do
     last = if ex, do: b - 1, else: b
     if last < a, do: (_ = r; 0), else: div((a + last) * (last - a + 1), 2)
   end
 
-  defp rng({:range, a, b, ex}, "step", [s], blk, env) do
+  defp rng({:range, a, b, ex}, :step, _, [s], blk, env) do
     xs = Enum.take_while(Stream.iterate(a, &(&1 + s)), &if(ex, do: &1 < b, else: &1 <= b))
     if blk, do: (Enum.each(xs, &yield1(blk, &1, env)); {:range, a, b, ex}), else: xs
   end
 
-  defp rng({:range, a, b, ex}, "inspect", [], _, env),
+  defp rng({:range, a, b, ex}, :inspect, _, [], _, env),
     do: if(a == nil, do: "", else: insp(a, env)) <> if(ex, do: "...", else: "..") <> if(b == nil, do: "", else: insp(b, env))
 
-  defp rng({:range, a, b, ex}, "to_s", [], _, env),
+  defp rng({:range, a, b, ex}, :to_s, _, [], _, env),
     do: str(a, env) <> if(ex, do: "...", else: "..") <> if(b == nil, do: "", else: str(b, env))
 
-  defp rng(r, "each", [], blk, env) when blk != nil, do: (arr(Values.to_list(r), "each", [], blk, env); r)
-  defp rng(r, n, [], _, _) when n in ["to_a", "entries"], do: Values.to_list(r)
-  defp rng(r, n, args, blk, env) when n in ["==", "!=", "class", "is_a?", "nil?", "hash", "frozen?", "then", "tap", "send", "public_send", "__send__", "method", "instance_of?", "kind_of?", "respond_to?", "!"],
-    do: generic(r, n, args, blk, env)
+  defp rng(r, :each, _, [], blk, env) when blk != nil, do: (arr(Values.to_list(r), :each, "each", [], blk, env); r)
+  defp rng(r, n__m, _n, [], _, _) when n__m in [:to_a, :entries], do: Values.to_list(r)
+  defp rng(r, n__m, n, args, blk, env) when n__m in [:"==", :"!=", :class, :is_a?, :nil?, :hash, :frozen?, :then, :tap, :send, :public_send, :__send__, :method, :instance_of?, :kind_of?, :respond_to?, :"!"],
+    do: generic(r, n__m, n, args, blk, env)
 
-  defp rng(r, n, args, blk, env), do: arr(Values.to_list(r), n, args, blk, env)
+  defp rng(r, n__m, n, args, blk, env), do: arr(Values.to_list(r), n__m, n, args, blk, env)
 
   # --- Proc --------------------------------------------------------------
-  defp prc(pr, n, args, _, env) when n in ["call", "()", "yield", "[]", "==="], do: I.call_block(pr, args, env)
-  defp prc(f, ">>", [g], _, _), do: {:compose, f, g}
-  defp prc(f, "<<", [g], _, _), do: {:compose, g, f}
-  defp prc(pr, "to_proc", [], _, _), do: pr
-  defp prc(f, "lambda?", [], _, _) when not is_struct(f), do: match?({:symproc, _}, f)
-  defp prc(_, "source_location", [], _, _), do: nil
-  defp prc(%Proc{lambda: l}, "lambda?", [], _, _), do: l
+  defp prc(r, n, args, blk, env), do: prc(r, ma(n), n, args, blk, env)
 
-  defp prc(%Proc{params: ps} = pr, "arity", [], _, _) do
+  defp prc(pr, n__m, _n, args, _, env) when n__m in [:call, :"()", :yield, :"[]", :"==="], do: I.call_block(pr, args, env)
+  defp prc(f, :">>", _, [g], _, _), do: {:compose, f, g}
+  defp prc(f, :"<<", _, [g], _, _), do: {:compose, g, f}
+  defp prc(pr, :to_proc, _, [], _, _), do: pr
+  defp prc(f, :lambda?, _, [], _, _) when not is_struct(f), do: match?({:symproc, _}, f)
+  defp prc(_, :source_location, _, [], _, _), do: nil
+  defp prc(%Proc{lambda: l}, :lambda?, _, [], _, _), do: l
+
+  defp prc(%Proc{params: ps} = pr, :arity, _, [], _, _) do
     n = length(ps.req)
     req_kw? = Enum.any?(ps.kw, &match?({_, :required}, &1))
     n = if req_kw?, do: n + 1, else: n
@@ -2446,7 +2478,7 @@ defmodule Corundum.Builtins do
     if ps.rest != nil or ((ps.opt != [] or opt_kw?) and (pr.lambda or (n > 0 and ps.opt != []))), do: -n - 1, else: n
   end
 
-  defp prc(%Proc{params: ps} = pr, "parameters", [], _, _) do
+  defp prc(%Proc{params: ps} = pr, :parameters, _, [], _, _) do
     name = fn k, n -> [{:sym, k}, {:sym, n}] end
 
     Enum.map(ps.req, &name.(if(pr.lambda, do: "req", else: "opt"), &1)) ++
@@ -2457,18 +2489,18 @@ defmodule Corundum.Builtins do
       if(ps.block, do: [name.("block", ps.block)], else: [])
   end
   # a compiled block doesn't keep its parameter list: arity unknown, as for |*a|
-  defp prc(f, "arity", [], _, _) when is_function(f), do: -1
-  defp prc(%Proc{lambda: true}, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Proc (lambda)>"
-  defp prc(_, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Proc>"
+  defp prc(f, :arity, _, [], _, _) when is_function(f), do: -1
+  defp prc(%Proc{lambda: true}, n__m, _n, [], _, _) when n__m in [:inspect, :to_s], do: "#<Proc (lambda)>"
+  defp prc(_, n__m, _n, [], _, _) when n__m in [:inspect, :to_s], do: "#<Proc>"
 
-  defp prc(pr, "curry", [], _, _) do
+  defp prc(pr, :curry, _, [], _, _) do
     case pr do
       %Proc{params: %{req: req}} when length(req) > 1 -> curry(pr, length(req), [])
       _ -> pr
     end
   end
 
-  defp prc(pr, n, args, blk, env), do: generic(pr, n, args, blk, env)
+  defp prc(pr, n__m, n, args, blk, env), do: generic(pr, n__m, n, args, blk, env)
 
   # A curried proc is itself a Proc whose body is a native continuation.
   defp curry(pr, arity, acc) do
@@ -2484,9 +2516,11 @@ defmodule Corundum.Builtins do
   end
 
   # --- Future ------------------------------------------------------------
-  defp future(f, n, [], _, _) when n in ["value", "await", "join"], do: await(f)
-  defp future(_, n, [], _, _) when n in ["inspect", "to_s"], do: "#<Future>"
-  defp future(f, n, args, blk, env), do: generic(f, n, args, blk, env)
+  defp future(r, n, args, blk, env), do: future(r, ma(n), n, args, blk, env)
+
+  defp future(f, n__m, _n, [], _, _) when n__m in [:value, :await, :join], do: await(f)
+  defp future(_, n__m, _n, [], _, _) when n__m in [:inspect, :to_s], do: "#<Future>"
+  defp future(f, n__m, n, args, blk, env), do: generic(f, n__m, n, args, blk, env)
 
   defp clamp(r, lo, hi, env) do
     cond do
@@ -2497,9 +2531,11 @@ defmodule Corundum.Builtins do
   end
 
   # --- Objects (user classes & exceptions) --------------------------------
-  defp obj(o, "with", [], _, _), do: o
+  defp obj(r, n, args, blk, env), do: obj(r, ma(n), n, args, blk, env)
 
-  defp obj(o, "with", [{:hash, pairs}], _, _) do
+  defp obj(o, :with, _, [], _, _), do: o
+
+  defp obj(o, :with, _, [{:hash, pairs}], _, _) do
     Enum.reduce(pairs, o, fn {{:sym, k}, v}, acc ->
       iv = String.to_atom("@" <> k)
 
@@ -2509,38 +2545,38 @@ defmodule Corundum.Builtins do
     end)
   end
 
-  defp obj(%Obj{ivars: iv}, "to_h", [], _, _),
+  defp obj(%Obj{ivars: iv}, :to_h, _, [], _, _),
     do: {:hash, Enum.map(iv, fn {k, v} -> {{:sym, String.trim_leading(Atom.to_string(k), "@")}, v} end)}
 
-  defp obj(%Obj{ivars: iv}, "instance_variables", [], _, _), do: iv |> Corundum.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
-  defp obj(%Obj{ivars: iv}, "instance_variable_get", [n], _, _), do: Corundum.Holder.get(iv, String.to_atom(const_str(n)))
+  defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> Corundum.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
+  defp obj(%Obj{ivars: iv}, :instance_variable_get, _, [n], _, _), do: Corundum.Holder.get(iv, String.to_atom(const_str(n)))
 
   # Module.new / Class.new without a constant: anonymous
-  defp obj(%Obj{class: c}, "name", [], _, _) when c in ["Module", "Class"], do: nil
+  defp obj(%Obj{class: c}, :name, _, [], _, _) when c in ["Module", "Class"], do: nil
 
-  defp obj(%Obj{} = o, "cause", [], _, env) do
-    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:__cause], else: generic(o, "cause", [], nil, env)
+  defp obj(%Obj{} = o, :cause, _, [], _, env) do
+    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:__cause], else: generic(o, :cause, "cause", [], nil, env)
   end
 
-  defp obj(%Obj{ivars: iv}, n, [], _, _) when n in ["backtrace", "backtrace_locations"] and is_map_key(iv, :__backtrace), do: iv.__backtrace
-  defp obj(%Obj{} = o, "exception", args, _, env) when length(args) < 2 do
+  defp obj(%Obj{ivars: iv}, n__m, _n, [], _, _) when n__m in [:backtrace, :backtrace_locations] and is_map_key(iv, :__backtrace), do: iv.__backtrace
+  defp obj(%Obj{} = o, :exception, _, args, _, env) when length(args) < 2 do
     cond do
-      not Values.is_a?(o, "Exception", env.program) -> generic(o, "exception", args, nil, env)
+      not Values.is_a?(o, "Exception", env.program) -> generic(o, :exception, "exception", args, nil, env)
       args == [] -> o
       true -> exc_put(o, :"@message", hd(args))
     end
   end
 
   # frames aren't kept as Ruby lines: none, until set_backtrace gives some
-  defp obj(%Obj{} = o, n, [], _, env) when n in ["backtrace", "backtrace_locations"] do
-    if Values.is_a?(o, "Exception", env.program), do: [], else: generic(o, n, [], nil, env)
+  defp obj(%Obj{} = o, n__m, n, [], _, env) when n__m in [:backtrace, :backtrace_locations] do
+    if Values.is_a?(o, "Exception", env.program), do: [], else: generic(o, n__m, n, [], nil, env)
   end
 
-  defp obj(%Obj{} = o, n, [], _, env) when n in ["message", "full_message"] do
-    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, n, [], nil, env)
+  defp obj(%Obj{} = o, n__m, n, [], _, env) when n__m in [:message, :full_message] do
+    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, n__m, n, [], nil, env)
   end
 
-  defp obj(o, op, [x], _, env) when op in ~w(< > <= >=) do
+  defp obj(o, op__m, op, [x], _, env) when op__m in ~w(< > <= >=)a do
     if I.user_method(o, "<=>", env.program, false) do
       c = I.compare(o, x, env)
 
@@ -2551,15 +2587,15 @@ defmodule Corundum.Builtins do
         ">=" -> c >= 0
       end
     else
-      generic(o, op, [x], nil, env)
+      generic(o, op__m, op, [x], nil, env)
     end
   end
 
   # a connection's state isn't something to print (and may refer back to it)
-  defp obj(%Obj{ivars: %{__holder__: _}} = o, "inspect", [], _, _), do: "#<#{o.class}>"
-  defp obj(%Obj{ivars: %{__holder__: _}} = o, n, [], _, _) when n in ["dup", "clone"], do: Corundum.Holder.dup(o)
+  defp obj(%Obj{ivars: %{__holder__: _}} = o, :inspect, _, [], _, _), do: "#<#{o.class}>"
+  defp obj(%Obj{ivars: %{__holder__: _}} = o, n__m, _n, [], _, _) when n__m in [:dup, :clone], do: Corundum.Holder.dup(o)
 
-  defp obj(%Obj{} = o, "inspect", [], _, env) do
+  defp obj(%Obj{} = o, :inspect, _, [], _, env) do
     if Values.is_a?(o, "Exception", env.program) do
       "#<#{o.class}: #{o.ivars[:"@message"]}>"
     else
@@ -2575,19 +2611,19 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp obj(%Obj{} = o, "to_s", [], _, env) do
+  defp obj(%Obj{} = o, :to_s, _, [], _, env) do
     if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: "#<#{o.class}>"
   end
 
   # Enumerable in a user class: the elements its `each` yields, then Array's version
-  defp obj(%Obj{} = o, n, args, blk, env) when n != "each" do
+  defp obj(%Obj{} = o, n__m, n, args, blk, env) when n__m != :each do
     if Corundum.MethodTables.responds?("Enumerable", n) and Values.is_a?(o, "Enumerable", env.program) and
          I.user_method(o, "each", env.program, false) != nil,
-       do: arr(enum_items(o, env), n, args, blk, env),
-       else: generic(o, n, args, blk, env)
+       do: arr(enum_items(o, env), n__m, n, args, blk, env),
+       else: generic(o, n__m, n, args, blk, env)
   end
 
-  defp obj(o, n, args, blk, env), do: generic(o, n, args, blk, env)
+  defp obj(o, n__m, n, args, blk, env), do: generic(o, n__m, n, args, blk, env)
 
   defp obj_range(a, b, ex, env) do
     Stream.iterate(a, &I.call(&1, "succ", [], nil, nil, env))
@@ -2621,45 +2657,47 @@ defmodule Corundum.Builtins do
 
   # --- Anything -----------------------------------------------------------
   # `subscriber.public_methods(false)`: its class's instance methods
-  defp generic(%Obj{class: c}, m, args, blk, env) when m in ["methods", "public_methods"],
-    do: klass(c, "instance_methods", if(args == [false], do: [false], else: []), blk, env)
+  defp generic(r, n, args, blk, env), do: generic(r, ma(n), n, args, blk, env)
 
-  defp generic(r, "==", [o], _, _), do: r == o
-  defp generic(r, "!=", [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
-  defp generic(r, "!", [], _, _), do: not t?(r)
-  defp generic(r, n, [o], _, _) when n in ["eql?", "equal?"], do: r === o
-  defp generic(r, "===", [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
-  defp generic(r, "=~", [_], _, _), do: (_ = r; nil)
-  defp generic({:class, c}, "class", [], _, env), do: {:class, if(Values.module?(c, env.program), do: "Module", else: "Class")}
-  defp generic(r, "class", [], _, _), do: {:class, Values.class_of(r)}
+  defp generic(%Obj{class: c}, m__m, _m, args, blk, env) when m__m in [:methods, :public_methods],
+    do: klass(c, :instance_methods, "instance_methods", if(args == [false], do: [false], else: []), blk, env)
+
+  defp generic(r, :"==", _, [o], _, _), do: r == o
+  defp generic(r, :"!=", _, [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
+  defp generic(r, :"!", _, [], _, _), do: not t?(r)
+  defp generic(r, n__m, _n, [o], _, _) when n__m in [:eql?, :equal?], do: r === o
+  defp generic(r, :"===", _, [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
+  defp generic(r, :"=~", _, [_], _, _), do: (_ = r; nil)
+  defp generic({:class, c}, :class, _, [], _, env), do: {:class, if(Values.module?(c, env.program), do: "Module", else: "Class")}
+  defp generic(r, :class, _, [], _, _), do: {:class, Values.class_of(r)}
   # a class is an instance of its own and its superclasses' singleton classes
-  defp generic({:class, k}, n, [{:class, "#<Class:" <> c}], _, env) when n in ["is_a?", "kind_of?"],
+  defp generic({:class, k}, n__m, _n, [{:class, "#<Class:" <> c}], _, env) when n__m in [:is_a?, :kind_of?],
     do: defining(k, env, &(&1.name <> ">" == c)) != nil
 
-  defp generic(r, n, [{:class, c}], _, env) when n in ["is_a?", "kind_of?"], do: Values.is_a?(r, c, env.program)
-  defp generic(r, "instance_of?", [{:class, c}], _, _), do: Values.class_of(r) == c
-  defp generic(r, "nil?", [], _, _), do: r == nil
+  defp generic(r, n__m, _n, [{:class, c}], _, env) when n__m in [:is_a?, :kind_of?], do: Values.is_a?(r, c, env.program)
+  defp generic(r, :instance_of?, _, [{:class, c}], _, _), do: Values.class_of(r) == c
+  defp generic(r, :nil?, _, [], _, _), do: r == nil
   # objects change through their methods (rebinding the receiver), so code
   # guarding a mutation with `raise FrozenError if frozen?` must see them as
   # not frozen; plain values (strings, numbers, collections) are
-  defp generic(%Obj{}, "frozen?", [], _, _), do: false
-  defp generic(r, "frozen?", [], _, _), do: (_ = r; true)
-  defp generic(r, n, [], _, _) when n in ["freeze", "dup", "clone", "itself"], do: r
-  defp generic(r, n, [], blk, env) when n in ["then", "yield_self"] and blk != nil, do: yield1(blk, r, env)
-  defp generic(r, "tap", [], blk, env) when blk != nil, do: (yield1(blk, r, env); r)
-  defp generic(r, n, [], _, _) when n in ["hash", "object_id", "__id__"], do: :erlang.phash2(r)
-  defp generic(r, "respond_to?", [m | rest], blk, env) when is_binary(m), do: generic(r, "respond_to?", [{:sym, m} | rest], blk, env)
+  defp generic(%Obj{}, :frozen?, _, [], _, _), do: false
+  defp generic(r, :frozen?, _, [], _, _), do: (_ = r; true)
+  defp generic(r, n__m, _n, [], _, _) when n__m in [:freeze, :dup, :clone, :itself], do: r
+  defp generic(r, n__m, _n, [], blk, env) when n__m in [:then, :yield_self] and blk != nil, do: yield1(blk, r, env)
+  defp generic(r, :tap, _, [], blk, env) when blk != nil, do: (yield1(blk, r, env); r)
+  defp generic(r, n__m, _n, [], _, _) when n__m in [:hash, :object_id, :__id__], do: :erlang.phash2(r)
+  defp generic(r, :respond_to?, _, [m | rest], blk, env) when is_binary(m), do: generic(r, :respond_to?, "respond_to?", [{:sym, m} | rest], blk, env)
 
-  defp generic(%Obj{} = r, "respond_to?", [{:sym, m} | rest], _, env) do
+  defp generic(%Obj{} = r, :respond_to?, _, [{:sym, m} | rest], _, env) do
     (I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))) or
       (t?(List.first(rest)) and I.user_method(r, m, env.program, true) != nil) or
       (I.user_method(r, "respond_to_missing?", env.program, false) != nil and
          t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
   end
 
-  defp generic(r, "respond_to?", [{:sym, m} | _], _, env), do: I.responds?(r, m, env)
+  defp generic(r, :respond_to?, _, [{:sym, m} | _], _, env), do: I.responds?(r, m, env)
   # enum_for(:each_pair, …): what the method yields, collected (so it must end)
-  defp generic(r, n, args, _, env) when n in ["enum_for", "to_enum"] do
+  defp generic(r, n__m, _n, args, _, env) when n__m in [:enum_for, :to_enum] do
     {m, rest} = case args do
       [] -> {"each", []}
       [m | rest] -> {const_str(m), rest}
@@ -2679,14 +2717,14 @@ defmodule Corundum.Builtins do
 
   # obj.method(:name): a Method object. Objects are values, so it holds a copy of
   # obj: calling a mutating method through it doesn't change the original.
-  defp generic(r, "method", [m], _, _) when is_binary(m) or is_tuple(m), do: {:method, r, if(is_binary(m), do: m, else: elem(m, 1))}
+  defp generic(r, :method, _, [m], _, _) when is_binary(m) or is_tuple(m), do: {:method, r, if(is_binary(m), do: m, else: elem(m, 1))}
 
-  defp generic(r, n, [m | rest], blk, env) when n in ["send", "public_send", "__send__"] and is_binary(m),
-    do: generic(r, n, [{:sym, m} | rest], blk, env)
+  defp generic(r, n__m, n, [m | rest], blk, env) when n__m in [:send, :public_send, :__send__] and is_binary(m),
+    do: generic(r, n__m, n, [{:sym, m} | rest], blk, env)
 
   # keywords reach here folded into a trailing Hash: passed on as keywords (a
   # method without keyword parameters takes them back as a trailing Hash)
-  defp generic(r, n, [{:sym, m} | rest], blk, env) when n in ["send", "public_send", "__send__"] do
+  defp generic(r, n__m, _n, [{:sym, m} | rest], blk, env) when n__m in [:send, :public_send, :__send__] do
     case List.last(rest) do
       {:hash, [_ | _] = pairs} ->
         if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)),
@@ -2698,41 +2736,41 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp generic(r, "<=>", [o], _, _), do: if(r == o, do: 0, else: nil)
-  defp generic(nil, "to_s", [], _, _), do: ""
-  defp generic(nil, "to_a", [], _, _), do: []
-  defp generic(nil, "to_i", [], _, _), do: 0
-  defp generic(nil, "to_f", [], _, _), do: 0.0
-  defp generic(nil, "to_h", [], _, _), do: {:hash, []}
-  defp generic(nil, "inspect", [], _, _), do: "nil"
-  defp generic(b, n, [], _, _) when is_boolean(b) and n in ["to_s", "inspect"], do: to_string(b)
-  defp generic(b, "&", [o], _, _) when is_boolean(b), do: b and t?(o)
-  defp generic(b, "|", [o], _, _) when is_boolean(b), do: b or t?(o)
-  defp generic(b, "^", [o], _, _) when is_boolean(b), do: b != t?(o)
-  defp generic(nil, "&", [_], _, _), do: false
-  defp generic(nil, n, [o], _, _) when n in ["|", "^"], do: t?(o)
-  defp generic({:class, c}, n, [], _, _) when n in ["to_s", "inspect"], do: c
+  defp generic(r, :"<=>", _, [o], _, _), do: if(r == o, do: 0, else: nil)
+  defp generic(nil, :to_s, _, [], _, _), do: ""
+  defp generic(nil, :to_a, _, [], _, _), do: []
+  defp generic(nil, :to_i, _, [], _, _), do: 0
+  defp generic(nil, :to_f, _, [], _, _), do: 0.0
+  defp generic(nil, :to_h, _, [], _, _), do: {:hash, []}
+  defp generic(nil, :inspect, _, [], _, _), do: "nil"
+  defp generic(b, n__m, _n, [], _, _) when is_boolean(b) and n__m in [:to_s, :inspect], do: to_string(b)
+  defp generic(b, :"&", _, [o], _, _) when is_boolean(b), do: b and t?(o)
+  defp generic(b, :"|", _, [o], _, _) when is_boolean(b), do: b or t?(o)
+  defp generic(b, :"^", _, [o], _, _) when is_boolean(b), do: b != t?(o)
+  defp generic(nil, :"&", _, [_], _, _), do: false
+  defp generic(nil, n__m, _n, [o], _, _) when n__m in [:"|", :"^"], do: t?(o)
+  defp generic({:class, c}, n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: c
 
   # the core (Kernel/Object) method, past the class's own (see Lower:
   # `define_method(:x, Kernel.instance_method(:y))`)
-  defp generic(r, "__object_send", [{:sym, m} | rest], blk, env), do: call(r, m, rest, blk, env)
-  defp generic(_, "__corundum_undef", [], _, _), do: :__corundum_undef__
-  defp generic(_, "__corundum_undef?", [x], _, _), do: x === :__corundum_undef__
+  defp generic(r, :__object_send, _, [{:sym, m} | rest], blk, env), do: call(r, m, rest, blk, env)
+  defp generic(_, :__corundum_undef, _, [], _, _), do: :__corundum_undef__
+  defp generic(_, :__corundum_undef?, _, [x], _, _), do: x === :__corundum_undef__
 
   # method_missing / respond_to_missing? in a user class
-  defp generic(_, "respond_to_missing?", [_ | _], _, _), do: false
+  defp generic(_, :respond_to_missing?, _, [_ | _], _, _), do: false
 
-  defp generic(%Obj{} = r, n, args, blk, env) when n != "method_missing" do
+  defp generic(%Obj{} = r, n__m, n, args, blk, env) when n__m != :method_missing do
     if I.user_method(r, "method_missing", env.program, false),
       do: I.call(r, "method_missing", [{:sym, n} | args], nil, blk, env),
       else: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
   end
 
   # `super` from a class's own method_missing: the method that was missing
-  defp generic(r, "method_missing", [{:sym, n} | _], _, _),
+  defp generic(r, :method_missing, _, [{:sym, n} | _], _, _),
     do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
 
-  defp generic(r, n, _args, _blk, _env),
+  defp generic(r, _n__m, n, _args, _blk, _env),
     do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
 
   # ===================================================================

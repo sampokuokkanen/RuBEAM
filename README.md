@@ -465,11 +465,14 @@ been done so far:
   | `GET /posts/3` | 866 | 143 |
   | `GET /posts` | 1,545 | 190 |
 
-  A loaded row costs about 27 µs here against 5 µs, and calls into core methods are part of why:
-  `Builtins` matches a method's name against one clause after another, so reaching `size` on an
-  Array costs about 180 ns (`each`, near the top, 15). The calls Rails makes most are answered
-  first (`first`, `any?`, `nil?`, `to_s`, `Hash#[]`/`key?`/`fetch`: 180 → 30 ns); `/posts` 2–4%
-  faster.
+  A loaded row costs about 27 µs here against 5 µs, and calls into core methods were part of why:
+  `Builtins` matched a method's name, a string, against one clause after another, so reaching
+  `size` on an Array cost about 180 ns (`each`, near the top, 15). The calls Rails makes most are
+  answered first (`first`, `any?`, `nil?`, `to_s`, `Hash#[]`/`key?`/`fetch`: 180 → 30 ns), and the
+  per-type functions (`arr`, `string`, `num`, `hsh`, `klass`, `generic`, …) select their clause
+  on the name as an atom, which the VM jumps on: any method 55–80 ns (`join` 580 → 300), the
+  conversion (`binary_to_existing_atom`, about 35 ns) included. Bodies still get the name as a
+  string. Together, `/posts` 4–6% faster.
 
 - **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
   instance method that can't change its object, so the write was lost: every
