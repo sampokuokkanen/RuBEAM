@@ -1032,14 +1032,24 @@ defmodule Corundum.Runtime do
     else
       RubyError.raise!(
         "RuntimeError",
-        if String.starts_with?(to_string(iv), "@") do
-          "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: every value the program " <>
-            "assigns #{iv} is of a class whose #{name} changes nothing. Something set #{iv} another way (instance_variable_set " <>
-            "with a computed name?), or an RBS comment (`#: T`) gives it a type it doesn't have; assign it with a plain `#{iv} = …` " <>
-            "or correct the comment"
-        else
-          "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: the method's RBS comment " <>
-            "(`#: (…) -> …`) gives parameter #{iv} a type whose #{name} changes nothing. Correct the comment"
+        cond do
+          String.starts_with?(to_string(iv), "@") ->
+            "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: every value the program " <>
+              "assigns #{iv} is of a class whose #{name} changes nothing. Something set #{iv} another way (instance_variable_set " <>
+              "with a computed name?), or an RBS comment (`#: T`) gives it a type it doesn't have; assign it with a plain `#{iv} = …` " <>
+              "or correct the comment"
+
+          String.match?(to_string(iv), ~r/^[A-Z]/) ->
+            "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: every value the program " <>
+              "assigns #{iv} is of a class whose #{name} changes nothing. Something set it another way (const_set?)"
+
+          iv == "self" ->
+            "#{name} changed self (a #{Values.class_of(r)}), but was compiled as a read: no class of the program that it can be " <>
+              "has a #{name} that changes it. Define #{name} in the class itself, not at run time (define_method, class_eval)"
+
+          true ->
+            "#{iv}.#{name} changed #{iv} (a #{Values.class_of(r)}), but was compiled as a read: the method's RBS comment " <>
+              "(`#: (…) -> …`) gives parameter #{iv} a type whose #{name} changes nothing. Correct the comment"
         end
       )
     end

@@ -5014,19 +5014,24 @@ defmodule Corundum.Compiler do
 
   # (the resolver is made where it's used: a closure over the class table in
   # ctx would be copied with it, unshared, wherever ctx goes)
-  defp typed_read?(%{"receiver" => %{"type" => rt}, "block" => nil} = n, %{ityping: t} = ctx)
-       when t != nil and ctx.class != nil and rt in ["instance_variable_read_node", "local_variable_read_node"],
+  defp typed_read?(%{"receiver" => r, "block" => nil} = n, %{ityping: t} = ctx)
+       when t != nil and ctx.class != nil and
+              (r == nil or :erlang.map_get("type", r) in ["instance_variable_read_node", "local_variable_read_node", "self_node", "constant_read_node"]),
        do: Corundum.Mutation.typed_effect(n, %{ivars: t.ivars, resolve: ivar_resolver(ctx.classes)}, t.effects, ctx.class, ctx.def_key) == {false, []}
 
   defp typed_read?(_, _), do: false
 
   defp c_typed_ivar_call(n, ctx) do
     name = n["name"]
-    iv = n["receiver"]["name"]
+    # (a bare `empty?` in `class String` is a call on self)
+    n = if n["receiver"] == nil, do: Map.put(n, "receiver", %{"type" => "self_node", "line" => n["line"]}), else: n
+    iv = n["receiver"]["name"] || "self"
 
     types =
       case n["receiver"] do
         %{"type" => "instance_variable_read_node"} -> Corundum.Compiler.IvarTypes.type_of(ctx.ityping.ivars, ctx.class, iv)
+        %{"type" => "self_node"} -> Corundum.Compiler.IvarTypes.self_type(ctx.ityping.ivars, ctx.class)
+        %{"type" => "constant_read_node"} -> Corundum.Compiler.IvarTypes.const_type(ctx.ityping.ivars, ctx.class, iv)
         _ -> Corundum.Compiler.IvarTypes.param_type(ctx.ityping.ivars, ctx.class, ctx.def_key, iv)
       end
 
@@ -5055,7 +5060,11 @@ defmodule Corundum.Compiler do
     core =
       for {c, guard} <- [{"Hash", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash])},
                          {"Array", quote(do: is_list(unquote(x)))},
-                         {"String", quote(do: is_binary(unquote(x)))}],
+                         {"String", quote(do: is_binary(unquote(x)))},
+                         {"Regexp", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) == :regex)},
+                         {"Symbol", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) == :sym)},
+                         {"Integer", quote(do: is_integer(unquote(x)))},
+                         {"Float", quote(do: is_float(unquote(x)))}],
           MapSet.member?(types, c),
           resolve.(c, name) == :builtin and not Corundum.Builtins.mutator?(name) do
         quote(do: (unquote(x) when unquote(guard) -> unquote(core_typed(c, name, x, aq, kw, cargs))))

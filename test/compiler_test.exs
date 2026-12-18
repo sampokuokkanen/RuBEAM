@@ -598,6 +598,27 @@ defmodule CompilerTest do
     assert out == "[\"y\", \"x\", \"z\"]\nthrough expects (Table, Integer) -> untyped, got (Memo, Integer)\n"
   end
 
+  test "self in a core class's methods and constants assigned literals are typed: calls on them are reads" do
+    {out, _} =
+      run_source("""
+      class Memo
+        def initialize = (@c = nil)
+        def empty? = (@c ||= true)
+        def match?(x) = (@c ||= x; true)
+      end
+      class String
+        SPACES = /\\A\\s*\\z/
+        def my_blank? = empty? || SPACES.match?(self)
+      end
+      class Array
+        def second_or_nil = size > 1 ? self[1] : nil
+      end
+      p ["".my_blank?, "  ".my_blank?, "a".my_blank?, [1, 2].second_or_nil, [1].second_or_nil, Memo.new.empty?]
+      """)
+
+    assert out == "[true, true, false, 2, nil, true]\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

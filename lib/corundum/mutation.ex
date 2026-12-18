@@ -144,9 +144,9 @@ defmodule Corundum.Mutation do
   """
   def typed_effect(call, typing, effects, owner, defk \\ nil)
 
-  def typed_effect(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => rt} = r}, typing, effects, owner, defk)
-      when typing != nil and owner != nil and rt in ["instance_variable_read_node", "local_variable_read_node"] do
-    case recv_type(r, typing, owner, defk) do
+  def typed_effect(%{"type" => "call_node", "name" => name, "receiver" => r}, typing, effects, owner, defk)
+      when typing != nil and owner != nil do
+    case recv_type(r, name, typing, owner, defk) do
       %MapSet{} = classes ->
         classes
         |> Enum.reduce_while({false, []}, fn c, {s, io} ->
@@ -170,13 +170,28 @@ defmodule Corundum.Mutation do
 
   def typed_effect(_, _, _, _, _), do: nil
 
-  defp recv_type(%{"type" => "instance_variable_read_node", "name" => iv}, typing, owner, _),
+  defp recv_type(%{"type" => "instance_variable_read_node", "name" => iv}, _, typing, owner, _),
     do: Corundum.Compiler.IvarTypes.type_of(typing.ivars, owner, iv)
 
-  defp recv_type(%{"type" => "local_variable_read_node", "name" => p}, typing, owner, defk) when defk != nil,
+  defp recv_type(%{"type" => "local_variable_read_node", "name" => p}, _, typing, owner, defk) when defk != nil,
     do: Corundum.Compiler.IvarTypes.param_type(typing.ivars, owner, defk, p)
 
-  defp recv_type(_, _, _, _), do: nil
+  # self in a core value class's method (`class String; def blank? = empty? || …`).
+  # A name no class of the program defines must be the core class's own: a bare
+  # `format(…)` is Kernel's, which isn't typed
+  defp recv_type(r, name, typing, owner, _) when r == nil or :erlang.map_get("type", r) == "self_node" do
+    with %MapSet{} = t <- Corundum.Compiler.IvarTypes.self_type(typing.ivars, owner),
+         true <- typing.resolve.(owner, name) != :builtin or Corundum.MethodTables.responds?(owner, name) == true do
+      t
+    else
+      _ -> nil
+    end
+  end
+
+  defp recv_type(%{"type" => "constant_read_node", "name" => c}, _, typing, owner, _),
+    do: Corundum.Compiler.IvarTypes.const_type(typing.ivars, owner, c)
+
+  defp recv_type(_, _, _, _, _), do: nil
 
   defp typed_effect(c) do
     case Process.get(@typing) do
@@ -343,20 +358,19 @@ defmodule Corundum.Mutation do
   defp self_mut_node?(%{"type" => t, "receiver" => %{"type" => "instance_variable_read_node"}}, _) when t in @index_writes,
     do: true
 
-  defp self_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => t}} = c, info) when t in ["instance_variable_read_node", "local_variable_read_node"] do
+  defp self_mut_node?(%{"type" => "call_node"} = c, info) do
     case typed_effect(c) do
       nil ->
         untyped_self_mut?(c, info)
 
-      # (the receiver changing is self changing only when it's self's ivar)
+      # (the receiver changing is self changing only when it's self or its ivar)
       {s, inout} ->
-        (s and c["receiver"]["type"] == "instance_variable_read_node") or
+        (s and (c["receiver"] == nil or c["receiver"]["type"] in ["instance_variable_read_node", "self_node"])) or
           Enum.any?(inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1))) or
           (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1)))
     end
   end
 
-  defp self_mut_node?(%{"type" => "call_node"} = c, info), do: untyped_self_mut?(c, info)
   defp self_mut_node?(_, _), do: false
 
   defp untyped_self_mut?(%{"name" => name, "receiver" => r} = c, info) do
@@ -383,7 +397,7 @@ defmodule Corundum.Mutation do
        when t in @index_writes,
        do: true
 
-  defp local_mut_node?(%{"type" => "call_node", "receiver" => %{"type" => t} = r} = c, p, info) when t in ["instance_variable_read_node", "local_variable_read_node"] do
+  defp local_mut_node?(%{"type" => "call_node", "receiver" => r} = c, p, info) do
     case typed_effect(c) do
       nil -> untyped_local_mut?(c, p, info)
       {s, inout} -> (s and match?(%{"type" => "local_variable_read_node", "name" => ^p}, r)) or
@@ -392,7 +406,6 @@ defmodule Corundum.Mutation do
     end
   end
 
-  defp local_mut_node?(%{"type" => "call_node"} = c, p, info), do: untyped_local_mut?(c, p, info)
   defp local_mut_node?(_, _, _), do: false
 
   defp untyped_local_mut?(%{"name" => name, "receiver" => r} = c, p, info) do

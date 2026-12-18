@@ -257,6 +257,16 @@ the change. For `/posts` this is another 1.2% fewer reductions, not measurable i
 what the protocol still costs there is `Type::Integer#deserialize(value)` and its kind, whose
 parameters have no comment.
 
+**self and constants** are typed too. In a method of a core value class (`class String; def
+blank?`), self is that class or a subclass of it, so a bare `empty?` or `getbyte(0)` there is a read
+when no such class of the program changes anything in it (a name the program never defines must
+be the core class's own; a Kernel function like `format` stays untyped). A constant has the type of
+what's assigned it (`BLANK_RE = /…/` is a Regexp), looked up from the class's namespace outward.
+Neither shows in request time yet: ActiveSupport's `String#blank?` still counts as changing self
+through its rescue branch (`ENCODED_BLANKS[encoding].match?(self)`, an untyped receiver), and
+`Hash#blank?` because some Hash subclass's `empty?` changes it. They matter once parameters are typed
+from their callers, so that `Type::Integer#deserialize(value)` can see what `value.blank?` does.
+
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
 **without storing it**, because reads never mutate. `h[k] << x` does store.
 

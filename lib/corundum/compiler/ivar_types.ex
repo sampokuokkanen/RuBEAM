@@ -118,8 +118,53 @@ defmodule Corundum.Compiler.IvarTypes do
         {{owner, line, name}, for({p, terms} <- ts, (t = terms_type(terms, lex, env)) != :any, into: %{}, do: {p, t})}
       end
 
-    %{cells: cells, poison: poison, families: env.families, params: params}
+    # constants (Namespaces hoists them, by full name): what's assigned them, in
+    # the scope of their namespace
+    consts =
+      for %{"type" => "constant_write_node", "name" => full, "value" => v} <- stmts, reduce: %{} do
+        acc ->
+          lex = full |> String.split("::") |> Enum.drop(-1) |> prefixes()
+          Map.update(acc, full, ety(v, {lex, "Object", %{}}, cells, env), &join(&1, ety(v, {lex, "Object", %{}}, cells, env)))
+      end
+
+    %{cells: cells, poison: poison, families: env.families, params: params, desc: env.desc, consts: consts}
   end
+
+  # ["A::B", "A"] for ["A", "B"]
+  defp prefixes([]), do: []
+  defp prefixes(parts), do: [Enum.join(parts, "::") | prefixes(Enum.drop(parts, -1))]
+
+  @doc """
+  What constant `name` (as written) holds, read in methods of class `k`: looked
+  up from `k`'s namespace outward, as Ruby's lexical scope mostly does. A
+  MapSet, or nil when it isn't known (an inherited constant, one never
+  assigned, one assigned something untyped).
+  """
+  def const_type(%{consts: consts}, k, name) do
+    scopes = if is_binary(k), do: k |> String.split("::") |> prefixes(), else: []
+
+    Enum.find_value(scopes ++ [nil], fn
+      nil -> Map.fetch(consts, name)
+      s -> Map.fetch(consts, s <> "::" <> name)
+    end)
+    |> case do
+      {:ok, %MapSet{} = t} -> if MapSet.size(t) == 0, do: nil, else: t
+      _ -> nil
+    end
+  end
+
+  def const_type(_, _, _), do: nil
+
+  # core classes whose instances are values here: in their methods self is one
+  # (or an instance of a subclass)
+  @value_classes ~w(String Array Hash Integer Float Symbol)
+
+  @doc """
+  What self is in methods of class `k`, when `k` is a core value class
+  (`class String; def blank?`): the class and its subclasses. nil otherwise.
+  """
+  def self_type(%{desc: desc}, k) when k in @value_classes, do: MapSet.new([k | Map.get(desc, k, [])])
+  def self_type(_, _), do: nil
 
   @doc """
   What parameter `p` of the def `{line, name}` in class `k` holds, by the def's
