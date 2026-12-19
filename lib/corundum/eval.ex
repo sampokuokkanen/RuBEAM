@@ -75,7 +75,7 @@ defmodule Corundum.Eval do
           {res, diags} =
             Code.with_diagnostics(fn ->
               try do
-                {:beams, Corundum.Compiler.compile_one(quoted, file)}
+                {:beams, Corundum.Compiler.compile_one(Corundum.Compiler.pd_inline(quoted), file)}
               rescue
                 e -> {:error, e}
               end

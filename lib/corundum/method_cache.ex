@@ -1,4 +1,5 @@
 defmodule Corundum.MethodCache do
+  require Corundum.PD, as: PD
   @moduledoc """
   Where dynamic dispatch found a method, shared by all processes.
 
@@ -38,7 +39,7 @@ defmodule Corundum.MethodCache do
 
     # (this process's copy first: a lookup in the process dictionary costs a
     # fraction of one in the shared table, which copies the row out)
-    case Process.get(k) do
+    case PD.get(k) do
       {^v, found} ->
         found
 
@@ -60,7 +61,7 @@ defmodule Corundum.MethodCache do
   defp resolve(found, _, _, _), do: found
 
   defp keep(_t, k, v, found) do
-    Process.put(k, {v, found})
+    PD.put(k, {v, found})
     found
   end
 

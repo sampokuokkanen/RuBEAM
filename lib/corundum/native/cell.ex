@@ -1,4 +1,5 @@
 defmodule Corundum.Native.Cell do
+  require Corundum.PD, as: PD
   @moduledoc """
   A mutable slot with identity, for the few library spots that depend on
   aliasing: every copy of an object holding the cell's id sees the same
@@ -9,17 +10,17 @@ defmodule Corundum.Native.Cell do
 
   def new(v) do
     id = System.unique_integer([:positive])
-    Process.put({:corundum_cell, id}, v)
+    PD.put({:corundum_cell, id}, v)
     id
   end
 
-  def get(id), do: Process.get({:corundum_cell, id})
-  def set(id, v), do: (Process.put({:corundum_cell, id}, v); v)
+  def get(id), do: PD.get({:corundum_cell, id})
+  def set(id, v), do: (PD.put({:corundum_cell, id}, v); v)
 
   @doc "String append; returns the new length"
   def append(id, s) when is_binary(s) do
-    cur = Process.get({:corundum_cell, id}) || ""
-    Process.put({:corundum_cell, id}, cur <> s)
+    cur = PD.get({:corundum_cell, id}) || ""
+    PD.put({:corundum_cell, id}, cur <> s)
     nil
   end
 

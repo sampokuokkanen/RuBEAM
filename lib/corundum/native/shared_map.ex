@@ -1,4 +1,5 @@
 defmodule Corundum.Native.SharedMap do
+  require Corundum.PD, as: PD
   @moduledoc """
   The table behind `Concurrent::Map` (shims/concurrent/map.rb): an identity, as
   in Ruby, so a cache filled through one reference is full through all of them.
@@ -17,13 +18,13 @@ defmodule Corundum.Native.SharedMap do
   def new do
     :persistent_term.get(__MODULE__, nil) || start()
     id = make_ref()
-    Process.put({__MODULE__, id}, %{})
+    PD.put({__MODULE__, id}, %{})
     {:shared_map, id}
   end
 
   @doc "the value, or :__missing__"
   def get({:shared_map, id}, k) do
-    case Process.get({__MODULE__, id}) do
+    case PD.get({__MODULE__, id}) do
       nil ->
         case :persistent_term.get({__MODULE__, id, k}, nil) do
           {_, v} -> v
@@ -36,7 +37,7 @@ defmodule Corundum.Native.SharedMap do
   end
 
   def put({:shared_map, id}, k, v) do
-    case Process.get({__MODULE__, id}) do
+    case PD.get({__MODULE__, id}) do
       nil ->
         share(v)
         share(k)
@@ -56,10 +57,10 @@ defmodule Corundum.Native.SharedMap do
         end
 
       %{^k => {n, _}} = m ->
-        Process.put({__MODULE__, id}, %{m | k => {n, v}})
+        PD.put({__MODULE__, id}, %{m | k => {n, v}})
 
       m ->
-        Process.put({__MODULE__, id}, Map.put(m, k, {order(), v}))
+        PD.put({__MODULE__, id}, Map.put(m, k, {order(), v}))
     end
 
     v
@@ -80,7 +81,7 @@ defmodule Corundum.Native.SharedMap do
         nil
 
       v ->
-        case Process.get({__MODULE__, id}) do
+        case PD.get({__MODULE__, id}) do
           nil ->
             case :persistent_term.get({__MODULE__, id, k}, nil) do
               {n, _} ->
@@ -92,7 +93,7 @@ defmodule Corundum.Native.SharedMap do
             end
 
           m ->
-            Process.put({__MODULE__, id}, Map.delete(m, k))
+            PD.put({__MODULE__, id}, Map.delete(m, k))
         end
 
         v
@@ -102,14 +103,14 @@ defmodule Corundum.Native.SharedMap do
   def clear(sm), do: (Enum.each(keys(sm), &delete(sm, &1)); nil)
 
   def keys({:shared_map, id}) do
-    case Process.get({__MODULE__, id}) do
+    case PD.get({__MODULE__, id}) do
       nil -> :ets.select(table(), [{{{id, :_}, :"$1"}, [], [:"$1"]}])
       m -> m |> Enum.sort_by(fn {_, {n, _}} -> n end) |> Enum.map(&elem(&1, 0))
     end
   end
 
   def size({:shared_map, id} = sm) do
-    case Process.get({__MODULE__, id}) do
+    case PD.get({__MODULE__, id}) do
       nil -> length(keys(sm))
       m -> map_size(m)
     end
@@ -124,7 +125,7 @@ defmodule Corundum.Native.SharedMap do
   end
 
   defp walk({:shared_map, id}, seen) do
-    case Process.delete({__MODULE__, id}) do
+    case PD.delete({__MODULE__, id}) do
       nil ->
         seen
 

@@ -1,4 +1,5 @@
 defmodule Corundum.Native.View do
+  require Corundum.PD, as: PD
   @moduledoc """
   Output of compiled ERB templates (Corundum.Views): the output buffer's
   content is iodata, kept as the `@raw_buffer` of an ActionView::OutputBuffer
@@ -13,8 +14,8 @@ defmodule Corundum.Native.View do
   @doc "template text, as is"
   def text(%Obj{ivars: %{__holder__: id}}, bin) do
     k = {:corundum_holder, id}
-    st = Process.get(k)
-    Process.put(k, %{st | @raw => [st[@raw], bin]})
+    st = PD.get(k)
+    PD.put(k, %{st | @raw => [st[@raw], bin]})
     nil
   end
 
@@ -32,13 +33,13 @@ defmodule Corundum.Native.View do
   def out(buf, %Obj{class: "ActiveSupport::SafeBuffer", ivars: %{__value__: v} = iv}) when is_binary(v) and not is_map_key(iv, :"@html_unsafe"), do: put(buf, v)
 
   # another buffer (`<%= capture { } %>` returning one): its content as it is
-  def out(buf, %Obj{class: "ActionView::OutputBuffer", ivars: %{__holder__: id}}), do: put(buf, Process.get({:corundum_holder, id})[@raw])
+  def out(buf, %Obj{class: "ActionView::OutputBuffer", ivars: %{__holder__: id}}), do: put(buf, PD.get({:corundum_holder, id})[@raw])
   def out(_buf, _), do: false
 
   defp put(%Obj{ivars: %{__holder__: id}}, io) do
     k = {:corundum_holder, id}
-    st = Process.get(k)
-    Process.put(k, %{st | @raw => [st[@raw], io]})
+    st = PD.get(k)
+    PD.put(k, %{st | @raw => [st[@raw], io]})
     true
   end
 

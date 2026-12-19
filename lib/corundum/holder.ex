@@ -1,4 +1,5 @@
 defmodule Corundum.Holder do
+  require Corundum.PD, as: PD
   @moduledoc """
   Objects whose state lives outside the value: an internal tool for shims and
   patches, not a language feature. A class that includes `Corundum::Holder`
@@ -21,7 +22,7 @@ defmodule Corundum.Holder do
   @doc "The ivars map of a new holder-backed object."
   def new(ivars \\ %{}) do
     id = make_ref()
-    Process.put({:corundum_holder, id}, ivars)
+    PD.put({:corundum_holder, id}, ivars)
     %{__holder__: id}
   end
 
@@ -45,7 +46,7 @@ defmodule Corundum.Holder do
   def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
     case state_of(id) do
       %{^key => ^v} -> o
-      st -> (Process.put({:corundum_holder, id}, Map.put(st, key, v)); o)
+      st -> (PD.put({:corundum_holder, id}, Map.put(st, key, v)); o)
     end
   end
 
@@ -58,7 +59,7 @@ defmodule Corundum.Holder do
 
   @doc "put/3 of several ivars ([{key, value}], later ones win): one write"
   def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
-    Process.put({:corundum_holder, id}, :maps.merge(state_of(id), :maps.from_list(kvs)))
+    PD.put({:corundum_holder, id}, :maps.merge(state_of(id), :maps.from_list(kvs)))
     o
   end
 
@@ -66,7 +67,7 @@ defmodule Corundum.Holder do
 
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
     k = {:corundum_holder, id}
-    Process.put(k, Map.delete(state_of(id), key))
+    PD.put(k, Map.delete(state_of(id), key))
     o
   end
 
@@ -74,7 +75,7 @@ defmodule Corundum.Holder do
 
   def merge(%{__holder__: id} = iv, new) do
     k = {:corundum_holder, id}
-    Process.put(k, Map.merge(state_of(id), new))
+    PD.put(k, Map.merge(state_of(id), new))
     iv
   end
 
@@ -86,11 +87,11 @@ defmodule Corundum.Holder do
   def dup(%Obj{ivars: %{__holder__: _} = iv} = o), do: %{o | ivars: new(state(iv))}
 
   @doc "Forget an object's state (its handles read as empty)."
-  def release(%Obj{ivars: %{__holder__: id}}), do: (Process.delete({:corundum_holder, id}); nil)
+  def release(%Obj{ivars: %{__holder__: id}}), do: (PD.delete({:corundum_holder, id}); nil)
   def release(_), do: nil
 
   defp state_of(id) do
-    case Process.get({:corundum_holder, id}) do
+    case PD.get({:corundum_holder, id}) do
       nil -> :persistent_term.get({:corundum_holder, id}, %{})
       st -> st
     end
@@ -106,7 +107,7 @@ defmodule Corundum.Holder do
 
     for {id, st} <- collect(v, %{}) do
       :persistent_term.put({:corundum_holder, id}, st)
-      Process.delete({:corundum_holder, id})
+      PD.delete({:corundum_holder, id})
     end
 
     v
@@ -126,7 +127,7 @@ defmodule Corundum.Holder do
   process, for another one to `take/1`.
   """
   def give(%Obj{ivars: %{__holder__: root}} = v) do
-    case Process.delete({:corundum_held, root}) do
+    case PD.delete({:corundum_held, root}) do
       nil ->
         publish_base(v, root, @rebase_words)
         {v, %{}}
@@ -147,11 +148,11 @@ defmodule Corundum.Holder do
 
   @doc "Install what `give/1` returned in this process."
   def take({%Obj{ivars: %{__holder__: root}} = v, delta}) do
-    Process.put({:corundum_held, root}, :persistent_term.get({:corundum_base, root}))
+    PD.put({:corundum_held, root}, :persistent_term.get({:corundum_base, root}))
 
     for {id, {changed, dropped}} <- delta do
       st = :persistent_term.get({:corundum_holder, id}, %{}) |> Map.merge(changed) |> Map.drop(dropped)
-      Process.put({:corundum_holder, id}, st)
+      PD.put({:corundum_holder, id}, st)
     end
 
     v
@@ -159,8 +160,8 @@ defmodule Corundum.Holder do
 
   @doc "Remove v's state from this process for good (a connection that's closed)."
   def drop_held(%Obj{ivars: %{__holder__: root}} = v) do
-    case Process.delete({:corundum_held, root}) do
-      nil -> for {id, _} <- collect(v, %{}), do: Process.delete({:corundum_holder, id})
+    case PD.delete({:corundum_held, root}) do
+      nil -> for {id, _} <- collect(v, %{}), do: PD.delete({:corundum_holder, id})
       {ids, _} = held -> forget(held, changes(ids)); erase_base(v)
     end
 
@@ -185,11 +186,11 @@ defmodule Corundum.Holder do
     end
 
     # (a holder another owner published, like a route set, stays its own)
-    own = for {id, st} <- collect(v, %{}), id in old or Process.get({:corundum_holder, id}) != nil, do: {id, st}
+    own = for {id, st} <- collect(v, %{}), id in old or PD.get({:corundum_holder, id}) != nil, do: {id, st}
 
     for {id, st} <- own do
       :persistent_term.put({:corundum_holder, id}, st)
-      Process.delete({:corundum_holder, id})
+      PD.delete({:corundum_holder, id})
     end
 
     ids = Enum.map(own, &elem(&1, 0))
@@ -198,15 +199,15 @@ defmodule Corundum.Holder do
   end
 
   defp forget({ids, _}, delta) do
-    for id <- ids, do: Process.delete({:corundum_holder, id})
-    for {id, _} <- delta, do: Process.delete({:corundum_holder, id})
+    for id <- ids, do: PD.delete({:corundum_holder, id})
+    for {id, _} <- delta, do: PD.delete({:corundum_holder, id})
   end
 
   # id => {instance variables set since the base, those removed}
   defp changes(ids), do: Enum.reduce(ids, %{}, &changed/2)
 
   defp changed(id, delta) do
-    with false <- is_map_key(delta, id), st when st != nil <- Process.get({:corundum_holder, id}) do
+    with false <- is_map_key(delta, id), st when st != nil <- PD.get({:corundum_holder, id}) do
       base = :persistent_term.get({:corundum_holder, id}, %{})
       set = :maps.filter(fn k, v -> not match?(%{^k => ^v}, base) end, st)
       gone = for {k, _} <- base, not is_map_key(st, k), do: k
@@ -246,6 +247,6 @@ defmodule Corundum.Holder do
 
   # --- code generation -----------------------------------------------------
   @doc "Is the program being compiled one with holder classes?"
-  def mode, do: Process.get(:corundum_holders, false)
-  def mode(on?), do: Process.put(:corundum_holders, on?)
+  def mode, do: PD.get(:corundum_holders, false)
+  def mode(on?), do: PD.put(:corundum_holders, on?)
 end

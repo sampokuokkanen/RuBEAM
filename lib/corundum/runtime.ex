@@ -1,4 +1,5 @@
 defmodule Corundum.Runtime do
+  require Corundum.PD, as: PD
   @moduledoc """
   Support functions for compiled Corundum code. Fast paths live in the generated
   code itself; everything here is the slow/generic path, and it reuses the
@@ -171,7 +172,7 @@ defmodule Corundum.Runtime do
   # self (see Compiler.share_self). The box is the block's tuple of variables,
   # self last.
   def take_sbox(s) do
-    case Process.delete(:corundum_sbox) do
+    case PD.delete(:corundum_sbox) do
       {ref, ^s} -> ref
       _ -> nil
     end
@@ -180,18 +181,18 @@ defmodule Corundum.Runtime do
   def sbox_out(nil, _, _), do: nil
 
   def sbox_out(ref, s, pass?) do
-    case Process.get(ref) do
+    case PD.get(ref) do
       nil -> nil
       t ->
-        Process.put(ref, put_elem(t, tuple_size(t) - 1, s))
-        if pass?, do: Process.put(:corundum_sbox, {ref, s})
+        PD.put(ref, put_elem(t, tuple_size(t) - 1, s))
+        if pass?, do: PD.put(:corundum_sbox, {ref, s})
     end
   end
 
   def sbox_in(nil, s), do: s
 
   def sbox_in(ref, s) do
-    case Process.get(ref) do
+    case PD.get(ref) do
       nil -> s
       t -> elem(t, tuple_size(t) - 1)
     end
@@ -283,10 +284,10 @@ defmodule Corundum.Runtime do
   A class definition runs: Sub is among Super's subclasses, and
   `Super.inherited(Sub)` runs when Super (or what it extends) defines the hook
   """
-  def class_defined(_env, nil, name), do: Process.put({:corundum_class_defined, name}, true)
+  def class_defined(_env, nil, name), do: PD.put({:corundum_class_defined, name}, true)
 
   def class_defined(env, sup, name) do
-    Process.put({:corundum_class_defined, name}, true)
+    PD.put({:corundum_class_defined, name}, true)
 
     if I.user_method({:class, sup}, "inherited", env.program, false) != nil,
       do: call(env, {:class, sup}, "inherited", [{:class, name}], nil, nil)
@@ -451,9 +452,9 @@ defmodule Corundum.Runtime do
     key = {:corundum_missing, mod, fun, is_struct(s, Obj)}
 
     how =
-      case Process.get(key) do
+      case PD.get(key) do
         {^v, how} -> how
-        _ -> (how = missing_how(env, mod, fun, s, mut); Process.put(key, {v, how}); how)
+        _ -> (how = missing_how(env, mod, fun, s, mut); PD.put(key, {v, how}); how)
       end
 
     run_missing(how, env, mod, fun, args, s, a, k, b)
@@ -820,13 +821,13 @@ defmodule Corundum.Runtime do
   def kw_or_nil(kw), do: kw
 
   def set_tvar(owner, name, v) do
-    Process.put({:corundum_tvar, owner, name}, {:set, v})
+    PD.put({:corundum_tvar, owner, name}, {:set, v})
     v
   end
 
   @doc "thread_mattr_accessor: per process, defaulting to the class-level default"
   def tvar(main, owner, name) do
-    case Process.get({:corundum_tvar, owner, name}) do
+    case PD.get({:corundum_tvar, owner, name}) do
       {:set, v} -> v
       nil -> civar(main, {:class, owner}, String.to_atom("@@__thread_default_" <> name))
     end
@@ -1006,14 +1007,14 @@ defmodule Corundum.Runtime do
 
           f ->
             # a cycle (A's initializer reads A) is an ordinary uninitialized constant
-            if Process.get({:corundum_forcing, name}), do: RubyError.raise!("NameError", "uninitialized constant #{name}")
-            Process.put({:corundum_forcing, name}, true)
+            if PD.get({:corundum_forcing, name}), do: RubyError.raise!("NameError", "uninitialized constant #{name}")
+            PD.put({:corundum_forcing, name}, true)
 
             v =
               try do
                 f.()
               after
-                Process.delete({:corundum_forcing, name})
+                PD.delete({:corundum_forcing, name})
               end
 
             :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(v))

@@ -1,4 +1,5 @@
 defmodule Corundum.Regexp do
+  require Corundum.PD, as: PD
   @moduledoc """
   Ruby regexps on Elixir's `Regex` (PCRE2). Both dialects are Perl-style, so the
   translation is small:
@@ -244,9 +245,9 @@ defmodule Corundum.Regexp do
     end
   end
 
-  def set_last(m), do: (Process.put(@last, m); m)
-  def last, do: Process.get(@last)
-  def restore(saved), do: Process.put(@last, saved)
+  def set_last(m), do: (PD.put(@last, m); m)
+  def last, do: PD.get(@last)
+  def restore(saved), do: PD.put(@last, saved)
 
   @doc "`$1`…: group n of the last match."
   def last_group(n) do

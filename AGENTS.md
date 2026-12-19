@@ -67,6 +67,9 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   process where it was descheduled: NIF calls and receives show up more than they cost. A method
   ending in a tail call isn't on the stack: profile the loop that calls it. Treat its percentages
   as hints, and confirm by timing the operation in a loop (see `bench/rails/`).
+- **Reductions count function calls, not their cost.** Calling `:erlang.get` instead of Elixir's
+  `Process.get` (two wrapper calls) cut reductions per request by 10% and time by nothing
+  measurable. A change that removes calls without removing work needs timing, not reductions.
 - **The call profiler counts exactly but times poorly**: each traced call costs about 0.1 µs, so
   many small calls look expensive. Use it for counts.
 

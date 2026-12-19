@@ -1,4 +1,5 @@
 defmodule Corundum.Interpreter do
+  require Corundum.PD, as: PD
   @moduledoc """
   Tree-walking evaluator over Prism's AST.
 
@@ -37,9 +38,9 @@ defmodule Corundum.Interpreter do
 
   defp node("statements_node", %{"body" => body}, env) do
     Enum.reduce(body, {nil, env}, fn stmt, {_, env} ->
-      Process.put(:corundum_line, stmt["line"])
+      PD.put(:corundum_line, stmt["line"])
       {v, env} = ev(stmt, env)
-      for slot <- env.ens, do: Process.put(slot, env)
+      for slot <- env.ens, do: PD.put(slot, env)
       {v, env}
     end)
   end
@@ -309,15 +310,15 @@ defmodule Corundum.Interpreter do
           {v, env2} =
             Enum.reduce(stmts, {nil, %{env | ens: [slot | env.ens]}}, fn st, {_, env} ->
               {v, env} = ev(st, env)
-              for slot <- env.ens, do: Process.put(slot, env)
+              for slot <- env.ens, do: PD.put(slot, env)
               {v, env}
             end)
 
           env2 = %{env2 | ens: env.ens}
-          Process.delete(slot)
+          PD.delete(slot)
           if n["else_clause"], do: ev(n["else_clause"], env2), else: {v, env2}
         rescue
-          e -> rescue_with(n["rescue_clause"], e, __STACKTRACE__, %{(Process.delete(slot) || env) | ens: env.ens})
+          e -> rescue_with(n["rescue_clause"], e, __STACKTRACE__, %{(PD.delete(slot) || env) | ens: env.ens})
         end
       else
         ev(n["statements"], env)
@@ -334,10 +335,10 @@ defmodule Corundum.Interpreter do
           {v, env} = body.(%{env | ens: [slot | outer]})
           {{:ok, v}, env}
         catch
-          k, r -> {{k, r, __STACKTRACE__}, Process.get(slot, env)}
+          k, r -> {{k, r, __STACKTRACE__}, PD.get(slot, env)}
         end
 
-      Process.delete(slot)
+      PD.delete(slot)
       {_, env} = ev(n["ensure_clause"], %{env | ens: outer})
 
       case res do
@@ -590,7 +591,7 @@ defmodule Corundum.Interpreter do
 
   @doc "Rebind a local. Rebinding a variable captured from an enclosing scope is an error."
   def assign(env, name, v) do
-    live? = env.box != nil and Process.get({:corundum_box, env.box}) != nil
+    live? = env.box != nil and PD.get({:corundum_box, env.box}) != nil
 
     if MapSet.member?(env.captured, name) and live? do
       box_write(env, name, v)
@@ -895,8 +896,8 @@ defmodule Corundum.Interpreter do
   # back into the caller's env when the call returns (see call_node / merge_boxes).
   defp make_block(%{"type" => "block_node"} = b, env) do
     tag = make_ref()
-    Process.put({:corundum_box, tag}, %{})
-    Process.put(:corundum_boxes, [tag | Process.get(:corundum_boxes, [])])
+    PD.put({:corundum_box, tag}, %{})
+    PD.put(:corundum_boxes, [tag | PD.get(:corundum_boxes, [])])
     {%Proc{params: params(b["parameters"]), body: b["body"], env: env, break_tag: tag}, tag, env}
   end
 
@@ -921,19 +922,19 @@ defmodule Corundum.Interpreter do
 
   # the slots opened while evaluating one call, merged into its env
   defp with_boxes(env, f) do
-    depth = length(Process.get(:corundum_boxes, []))
+    depth = length(PD.get(:corundum_boxes, []))
     {v, env2} = f.()
-    {mine, rest} = Enum.split(Process.get(:corundum_boxes, []), length(Process.get(:corundum_boxes, [])) - depth)
-    Process.put(:corundum_boxes, rest)
+    {mine, rest} = Enum.split(PD.get(:corundum_boxes, []), length(PD.get(:corundum_boxes, [])) - depth)
+    PD.put(:corundum_boxes, rest)
 
     env2 =
       Enum.reduce(Enum.reverse(mine), env2, fn tag, env ->
-        writes = Process.delete({:corundum_box, tag}) || %{}
+        writes = PD.delete({:corundum_box, tag}) || %{}
 
         Enum.reduce(writes, env, fn
           # (in a block of a block, self is the outer one's to hand back too)
           {:__self__, s}, env ->
-            if is_map_key(env.locals, "__box_self__") and env.box != nil and Process.get({:corundum_box, env.box}) != nil,
+            if is_map_key(env.locals, "__box_self__") and env.box != nil and PD.get({:corundum_box, env.box}) != nil,
               do: box_write(env, :__self__, s),
               else: %{env | self: s}
 
@@ -950,13 +951,13 @@ defmodule Corundum.Interpreter do
   defp box_assign(env, name, val) do
     cond do
       not MapSet.member?(env.captured, name) -> put_local(env, name, val)
-      env.box != nil and Process.get({:corundum_box, env.box}) != nil -> box_write(env, name, val)
+      env.box != nil and PD.get({:corundum_box, env.box}) != nil -> box_write(env, name, val)
       true -> assign(env, name, val)
     end
   end
 
   defp box_write(env, key, val) do
-    Process.put({:corundum_box, env.box}, Map.put(Process.get({:corundum_box, env.box}), key, val))
+    PD.put({:corundum_box, env.box}, Map.put(PD.get({:corundum_box, env.box}), key, val))
     if key == :__self__, do: %{env | self: val}, else: put_local(env, key, val)
   end
 
@@ -1272,8 +1273,8 @@ defmodule Corundum.Interpreter do
       |> MapSet.difference(MapSet.new(names))
 
     # earlier invocations' writes to captured variables (and self)
-    writes = (pr.break_tag && Process.get({:corundum_box, pr.break_tag})) || %{}
-    self_box? = writes != nil and (outer.init? or outer.mut?) and is_struct(outer.self, Obj)
+    writes = (pr.break_tag && PD.get({:corundum_box, pr.break_tag})) || %{}
+    self_box? = (outer.init? or outer.mut?) and is_struct(outer.self, Obj)
 
     benv = %{
       outer
@@ -1283,7 +1284,7 @@ defmodule Corundum.Interpreter do
         mut?: false,
         captured: captured,
         break_tag: pr.break_tag || outer.break_tag,
-        box: if(Process.get({:corundum_box, pr.break_tag}) != nil, do: pr.break_tag),
+        box: if(PD.get({:corundum_box, pr.break_tag}) != nil, do: pr.break_tag),
         locals: Map.merge(outer.locals, Map.delete(writes, :__self__)) |> then(&if(self_box?, do: Map.put(&1, "__box_self__", true), else: &1)),
         self: Map.get(writes, :__self__, outer.self)
     }

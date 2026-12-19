@@ -502,6 +502,12 @@ been done so far:
   sentinels of hoisted defaults, which went to `method_missing` in Hash subclasses. Lookups per
   `/posts/3` request: 455 → 318; `/posts` 1.58 → 1.38 ms, `/posts/3` 0.91 → 0.78 ms.
 
+- **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
+  `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
+  uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
+  has its `Process` calls rewritten the same way (`Compiler.pd_inline`). 10% fewer reductions per
+  request, and no measurable change in time: the wrappers were cheap calls.
+
 - **Core methods on objects skip the method cache.** A call whose compiled clauses (one per class
   with a method of that name) don't match, or of a name no compiled method has, found the builtin
   only after a method-cache lookup, for methods defined at run time. Every such definition passes

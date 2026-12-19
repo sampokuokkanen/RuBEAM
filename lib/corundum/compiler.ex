@@ -329,8 +329,34 @@ defmodule Corundum.Compiler do
     # quote fragments and Macro.var, so drop the quote context from every variable.
     Macro.prewalk(quoted, fn
       {name, meta, c} when is_atom(name) and is_atom(c) and c != nil -> {name, meta, nil}
-      other -> other
+      other -> pd_call(other)
     end)
+  end
+
+  @doc """
+  `Process.get/put/delete` in generated code, written as the VM's own calls
+  with Elixir's answers (nil for no value), as Corundum.PD does for the
+  runtime: Elixir's are functions calling one another first.
+  """
+  def pd_inline(quoted), do: Macro.prewalk(quoted, &pd_call/1)
+
+  defp pd_call({{:., _, [p, f]}, _, [_ | _] = args} = call) when f in [:get, :put, :delete] do
+    if p == Process or match?({:__aliases__, _, [:Process]}, p), do: pd_expand(f, args), else: call
+  end
+
+  defp pd_call(other), do: other
+
+  defp pd_expand(f, args) do
+    {erl, args, default} =
+      case {f, args} do
+        {:get, [k]} -> {:get, [k], nil}
+        {:get, [k, d]} -> {:get, [k], d}
+        {:put, [k, v]} -> {:put, [k, v], nil}
+        {:delete, [k]} -> {:erase, [k], nil}
+      end
+
+    v = {:pd__v, [], nil}
+    {:case, [], [{{:., [], [:erlang, erl]}, [], args}, [do: [{:->, [], [[:undefined], default]}, {:->, [], [[v], v]}]]]}
   end
 
   # self.name(...) through self's class module. In a reopened builtin

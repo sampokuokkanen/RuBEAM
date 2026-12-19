@@ -1,4 +1,5 @@
 defmodule Corundum.Builtins do
+  require Corundum.PD, as: PD
   @moduledoc """
   Core classes. Every method is a pure function: nothing here mutates.
   "Mutating" methods live in `mutate/5`, which returns `{return_value, new_receiver}`
@@ -25,7 +26,7 @@ defmodule Corundum.Builtins do
 
   @doc "An exception raised while another is being rescued gets it as its cause (Ruby's Exception#cause)"
   def with_cause(%Obj{ivars: iv} = exc) do
-    case Process.get(:corundum_rescuing) do
+    case PD.get(:corundum_rescuing) do
       %Obj{} = c when c !== exc and not is_map_key(iv, :__cause) -> %{exc | ivars: Map.put(iv, :__cause, c)}
       _ -> exc
     end
@@ -35,12 +36,12 @@ defmodule Corundum.Builtins do
 
   @doc "Runs a rescue clause's body with `exc` as the exception being handled"
   def rescuing(exc, fun) do
-    prev = Process.put(:corundum_rescuing, exc)
+    prev = PD.put(:corundum_rescuing, exc)
 
     try do
       fun.()
     after
-      if prev == nil, do: Process.delete(:corundum_rescuing), else: Process.put(:corundum_rescuing, prev)
+      if prev == nil, do: PD.delete(:corundum_rescuing), else: PD.put(:corundum_rescuing, prev)
     end
   end
 
@@ -271,9 +272,9 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: Process.get({:corundum_file_path, dev})
-  defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(Process.get({:corundum_file_path, dev})).size
-  defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); Process.delete({:corundum_file_path, dev}); nil)
+  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: PD.get({:corundum_file_path, dev})
+  defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(PD.get({:corundum_file_path, dev})).size
+  defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); PD.delete({:corundum_file_path, dev}); nil)
   defp io(_io, dev, "closed?", [], _, _) when is_pid(dev), do: not Process.alive?(dev)
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["inspect", "to_s"], do: "#<File:#{inspect(dev)}>"
 
@@ -1253,9 +1254,9 @@ defmodule Corundum.Builtins do
   # Ruby (`reload_schema_from_cache` walks the subclasses defined so far);
   # processes that didn't run them see them all
   defp klass(c, :subclasses, _, [], _, env) do
-    booting? = Process.get(:corundum_booting) == true
+    booting? = PD.get(:corundum_booting) == true
 
-    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or Process.get({:corundum_class_defined, n}) == true, do: {:class, n})
+    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or PD.get({:corundum_class_defined, n}) == true, do: {:class, n})
     |> Enum.sort()
   end
 
@@ -1287,7 +1288,7 @@ defmodule Corundum.Builtins do
         yield1(blk, {:io, dev}, env)
       after
         File.close(dev)
-        Process.delete({:corundum_file_path, dev})
+        PD.delete({:corundum_file_path, dev})
       end
     else
       {:io, dev}
@@ -2650,18 +2651,18 @@ defmodule Corundum.Builtins do
   @doc "Everything a user Enumerable's each yields (several values come as an array)"
   def enum_items(o, env) do
     ref = make_ref()
-    Process.put(ref, [])
+    PD.put(ref, [])
 
     collect = %Proc{
       params: %{req: [], opt: [], rest: "xs", kw: [], kwrest: nil, block: nil, post: []},
-      body: {:compiled, fn args -> Process.put(ref, [(case args do [x] -> x; xs -> xs end) | Process.get(ref)]); nil end}
+      body: {:compiled, fn args -> PD.put(ref, [(case args do [x] -> x; xs -> xs end) | PD.get(ref)]); nil end}
     }
 
     try do
       I.call(o, "each", [], nil, collect, env)
-      Enum.reverse(Process.get(ref))
+      Enum.reverse(PD.get(ref))
     after
-      Process.delete(ref)
+      PD.delete(ref)
     end
   end
 
@@ -2714,10 +2715,10 @@ defmodule Corundum.Builtins do
     end
 
     slot = {:corundum_enum_for, make_ref()}
-    Process.put(slot, [])
+    PD.put(slot, [])
 
     collect = fn args ->
-      Process.put(slot, [if(match?([_], args), do: hd(args), else: args) | Process.get(slot)])
+      PD.put(slot, [if(match?([_], args), do: hd(args), else: args) | PD.get(slot)])
       nil
     end
 

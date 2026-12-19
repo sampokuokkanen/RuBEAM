@@ -1,4 +1,5 @@
 defmodule Corundum.Native.SQLite do
+  require Corundum.PD, as: PD
   @moduledoc """
   The sqlite3 gem's C extension (`sqlite3_native`), on exqlite's NIF
   (`Exqlite.Sqlite3NIF`, with the SQLite amalgamation it bundles). The Ruby
@@ -243,20 +244,20 @@ defmodule Corundum.Native.SQLite do
   @chunk 64
 
   defp do_step(db, stmt) do
-    case Process.get({__MODULE__, :rows, stmt}) do
+    case PD.get({__MODULE__, :rows, stmt}) do
       {[row | rest], last?} ->
-        Process.put({__MODULE__, :rows, stmt}, {rest, last?})
+        PD.put({__MODULE__, :rows, stmt}, {rest, last?})
         row
 
       {[], true} ->
-        Process.delete({__MODULE__, :rows, stmt})
+        PD.delete({__MODULE__, :rows, stmt})
         put_state(stmt, :done, true)
         nil
 
       _ ->
         case NIF.multi_step(db, stmt, @chunk) do
-          {:rows, rows} -> Process.put({__MODULE__, :rows, stmt}, {:lists.reverse(rows), false})
-          {:done, rows} -> Process.put({__MODULE__, :rows, stmt}, {:lists.reverse(rows), true})
+          {:rows, rows} -> PD.put({__MODULE__, :rows, stmt}, {:lists.reverse(rows), false})
+          {:done, rows} -> PD.put({__MODULE__, :rows, stmt}, {:lists.reverse(rows), true})
           :busy -> RubyError.raise!("SQLite3::BusyException", "database is locked")
           {:error, reason} -> raise_error(reason, "SQLException")
         end
@@ -265,7 +266,7 @@ defmodule Corundum.Native.SQLite do
     end
   end
 
-  defp drop_rows(stmt), do: Process.delete({__MODULE__, :rows, stmt})
+  defp drop_rows(stmt), do: PD.delete({__MODULE__, :rows, stmt})
 
   def columns(db, stmt) do
     case get_state(stmt, :columns, nil) do

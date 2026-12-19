@@ -1,4 +1,5 @@
 defmodule Corundum.Native.Server do
+  require Corundum.PD, as: PD
   @moduledoc """
   The HTTP/1.1 server behind `require "corundum/server"` (shims/corundum/server.rb).
 
@@ -51,9 +52,9 @@ defmodule Corundum.Native.Server do
   end
 
   @doc "Thread.current[k] (thread locals are the process's)"
-  def pget(k), do: Process.get({:corundum_tl, k})
-  def pput(k, v), do: (Process.put({:corundum_tl, k}, v); v)
-  def pkey?(k), do: Process.get({:corundum_tl, k}, :__none) != :__none
+  def pget(k), do: PD.get({:corundum_tl, k})
+  def pput(k, v), do: (PD.put({:corundum_tl, k}, v); v)
+  def pkey?(k), do: PD.get({:corundum_tl, k}, :__none) != :__none
 
   @doc "Socket.gethostname"
   def hostname, do: (({:ok, h} = :inet.gethostname()); List.to_string(h))

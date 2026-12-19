@@ -1,4 +1,5 @@
 defmodule Corundum.Native.Thread do
+  require Corundum.PD, as: PD
   @moduledoc """
   `Thread` as a BEAM process. The block's variables are copies, so a thread
   hands its work back as its `value`, not by changing outer variables.
@@ -26,7 +27,7 @@ defmodule Corundum.Native.Thread do
           :throw, _ -> {:raise, %Corundum.Obj{class: "LocalJumpError", ivars: %{"@message": "break from proc-closure"}}}
         end
 
-      Process.put(:corundum_thread_done, true)
+      PD.put(:corundum_thread_done, true)
       Corundum.Timing.count_reductions()
       answer(outcome, owner, ref)
     end
@@ -55,7 +56,7 @@ defmodule Corundum.Native.Thread do
   end
 
   defp outcome(pid, timeout_ms) do
-    case Process.get({:corundum_thread_outcome, pid}) do
+    case PD.get({:corundum_thread_outcome, pid}) do
       nil ->
         ref = Process.monitor(pid)
         send(pid, {:corundum_thread_join, self(), ref})
@@ -71,7 +72,7 @@ defmodule Corundum.Native.Thread do
         Process.demonitor(ref, [:flush])
         # (an answer that came after the timeout)
         got = got || receive(do: ({^ref, o} -> o), after: (0 -> nil))
-        if got, do: Process.put({:corundum_thread_outcome, pid}, got)
+        if got, do: PD.put({:corundum_thread_outcome, pid}, got)
         got
 
       o ->
@@ -80,7 +81,7 @@ defmodule Corundum.Native.Thread do
   end
 
   def alive(pid) do
-    Process.get({:corundum_thread_outcome, pid}) == nil and
+    PD.get({:corundum_thread_outcome, pid}) == nil and
       case Process.info(pid, :dictionary) do
         {:dictionary, d} -> not List.keymember?(d, :corundum_thread_done, 0)
         nil -> false
@@ -92,7 +93,7 @@ defmodule Corundum.Native.Thread do
 
   def kill(pid) do
     if pid == self(), do: throw({:corundum_thread_exit})
-    if alive(pid), do: (Process.exit(pid, :kill); Process.put({:corundum_thread_outcome, pid}, {:ok, nil}))
+    if alive(pid), do: (Process.exit(pid, :kill); PD.put({:corundum_thread_outcome, pid}, {:ok, nil}))
     nil
   end
 
