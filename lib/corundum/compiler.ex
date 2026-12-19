@@ -1307,6 +1307,8 @@ defmodule Corundum.Compiler do
         other -> if(mconv, do: c_tail(other, mctx, :mut), else: c(other, mctx))
       end
 
+    body = if Corundum.Holder.mode(), do: merge_ivar_puts(body), else: body
+
     # Array parameters indexed in a loop: convert once on entry (one O(n) pass,
     # which the loop pays anyway) so every a[i] in the loop is O(log n).
     entry = Map.get(ctx.vec_entry, vec_key(ctx, name)) || mctx.vecs
@@ -1641,6 +1643,61 @@ defmodule Corundum.Compiler do
   defp block([]), do: nil
   defp block([x]), do: x
   defp block(list), do: {:__block__, [], list}
+
+  # A run of ivar writes of plain values (`@a = a; @b = nil; @c = []`, as an
+  # initialize has) writes the object's state once instead of once each: a
+  # holder's state is read and stored back in the process dictionary per write.
+  # Only values that can't see the writes (literals, variables other than
+  # self) are gathered, so deferring them changes nothing.
+  defp merge_ivar_puts(q) do
+    Macro.prewalk(q, fn
+      {:__block__, m, stmts} -> {:__block__, m, merge_puts(stmts)}
+      x -> x
+    end)
+  end
+
+  defp merge_puts(stmts) do
+    case Enum.split_while(stmts, &(ivar_put_stmt(&1) == nil)) do
+      {before, []} ->
+        before
+
+      {before, rest} ->
+        {run, rest} = Enum.split_while(rest, &(ivar_put_stmt(&1) != nil))
+
+        if length(run) < 2 do
+          before ++ run ++ merge_puts(rest)
+        else
+          puts = Enum.map(run, &ivar_put_stmt/1)
+          binds = for {t, val, _} <- puts, do: quote(do: unquote(t) = unquote(val))
+          kvs = for {t, _, key} <- puts, do: {key, t}
+          {last, _, _} = List.last(puts)
+
+          before ++ binds ++ [quote(do: rb_self = Corundum.Holder.put_many(rb_self, unquote(kvs))), last] ++ merge_puts(rest)
+        end
+    end
+  end
+
+  # {t, value, key} for `(t = value; rb_self = Corundum.Holder.put(rb_self, key, t); t)`
+  defp ivar_put_stmt(
+         {:__block__, _,
+          [
+            {:=, _, [{t, _, c} = tv, val]},
+            {:=, _, [{:rb_self, _, _}, {{:., _, [{:__aliases__, _, [:Corundum, :Holder]}, :put]}, _, [{:rb_self, _, _}, key, {t, _, c}]}]},
+            {t, _, c}
+          ]}
+       )
+       when is_atom(t) and is_atom(c) and is_atom(key) do
+    if plain_value?(val), do: {tv, val, key}
+  end
+
+  defp ivar_put_stmt(_), do: nil
+
+  defp plain_value?({:rb_self, _, _}), do: false
+  defp plain_value?({name, _, c}) when is_atom(name) and is_atom(c), do: true
+  defp plain_value?(x) when is_atom(x) or is_number(x) or is_binary(x), do: true
+  defp plain_value?(l) when is_list(l), do: Enum.all?(l, &plain_value?/1)
+  defp plain_value?({a, b}), do: plain_value?(a) and plain_value?(b)
+  defp plain_value?(_), do: false
 
   defp flag(tag), do: Process.put({:corundum_flag, tag}, true)
   defp flag?(tag), do: Process.get({:corundum_flag, tag}, false)

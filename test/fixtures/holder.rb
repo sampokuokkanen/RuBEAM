@@ -93,3 +93,35 @@ x = Plain.new
 y = x
 y.bump
 p y.n
+
+# a run of ivar writes is stored at once: the run's value is the last one, a
+# later write of the same ivar wins, and a value naming self isn't deferred
+class Batch
+  include Corundum::Holder
+  attr_reader :a, :b, :c, :me
+  def initialize(a, b)
+    @a = a
+    @b = b
+    @a = [a, b]
+    @c = nil
+  end
+  def reset(x)
+    @c = x
+    @b = :reset
+  end
+  def selfish
+    @a = 1
+    @me = self
+    @b = 2
+  end
+end
+k = Batch.new(1, 2)
+p k.a, k.b, k.c
+p k.reset(9), k.b, k.c
+p k.selfish, k.me.a, k.me.equal?(k)
+class PlainBatch
+  attr_reader :a, :b
+  def initialize(a) = (@a = a; @b = [a])
+end
+q = PlainBatch.new(3)
+p q.a, q.b

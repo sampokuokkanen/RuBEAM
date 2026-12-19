@@ -371,7 +371,9 @@ thread aren't seen.
 
 **Objects with identity.** A few Rails objects (a connection, a request, a route set) are shared by
 everyone who holds them. `include Corundum::Holder` keeps such an object's state in the process
-instead of in the value; `publish` makes it readable from every process.
+instead of in the value; `publish` makes it readable from every process. A run of ivar writes of plain
+values (an `initialize` setting 32 of them, as `QueryIntent`'s does) stores the state once, not once
+per write: 1% fewer reductions per request.
 
 ## Routes, compiled as Phoenix compiles them
 

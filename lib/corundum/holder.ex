@@ -56,6 +56,14 @@ defmodule Corundum.Holder do
     end
   end
 
+  @doc "put/3 of several ivars ([{key, value}], later ones win): one write"
+  def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
+    Process.put({:corundum_holder, id}, :maps.merge(state_of(id), :maps.from_list(kvs)))
+    o
+  end
+
+  def put_many(%Obj{ivars: iv} = o, kvs), do: %{o | ivars: :maps.merge(iv, :maps.from_list(kvs))}
+
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
     k = {:corundum_holder, id}
     Process.put(k, Map.delete(state_of(id), key))
