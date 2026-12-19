@@ -1174,6 +1174,8 @@ defmodule Corundum.Builtins do
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
   defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant], do: nil
+  # (autoloads are loaded with the program: none is ever pending)
+  defp klass(_c, :autoload?, _, [_ | _], _, _env), do: nil
 
   defp klass(c, :const_set, _, [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))

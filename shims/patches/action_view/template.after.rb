@@ -50,3 +50,19 @@ module ActionView
       end
   end
 end
+
+# Corundum: Template::Error takes the error it wraps from `$!`, and there are no
+# global variables (template/error.after.rb): the rescued error is passed.
+module ActionView
+  class Template
+    private
+      def handle_render_error(e)
+        if e.is_a?(Template::Error)
+          e.sub_template_of(self)
+          raise e
+        else
+          raise Template::Error.new(self, e)
+        end
+      end
+  end
+end

@@ -87,12 +87,20 @@ defmodule Corundum.MethodCache do
 
   @doc "any small value that follows from the class table alone"
   def static(program, key, fun) do
-    {t, _} = state()
     k = {program.main, key}
 
-    case :ets.lookup(t, k) do
-      [{_, _, found}] -> found
-      _ -> put(t, k, 0, fun.())
+    # (published with the rest, whatever the version: read without copying)
+    case :persistent_term.get(@snap, nil) do
+      {_, %{^k => found}} ->
+        found
+
+      _ ->
+        {t, _} = state()
+
+        case :ets.lookup(t, k) do
+          [{_, _, found}] -> found
+          _ -> put(t, k, 0, fun.())
+        end
     end
   end
 
@@ -117,7 +125,8 @@ defmodule Corundum.MethodCache do
         if :counters.get(c, 2) == 1 do
           :counters.put(c, 2, 0)
           v = :counters.get(c, 1)
-          rows = :ets.select(t, [{{:"$1", v, :"$2"}, [], [{{:"$1", :"$2"}}]}])
+          # (and static's rows, at version 0, which no definition makes wrong)
+          rows = :ets.select(t, [{{:"$1", v, :"$2"}, [], [{{:"$1", :"$2"}}]}, {{:"$1", 0, :"$2"}, [], [{{:"$1", :"$2"}}]}])
           :persistent_term.put(@snap, {v, Map.new(rows)})
         end
 

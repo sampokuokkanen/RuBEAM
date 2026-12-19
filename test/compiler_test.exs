@@ -797,6 +797,18 @@ defmodule CompilerTest do
     assert out == "[[:v], \"w\", [:v]]\n[:v]\n\"w\"\n[1]\n[2]\n[3]\n"
   end
 
+  test "autoload? answers nil: autoloads are loaded with the program" do
+    {out, _} =
+      run_source(~S"""
+      module Handlers
+        class Erb; end
+      end
+      p Handlers.autoload?(:Herb), Handlers::Erb.autoload?(:X)
+      """)
+
+    assert out == "nil\nnil\n"
+  end
+
   test "a core method's name on an object of a class without it: the builtin, unless one was defined at run time" do
     {out, _} =
       run_source(~S"""
