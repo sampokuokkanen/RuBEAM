@@ -8,7 +8,7 @@ AR="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/activerecord/lib"
 AP="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/actionview/lib -I $V/actionpack/lib"
 OUT=$(mktemp -d)
 names=($@)
-[ $#names -eq 0 ] && names=(am_basics i18n_basics arel_basics ar_basics ar_sql ar_pool routes_basics routes_dsl concern_base class_attr controller_api rails_json views_basic)
+[ $#names -eq 0 ] && names=(am_basics i18n_basics arel_basics ar_basics ar_sql ar_pool routes_basics routes_dsl concern_base class_attr controller_api rails_json views_basic tag_helpers)
 fail=0
 for f in $names; do
   case $f in

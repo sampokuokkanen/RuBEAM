@@ -51,12 +51,88 @@ defmodule Corundum.Native.View do
   def empty(io), do: IO.iodata_length(io) == 0
 
   @doc "a string with & < > \" ' escaped (ERB::Util.html_escape)"
-  def escape(s) when is_binary(s) do
-    case :binary.match(s, ["&", "<", ">", "\"", "'"]) do
-      :nomatch -> s
-      _ -> IO.iodata_to_binary(for <<c <- s>>, do: esc(c))
+  # (one pass over the bytes, unchanged runs kept as sub-binaries, as Plug.HTML
+  # does: `:binary.match` with a list compiled its pattern on every call, 1.4 µs
+  # for a title)
+  def escape(s) when is_binary(s), do: esc(s, s, 0, 0, [])
+
+  defp esc(<<c, rest::binary>>, orig, from, len, acc) when c in [?&, ?<, ?>, ?", ?'],
+    do: esc(rest, orig, from + len + 1, 0, [acc, binary_part(orig, from, len) | ent(c)])
+
+  defp esc(<<_, rest::binary>>, orig, from, len, acc), do: esc(rest, orig, from, len + 1, acc)
+  defp esc(<<>>, orig, 0, _, []), do: orig
+  defp esc(<<>>, orig, from, len, acc), do: IO.iodata_to_binary([acc | binary_part(orig, from, len)])
+
+  # --- TagBuilder#tag_options ----------------------------------------------
+  # The attributes of a tag (` class="a" href="/x"`) as Rails writes them
+  # (actionview/lib/action_view/helpers/tag_helper.rb, tag_options and
+  # append_tag_option), for keys that are symbols or strings and values that
+  # are strings, SafeBuffers, symbols, integers, booleans or nil. Anything else
+  # (a Hash for data:/aria:, an Array or Set, another object, a name that needs
+  # escaping) answers :__corundum_fallback__ and Rails does it. 5 µs of a
+  # link_to's 8 were this.
+
+  @fallback {:sym, "__corundum_fallback__"}
+
+  @doc "the attributes string, nil when there are none, or :__corundum_fallback__"
+  def tag_options({:hash, []}, _escape, _types), do: nil
+
+  def tag_options({:hash, pairs}, escape, {:hash, types}) do
+    try do
+      case Enum.reduce(pairs, [], fn {k, v}, acc -> tag_option(k, v, escape, types, acc) end) do
+        [] -> nil
+        out -> IO.iodata_to_binary(out)
+      end
+    catch
+      :fallback -> @fallback
     end
   end
+
+  def tag_options(_, _, _), do: @fallback
+
+  defp tag_option(_k, nil, _escape, _types, acc), do: acc
+
+  defp tag_option(k, v, escape, types, acc) do
+    name = key_name(k)
+
+    case List.keyfind(types, k, 0) do
+      {_, {:sym, "boolean"}} ->
+        cond do
+          v == false -> acc
+          name == "hidden" and (is_binary(v) or match?({:sym, _}, v)) -> [acc, " " | attr(name, v, escape)]
+          true -> [acc, " ", name, "=\"", name, "\""]
+        end
+
+      _ ->
+        [acc, " " | attr(name, v, escape)]
+    end
+  end
+
+  defp key_name({:sym, n}) when is_binary(n), do: blank_key(n)
+  defp key_name(n) when is_binary(n), do: blank_key(n)
+  defp key_name(_), do: throw(:fallback)
+
+  # (a blank name is skipped by Rails: rare enough to leave to it)
+  defp blank_key(n), do: if(String.trim(n) == "", do: throw(:fallback), else: n)
+
+  defp attr(name, v, escape) do
+    name = if escape and not xml_name_safe(name), do: throw(:fallback), else: name
+    [name, "=\"", attr_value(v, escape), "\""]
+  end
+
+  defp attr_value(v, escape) when is_binary(v), do: if(escape, do: escape(v), else: quot(v))
+  defp attr_value({:sym, s}, escape) when is_binary(s), do: attr_value(s, escape)
+  defp attr_value(i, _) when is_integer(i), do: Integer.to_string(i)
+  defp attr_value(true, _), do: "true"
+  defp attr_value(false, _), do: "false"
+
+  # a SafeBuffer: already safe (unless marked unsafe), so only its quotes
+  defp attr_value(%Obj{class: "ActiveSupport::SafeBuffer", ivars: %{__value__: s} = iv}, escape) when is_binary(s),
+    do: if(escape and is_map_key(iv, :"@html_unsafe"), do: escape(s), else: quot(s))
+
+  defp attr_value(_, _), do: throw(:fallback)
+
+  defp quot(s), do: if(String.contains?(s, "\""), do: String.replace(s, "\"", "&quot;"), else: s)
 
   @doc """
   Whether an attribute or tag name is plainly safe: ASCII letters, `@ : _`
@@ -75,10 +151,9 @@ defmodule Corundum.Native.View do
   def escape_html(%Corundum.Obj{ivars: %{__value__: s}}) when is_binary(s), do: escape(s)
   def escape_html(_), do: nil
 
-  defp esc(?&), do: "&amp;"
-  defp esc(?<), do: "&lt;"
-  defp esc(?>), do: "&gt;"
-  defp esc(?"), do: "&quot;"
-  defp esc(?'), do: "&#39;"
-  defp esc(c), do: c
+  defp ent(?&), do: "&amp;"
+  defp ent(?<), do: "&lt;"
+  defp ent(?>), do: "&gt;"
+  defp ent(?"), do: "&quot;"
+  defp ent(?'), do: "&#39;"
 end

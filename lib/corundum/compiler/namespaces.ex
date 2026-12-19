@@ -232,7 +232,9 @@ defmodule Corundum.Compiler.Namespaces do
               defs = fn b -> MapSet.new(for %{"type" => "def_node"} = d <- b, do: key.(d)) end
 
               # a Corundum patch (shims/patches/*.after.rb) may replace a gem's method
-              patched = MapSet.new(for %{"type" => "def_node", "__patch" => true} = d <- new, do: key.(d))
+              # (unless the patch keeps it under another name: `alias_method :__rails_x, :x`)
+              kept = for d <- new, {_, o} <- [alias_names(d)], do: {false, o}
+              patched = MapSet.new(for %{"type" => "def_node", "__patch" => true} = d <- new, do: key.(d)) |> MapSet.difference(MapSet.new(kept))
               old = Enum.reject(old, &(match?(%{"type" => "def_node"}, &1) and MapSet.member?(patched, key.(&1))))
 
               # redefinitions: the later one wins, in body order (see aliases/1)
@@ -1078,7 +1080,12 @@ defmodule Corundum.Compiler.Namespaces do
           # initialize): `BUGGY = STANDARD.dup; BUGGY[0] = …` rebinds BUGGY.
           %{"type" => "call_node", "receiver" => %{"type" => "constant_read_node", "name" => c}, "name" => op} = call ->
             # (on a class or module, `XmlBase.cache = true` is a call)
-            if (String.ends_with?(op, ["=", "!"]) or op in ~w(<< push concat delete)) and MapSet.member?(own_consts, c),
+            # (any other call on it without a block may change it too: `Set#merge`
+            # in `BOOLEAN_ATTRIBUTES.merge(BOOLEAN_ATTRIBUTES.map(&:to_sym))`;
+            # const_mutate writes it back only when it changed)
+            plain_args? = call["block"] == nil and not Enum.any?((call["arguments"] || %{})["arguments"] || [], &(&1["type"] in ["keyword_hash_node", "block_argument_node", "splat_node"]))
+
+            if (String.ends_with?(op, ["=", "!"]) or op in ~w(<< push concat delete) or plain_args?) and MapSet.member?(own_consts, c),
               do: {defs, hoisted ++ [Map.merge(call, %{"type" => "__const_mutate", "const" => full <> "::" <> c, "__lex" => lex})]},
               else: {defs, hoisted ++ [module_stmt(call, lex)]}
 

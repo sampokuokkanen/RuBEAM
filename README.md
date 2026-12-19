@@ -584,6 +584,21 @@ been done so far:
   (`Symbol#==` is sealed), not a dispatch. `/posts` 969 → 943 µs (best of three alternating
   rounds).
 
+- **Tag attributes natively.** The escape is one pass over the binary that returns the string
+  itself when nothing needs escaping (1.4 → 0.18 µs). `TagBuilder#tag_options`
+  (shims/patches/action_view/helpers/tag_helper.after.rb) writes a tag's attributes in one
+  native call (`Corundum.Native.View.tag_options`) when the keys are symbols or strings and the
+  values are strings, `SafeBuffer`s, symbols, integers, booleans or nil. Each attribute had taken
+  a dozen method calls and two escapes. Nested `data:`/`aria:` hashes, class arrays and anything
+  else go back to Rails' method. `link_to` 7.9 → 4.3 µs, `content_tag` 10 → 6 µs (CRuby: 1 µs).
+  `/posts` 942 → 856 µs (best of three alternating rounds); `/posts/3` has no links and doesn't
+  change. `test/rails/tag_helpers.rb` compares the attributes with CRuby's.
+  It found three bugs, now fixed:
+  - `**options` put symbol keys ahead of string keys.
+  - `split` ignored its block.
+  - A constant changed in its module body by a method without `!` lost the change
+    (`BOOLEAN_ATTRIBUTES.merge(…)` on a Set).
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code

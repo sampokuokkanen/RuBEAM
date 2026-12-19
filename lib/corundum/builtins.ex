@@ -1500,6 +1500,13 @@ defmodule Corundum.Builtins do
   # String methods given a Regexp go to Corundum.Regexp (Elixir Regex underneath)
   defp string(r, n, args, blk, env), do: string(r, ma(n), n, args, blk, env)
 
+  # with a block, split yields each field and answers the string
+  # (`value.split(/\s+/) { |token| tokens << token }` in token_list)
+  defp string(s, :split, n, args, blk, env) when blk != nil do
+    Enum.each(string(s, :split, n, args, nil, env), &yield1(blk, &1, env))
+    s
+  end
+
   defp string(s, n__m, n, [{:regex, _, _} | _] = args, blk, env)
        when n__m in ~w(=~ !~ match match? [] slice index scan split sub gsub start_with?)a,
        do: Corundum.Regexp.str(s, n, args, blk, env)

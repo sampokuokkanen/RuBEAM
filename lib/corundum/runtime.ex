@@ -956,7 +956,8 @@ defmodule Corundum.Runtime do
   end
 
   @doc "`**opts`: the keyword arguments not named by the method, as a Hash"
-  def kw_rest(pairs, known), do: {:hash, for({{:sym, k}, _} = kv <- pairs, k not in known, do: kv) ++ for({k, _} = kv <- pairs, not match?({:sym, _}, k), do: kv)}
+  # (in the order given: `tag.input("required" => …, selected: …)` writes the attributes in that order)
+  def kw_rest(pairs, known), do: {:hash, Enum.reject(pairs, fn {k, _} -> match?({:sym, _}, k) and elem(k, 1) in known end)}
 
   def kwget(pairs, name) do
     case List.keyfind(pairs, {:sym, name}, 0) do
@@ -1009,8 +1010,10 @@ defmodule Corundum.Runtime do
   # Module-body constant building (see Namespaces): rebinding is allowed only
   # for these hoisted statements, which run before anything can read the value.
   def const_mutate(env, main, name, op, args) do
-    {ret, new, _} = mutating(env, const_get(main, name), op, args, nil, nil)
-    :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(new))
+    old = const_get(main, name)
+    {ret, new, _} = mutating(env, old, op, args, nil, nil)
+    # (a call that left it as it was writes nothing: a put makes the VM scan every process)
+    if new !== old, do: :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(new))
     ret
   end
 
