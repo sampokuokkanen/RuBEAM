@@ -850,7 +850,11 @@ defmodule Corundum.Compiler.Namespaces do
             %{^name => idx} ->
               prev = Enum.at(out, idx)
               # a Corundum patch may replace a gem's method
-              patched = fn defs -> MapSet.new(for %{"__patch" => true, "name" => n} <- defs, do: n) end
+              # (unless the patch keeps it under another name: `alias_method :__rails_x, :x`)
+              patched = fn defs ->
+                kept = for d <- defs, {_, o} <- [alias_names(d)], do: o
+                MapSet.new(for(%{"__patch" => true, "name" => n} <- defs, do: n)) |> MapSet.difference(MapSet.new(kept))
+              end
               keep = fn defs, p -> Enum.reject(defs, &(is_map(&1) and &1["type"] in ["def_node", nil] and MapSet.member?(p, &1["name"]) and &1["__patch"] != true)) end
               new = m["body"]["body"]
               new_mixin = Map.get(m, "__mixin", [])
@@ -1025,8 +1029,10 @@ defmodule Corundum.Compiler.Namespaces do
             args = (vis["arguments"] && vis["arguments"]["arguments"]) || []
             {Enum.reverse(for(%{"type" => "def_node"} = d <- args, do: d)) ++ defs, hoisted}
 
+          # (an instance method's alias goes with the mixin's methods: resolved
+          # once the module's reopenings are merged, final_aliases)
           %{"type" => "call_node", "receiver" => nil, "name" => n} = al when n in ["alias_method"] ->
-            {[al | defs], hoisted}
+            {[if(module_wide?, do: al, else: Map.put(al, "__mixin", true)) | defs], hoisted}
 
           # attr_reader & co. in a mixin: instance methods for the including class
           %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => names}} = at
@@ -1041,7 +1047,7 @@ defmodule Corundum.Compiler.Namespaces do
             {Enum.reverse(generated) ++ defs, hoisted}
 
           %{"type" => t} = al when t in ["alias_method_node", "alias_node"] ->
-            {[al | defs], hoisted}
+            {[if(module_wide?, do: al, else: Map.put(al, "__mixin", true)) | defs], hoisted}
 
           %{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = sc ->
             {sdefs, consts} = sclass_parts(sc, lex)
@@ -1104,7 +1110,7 @@ defmodule Corundum.Compiler.Namespaces do
         end
       end)
 
-    all = aliases(Enum.reverse(defs))
+    all = aliases(Enum.reverse(defs), false)
     {mixin, funcs} = Enum.split_with(all, &(&1["__mixin"] == true))
 
     mod = %{
@@ -1429,7 +1435,11 @@ defmodule Corundum.Compiler.Namespaces do
 
   defp final_aliases(nodes) do
     Enum.map(nodes, fn
-      %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) -> %{c | "body" => %{body | "body" => aliases(b, true)}}
+      %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) ->
+        c = %{c | "body" => %{body | "body" => aliases(b, true)}}
+        # a module's instance methods: an alias in one reopening of a method of another
+        if is_list(c["__mixin"]), do: %{c | "__mixin" => aliases(c["__mixin"], true)}, else: c
+
       other -> other
     end)
   end

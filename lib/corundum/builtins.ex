@@ -2077,8 +2077,14 @@ defmodule Corundum.Builtins do
     if blk, do: (Enum.each(combos, &I.call_block(blk, [&1], env)); a), else: combos
   end
 
-  defp arr(a, :zip, _, others, _, _) do
+  defp arr(a, :zip, _, others, nil, _) do
     Enum.with_index(a, fn x, i -> [x | Enum.map(others, &Enum.at(Values.to_list(&1), i))] end)
+  end
+
+  # (with a block: each tuple to the block, and nil)
+  defp arr(a, :zip, n, others, blk, env) do
+    Enum.each(arr(a, :zip, n, others, nil, env), &yield1(blk, &1, env))
+    nil
   end
 
   defp arr(a, :reverse, _, [], _, _), do: Enum.reverse(a)
@@ -2581,6 +2587,10 @@ defmodule Corundum.Builtins do
   # frames aren't kept as Ruby lines: none, until set_backtrace gives some
   defp obj(%Obj{} = o, n__m, n, [], _, env) when n__m in [:backtrace, :backtrace_locations] do
     if Values.is_a?(o, "Exception", env.program), do: [], else: generic(o, n__m, n, [], nil, env)
+  end
+
+  defp obj(%Obj{} = o, :name, n, [], _, env) do
+    if Values.is_a?(o, "NameError", env.program), do: o.ivars[:"@name"], else: generic(o, :name, n, [], nil, env)
   end
 
   defp obj(%Obj{} = o, n__m, n, [], _, env) when n__m in [:message, :full_message] do

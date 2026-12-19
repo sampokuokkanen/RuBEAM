@@ -30,6 +30,21 @@ defmodule Corundum.Desugar do
     run(%{"type" => if(t == "call_or_write_node", do: "or_node", else: "and_node"), "left" => read, "right" => paren, "line" => l})
   end
 
+  # `self.select_values |= fields` -> `self.select_values = select_values | fields`,
+  # for the same receivers: the setter's write then reaches self (the general
+  # path stored the value back into a temporary)
+  def run(%{"type" => "call_operator_write_node", "receiver" => %{"type" => rt} = r, "read_name" => rn, "write_name" => wn,
+            "binary_operator" => op, "value" => v} = n)
+      when is_binary(op) and rt in ["local_variable_read_node", "self_node", "instance_variable_read_node"] do
+    l = n["line"]
+    read = %{"type" => "call_node", "receiver" => r, "name" => rn, "arguments" => nil, "block" => nil, "line" => l}
+    calc = %{"type" => "call_node", "receiver" => read, "name" => op, "block" => nil, "line" => l,
+             "arguments" => %{"type" => "arguments_node", "arguments" => [v], "line" => l}}
+
+    run(%{"type" => "call_node", "receiver" => r, "name" => wn, "block" => nil, "line" => l,
+          "arguments" => %{"type" => "arguments_node", "arguments" => [calc], "line" => l}})
+  end
+
   # `singleton_class.class_eval do … end` (no block parameters): `class << self … end`
   def run(%{"type" => "call_node", "name" => ce, "arguments" => nil,
             "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => r, "arguments" => nil},

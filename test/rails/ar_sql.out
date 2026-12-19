@@ -1,0 +1,77 @@
+SELECT "posts".* FROM "posts"
+   true true
+SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+   true true
+SELECT "posts".* FROM "posts" WHERE "posts"."id" = ?
+  3 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."id" = ? LIMIT ?
+  3, 1 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."title" = ? AND "posts"."votes" = ? ORDER BY "posts"."votes" ASC
+  "a", 2 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."title" IS NULL
+   true true
+SELECT "posts".* FROM "posts" WHERE "posts"."title" IS NOT NULL
+   true true
+SELECT "posts".* FROM "posts" WHERE "posts"."votes" != ?
+  4 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."votes" BETWEEN ? AND ?
+  1, 5 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."votes" >= ?
+  3 true true
+SELECT "posts".* FROM "posts" WHERE (votes > ?)
+  2 true false
+SELECT "posts".* FROM "posts" WHERE (votes > 1)
+   false false
+SELECT "posts".* FROM "posts" WHERE "posts"."id" IN (?, ?, ?)
+  1, 2, 3 false true
+SELECT "posts".* FROM "posts" WHERE 1=0
+   false true
+SELECT "posts".* FROM "posts" WHERE 1=0
+   true true
+SELECT DISTINCT "posts"."id", "posts"."title" FROM "posts"
+   true true
+SELECT count(*) AS n FROM "posts"
+   false false
+SELECT "posts"."author_id" FROM "posts" GROUP BY "posts"."author_id" HAVING (count(*) > 1)
+   false false
+SELECT "posts".* FROM "posts" LIMIT ? OFFSET ?
+  5, 10 true true
+SELECT "posts".* FROM "posts" LIMIT -1 OFFSET ?
+  10 true true
+SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."name" = ?
+  "x" true true
+SELECT "posts".* FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id"
+   true true
+SELECT "posts".* FROM "posts"
+   true true
+SELECT DISTINCT "authors".* FROM "authors" INNER JOIN "posts" ON "posts"."author_id" = "authors"."id"
+   true true
+SELECT "posts".* FROM "posts" WHERE ("posts"."title" = ? OR "posts"."votes" = ?)
+  "a", 1 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."votes" > 3
+   true true
+SELECT "posts".* FROM "posts" WHERE "posts"."votes" <= 3 AND "posts"."title" != 'x'
+   true true
+SELECT "posts".* FROM "posts" 
+   true true
+SELECT "posts".* FROM "posts" WHERE "posts"."id" = ?
+  1 true true
+SELECT "posts".* FROM posts
+   false false
+SELECT "posts".* FROM "posts" WHERE "posts"."author_id" IN (SELECT "authors"."id" FROM "authors" WHERE "authors"."name" = ?)
+  "x" true true
+SELECT "posts".* FROM "posts" ORDER BY "posts"."title" DESC
+   true true
+SELECT "authors".* FROM "authors" WHERE "authors"."name" = ? LIMIT ?
+  "z", 1 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ?
+  1 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ?
+  1 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."id" = 1
+0
+0
+nil
+["t"]
+"t"
+true

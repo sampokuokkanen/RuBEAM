@@ -690,3 +690,10 @@ inout inference through `send`/`method`, streaming Rack bodies (`body.call(strea
 an app server that keeps app-object state across requests,
 ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
 and `Nokogiri::HTML5` (gumbo's spec parser).
+
+Known wrong (found writing `test/rails/ar_sql.rb`): saving a model with a `has_many` loses its new
+id (`new_record?` stays true); `Post.create!(author: a)` leaves `author_id` nil; a method Rails
+defines at run time on a subclass (`CollectionProxy`'s delegates, `delegate … to: :scope`) doesn't
+override the one it inherits from a compiled class, so `author.posts.where(…)` runs `Relation#where`
+on the proxy and loses the condition; `belongs_to … optional: true` is refused as an unknown key;
+`order(id: :desc)` raises (a `flatten!` on a temporary).

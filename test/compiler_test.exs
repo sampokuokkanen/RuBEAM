@@ -811,6 +811,114 @@ defmodule CompilerTest do
     assert out == "\"SQL\"\n:__missing__\n:__missing__\n"
   end
 
+  test "self.x op= v writes through the setter to self" do
+    {out, _} =
+      run_source(~S"""
+      class R
+        def initialize; @values = {}; end
+        def sel; @values.fetch(:sel, []); end
+        def sel=(v); @values[:sel] = v; end
+        def add(f)
+          self.sel |= f
+          self.sel += [:z]
+          self
+        end
+        attr_reader :values
+      end
+      p R.new.add([:a]).values
+      """)
+
+    assert out == "{sel: [:a, :z]}\n"
+  end
+
+  test "alias_method in a later reopening of a module sees the earlier one's methods" do
+    {out, _} =
+      run_source(~S"""
+      module M
+        def f(x) = x + 1
+      end
+      class A; include M; end
+      module M
+        alias_method :__old_f, :f
+        def f(x) = __old_f(x) * 10
+      end
+      p A.new.f(1), A.new.__old_f(1)
+      """)
+
+    assert out == "20\n2\n"
+  end
+
+  test "zip with a block yields each tuple and returns nil" do
+    {out, _} =
+      run_source(~S"""
+      def g(xs, ys)
+        chain = []
+        r = xs.zip(ys) { |x, y| chain << x + y }
+        [r, chain]
+      end
+      p g([1, 2], [3, 4])
+      """)
+
+    assert out == "[nil, [4, 6]]\n"
+  end
+
+  test "NameError#name: the missing constant or method" do
+    {out, _} =
+      run_source(~S"""
+      class Post; end
+      begin
+        Object.const_get("Post::Author")
+      rescue NameError => e
+        p e.name
+      end
+      begin
+        1.frob
+      rescue NoMethodError => e
+        p e.name
+      end
+      p NameError.new("x", :Foo).name
+      """)
+
+    assert out == ":Author\n:frob\n:Foo\n"
+  end
+
+  test "a changed argument read through a reader goes back to it when arguments are hoisted" do
+    {out, _} =
+      run_source(~S"""
+      class Src
+        attr_accessor :right
+        def initialize; @right = []; end
+      end
+      class M
+        def initialize; @src = Src.new; end
+        def join_sources = @src.right
+        def __back_join_sources=(j)
+          @src.right = j
+        end
+        # (changes self in some class: an argument calling it rebinds m)
+        def touch! = @t = 1
+        attr_reader :src
+      end
+      class B
+        def build(m, al)
+          add(m.join_sources, al)
+          m
+        end
+        def add(js, a = nil)
+          a << 1 if a
+          js.concat([:a])
+          js
+        end
+      end
+      class Other
+        def join_sources = (@x = 1)
+      end
+      p B.new.build(M.new, []).src.right
+      """)
+
+    assert out == "[:a]\n"
+  end
+
   test "autoload? answers nil: autoloads are loaded with the program" do
     {out, _} =
       run_source(~S"""

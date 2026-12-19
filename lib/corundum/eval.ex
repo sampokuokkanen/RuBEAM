@@ -58,7 +58,20 @@ defmodule Corundum.Eval do
 
     if defs != [] do
       Corundum.Mutation.put_defined(Compiler.defined_names(ctx.classes, %{}) ++ Enum.map(defs, & &1["name"]))
-      mut = Corundum.Mutation.analyze_more(defs, ctx.mut)
+      # A name already defined (compiled, or eval'd before) keeps its calling
+      # convention: its methods return what that convention says, so code
+      # eval'd here calling them must expect it, and a method eval'd under the
+      # name answers in it too (a delegate `def where_clause(...) =
+      # scope.where_clause(...)` calls a memoizing `scope`, which would make it
+      # mutating, where Relation's where_clause isn't)
+      compiled = MapSet.new(Compiler.defined_names(ctx.classes, %{}))
+      dyn = :persistent_term.get({:corundum_dyn_names, main}, %{})
+      known? = &(MapSet.member?(compiled, &1) or is_map_key(dyn, &1))
+
+      mut =
+        for {n, m} <- Corundum.Mutation.analyze_more(defs, ctx.mut), not known?.(n) or is_map_key(ctx.mut, n),
+            into: %{}, do: {n, Map.get(ctx.mut, n, m)}
+
       prev = Corundum.Mutation.get()
       Corundum.Mutation.put(mut)
       # named by what it compiles: stable across boots (see Corundum.Cache)

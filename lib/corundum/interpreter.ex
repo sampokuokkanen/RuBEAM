@@ -1190,7 +1190,10 @@ defmodule Corundum.Interpreter do
             text -> if args == [] or List.first(args) == nil, do: text, else: "#{text} - #{List.first(args)}"
           end
 
-        %{obj | ivars: Map.put(obj.ivars, :"@message", msg)}
+        iv = Map.put(obj.ivars, :"@message", msg)
+        # NameError.new(message, name)
+        iv = if length(args) > 1 and Values.is_a?(obj, "NameError", env.program), do: Map.put(iv, :"@name", Enum.at(args, 1)), else: iv
+        %{obj | ivars: iv}
 
       args == [] and kw == nil ->
         obj

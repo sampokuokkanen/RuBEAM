@@ -48,8 +48,21 @@ defmodule Corundum.RubyError do
 
   def raise!(class, msg) do
     if System.get_env("CORUNDUM_DEBUG") == "raise", do: trace(class, msg)
-    raise(__MODULE__, value: %Corundum.Obj{class: class, ivars: %{"@message": msg}})
+    raise(__MODULE__, value: %Corundum.Obj{class: class, ivars: name_of(class, msg, %{"@message": msg})})
   end
+
+  # NameError#name: the constant or method the error is about, which rescuers
+  # read (Rails' reflection tells a missing model from other errors by it).
+  # Every raise of these states it in the message, in Ruby's words.
+  defp name_of(c, msg, iv) when c in ["NameError", "NoMethodError"] and is_binary(msg) do
+    case Regex.run(~r/\A(?:uninitialized constant (?:\S+::)?(\S+)|undefined (?:local variable or )?method '([^']+)')/, msg) do
+      [_, k] -> Map.put(iv, :"@name", {:sym, k})
+      [_, "", m] -> Map.put(iv, :"@name", {:sym, m})
+      _ -> iv
+    end
+  end
+
+  defp name_of(_c, _msg, iv), do: iv
 
   # CORUNDUM_DEBUG=raise: where each error started, also when it's rescued
   # and raised again elsewhere

@@ -3029,8 +3029,10 @@ defmodule Corundum.Compiler do
         args
         |> Enum.map(fn a ->
           t = "__arg#{System.unique_integer([:positive])}"
+          # (the read keeps the argument it stands for: a changed argument goes
+          # back to it too, `build_joins(arel.join_sources, aliases)`)
           {%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => a["line"]},
-           %{"type" => "local_variable_read_node", "name" => t, "line" => a["line"]}}
+           %{"type" => "local_variable_read_node", "name" => t, "line" => a["line"], "__orig" => a}}
         end)
         |> Enum.unzip()
 
@@ -5077,9 +5079,10 @@ defmodule Corundum.Compiler do
         got = Enum.at(out_vars, k)
 
         case Corundum.Mutation.arg_at(n, pos) do
-          %{"type" => "local_variable_read_node", "name" => l} ->
+          %{"type" => "local_variable_read_node", "name" => l} = a ->
             back = if MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(got))), else: unvec_q(got)
-            if MapSet.member?(ctx.captured, l), do: [], else: [quote(do: unquote(v(l)) = unquote(back))]
+            own = if MapSet.member?(ctx.captured, l), do: [], else: [quote(do: unquote(v(l)) = unquote(back))]
+            own ++ reader_back(a["__orig"], got, name, n, ctx)
 
           %{"type" => "instance_variable_read_node", "name" => iv} = arg ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
@@ -5095,16 +5098,8 @@ defmodule Corundum.Compiler do
           %{"type" => "self_node"} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance, do: [quote(do: rb_self = unquote(got))], else: []
 
-          # `build_joins(arel.join_sources)`: back through the reader, like a receiver
-          %{"type" => "call_node", "receiver" => %{"type" => rt}} = r when rt in ["local_variable_read_node", "instance_variable_read_node"] ->
-            if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
-              {oq, _} = c(r["receiver"], ctx)
-              outer = holder_or(got, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name))))
-              {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
-              [upd]
-            else
-              []
-            end
+          %{"type" => "call_node"} = r ->
+            reader_back(r, got, name, n, ctx)
 
           _ ->
             []
@@ -5114,6 +5109,22 @@ defmodule Corundum.Compiler do
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
     {core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow, ctx}
   end
+
+  # `build_joins(arel.join_sources)`: a changed argument goes back through the
+  # reader, like a receiver
+  defp reader_back(%{"type" => "call_node", "receiver" => %{"type" => rt}} = r, got, name, n, ctx)
+       when rt in ["local_variable_read_node", "instance_variable_read_node"] do
+    if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
+      {oq, _} = c(r["receiver"], ctx)
+      outer = holder_or(got, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name))))
+      {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
+      [upd]
+    else
+      []
+    end
+  end
+
+  defp reader_back(_, _, _, _, _), do: []
 
   # `x.blank?`, `x.present?`: ActiveSupport defines them on every core class,
   # and some class's (a Relation's) loads and keeps its records, so every call
