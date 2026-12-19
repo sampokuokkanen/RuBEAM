@@ -570,6 +570,13 @@ been done so far:
   to the per-process copy. With the native reads: `/posts` 1009 → 970 µs, `/posts/3` 618 → 606 µs
   (best of three alternating rounds).
 
+- **I18n's translations loaded once.** `I18n.backend` lives in a class variable, and
+  `init_translations` stored the loaded translations on a copy of it, so every lookup parsed the
+  locale YAML files again: 5.9 ms an `I18n.t`. The backend is now a holder, published to every
+  process once loaded, and again when translations are stored after that (stored at boot, as
+  initializers do; each publish makes the VM scan every process). `I18n.t` 5.9 ms → 8 µs.
+  `test/rails/i18n_basics.rb` looks translations up from threads as CRuby does.
+
 - **HTML escaping natively.** `CGI.escapeHTML` (shims/cgi/escape.rb) was a `gsub` with a Hash,
   2.8 µs a call; it is `Corundum.Native.View.escape_html` for a string or a `SafeBuffer`.
   `ERB::Util.xml_name_escape` returns a plain ASCII name (letters, digits, `@ : _ - .`) after a

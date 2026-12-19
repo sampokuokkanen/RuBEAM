@@ -1,0 +1,26 @@
+# I18n's translations, loaded once and read from every thread (each a BEAM
+# process): lookups, interpolation, pluralization, defaults, translations stored
+# at run time, and Active Model's error messages.
+require "active_model"
+
+I18n.backend.store_translations(:en, greeting: "Hello, %{name}", apples: { one: "one apple", other: "%{count} apples" })
+p I18n.t(:greeting, name: "Ann"), I18n.t(:apples, count: 1), I18n.t(:apples, count: 3)
+p I18n.t("errors.messages.blank"), I18n.t(:missing, default: "fallback"), I18n.backend.initialized?
+
+class Person
+  include ActiveModel::Model
+  attr_accessor :name
+  validates :name, presence: true, length: { maximum: 3 }
+end
+
+results = 3.times.map do |i|
+  Thread.new do
+    pr = Person.new(name: i.zero? ? nil : "long name")
+    pr.valid?
+    [I18n.t(:greeting, name: "T#{i}"), I18n.t(:apples, count: i), pr.errors.full_messages, I18n.backend.initialized?]
+  end.value
+end
+results.each { |r| p r }
+
+I18n.backend.store_translations(:en, greeting: "Hi, %{name}")
+p I18n.t(:greeting, name: "Bo"), Thread.new { [I18n.t(:greeting, name: "Cy"), I18n.t("errors.messages.too_long", count: 5)] }.value

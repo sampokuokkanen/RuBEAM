@@ -1,0 +1,11 @@
+"Hello, Ann"
+"one apple"
+"3 apples"
+"can't be blank"
+"fallback"
+true
+["Hello, T0", "0 apples", ["Name can't be blank"], true]
+["Hello, T1", "one apple", ["Name is too long (maximum is 3 characters)"], true]
+["Hello, T2", "2 apples", ["Name is too long (maximum is 3 characters)"], true]
+"Hi, Bo"
+["Hi, Cy", "is too long (maximum is 5 characters)"]
