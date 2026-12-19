@@ -20,7 +20,7 @@ class Author < ActiveRecord::Base
 end
 
 class Post < ActiveRecord::Base
-  belongs_to :author
+  belongs_to :author, optional: true
 end
 
 class Legacy < ActiveRecord::Base
@@ -37,6 +37,7 @@ end
 
 show Post.all
 show Post.order(:id)
+show Post.order(id: :desc, title: :asc)
 show Post.where(id: 3)
 show Post.where(id: 3).limit(1)
 show Post.where(title: "a", votes: 2).order(:votes)
@@ -68,12 +69,13 @@ show Post.from("posts")
 show Post.where(author_id: Author.where(name: "x").select(:id))
 show Post.where(id: 1).unscope(:where).order(:title).reverse_order
 show Author.where(name: "z").limit(1)
-# (inserted directly: saving a model with has_many loses its new id here, a known bug)
-Author.with_connection { |c| c.execute("INSERT INTO authors (id, name) VALUES (1, 'x')") }
-a = Author.find(1)
+a = Author.create!(name: "x")
+p a.id, a.new_record?
 show a.posts
+show a.posts.where(votes: 0)
 show Post.where(author: a)
 puts Post.where(id: 1).to_sql
 puts Post.count, Post.where(votes: 0).count, Post.maximum(:votes).inspect
-Post.create!(title: "t", votes: 3)
-p Post.where(votes: 3).pluck(:title), Post.order(:id).first.title, Post.exists?(title: "t")
+b = Post.create!(title: "t", votes: 3, author: a)
+p b.author_id, b.author.name
+p Post.where(votes: 3).pluck(:title), Post.order(:id).first.title, Post.exists?(title: "t"), a.posts.count, a.posts.where(votes: 3).to_a.size

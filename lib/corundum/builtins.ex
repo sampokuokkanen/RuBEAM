@@ -1177,6 +1177,8 @@ defmodule Corundum.Builtins do
   defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant], do: nil
   # (autoloads are loaded with the program: none is ever pending)
   defp klass(_c, :autoload?, _, [_ | _], _, _env), do: nil
+  # (a class's singleton class is the class itself here: never one)
+  defp klass(_c, :singleton_class?, _, [], _, _env), do: false
 
   defp klass(c, :const_set, _, [name, v], _, env) do
     full = if(c == "Object", do: const_str(name), else: c <> "::" <> const_str(name))

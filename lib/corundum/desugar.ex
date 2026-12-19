@@ -7,6 +7,23 @@ defmodule Corundum.Desugar do
     * `each_with_object(memo) { |x, acc| }` -> `reduce(memo) { |acc, x| ...; acc }`
   """
 
+  # core methods that change their receiver and always return it (names a
+  # record or a user class would use for something else are left out: `update`;
+  # `<<` chains the compiler already writes back)
+  @returns_self ~w(map! collect! sort! sort_by! shuffle! reverse! rotate! concat push append unshift prepend
+                   keep_if delete_if merge! transform_values! transform_keys!)
+
+  # {variable, the calls on it bottom-up} for `v.m1.m2` where each m returns v
+  defp self_chain(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => t} = r} = c) when m in @returns_self do
+    cond do
+      t in ["local_variable_read_node", "instance_variable_read_node"] -> {r, [c]}
+      t == "call_node" -> with {base, calls} <- self_chain(r), do: {base, calls ++ [c]}
+      true -> nil
+    end
+  end
+
+  defp self_chain(_), do: nil
+
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
   def run(%{"type" => "def_node", "name" => n} = d) when not is_map_key(d, "__named"),
@@ -43,6 +60,25 @@ defmodule Corundum.Desugar do
 
     run(%{"type" => "call_node", "receiver" => r, "name" => wn, "block" => nil, "line" => l,
           "arguments" => %{"type" => "arguments_node", "arguments" => [calc], "line" => l}})
+  end
+
+  # `order_args.map! { … }.flatten!`: the first call returns its receiver, so the
+  # second changes it too: `(order_args.map! { … }; order_args.flatten!)`. A whole
+  # chain at once (`a.push(1).push(2).push(3)`), so no call lands on a temporary.
+  def run(%{"type" => "call_node", "name" => outer, "receiver" => %{"type" => "call_node", "name" => rm} = recv} = n) when rm in @returns_self do
+    case self_chain(recv) do
+      {base, [_ | _] = calls} ->
+        if Corundum.Mutation.mutator?(outer) do
+          l = n["line"]
+          body = Enum.map(calls ++ [n], &%{&1 | "receiver" => base})
+          run(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => body}})
+        else
+          Map.new(n, fn {k, v} -> {k, run(v)} end)
+        end
+
+      _ ->
+        Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
   end
 
   # `singleton_class.class_eval do … end` (no block parameters): `class << self … end`

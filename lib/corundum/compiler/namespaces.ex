@@ -952,6 +952,15 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "def_node", "receiver" => nil, "name" => n}, {acc, hid, pub} ->
           {if(pub, do: [n | acc], else: acc), hid, pub}
 
+        # (`alias left_joins left_outer_joins`: a method of its own)
+        %{"type" => t} = al, {acc, hid, pub} when t in ["alias_method_node", "alias_node"] ->
+          {new, _} = alias_names(al)
+          {if(pub, do: [new | acc], else: acc), hid, pub}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => "alias_method", "arguments" => %{"arguments" => [_, _]}} = al, {acc, hid, pub} ->
+          {new, _} = alias_names(al)
+          {if(pub, do: [new | acc], else: acc), hid, pub}
+
         %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => args}, {acc, hid, pub} when v in ["private", "protected", "public"] ->
           case (args && args["arguments"]) || [] do
             [] -> {acc, hid, v == "public"}
@@ -1121,7 +1130,12 @@ defmodule Corundum.Compiler.Namespaces do
       "__module" => true,
       "__lex" => lex,
       "__mixin" => Enum.map(mixin, &Map.delete(&1, "__mixin")),
-      "__public_methods" => public_defs(stmts) |> Enum.filter(fn n -> Enum.any?(mixin, &(&1["name"] == n)) end),
+      "__public_methods" =>
+        (
+          # (an alias waiting for the module's reopenings counts by its new name)
+          names = MapSet.new(mixin, fn m -> if(an = alias_names(m), do: elem(an, 0), else: m["name"]) end)
+          public_defs(stmts) |> Enum.filter(&MapSet.member?(names, &1))
+        ),
       "body" => %{"type" => "statements_node", "body" => funcs, "line" => m["line"]}
     }
 

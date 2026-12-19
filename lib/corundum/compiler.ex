@@ -3353,7 +3353,7 @@ defmodule Corundum.Compiler do
   # in a method that changes its arguments (`sql << x; super`), the current
   # values are passed, and what super changed in them comes back (see c_super)
   defp node("forwarding_super_node", n, ctx) do
-    ps = (ctx.kind == :instance and (ctx.mut[ctx.method] || %{inout: []}).inout != [] and not ctx.init?) && own_params(ctx)
+    ps = (ctx.kind in [:instance, :class] and (ctx.mut[ctx.method] || %{inout: []}).inout != [] and not ctx.init?) && own_params(ctx)
 
     case ps && Namespaces.forwarded_args(ps) do
       {args, _} when is_list(args) and args != [] ->
@@ -4946,7 +4946,11 @@ defmodule Corundum.Compiler do
 
         recv == nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil ->
           {_, owner} = find_method(ctx, ctx.class, name, :smethods)
-          target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
+
+          # a subclass overriding it (`valid_options` per association builder): self's own
+          if Enum.any?(subclasses(ctx, ctx.class), &match?({_, o} when o.name != owner.name, find_method(ctx, &1, name, :smethods))),
+            do: quote(do: RT.mcall(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout))),
+            else: target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
 
         recv == nil and Map.has_key?(ctx.top, name) ->
           target_call(ctx.main, fname(name), ctx.top[name], [self_var(), aq, kw, bq])
@@ -6471,7 +6475,10 @@ defmodule Corundum.Compiler do
 
   defp own_params(ctx) do
     case ctx.classes[ctx.class] do
-      %{methods: %{} = ms} -> is_map(ms[ctx.method]) && ms[ctx.method]["parameters"]
+      %{methods: %{} = ms, smethods: %{} = ss} ->
+        own = if ctx.kind == :class, do: ss[ctx.method], else: ms[ctx.method]
+        is_map(own) && own["parameters"]
+
       _ -> nil
     end
   end
@@ -6504,11 +6511,12 @@ defmodule Corundum.Compiler do
 
       ctx.kind == :class ->
         case find_method(ctx, info.sup, name, :smethods) do
-          # a mutating-convention method returns {value, self, outs}: take the value
+          # a mutating-convention method returns {value, self, outs}: the value,
+          # and the arguments it changed (`def self.valid(o) = super + [:b]`)
           {_, owner} when ctx.mconv != nil ->
-            r = tmp()
+            {r, outs} = {tmp(), tmp()}
             call = dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
-            {block([quote(do: {unquote(r), _, _} = unquote(call)), r]), ctx}
+            {block([quote(do: {unquote(r), _, unquote(outs)} = unquote(call)), quote(do: _ = unquote(outs))] ++ super_outs(n, name, outs, ctx) ++ [r]), ctx}
 
           {_, owner} -> {dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq]), ctx}
           # `def self.new(...) = super.deduplicate`: allocate and initialize

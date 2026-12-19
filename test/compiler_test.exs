@@ -919,6 +919,86 @@ defmodule CompilerTest do
     assert out == "[:a]\n"
   end
 
+  test "a block with super, yielded by a method that changes self after it: both changes stay" do
+    {out, _} =
+      run_source(~S"""
+      class Base
+        def create_rec
+          @id = 5
+          true
+        end
+      end
+      class R < Base
+        def initialize; @id = nil; @after = false; end
+        attr_reader :id, :after
+        def ac = @after = true
+        def run_cb(&block)
+          state = seq({ v: nil }, &block)
+          state[:v]
+        end
+        def seq(state, &block)
+          s = state.merge(v: yield)
+          send(:ac)
+          s
+        end
+        def create_rec
+          run_cb { super }
+        end
+      end
+      r = R.new
+      r.create_rec
+      p [r.id, r.after]
+      """)
+
+    assert out == "[5, true]\n"
+  end
+
+  test "a class method's self call that may change its argument goes to self's own override" do
+    {out, _} =
+      run_source(~S"""
+      class A
+        def self.valid(o)
+          o << :seen
+          [:a]
+        end
+        def self.validate(o) = valid(o)
+        private_class_method :valid
+      end
+      class B < A
+        def self.valid(o) = super + [:b]
+        private_class_method :valid
+      end
+      o = []
+      p B.validate(o), o
+      """)
+
+    assert out == "[:a, :b]\n[:seen]\n"
+  end
+
+  test "a bang chain on a variable changes the variable: a.map! { }.flatten!" do
+    {out, _} =
+      run_source(~S"""
+      a = [[1], 2]
+      r = a.map! { |x| x }.flatten!
+      p a, r
+      """)
+
+    assert out == "[1, 2]\n[1, 2]\n"
+  end
+
+  test "public_instance_methods counts a module's aliases" do
+    {out, _} =
+      run_source(~S"""
+      module Q
+        def left_outer_joins = 1
+        alias left_joins left_outer_joins
+      end
+      p Q.public_instance_methods(false).sort
+      """)
+
+    assert out == "[:left_joins, :left_outer_joins]\n"
+  end
+
   test "autoload? answers nil: autoloads are loaded with the program" do
     {out, _} =
       run_source(~S"""

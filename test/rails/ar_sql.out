@@ -2,6 +2,8 @@ SELECT "posts".* FROM "posts"
    true true
 SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
    true true
+SELECT "posts".* FROM "posts" ORDER BY "posts"."id" DESC, "posts"."title" ASC
+   true true
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = ?
   3 true true
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = ? LIMIT ?
@@ -64,14 +66,22 @@ SELECT "posts".* FROM "posts" ORDER BY "posts"."title" DESC
    true true
 SELECT "authors".* FROM "authors" WHERE "authors"."name" = ? LIMIT ?
   "z", 1 true true
+1
+false
 SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ?
   1 true true
+SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ? AND "posts"."votes" = ?
+  1, 0 true true
 SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ?
   1 true true
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = 1
 0
 0
 nil
+1
+"x"
 ["t"]
 "t"
 true
+1
+1

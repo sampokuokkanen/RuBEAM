@@ -312,6 +312,25 @@ defmodule Corundum.Runtime do
   def method_name(n, _env) when is_binary(n), do: n
   def method_name(n, env), do: RubyError.raise!("TypeError", "#{I.inspect_value(n, env)} is not a symbol nor a string")
 
+  # An object of a compiled class calls its module's functions directly, so a
+  # method made at run time can't replace one the class inherits compiled (its
+  # own are replaced: dispatch looks them up first). Ignoring it would run
+  # the inherited one silently.
+  defp check_override!(main, c, name) do
+    case :persistent_term.get({:corundum_ctx, main}, nil) do
+      %{classes: %{^c => %{mod: m, methods: own}}} when m != nil and not is_map_key(own, name) ->
+        Code.ensure_loaded(m)
+
+        if function_exported?(m, String.to_atom("rb_" <> name), 4),
+          do: RubyError.raise!("NotImplementedError",
+                "#{c}##{name} is defined at run time over the compiled one #{c} inherits, which its objects would still call: " <>
+                  "define it in the class's source (a patch in shims/patches)")
+
+      _ ->
+        :ok
+    end
+  end
+
   @doc """
   A class's (or anonymous module's) methods defined while the program boots,
   name -> entry:
@@ -321,6 +340,7 @@ defmodule Corundum.Runtime do
     * {:fn, mod, fun, mutating?} — compiled from source text (Corundum.Eval)
   """
   def put_dyn(main, c, name, entry) do
+    check_override!(main, c, name)
     Corundum.Sealed.check!(c, name)
     Corundum.Native.SharedMap.share(entry)
     key = {:corundum_dm, main, c}

@@ -381,6 +381,20 @@ values (an `initialize` setting 32 of them, as `QueryIntent`'s does) stores the 
 per write: 1% fewer reductions per request. A mutating call on a holder hands back the same handle, so the
 caller doesn't store its receiver back (0.5%).
 
+Active Record models are holders too (`shims/patches/active_record/base.after.rb`): a record's
+associations keep it as their owner, so `post.author = a` writes `author_id` into the post, and
+`a.posts` builds its scope from `a`'s id. As values, those writes went to the association's copy and
+were lost. It costs about 2% on a page that lists records (`/posts` 1062 -> 1087 µs, best of four
+alternating rounds; `/posts/3` unchanged). A record's state lives in the process that made it:
+`give`/`take` move it to another.
+
+A method made at run time (`define_method`, a `class_eval` string, `delegate`) can't replace one
+the class inherits compiled: its objects call their module's functions directly. That raises at
+boot, naming the class and method; the fix is to define it in the class's source, in a patch.
+`CollectionProxy`'s delegations to its scope (177 query methods, computed by Rails at load time)
+are written out in `shims/patches/active_record/associations/collection_proxy.after.rb`, which
+checks its list against the one Rails computes and raises if Rails has changed it.
+
 ## Routes, compiled as Phoenix compiles them
 
 ActionDispatch's routing DSL runs as it is (`resources`, `namespace`, `constraints`, `concern`,
@@ -705,9 +719,5 @@ an app server that keeps app-object state across requests,
 ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
 and `Nokogiri::HTML5` (gumbo's spec parser).
 
-Known wrong (found writing `test/rails/ar_sql.rb`): saving a model with a `has_many` loses its new
-id (`new_record?` stays true); `Post.create!(author: a)` leaves `author_id` nil; a method Rails
-defines at run time on a subclass (`CollectionProxy`'s delegates, `delegate … to: :scope`) doesn't
-override the one it inherits from a compiled class, so `author.posts.where(…)` runs `Relation#where`
-on the proxy and loses the condition; `belongs_to … optional: true` is refused as an unknown key;
-`order(id: :desc)` raises (a `flatten!` on a temporary).
+`author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
+(`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).

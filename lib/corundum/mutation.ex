@@ -79,10 +79,11 @@ defmodule Corundum.Mutation do
   @dynamic_mutator ~r/\A_run_\w+_callbacks!?\z/
 
   defp dynamic_mutators(stmts) do
-    stmts
-    |> call_names(MapSet.new())
-    |> Enum.filter(&Regex.match?(@dynamic_mutator, &1))
-    |> Map.new(&{&1, %{self: true, inout: [], blk: true}})
+    names = stmts |> call_names(MapSet.new()) |> Enum.filter(&Regex.match?(@dynamic_mutator, &1))
+    # (they pass their block to run_callbacks on self, in code the analysis
+    # doesn't see: it shares the block too, and so what it passes it on to)
+    names = if names != [], do: ["run_callbacks" | names], else: names
+    Map.new(names, &{&1, %{self: true, inout: [], blk: true}})
   end
 
   # A name a core class mutates its receiver with (`push`, `delete`, `map!`)
@@ -281,7 +282,8 @@ defmodule Corundum.Mutation do
         nil -> acc
         name ->
           case n["block"] do
-            %{"type" => "block_node", "body" => body} -> [{name, body} | acc]
+            # (a `super` in the block is the method's: named, for mutates_self?)
+            %{"type" => "block_node", "body" => body} -> [{name, name_supers(body, m)} | acc]
             _ -> if own_block_use?(n, b), do: [{name, :own} | acc], else: acc
           end
       end
@@ -290,6 +292,12 @@ defmodule Corundum.Mutation do
   end
 
   defp self_block_calls(_, _, _, acc), do: acc
+
+  defp name_supers(%{"type" => t} = n, m) when t in ["super_node", "forwarding_super_node"], do: Map.put_new(n, "__super_name", m)
+  defp name_supers(%{"type" => t} = n, _m) when t in ~w(def_node class_node module_node singleton_class_node), do: n
+  defp name_supers(%{} = n, m), do: Map.new(n, fn {k, v} -> {k, name_supers(v, m)} end)
+  defp name_supers(l, m) when is_list(l), do: Enum.map(l, &name_supers(&1, m))
+  defp name_supers(x, _m), do: x
 
   @doc "the method a node calls on self (`super` in method `m`: m), or nil"
   def self_call_name(%{"type" => "call_node", "name" => n, "receiver" => r}, _) when r == nil or :erlang.map_get("type", r) == "self_node", do: n
@@ -398,6 +406,10 @@ defmodule Corundum.Mutation do
           (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1)))
     end
   end
+
+  # `super` in method m: m on self
+  defp self_mut_node?(%{"type" => t, "__super_name" => m}, info) when t in ["super_node", "forwarding_super_node"],
+    do: match?(%{self: true}, info[m])
 
   defp self_mut_node?(_, _), do: false
 

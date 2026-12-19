@@ -63,7 +63,7 @@ defmodule Corundum.MethodTables do
               singleton_method singleton_methods tap then to_enum to_s yield_self))
   def public_object?(m), do: MapSet.member?(@public_object, m)
 
-  @module_methods MapSet.new(~w(< <= > >= alias_method ancestors attr attr_accessor attr_reader attr_writer autoload autoload?
+  @module_methods MapSet.new(~w(< <= > >= alias_method ancestors attr attr_accessor singleton_class? attr_reader attr_writer autoload autoload?
               class_eval class_exec class_variable_defined? class_variable_get class_variable_set class_variables
               const_defined? const_get const_missing const_set const_source_location constants define_method
               deprecate_constant include include? included_modules instance_method instance_methods
