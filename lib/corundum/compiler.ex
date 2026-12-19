@@ -4923,9 +4923,13 @@ defmodule Corundum.Compiler do
         # `Concurrent::Map.new`, the class without its own `new`: built directly,
         # as a call of a name that can't mutate would be (RT.mcall looked it up,
         # then Interpreter.call again); arguments come back as they went
+        # (core classes other than these are the runtime's: `Module.new`, `Class.new`, `Struct.new`)
         (c = recv && class_receiver(recv, ctx)) && name == "new" && is_list(aq) &&
-            Enum.all?(m.inout, &(&1 < length(aq) and &1 >= -length(aq))) ->
+            (c in ~w(Hash Array String Object Range Proc Regexp) or not Values.builtin?(c)) &&
+            Enum.all?(m.inout, &(&1 >= -length(aq))) ->
           {pre, aq, kw, bq} = once(aq, kw, bq)
+          # (a position past the arguments, `initialize(a, b, c = [])` changing
+          # c, called with two: nothing of the caller's to hand back)
           outs = Enum.map(m.inout, &Enum.at(aq, &1))
 
           made =
