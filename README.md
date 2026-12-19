@@ -553,6 +553,23 @@ been done so far:
   kept and compared first. With the templates: `/posts` 1097 → 1002 µs, `/posts/3` 664 → 618 µs
   (best of three alternating rounds).
 
+- **Attributes read natively.** A generated reader (`def title = _read_attribute_at!(1)`) reads
+  its slot through `Corundum.Native.Record.value_at` (patch in
+  `active_record/attribute_methods/read.after.rb`). Rails casts the row's value on the first read
+  and caches it in the attribute set. Under value semantics, that cache write changes the set,
+  which then went back into the record. For integer, string, float and boolean columns (types
+  matched by exact class, whose cast from the database the native copies), the value is cast
+  each time and nothing changes. Any other type, a set with attributes already built (after a
+  write), or a slot the row lacks goes through Rails. A first read 1.7 → 0.8 µs.
+
+- **Methods made at run time resolved once for every process.** A call on an object to a method
+  its class's module lacks (Rails' `*_values` accessors, attribute readers) goes through
+  `$handle_undefined_function`. What that finds was kept in each process's dictionary, and a
+  request's process found its 39 again (0.7 µs each). Each one is now kept in `persistent_term`
+  when first found. A key is never rewritten; one made stale by a method defined later goes back
+  to the per-process copy. With the native reads: `/posts` 1009 → 970 µs, `/posts/3` 618 → 606 µs
+  (best of three alternating rounds).
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code

@@ -34,4 +34,71 @@ defmodule Corundum.Native.Record do
       _ -> nil
     end
   end
+
+  # --- reading an attribute ------------------------------------------------
+  # `record.title` reads slot 1 of its LazyIndexedAttributeSet: the value cast
+  # earlier, or the row's value cast by the column's type, which Rails then
+  # caches in the set. Under value semantics that cache is a change to the set,
+  # written back into the record on each first read (1.7 µs a read). For the
+  # types whose cast from the database is plain (an integer, a string, a float,
+  # a boolean) the value is cast here, each time, and the set isn't changed;
+  # anything else answers :__corundum_fallback__ and Rails reads it.
+
+  @fallback {:sym, "__corundum_fallback__"}
+
+  @doc "the value at slot i of a LazyIndexedAttributeSet, or :__corundum_fallback__"
+  def value_at(%Obj{class: "ActiveModel::LazyIndexedAttributeSet", ivars: iv}, i) when is_integer(i) and i >= 0 and not is_map_key(iv, :__holder__) do
+    case iv do
+      %{"@attributes": nil, "@casted_values": cv, "@row": row, "@ctx": %Obj{ivars: %{"@types": types}}} ->
+        case at(cv, i) do
+          # UNCAST (`Object.new`, which has only its identity): not cast yet
+          %Obj{class: "Object", ivars: m} when map_size(m) == 0 or (map_size(m) == 1 and is_map_key(m, :__identity__)) ->
+            case {at(row, i), at(types, i)} do
+              {:__none, _} -> @fallback
+              {_, :__none} -> @fallback
+              {raw, %Obj{class: tc}} -> cast(tc, raw)
+              _ -> @fallback
+            end
+
+          :__none ->
+            @fallback
+
+          v ->
+            v
+        end
+
+      _ ->
+        @fallback
+    end
+  end
+
+  def value_at(_, _), do: @fallback
+
+  defp at(l, i) when is_list(l) do
+    case Enum.drop(l, i) do
+      [v | _] -> v
+      [] -> :__none
+    end
+  end
+
+  defp at({:vt, t}, i) when i < tuple_size(t), do: elem(t, i)
+  defp at({:pv, n, _, _} = pv, i) when i < n, do: Corundum.PVec.get(pv, i)
+  defp at(_, _), do: :__none
+
+  # (each as the type's deserialize: Integer#deserialize, Value#cast with
+  # String#cast_value, Float#cast_value, Boolean#cast_value)
+  @integers ["ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer", "ActiveModel::Type::Integer", "ActiveModel::Type::BigInteger"]
+  @strings ["ActiveModel::Type::String", "ActiveModel::Type::ImmutableString", "ActiveRecord::Type::Text"]
+
+  defp cast(_, nil), do: nil
+  # (UNSET, `Module.new`: the row has no value there)
+  defp cast(_, {:class, _}), do: @fallback
+  defp cast(tc, v) when tc in @integers and is_integer(v), do: v
+  defp cast(tc, v) when tc in @strings and is_binary(v), do: v
+  defp cast(tc, v) when tc in @strings and is_integer(v), do: Integer.to_string(v)
+  defp cast("ActiveModel::Type::Float", v) when is_float(v), do: v
+  defp cast("ActiveModel::Type::Float", v) when is_integer(v), do: v * 1.0
+  defp cast("ActiveModel::Type::Boolean", 0), do: false
+  defp cast("ActiveModel::Type::Boolean", 1), do: true
+  defp cast(_, _), do: @fallback
 end

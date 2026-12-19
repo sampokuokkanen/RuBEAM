@@ -467,14 +467,29 @@ defmodule Corundum.Runtime do
   returns `{value, self, inout args}`).
   """
   def missing_method(env, mod, fun, [s, a, k, b] = args, mut) do
-    # what it found, kept by this process until a method is defined at run time
+    # what it found, kept for every process until a method is defined at run
+    # time: a request's process would otherwise look up each one again (39
+    # on /posts, 0.7 µs each). A key is written once (persistent_term copies
+    # its index then), never rewritten (that would make the VM scan every
+    # process): once methods are defined after it, each process keeps its own.
     v = Corundum.MethodCache.version()
     key = {:corundum_missing, mod, fun, is_struct(s, Obj)}
 
     how =
-      case PD.get(key) do
-        {^v, how} -> how
-        _ -> (how = missing_how(env, mod, fun, s, mut); PD.put(key, {v, how}); how)
+      case :persistent_term.get(key, nil) do
+        {^v, how} ->
+          how
+
+        nil ->
+          how = missing_how(env, mod, fun, s, mut)
+          :persistent_term.put(key, {v, how})
+          how
+
+        _stale ->
+          case PD.get(key) do
+            {^v, how} -> how
+            _ -> (how = missing_how(env, mod, fun, s, mut); PD.put(key, {v, how}); how)
+          end
       end
 
     run_missing(how, env, mod, fun, args, s, a, k, b)
