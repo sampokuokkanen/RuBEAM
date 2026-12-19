@@ -79,7 +79,23 @@ defmodule Corundum.Runtime do
   defp outs([0], [a | _]), do: [a]
   defp outs([0, 1], [a, b | _]), do: [a, b]
   defp outs([0, 1, 2], [a, b, c | _]), do: [a, b, c]
+  defp outs([0], []), do: [nil]
+  defp outs([0, 1], [a]), do: [a, nil]
+  defp outs([0, 1], []), do: [nil, nil]
+  defp outs([0, 1, 2], [a, b]), do: [a, b, nil]
+  defp outs([0, 1, 2], [a]), do: [a, nil, nil]
+  defp outs([0, 1, 2], []), do: [nil, nil, nil]
+  # (fewer arguments than the name's positions: `[0, 1, 2]` for a call with one)
+  defp outs([i | _] = pos, args) when i >= 0, do: outs_walk(pos, args, 0, args)
   defp outs([i | rest], args), do: [list_at(args, i) | outs(rest, args)]
+
+  # positions ascending from j, args from the j-th on: one pass over both
+  defp outs_walk([], _, _, _), do: []
+  defp outs_walk([j | rest], [a | t], j, all), do: [a | outs_walk(rest, t, j + 1, all)]
+  defp outs_walk([i | _] = pos, [_ | t], j, all) when i > j, do: outs_walk(pos, t, j + 1, all)
+  defp outs_walk([i | rest], [], j, all) when i >= j, do: [nil | outs_walk(rest, [], j, all)]
+  # (not ascending)
+  defp outs_walk(pos, _, _, all), do: Enum.map(pos, &list_at(all, &1))
 
   def list_at(l, i) when i < 0 do
     n = length(l)

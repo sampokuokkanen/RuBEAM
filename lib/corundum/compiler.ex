@@ -1640,6 +1640,18 @@ defmodule Corundum.Compiler do
   defp tup([a, b]), do: {a, b}
   defp tup(list), do: {:{}, [], list}
 
+  # RT.unvec without the call for what it hands back as it is (nearly every
+  # argument a mutating call returns): `var` is a variable
+  defp unvec_q(var) do
+    quote do
+      case unquote(var) do
+        {:vt, _} -> RT.unvec(unquote(var))
+        {:pv, _, _, _} -> RT.unvec(unquote(var))
+        _ -> unquote(var)
+      end
+    end
+  end
+
   defp block([]), do: nil
   defp block([x]), do: x
   defp block(list), do: {:__block__, [], list}
@@ -5027,16 +5039,16 @@ defmodule Corundum.Compiler do
 
         case Corundum.Mutation.arg_at(n, pos) do
           %{"type" => "local_variable_read_node", "name" => l} ->
-            back = if MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(got))), else: quote(do: RT.unvec(unquote(got)))
+            back = if MapSet.member?(ctx.vecs, l), do: quote(do: RT.to_vec(unquote(got))), else: unvec_q(got)
             if MapSet.member?(ctx.captured, l), do: [], else: [quote(do: unquote(v(l)) = unquote(back))]
 
           %{"type" => "instance_variable_read_node", "name" => iv} = arg ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
-              [elem(set_ivar(iv, quote(do: RT.unvec(unquote(got))), ctx), 0)]
+              [elem(set_ivar(iv, unvec_q(got), ctx), 0)]
             else
               # only an argument that really changed is an error to write back
               {cur, _} = node("instance_variable_read_node", arg, ctx)
-              val = quote(do: RT.unvec(unquote(got)))
+              val = unvec_q(got)
               [quote(do: if(unquote(val) !== unquote(cur), do: unquote(elem(set_ivar(iv, val, ctx), 0))))]
             end
 
