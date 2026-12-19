@@ -417,7 +417,9 @@ defmodule CompilerTest do
   for {how, src} <- [
         def: "class Foo\n  def self.==(o) = true\nend",
         define_singleton_method: "class Foo; end\nFoo.define_singleton_method(:equal?) { |o| true }",
-        module: "class Module\n  def !=(o) = true\nend"
+        module: "class Module\n  def !=(o) = true\nend",
+        any_class: "class K\n  def equal?(o) = true\nend",
+        define_method: "class K; end\nK.define_method(:equal?) { |o| true }"
       ] do
     test "a class is equal only to itself: #{how}" do
       {_, err} = run_source(unquote(src) <> "\np 1\n")
@@ -793,6 +795,43 @@ defmodule CompilerTest do
       """)
 
     assert out == "[[:v], \"w\", [:v]]\n[:v]\n\"w\"\n[1]\n[2]\n[3]\n"
+  end
+
+  test "fetch with a default, key? and size on core values, and equal?, are inline and answer as CRuby does" do
+    {out, _} =
+      run_source(~S"""
+      class Cache
+        def initialize = @h = {}
+        def fetch(k, d) = (@h[k] = d)
+      end
+      Cache.new.fetch(1, 2)
+      class Row
+        def initialize(vals, h)
+          @vals = vals
+          @h = h
+        end
+        def at(i) = @vals.fetch(i, :none)
+        def get(k) = @h.fetch(k, :none)
+        def has?(k) = @h.key?(k)
+        def n = @h.size
+      end
+      def at(a, i) = a.fetch(i, :d)
+      def get(h, k) = h.fetch(k, :d)
+      r = Row.new([1, nil, 3], {a: nil, b: 2})
+      p [r.at(0), r.at(1), r.at(-1), r.at(-4), r.at(3), r.get(:a), r.get(:b), r.get(:c), r.has?(:a), r.has?(:z), r.n]
+      p [at([1, nil], 1), at([1], 5), at([1, 2], -2), get({x: nil}, :x), get({}, :x), get({"k" => 1}, "k")]
+      o = Object.new
+      p [o.equal?(o), o.equal?(Object.new), 1.equal?(1), 1.equal?(1.0), :a.equal?(:a), nil.equal?(nil)]
+      begin
+        [].fetch(3)
+      rescue IndexError => e
+        p e.class
+      end
+      """)
+
+    assert out ==
+             "[1, nil, 3, :none, :none, nil, 2, :none, true, false, 2]\n[nil, :d, 1, nil, :d, 1]\n" <>
+               "[true, false, true, false, true, true]\nIndexError\n"
   end
 
   defp run_source(src) do

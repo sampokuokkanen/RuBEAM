@@ -636,7 +636,8 @@ defmodule Corundum.Compiler do
   # (a method an included module brings is behind the core class's own)
   defp check_sealed(classes) do
     defs =
-      (for {c, %{methods: ms}} <- classes, Values.builtin?(c), {m, d} <- ms, do: {c, m, d}) ++
+      # (`equal?` is sealed in every class)
+      (for {c, %{methods: ms}} <- classes, {m, d} <- ms, Values.builtin?(c) or m == "equal?", do: {c, m, d}) ++
         for({c, %{smethods: ms}} <- classes, {m, d} <- ms, do: {Corundum.Runtime.singleton_key(c), m, d})
 
     for {c, m, d} <- defs, is_map(d) and d["__copied"] != true do
@@ -5277,12 +5278,50 @@ defmodule Corundum.Compiler do
 
   defp core_typed("Array", n, x, [], nil, _) when n in ["size", "length"], do: quote(do: length(unquote(x)))
   defp core_typed("Array", "empty?", x, [], nil, _), do: quote(do: unquote(x) == [])
+
+  defp core_typed("Array", "fetch", x, [k, d], nil, cargs),
+    do: quote(do: (if is_integer(unquote(k)), do: RT.list_fetch(unquote(x), unquote(k), unquote(d)), else: Corundum.Builtins.call(unquote(x), :fetch, "fetch", unquote(cargs), nil, env())))
+
+  defp core_typed("Hash", "fetch", x, [k, d], nil, cargs) do
+    quote do
+      case unquote(x) do
+        {:hash, p} ->
+          case List.keyfind(p, unquote(k), 0) do
+            {_, v} -> v
+            nil -> unquote(d)
+          end
+
+        _ ->
+          Corundum.Builtins.call(unquote(x), :fetch, "fetch", unquote(cargs), nil, env())
+      end
+    end
+  end
+
+  defp core_typed("Hash", n, x, [k], nil, _) when n in ["key?", "has_key?", "include?", "member?"] do
+    quote do
+      case unquote(x) do
+        {:hash, p} -> List.keymember?(p, unquote(k), 0)
+        _ -> Corundum.Builtins.call(unquote(x), unquote(String.to_atom(n)), unquote(n), [unquote(k)], nil, env())
+      end
+    end
+  end
+
+  defp core_typed("Hash", n, x, [], nil, cargs) when n in ["size", "length", "empty?"] do
+    test = if n == "empty?", do: quote(do: p == []), else: quote(do: length(p))
+
+    quote do
+      case unquote(x) do
+        {:hash, p} -> unquote(test)
+        _ -> Corundum.Builtins.call(unquote(x), unquote(String.to_atom(n)), unquote(n), unquote(cargs), nil, env())
+      end
+    end
+  end
   defp core_typed(_, name, x, _, _, cargs), do: quote(do: Corundum.Builtins.call(unquote(x), unquote(String.to_atom(name)), unquote(name), unquote(cargs), nil, env()))
 
   # `x[k]`, `x.size`, `x.key?(k)`, `x.empty?` where some class's method of the
   # name mutates: on a plain Hash or Array (whose methods of these names are
   # sealed) it's a read, with nothing to rebind
-  @core_reads %{"[]" => 1, "size" => 0, "length" => 0, "empty?" => 0, "key?" => 1, "has_key?" => 1, "member?" => 1, "include?" => 1}
+  @core_reads %{"[]" => 1, "size" => 0, "length" => 0, "empty?" => 0, "key?" => 1, "has_key?" => 1, "member?" => 1, "include?" => 1, "fetch" => 2}
 
   # (arguments: receiver, fun, name as an atom, name, args, kw, block, …)
   defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, aq, nil, nil | _]}, name, slow)
@@ -5324,6 +5363,18 @@ defmodule Corundum.Compiler do
             quote do
               {:hash, unquote(p)} -> {length(unquote(p)), unquote_splicing(kept)}
               unquote(l) when is_list(unquote(l)) -> {length(unquote(l)), unquote_splicing(kept)}
+            end
+
+          # (with a default: without one a missing key raises, which the slow path does)
+          {"fetch", [k, d]} ->
+            quote do
+              {:hash, unquote(p)} ->
+                {case List.keyfind(unquote(p), unquote(k), 0) do
+                   {_, v} -> v
+                   nil -> unquote(d)
+                 end, unquote_splicing(kept)}
+
+              unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_fetch(unquote(l), unquote(k), unquote(d)), unquote_splicing(kept)}
             end
 
           {"empty?", []} ->
@@ -5527,6 +5578,13 @@ defmodule Corundum.Compiler do
         {rq, ctx} = c(recv, ctx)
         t = tmp()
         {block([quote(do: unquote(t) = unquote(rq)), static_is_a(name, hd(arg_nodes), t, ctx)]), ctx}
+
+      # identity: sealed in every class (Corundum.Sealed), so a match. (A value
+      # is identical to what has the same contents, as everywhere here.)
+      simple and recv != nil and name == "equal?" and plain_args(n, 1) ->
+        {rq, ctx} = c(recv, ctx)
+        {aq, ctx} = c(hd(arg_nodes), ctx)
+        {quote(do: unquote(rq) === unquote(aq)), ctx}
 
       # `Symbol === key`: as `when Symbol`
       simple and name == "===" and recv != nil and recv["type"] in ["constant_read_node", "constant_path_node"] and plain_args(n, 1) and

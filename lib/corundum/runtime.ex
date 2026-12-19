@@ -97,6 +97,16 @@ defmodule Corundum.Runtime do
   # (not ascending)
   defp outs_walk(pos, _, _, all), do: Enum.map(pos, &list_at(all, &1))
 
+  @doc "Array#fetch(i, default)"
+  def list_fetch(l, i, d) when i < 0 do
+    n = length(l)
+    if i + n >= 0, do: :lists.nth(i + n + 1, l), else: d
+  end
+
+  def list_fetch([x | _], 0, _), do: x
+  def list_fetch([_ | t], i, d), do: list_fetch(t, i - 1, d)
+  def list_fetch([], _, d), do: d
+
   def list_at(l, i) when i < 0 do
     n = length(l)
     if i + n >= 0, do: :lists.nth(i + n + 1, l), else: nil

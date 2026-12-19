@@ -6,7 +6,8 @@ defmodule Corundum.Sealed do
 
   ZRuby's rule (https://github.com/tenderlove/zruby, "Builtin methods can't be
   redefined"), for far fewer methods: it locks nearly every one. Rails redefines
-  none of these. Adding methods, and redefining any other, is fine.
+  none of these. Adding methods, and redefining any other, is fine. `equal?`
+  is sealed in every class (Ruby's own docs say never to override it).
   """
 
   @arith ~w(+ - * / % << >> & | ^)
@@ -23,8 +24,8 @@ defmodule Corundum.Sealed do
             "NilClass" => ~w(== !=),
             "TrueClass" => ~w(== !=),
             "FalseClass" => ~w(== !=),
-            "Array" => ~w([] []= << size length empty? first last each each_with_index each_index reverse_each),
-            "Hash" => ~w([] each each_pair each_key each_value key? has_key? include? member? size length empty?),
+            "Array" => ~w([] []= << size length empty? first last each each_with_index each_index reverse_each fetch),
+            "Hash" => ~w([] each each_pair each_key each_value key? has_key? include? member? size length empty? fetch),
             "Range" => ~w(each),
             "Proc" => [],
             "Module" => @class_ops,
@@ -33,6 +34,8 @@ defmodule Corundum.Sealed do
           |> Map.new(fn {c, ms} -> {c, MapSet.new(ms ++ @always)} end)
 
   @doc "`class`: a full name, or `Name.singleton` for its singleton methods"
+  def sealed?(_class, "equal?"), do: true
+
   def sealed?(class, name) do
     case @sealed do
       %{^class => names} -> MapSet.member?(names, name)
