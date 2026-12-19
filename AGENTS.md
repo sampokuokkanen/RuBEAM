@@ -66,7 +66,10 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 - **The sampler is biased.** `CORUNDUM_PROFILE` reads stacks with `Process.info`, which sees a
   process where it was descheduled: NIF calls and receives show up more than they cost. A method
   ending in a tail call isn't on the stack: profile the loop that calls it. Treat its percentages
-  as hints, and confirm by timing the operation in a loop (see `bench/rails/`).
+  as hints, and confirm by timing the operation in a loop (see `bench/rails/`). It can't profile
+  requests: a request's process is descheduled after a fixed number of reductions, so samples land
+  on the same few spots every time. Count calls for those (`CORUNDUM_PROFILE=prb_one
+  CORUNDUM_PROFILE_CALLERS=200` with `bench/rails/request.rb`).
 - **Reductions count function calls, not their cost.** Calling `:erlang.get` instead of Elixir's
   `Process.get` (two wrapper calls) cut reductions per request by 10% and time by nothing
   measurable. A change that removes calls without removing work needs timing, not reductions.

@@ -4376,6 +4376,10 @@ defmodule Corundum.Compiler do
         lt == rt and lt in [:str, :bool] and op in ["==", "!="] ->
           erl(@cmp_ops[op], lq, rq)
 
+        # `:sym == x`: Symbol#== is sealed (identity), whatever x is
+        op in ["==", "!="] and match?(%{"type" => "symbol_node"}, l) ->
+          erl(@cmp_ops[op], lq, rq)
+
         lt in [:int, :float, :any] and rt in [:int, :float, :any] and
             (Map.has_key?(@int_ops, op) or Map.has_key?(@cmp_ops, op) or op in ["/", "%"]) ->
           a = tmp()

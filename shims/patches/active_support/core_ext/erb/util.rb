@@ -125,6 +125,9 @@ class ERB
     # It follows the requirements of the specification: https://www.w3.org/TR/REC-xml/#NT-Name
     def xml_name_escape(name)
       name = name.to_s
+      # (Corundum: a plain ASCII name, as nearly every attribute name is, checked
+      # natively instead of by the Unicode regexp)
+      return name if __native__(:View, :xml_name_safe, name)
       return "" if name.blank?
       return name if name.match?(SAFE_XML_TAG_NAME_REGEXP)
 

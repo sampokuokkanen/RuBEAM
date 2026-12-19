@@ -96,6 +96,8 @@ defmodule Corundum.Timing do
               {_, st} <- [Process.info(p, :current_stacktrace)],
               st = Enum.map(st, fn {m, f, a, _} -> {m, f, a} end),
               under?(st, only),
+              # (a thread waiting for another: the time is the other's)
+              not match?([{Corundum.Native.Thread, :outcome, _} | _], st),
               do: st
 
         if found != [] and Process.get(:traced) == nil do

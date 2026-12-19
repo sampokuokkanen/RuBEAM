@@ -2,7 +2,11 @@
 class CGI
   TABLE_FOR_ESCAPE_HTML__ = { "'" => "&#39;", "&" => "&amp;", '"' => "&quot;", "<" => "&lt;", ">" => "&gt;" }.freeze
 
-  def self.escapeHTML(s) = s.to_s.gsub(/['&"<>]/, TABLE_FOR_ESCAPE_HTML__)
+  # (natively: a gsub with a Hash took 2.8 µs, 16 times on a page listing 10 records)
+  def self.escapeHTML(s)
+    s = s.to_s
+    __native__(:View, :escape_html, s) || s.gsub(/['&"<>]/, TABLE_FOR_ESCAPE_HTML__)
+  end
   def self.escape_html(s) = escapeHTML(s)
   def self.h(s) = escapeHTML(s)
 

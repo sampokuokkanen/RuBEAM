@@ -570,6 +570,13 @@ been done so far:
   to the per-process copy. With the native reads: `/posts` 1009 → 970 µs, `/posts/3` 618 → 606 µs
   (best of three alternating rounds).
 
+- **HTML escaping natively.** `CGI.escapeHTML` (shims/cgi/escape.rb) was a `gsub` with a Hash,
+  2.8 µs a call; it is `Corundum.Native.View.escape_html` for a string or a `SafeBuffer`.
+  `ERB::Util.xml_name_escape` returns a plain ASCII name (letters, digits, `@ : _ - .`) after a
+  native check instead of its Unicode regexp. `:sym == x` compiles to plain equality
+  (`Symbol#==` is sealed), not a dispatch. `/posts` 969 → 943 µs (best of three alternating
+  rounds).
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code

@@ -58,6 +58,23 @@ defmodule Corundum.Native.View do
     end
   end
 
+  @doc """
+  Whether an attribute or tag name is plainly safe: ASCII letters, `@ : _`
+  first, then also digits, `-` and `.` (the ASCII part of ERB::Util's
+  SAFE_XML_TAG_NAME_REGEXP). false sends anything else to the regexp.
+  """
+  def xml_name_safe(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z or c in [?@, ?:, ?_], do: xml_follow(rest)
+  def xml_name_safe(_), do: false
+
+  defp xml_follow(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in [?@, ?:, ?_, ?-, ?.], do: xml_follow(rest)
+  defp xml_follow(<<>>), do: true
+  defp xml_follow(_), do: false
+
+  @doc "CGI.escapeHTML of a string or a String subclass's value (a SafeBuffer); nil for anything else"
+  def escape_html(s) when is_binary(s), do: escape(s)
+  def escape_html(%Corundum.Obj{ivars: %{__value__: s}}) when is_binary(s), do: escape(s)
+  def escape_html(_), do: nil
+
   defp esc(?&), do: "&amp;"
   defp esc(?<), do: "&lt;"
   defp esc(?>), do: "&gt;"
