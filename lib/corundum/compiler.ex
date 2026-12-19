@@ -4926,6 +4926,13 @@ defmodule Corundum.Compiler do
     recv = n["receiver"]
     {rq, ctx} = if recv == nil, do: {self_var(), ctx}, else: c(n["__recv"] || recv, ctx)
 
+    # a receiver read through a reader (`klass._find_callbacks.empty?`) is kept,
+    # so the write-back is skipped when the call hands it back unchanged
+    {orig, rq} =
+      if match?(%{"type" => "call_node"}, recv) and n["__recv"] == nil and through_reader?(recv) and not Corundum.Mutation.fresh_value?(recv),
+        do: (o = tmp(); {{o, rq}, o}),
+        else: {nil, rq}
+
     call =
       cond do
         # in a reopened builtin (Object, Kernel…) self may be a raw value (1, "x"):
@@ -5054,6 +5061,12 @@ defmodule Corundum.Compiler do
             if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
               {oq, _} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
               outer = holder_or(new, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), :maybe, unquote(name))))
+
+              outer =
+                case orig do
+                  {o, _} -> quote(do: if(unquote(new) === unquote(o), do: {nil, unquote(oq), :same}, else: unquote(outer)))
+                  nil -> outer
+                end
               {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
               [upd]
             else
@@ -5111,7 +5124,12 @@ defmodule Corundum.Compiler do
       end)
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
-    {core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow, ctx}
+    done = core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow
+
+    case orig do
+      {o, q} -> {block([quote(do: unquote(o) = unquote(q)), done]), ctx}
+      nil -> {done, ctx}
+    end
   end
 
   # `build_joins(arel.join_sources)`: a changed argument goes back through the

@@ -36,15 +36,16 @@ defmodule Corundum.Native.Memo do
     value
   end
 
-  defp plain?(%Corundum.Obj{ivars: %{__holder__: _}}), do: false
-  defp plain?(%Corundum.Obj{ivars: iv}), do: plain?(iv)
-  defp plain?({:shared_map, _}), do: false
+  @doc false
+  def plain?(%Corundum.Obj{ivars: %{__holder__: _}}), do: false
+  def plain?(%Corundum.Obj{ivars: iv}), do: plain?(iv)
+  def plain?({:shared_map, _}), do: false
   # (structs too: a Corundum.Proc holds a function)
-  defp plain?(m) when is_map(m), do: Enum.all?(:maps.to_list(m), fn {k, v} -> plain?(k) and plain?(v) end)
-  defp plain?([h | t]), do: plain?(h) and plain?(t)
-  defp plain?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &plain?/1)
-  defp plain?(x) when is_function(x) or is_pid(x) or is_reference(x) or is_port(x), do: false
-  defp plain?(_), do: true
+  def plain?(m) when is_map(m), do: Enum.all?(:maps.to_list(m), fn {k, v} -> plain?(k) and plain?(v) end)
+  def plain?([h | t]), do: plain?(h) and plain?(t)
+  def plain?(t) when is_tuple(t), do: Enum.all?(Tuple.to_list(t), &plain?/1)
+  def plain?(x) when is_function(x) or is_pid(x) or is_reference(x) or is_port(x), do: false
+  def plain?(_), do: true
 
   defp table do
     case :persistent_term.get(__MODULE__, nil) do

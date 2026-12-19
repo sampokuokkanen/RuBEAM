@@ -537,6 +537,22 @@ been done so far:
   `Post.where(title: t).order(:id).to_a` 339 → 280 µs; the bench pages don't change (`/posts` hits
   the SQL kept by tree, `/posts/3` Rails' statement cache).
 
+- **Records built from a template.** A record a query loads differs from the others of its class
+  only in `@attributes`: everything `init_with_attributes` sets besides comes from the class.
+  `instantiate_instance_of` (patch) builds the first one as Rails does, keeps its state as the
+  class's template (`Corundum::Native::Record`, in `persistent_term`), and builds the rest as the
+  template with their own attributes: one map write instead of eleven `init_internals` levels and
+  two callback runs (4 µs a record). The template's key is what that state depends on (the primary
+  key, strict loading); a model with `after_find` or `after_initialize` callbacks, or a block, goes
+  Rails' way. A model whose own `init_internals` reads its attributes isn't seen. Loading 10 rows
+  53 → 27 µs, one row 13.4 → 8.6 µs.
+
+- **A receiver read through a reader goes back only when it changed.** `klass._find_callbacks.empty?`:
+  some class's `empty?` changes its receiver (a `Relation` loads its records), so the call returns
+  the chain, and it was written back through `_find_callbacks=` every time, 2.5 µs. The receiver is
+  kept and compared first. With the templates: `/posts` 1097 → 1002 µs, `/posts/3` 664 → 618 µs
+  (best of three alternating rounds).
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code

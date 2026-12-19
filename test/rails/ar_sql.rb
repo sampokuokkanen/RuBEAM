@@ -79,3 +79,15 @@ puts Post.count, Post.where(votes: 0).count, Post.maximum(:votes).inspect
 b = Post.create!(title: "t", votes: 3, author: a)
 p b.author_id, b.author.name
 p Post.where(votes: 3).pluck(:title), Post.order(:id).first.title, Post.exists?(title: "t"), a.posts.count, a.posts.where(votes: 3).to_a.size
+
+# records built from a query: each its own, callbacks run when a model has them
+Post.create!(title: "u", votes: 4)
+ps = Post.order(:id).to_a
+ps[0].title = "changed"
+p ps.map(&:title), ps.map(&:new_record?), ps.map(&:changed?), Post.order(:id).pluck(:title)
+class Note < ActiveRecord::Base
+  self.table_name = "posts"
+  attr_reader :found
+  after_find { @found = true }
+end
+p Note.order(:id).map(&:found), Note.first.title
