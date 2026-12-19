@@ -29,6 +29,9 @@ defmodule Corundum.Compiler do
               top: %{},
               rets: %{},
               user_names: MapSet.new(),
+              # class methods' names and attr_writers' (with user_names: every
+              # name a compiled method answers)
+              other_names: MapSet.new(),
               # methods added to builtin classes (`class String; def squish`):
               # call sites with these names skip the builtin fast paths
               ext_names: MapSet.new(),
@@ -120,6 +123,7 @@ defmodule Corundum.Compiler do
       top: top,
       rets: rets,
       user_names: user_names(classes),
+      other_names: other_names(classes),
       ext_names: ext_names(classes),
       mut: mut,
       ityping: %{ivars: ivars, effects: effects},
@@ -656,6 +660,10 @@ defmodule Corundum.Compiler do
     |> Enum.flat_map(fn c -> Map.keys(c.methods) ++ Enum.map(c.attrs, &elem(&1, 0)) end)
     |> Enum.reject(&(&1 == "initialize"))
     |> MapSet.new()
+  end
+
+  defp other_names(classes) do
+    for {_, c} <- classes, n <- Map.keys(c.smethods) ++ for({a, k} <- c.attrs, k != :reader, do: a <> "="), into: MapSet.new(), do: n
   end
 
   # Interpreter-compatible program table so the core library (is_a?, ===,
@@ -6006,7 +6014,10 @@ defmodule Corundum.Compiler do
           static != nil ->
             {pre, aq, kw, bq} = once(aq, kw, bq)
             static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
-            other = quote(do: (_ -> RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
+            # (the clauses are every compiled class with a method of this name,
+            # attr_readers included, but not attr_writers)
+            rest = if String.ends_with?(name, "="), do: :call, else: :static_rest
+            other = quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
             block(pre ++ [{:case, [], [r, [do: inline ++ static ++ other]]}])
 
           inline != [] ->
@@ -6040,7 +6051,9 @@ defmodule Corundum.Compiler do
 
       # builtin-only method: on a String/Array it skips the generic dispatch layers
       kw == nil and not Map.has_key?(@no_direct, name) ->
-        quote(do: RT.core_call(unquote(r), unquote(name), unquote(aq), unquote(bq), env()))
+        if MapSet.member?(ctx.other_names, name),
+          do: quote(do: RT.core_call_any(unquote(r), unquote(name), unquote(aq), unquote(bq), env())),
+          else: quote(do: RT.core_call(unquote(r), unquote(name), unquote(aq), unquote(bq), env()))
 
       true ->
         quote(do: RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))

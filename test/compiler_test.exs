@@ -797,6 +797,44 @@ defmodule CompilerTest do
     assert out == "[[:v], \"w\", [:v]]\n[:v]\n\"w\"\n[1]\n[2]\n[3]\n"
   end
 
+  test "a core method's name on an object of a class without it: the builtin, unless one was defined at run time" do
+    {out, _} =
+      run_source(~S"""
+      class Defines
+        def nil? = :defines
+      end
+      class Later; end
+      class Evald; end
+      class Sub < Later; end
+      Evald.class_eval "def nil? = :evald"
+      Later.define_method(:nil?) { :later }
+
+      module M
+        def frozen? = :m
+      end
+      class Plain; end
+      xs = [Defines.new, Later.new, Sub.new, Evald.new, Plain.new, nil, 1]
+      p xs.map { |x| x.nil? }
+      p Plain.new.frozen?
+      class Builder
+        def self.build = :class_build
+        attr_writer :w
+        def w = @w
+      end
+      class Other2
+        def build = :inst_build
+      end
+      k = [Builder].first
+      p k.build
+      b = [Builder.new].first
+      b.w = 3
+      p b.w
+      p Process.clock_gettime(Process::CLOCK_MONOTONIC).is_a?(Float)
+      """)
+
+    assert out == "[:defines, :later, :later, :evald, false, true, false]\nfalse\n:class_build\n3\ntrue\n"
+  end
+
   test "fetch with a default, key? and size on core values, and equal?, are inline and answer as CRuby does" do
     {out, _} =
       run_source(~S"""

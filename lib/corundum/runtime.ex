@@ -12,10 +12,25 @@ defmodule Corundum.Runtime do
   # Functions, not code written out at each site: calls are most of a program,
   # and the branches tripled the size of each.
 
-  @doc "a method name only builtins have"
+  @doc "a method name only builtins have, and methods defined at run time"
   def core_call(r, name, args, blk, env) when is_binary(r), do: Builtins.str_call(r, name, args, blk, env)
   def core_call(r, name, args, blk, env) when is_list(r), do: Builtins.arr_call(r, name, args, blk, env)
+  # (nor any compiled class: only a method defined at run time can answer
+  # before the builtin)
+  def core_call(%Obj{mod: m} = r, name, args, blk, env) when m != nil, do: static_rest(env, r, name, args, nil, blk)
+
+  def core_call({:class, _} = r, name, args, blk, env) do
+    if is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), name),
+      do: call(env, r, name, args, nil, blk),
+      else: I.no_user_method(r, name, args, nil, blk, env)
+  end
+
   def core_call(r, name, args, blk, env), do: value_call(r, name, args, nil, blk, env)
+
+  @doc "core_call for a name that's also a class method's or an attr_writer's"
+  def core_call_any(r, name, args, blk, env) when is_binary(r), do: Builtins.str_call(r, name, args, blk, env)
+  def core_call_any(r, name, args, blk, env) when is_list(r), do: Builtins.arr_call(r, name, args, blk, env)
+  def core_call_any(r, name, args, blk, env), do: value_call(r, name, args, nil, blk, env)
 
   # (no core class has a method of the program's by this name: nothing to look
   # for before the builtin one)
@@ -309,9 +324,25 @@ defmodule Corundum.Runtime do
     Corundum.Native.SharedMap.share(entry)
     key = {:corundum_dm, main, c}
     :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
+    names = :persistent_term.get({:corundum_dyn_names, main}, %{})
+    if not is_map_key(names, name), do: :persistent_term.put({:corundum_dyn_names, main}, Map.put(names, name, true))
     Corundum.MethodCache.changed()
     {:sym, name}
   end
+
+  @doc """
+  A call whose compiled clauses (one per class of the program with a method of
+  this name) didn't match: an object of another class has a method of this name
+  only if one was defined at run time (every such definition passes put_dyn),
+  else it's the builtin one, found without a method-cache lookup.
+  """
+  def static_rest(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil do
+    if is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), name),
+      do: call(env, r, name, args, kw, blk),
+      else: I.no_user_method(r, name, args, kw, blk, env)
+  end
+
+  def static_rest(env, r, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 
   @doc "undef_method / remove_method of a method defined at run time; false when it isn't one"
   def drop_dyn(main, c, name) do

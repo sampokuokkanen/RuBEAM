@@ -502,6 +502,14 @@ been done so far:
   sentinels of hoisted defaults, which went to `method_missing` in Hash subclasses. Lookups per
   `/posts/3` request: 455 → 318; `/posts` 1.58 → 1.38 ms, `/posts/3` 0.91 → 0.78 ms.
 
+- **Core methods on objects skip the method cache.** A call whose compiled clauses (one per class
+  with a method of that name) don't match, or of a name no compiled method has, found the builtin
+  only after a method-cache lookup, for methods defined at run time. Every such definition passes
+  `RT.put_dyn`, which keeps the set of their names: a name not in it goes to the builtin directly
+  (`RT.static_rest`, `RT.core_call`). `x.nil?` 163 → 100 ns, `Process.clock_gettime` likewise;
+  0.5–0.7% fewer reductions per request. Class methods' and `attr_writer`s' names, which the
+  clauses don't cover, keep the lookup.
+
 - **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
   name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
   time for `/posts`.
