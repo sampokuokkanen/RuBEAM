@@ -5835,7 +5835,48 @@ defmodule Corundum.Compiler do
   defp var_q?({name, _, c}) when is_atom(name) and is_atom(c), do: true
   defp var_q?(_), do: false
 
+  # A receiver that is a class held in a variable (`klass = self.class;
+  # klass.primary_key`): the class methods the program defines are called
+  # directly, as `Post.primary_key` is (class_call), instead of being looked up
+  # through the interpreter's method cache (about 100 ns a call).
+  @max_class_static 64
   defp send_q(r, name, aq, kw, bq, ctx) do
+    case class_targets(ctx, name) do
+      [] ->
+        send_q2(r, name, aq, kw, bq, ctx)
+
+      groups ->
+        {pre, aq, kw, bq} = once(aq, kw, bq)
+
+        clauses =
+          Enum.flat_map(groups, fn {owner, cs} ->
+            call = target_call(owner.mod, sname(name), owner.smethods[name], [r, aq, kw, bq])
+            quote(do: ({:class, c} when c in unquote(cs) -> unquote(call)))
+          end)
+
+        other = quote(do: (_ -> unquote(send_q2(r, name, aq, kw, bq, ctx))))
+        block(pre ++ [{:case, [], [r, [do: clauses ++ other]]}])
+    end
+  end
+
+  # [{owner info, classes whose `self.name` it defines}]; none for a name with
+  # the mutating convention (its call sites aren't compiled here)
+  defp class_targets(ctx, name) do
+    targets =
+      if Map.has_key?(Corundum.Mutation.get(), name),
+        do: [],
+        else: for({c, _} <- ctx.classes, {:method, owner} <- [find_method(ctx, c, name, :smethods)], do: {owner.name, c})
+
+    if length(targets) <= @max_class_static do
+      targets
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map(fn {o, cs} -> {ctx.classes[o], Enum.sort(cs)} end)
+    else
+      []
+    end
+  end
+
+  defp send_q2(r, name, aq, kw, bq, ctx) do
     cond do
       MapSet.member?(ctx.user_names, name) ->
         inline =

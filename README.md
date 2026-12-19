@@ -77,7 +77,8 @@ BEAM variable and every method call target is known at compile time.
   loop closure returns `{:__rb_ret, value}` and the rest of the method runs in the other branch.
 - **Closed world.** Each class becomes a module. Inherited methods become delegating
   functions and `super` is a static call. Call sites switch on the receiver's class and call
-  the owning module directly. A plain `attr_reader` is inlined as a map match. Every method
+  the owning module directly, and so do class methods called on a class held in a variable
+  (`klass = self.class; klass.strict_loading_mode`: 235 -> 141 ns). A plain `attr_reader` is inlined as a map match. Every method
   without `*rest`/keywords gets a positional entry point per accepted arity
   (`prb_dot(self, other, blk)`; optional parameters get one clause per arity that fills the
   defaults), so statically resolved calls build no argument list. An `initialize` that only

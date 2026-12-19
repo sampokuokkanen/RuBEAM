@@ -714,6 +714,33 @@ defmodule CompilerTest do
     assert out =~ "can't assign @h here: a block holds a copy of self"
   end
 
+  test "a class held in a variable calls the class methods the program defines directly" do
+    {out, _} =
+      run_source(~S"""
+      class A
+        def self.kind = :a
+        def self.twice(x) = [kind, x * 2]
+      end
+      class B < A
+        def self.kind = :b
+      end
+      class C; end
+      def kinds(k) = k.kind
+      [A, B].each { |k| p k.kind, k.twice(3) }
+      p kinds(A), kinds(B)
+      k = Integer
+      p k.sqrt(16)
+      c = C
+      begin
+        c.kind
+      rescue NoMethodError => e
+        p e.class
+      end
+      """)
+
+    assert out == ":a\n[:a, 6]\n:b\n[:b, 6]\n:a\n:b\n4\nNoMethodError\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)
