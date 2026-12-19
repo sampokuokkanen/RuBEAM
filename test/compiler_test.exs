@@ -768,6 +768,33 @@ defmodule CompilerTest do
     assert out == "[:class, 1]\n[:class, 2]\n[3]\n[:class, 4]\nSub\n"
   end
 
+  test "a program's method of a name a core class mutates with adds to what the core's does" do
+    {out, _} =
+      run_source(~S"""
+      class Bag
+        def push(a, b = [], c = [])
+          a << 1
+          b << 2
+          c << 3
+          self
+        end
+      end
+      def add(list, x) = list.push(x)
+      def add2(list, x, y) = list.push(x, y)
+      v = [:v]
+      w = "w"
+      l = []
+      add(l, v)
+      add2(l, w, v)
+      p l, v, w
+      x, y, z = [], [], []
+      Bag.new.push(x, y, z)
+      p x, y, z
+      """)
+
+    assert out == "[[:v], \"w\", [:v]]\n[:v]\n\"w\"\n[1]\n[2]\n[3]\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

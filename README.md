@@ -221,6 +221,9 @@ object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate 
 
 ### Instance variable types
 
+(A name a core class changes its receiver with, like `push` or `delete`, keeps doing so when the
+program defines it too: the program's methods add to what the core's does.)
+
 The analysis goes by name, so if any class's `include?` changes its receiver, `@set.include?(x)`
 returns `{value, receiver, inout args}` and `@set` is stored back, and so is `self`, which a block
 has to box. `Compiler.IvarTypes` works out what each ivar can hold, per class: the classes of every

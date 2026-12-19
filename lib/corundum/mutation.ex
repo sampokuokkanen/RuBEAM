@@ -29,6 +29,8 @@ defmodule Corundum.Mutation do
   @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace
                insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
                transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
+  # (of the above, the ones Object has: handled where they're called, not as data)
+  @object_mutators ~w(instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   @ivar_writes ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
                   instance_variable_and_write_node instance_variable_target_node)
@@ -66,7 +68,7 @@ defmodule Corundum.Mutation do
   @doc "Analyze a list of top-level statements (classes, modules, defs anywhere inside)."
   def analyze(stmts) do
     defs = collect(stmts, [])
-    base = dynamic_mutators(stmts)
+    base = with_core(dynamic_mutators(stmts), defs)
     fix(defs, base, base, block_uses(defs, stmts))
   end
 
@@ -83,6 +85,16 @@ defmodule Corundum.Mutation do
     |> Map.new(&{&1, %{self: true, inout: [], blk: true}})
   end
 
+  # A name a core class mutates its receiver with (`push`, `delete`, `map!`)
+  # that the program also defines: the program's definitions add to what the
+  # core's does, they don't replace it. (`Bag#push(a)` changing only its
+  # argument made every `list.push(x)` lose the element.)
+  defp with_core(info, defs) do
+    for d <- defs, n = d["name"], (n in @mutators and n not in @object_mutators) or Corundum.MethodTables.core_bang?(n), reduce: info do
+      acc -> Map.update(acc, n, %{self: true, inout: []}, &Map.put(&1, :self, true))
+    end
+  end
+
   defp call_names(%{"type" => "call_node", "name" => n} = c, acc), do: c |> children() |> call_names(MapSet.put(acc, n))
   defp call_names(%{"type" => _} = n, acc), do: n |> children() |> call_names(acc)
   defp call_names(list, acc) when is_list(list), do: Enum.reduce(list, acc, &call_names/2)
@@ -91,6 +103,7 @@ defmodule Corundum.Mutation do
   @doc "Methods compiled later (a runtime module_eval), on top of the program's table."
   def analyze_more(stmts, known) do
     defs = collect(stmts, [])
+    known = with_core(known, defs)
     fix(defs, known, known, block_uses(defs, stmts))
   end
 
@@ -113,7 +126,7 @@ defmodule Corundum.Mutation do
   """
   def analyze_typed(stmts, typing) do
     defs = owned_defs(stmts, "Object", [])
-    base = dynamic_mutators(stmts)
+    base = with_core(dynamic_mutators(stmts), defs)
     uses = block_uses(defs, stmts)
     Process.put(@typing, {typing, %{}})
 
