@@ -4983,10 +4983,10 @@ defmodule Corundum.Compiler do
           # class) mustn't reject `@parts.sort_by { … }` on a Hash
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
-              [elem(set_ivar(iv, new, ctx), 0)]
+              [unless_holder(new, elem(set_ivar(iv, new, ctx), 0))]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [quote(do: if(unquote(new) !== unquote(cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
+              [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
             end
 
           r when r == nil or :erlang.map_get("type", r) == "self_node" ->
@@ -4996,7 +4996,7 @@ defmodule Corundum.Compiler do
           %{"type" => "call_node"} = r ->
             if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
               {oq, _} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
-              outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), :maybe, unquote(name)))
+              outer = holder_or(new, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), :maybe, unquote(name))))
               {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
               [upd]
             else
@@ -5048,7 +5048,7 @@ defmodule Corundum.Compiler do
           %{"type" => "call_node", "receiver" => %{"type" => rt}} = r when rt in ["local_variable_read_node", "instance_variable_read_node"] ->
             if through_reader?(r) and not Corundum.Mutation.fresh_value?(r) do
               {oq, _} = c(r["receiver"], ctx)
-              outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name)))
+              outer = holder_or(got, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name))))
               {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
               [upd]
             else
@@ -6056,6 +6056,32 @@ defmodule Corundum.Compiler do
     {block([upd, ret]), ctx}
   end
 
+  # A holder (Corundum.Holder) changes in place and a call hands back the same
+  # handle: nothing to store back, which skips reading and comparing its state.
+  defp holder_q(q), do: quote(do: match?(%Corundum.Obj{ivars: %{__holder__: _}}, unquote(q)))
+
+  # `upd` stores `new` into an ivar of self (rebinding rb_self)
+  defp unless_holder(new, upd) do
+    if Corundum.Holder.mode() do
+      quote do
+        rb_self =
+          case unquote(new) do
+            %Corundum.Obj{ivars: %{__holder__: _}} -> rb_self
+            _ -> (unquote(upd); rb_self)
+          end
+      end
+    else
+      upd
+    end
+  end
+
+  # write_through's answer for a holder, without the call
+  defp holder_or(new, outer_q, call) do
+    if Corundum.Holder.mode(),
+      do: quote(do: if(unquote(holder_q(new)), do: {nil, unquote(outer_q), :same}, else: unquote(call))),
+      else: call
+  end
+
   defp rebind_receiver(recv, name, mut, n, ctx, ret \\ Macro.var(:_, nil)) do
     new = tmp()
     kind = tmp()
@@ -6078,7 +6104,8 @@ defmodule Corundum.Compiler do
             {block([head, quote(do: if(unquote(kind) == :mutated, do: unquote(ivar_put_or(iv, new, quote(do: RT.block_ivar_error(unquote(iv)))))))]), ctx}
 
           (ctx.init? or ctx.mut?) and ctx.kind == :instance ->
-            {block([head, quote(do: rb_self = unquote(ivar_put(String.to_atom(iv), new)))]), ctx}
+            put = ivar_put(String.to_atom(iv), new)
+            {block([head, quote(do: rb_self = if(unquote(kind) == :same, do: rb_self, else: unquote(put)))]), ctx}
 
           # class-level state (`@hooks[name] << x` in a class method)
           ctx.kind != :instance ->

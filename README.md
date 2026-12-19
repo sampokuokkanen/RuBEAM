@@ -375,7 +375,8 @@ thread aren't seen.
 everyone who holds them. `include Corundum::Holder` keeps such an object's state in the process
 instead of in the value; `publish` makes it readable from every process. A run of ivar writes of plain
 values (an `initialize` setting 32 of them, as `QueryIntent`'s does) stores the state once, not once
-per write: 1% fewer reductions per request.
+per write: 1% fewer reductions per request. A mutating call on a holder hands back the same handle, so the
+caller doesn't store its receiver back (0.5%).
 
 ## Routes, compiled as Phoenix compiles them
 
