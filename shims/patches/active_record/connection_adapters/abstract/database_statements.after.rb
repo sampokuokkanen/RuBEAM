@@ -24,3 +24,30 @@ module ActiveRecord
     end
   end
 end
+
+# Corundum: SQL from an Arel tree is built natively (Corundum::Native::Arel)
+# when the visitor is SQLite's own and statements are prepared: Rails' visitor
+# took 40 µs of a 300 µs query here. The native knows the common nodes and
+# answers :fallback for the rest, and for a bind that is nil or unboundable
+# (Rails' visitor writes IS NULL or 1=0 for those), so Rails' visitor does it.
+module ActiveRecord
+  module ConnectionAdapters
+    module DatabaseStatements
+      alias_method :__rails_to_sql_and_binds, :to_sql_and_binds
+
+      def to_sql_and_binds(arel_or_sql, binds = [], preparable = nil, allow_retry = false) # :nodoc:
+        if binds.empty? && prepared_statements && visitor.instance_of?(Arel::Visitors::SQLite)
+          node = arel_or_sql.respond_to?(:ast) ? arel_or_sql.ast : arel_or_sql
+          found = __native__(:Arel, :compile, node)
+          if found != :fallback
+            sql, found_binds, found_preparable, retryable = found
+            if found_binds.length <= bind_params_length && found_binds.none? { |b| b.nil? || (b.respond_to?(:unboundable?) && b.unboundable?) }
+              return [sql.freeze, found_binds, found_preparable, retryable]
+            end
+          end
+        end
+        __rails_to_sql_and_binds(arel_or_sql, binds, preparable, allow_retry)
+      end
+    end
+  end
+end

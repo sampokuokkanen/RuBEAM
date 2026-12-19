@@ -509,6 +509,20 @@ been done so far:
   nothing with identity (a holder, a function) is stored. `Post.order(:id).to_a` 284 -> 246 us,
   `/posts` about 3.5% faster.
 
+- **SQL built natively from an Arel tree.** `to_sql_and_binds` (patch) hands the tree to
+  `Corundum::Native::Arel` when statements are prepared and the visitor is SQLite's own: it walks
+  the tree as a term and writes the SQL, `?` for each bind, and the binds, as Rails' visitor does
+  with the adapter's collector. It knows the nodes of common reads (select, joins, where with
+  comparisons, `AND`/`OR`, order, group, having, limit, offset, distinct, aggregates) by exact
+  class, and answers `:fallback` for any other, and for anything whose SQL depends on Ruby code
+  (quoting values, type casts): Rails' visitor then does the work. A bind that is nil or out of its
+  type's range (where Rails writes `IS NULL` or `1=0`) sends it there too. The native mirrors
+  `arel/visitors/to_sql.rb` and `sqlite.rb`: a change there to one of its nodes must be made in it,
+  and a program that redefines a visitor method of SQLite's visitor isn't seen. `test/rails/ar_sql.rb`
+  compares the SQL and binds of common queries with CRuby's. `Post.where(id: 3).to_a` 288 → 248 µs,
+  `Post.where(title: t).order(:id).to_a` 339 → 280 µs; the bench pages don't change (`/posts` hits
+  the SQL kept by tree, `/posts/3` Rails' statement cache).
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
