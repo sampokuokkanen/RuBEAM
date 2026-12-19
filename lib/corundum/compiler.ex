@@ -4932,10 +4932,20 @@ defmodule Corundum.Compiler do
 
     # a receiver read through a reader (`klass._find_callbacks.empty?`) is kept,
     # so the write-back is skipped when the call hands it back unchanged
+    # (and a constant, whose change can't be kept: see const_changed_error)
     {orig, rq} =
-      if match?(%{"type" => "call_node"}, recv) and n["__recv"] == nil and through_reader?(recv) and not Corundum.Mutation.fresh_value?(recv),
-        do: (o = tmp(); {{o, rq}, o}),
-        else: {nil, rq}
+      cond do
+        match?(%{"type" => "call_node"}, recv) and n["__recv"] == nil and through_reader?(recv) and not Corundum.Mutation.fresh_value?(recv) ->
+          o = tmp()
+          {{o, rq}, o}
+
+        m.self and match?(%{"type" => t} when t in ["constant_read_node", "constant_path_node"], recv) and n["__recv"] == nil ->
+          o = tmp()
+          {{o, rq}, o}
+
+        true ->
+          {nil, rq}
+      end
 
     call =
       cond do
@@ -5084,6 +5094,20 @@ defmodule Corundum.Compiler do
               else
                 []
               end
+            end
+
+          # `RENDERERS.target = @all`: the constant's object changed, so the
+          # constant is written back (every process sees it, as in Ruby; a
+          # write makes the VM scan every process, so not per request)
+          %{"type" => t} when t in ["constant_read_node", "constant_path_node"] and orig != nil ->
+            {o, q} = orig
+
+            case q do
+              {{:., _, [_, :const_get]}, _, [main, full]} when is_binary(full) ->
+                [quote(do: if(unquote(new) !== unquote(o), do: RT.const_write_back(unquote(main), unquote(full), unquote(new))))]
+
+              _ ->
+                [quote(do: if(unquote(new) !== unquote(o), do: RT.const_changed_error(unquote(name))))]
             end
 
           _ ->

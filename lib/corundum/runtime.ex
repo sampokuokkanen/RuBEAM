@@ -790,6 +790,12 @@ defmodule Corundum.Runtime do
     )
   end
 
+  def const_write_back(main, name, new), do: :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(new))
+
+  # a constant whose name isn't known where it's changed
+  def const_changed_error(name),
+    do: RubyError.raise!("ImmutableError", "can't call '#{name}' on this constant: the change would be lost. Build the value before assigning the constant")
+
   def temp_mutation_error(name),
     do: RubyError.raise!("ImmutableError", "can't call '#{name}' on a temporary value: there's no variable to rebind. Assign the result instead")
 

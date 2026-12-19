@@ -1086,6 +1086,38 @@ defmodule CompilerTest do
                "[true, false, true, false, true, true]\nIndexError\n"
   end
 
+  test "a constant changed through a method of a user's class keeps the change; split yields to a block; **opts keeps its order" do
+    {out, _} =
+      run_source("""
+      class Box
+        def initialize = @v = 1
+        def v = @v
+        def v=(x)
+          @v = x
+        end
+        def select!(&b) = self
+      end
+      B = Box.new
+      B.v = 5
+      p B.v
+      P = { "a" => 1, "c" => 2 }
+      P.select! { |n, _| n == "a" }
+      p P
+      module M
+        S = %w(a).to_set
+        S.merge(%w(b c))
+      end
+      p M::S.size
+      t = []
+      r = "x y".split(" ") { |w| t << w }
+      p [t, r]
+      def kw(**o) = o
+      p kw("s" => 1, a: 2, "t" => 3)
+      """)
+
+    assert out == "5\n{\"a\" => 1}\n3\n[[\"x\", \"y\"], \"x y\"]\n{\"s\" => 1, a: 2, \"t\" => 3}\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)
