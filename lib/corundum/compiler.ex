@@ -4931,9 +4931,32 @@ defmodule Corundum.Compiler do
               quote(do: RT.mcall(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
 
             true ->
-              quote do
-                RT.obj_value_mcall(unquote(rq), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout),
-                  unquote(Corundum.Builtins.mutator?(name)), env())
+              generic = fn r, aq, kw, bq ->
+                quote do
+                  RT.obj_value_mcall(unquote(r), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout),
+                    unquote(Corundum.Builtins.mutator?(name)), env())
+                end
+              end
+
+              # a class held in a variable (`klass.primary_key`): its own method,
+              # called directly as `Post.primary_key` is (it hands back the
+              # class, which a call can't change)
+              case class_targets(ctx, name, true) do
+                [] ->
+                  generic.(rq, aq, kw, bq)
+
+                groups ->
+                  r = tmp()
+                  {pre, aq, kw, bq} = once(aq, kw, bq)
+
+                  clauses =
+                    Enum.flat_map(groups, fn {owner, cs} ->
+                      call = target_call(owner.mod, sname(name), owner.smethods[name], [r, aq, kw, bq])
+                      quote(do: ({:class, c} when c in unquote(cs) -> unquote(call)))
+                    end)
+
+                  other = quote(do: (_ -> unquote(generic.(r, aq, kw, bq))))
+                  block([quote(do: unquote(r) = unquote(rq)) | pre] ++ [{:case, [], [r, [do: clauses ++ other]]}])
               end
           end
       end
@@ -5861,9 +5884,14 @@ defmodule Corundum.Compiler do
 
   # [{owner info, classes whose `self.name` it defines}]; none for a name with
   # the mutating convention (its call sites aren't compiled here)
-  defp class_targets(ctx, name) do
+  # Names a core value answers (`[]`, `size`, `fetch`) are left alone: later
+  # passes (core_read, core_blank) rewrite their calls by matching them as
+  # emitted, and the receiver of most of them isn't a class.
+  @value_classes ~w(Array Hash String Integer Float Symbol Range NilClass Proc Regexp)
+  defp class_targets(ctx, name, mut_ok \\ false) do
     targets =
-      if Map.has_key?(Corundum.Mutation.get(), name),
+      if (not mut_ok and Map.has_key?(Corundum.Mutation.get(), name)) or
+           Enum.any?(@value_classes, &Corundum.MethodTables.responds?(&1, name)),
         do: [],
         else: for({c, _} <- ctx.classes, {:method, owner} <- [find_method(ctx, c, name, :smethods)], do: {owner.name, c})
 

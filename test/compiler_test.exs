@@ -741,6 +741,33 @@ defmodule CompilerTest do
     assert out == ":a\n[:a, 6]\n:b\n[:b, 6]\n:a\n:b\n4\nNoMethodError\n"
   end
 
+  test "a class held in a variable calls its own method of a name that mutates elsewhere" do
+    {out, _} =
+      run_source(~S"""
+      class Store
+        attr_reader :items
+        def initialize = @items = []
+        def load(x)
+          @items << x
+          self
+        end
+      end
+      class Model
+        def self.load(x) = [:class, x]
+      end
+      class Sub < Model; end
+      def load_into(k, x) = k.load(x)
+      p load_into(Model, 1), load_into(Sub, 2)
+      s = Store.new
+      load_into(s, 3)
+      p s.items
+      k = Sub
+      p k.load(4), k
+      """)
+
+    assert out == "[:class, 1]\n[:class, 2]\n[3]\n[:class, 4]\nSub\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)
