@@ -600,6 +600,16 @@ been done so far:
   - A constant changed in its module body by a method without `!` lost the change
     (`BOOLEAN_ATTRIBUTES.merge(…)` on a Set).
 
+- **Partial collections set up once.** For every item of `render partial:, collection:`,
+  `Template#render` and `Base#_run` checked for `!render_template` listeners, ran `compile!`,
+  checked strict locals, passed keyword arguments, and saved and restored three of the view's
+  ivars. When the template was compiled with the program and there's no block or spacer,
+  `shims/patches/action_view/renderer/collection_renderer.after.rb` does that once and, per
+  item, only sets the locals and calls the template's method. An empty partial costs 5.5 → 2.65
+  µs a row (CRuby: 1.5), the bench app's row 13.8 → 10.3 µs. `/posts` 858 → 828 µs (best of
+  three alternating rounds). `test/rails/views_basic.rb` checks the counter and iteration
+  locals, a spacer and an error in an item against CRuby.
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code

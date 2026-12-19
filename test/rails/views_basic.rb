@@ -33,12 +33,29 @@ class PostsController < ApplicationController
     @posts = []
     render :index
   end
+
+  # a collection's counter and iteration locals, with and without a spacer
+  def numbered
+    render partial: "posts/entry", collection: POSTS + POSTS, as: :entry
+  end
+
+  def spaced
+    render partial: "posts/entry", collection: POSTS, as: :entry, spacer_template: "posts/spacer"
+  end
+
+  # an error in an item's template, wrapped as Rails wraps it
+  def broken
+    render partial: "posts/broken", collection: POSTS, as: :entry
+  end
 end
 
 ROUTES = ActionDispatch::Routing::RouteSet.new
 ROUTES.draw do
   get "/posts" => "posts#index"
   get "/posts/empty" => "posts#empty"
+  get "/posts/numbered" => "posts#numbered"
+  get "/posts/spaced" => "posts#spaced"
+  get "/posts/broken" => "posts#broken"
   get "/posts/:id" => "posts#show"
 end
 
@@ -53,3 +70,10 @@ end
 hit "/posts"
 hit "/posts/2"
 hit "/posts/empty"
+hit "/posts/numbered"
+hit "/posts/spaced"
+begin
+  hit "/posts/broken"
+rescue => e
+  puts e.class, e.message, e.cause.class
+end

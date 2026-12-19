@@ -43,3 +43,15 @@ GET /posts/empty -> 200 text/html; charset=utf-8
 
 </body>
 </html>
+GET /posts/numbered -> 200 text/html; charset=utf-8
+0:0/4 first first &lt;post&gt;
+1:1/4 second &amp; last
+2:2/4 first &lt;post&gt;
+3:3/4 last second &amp; last
+GET /posts/spaced -> 200 text/html; charset=utf-8
+0:0/2 first first &lt;post&gt;
+<hr>
+1:1/2 last second &amp; last
+ActionView::Template::Error
+undefined method 'upcase' for nil
+NoMethodError
