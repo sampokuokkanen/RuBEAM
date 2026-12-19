@@ -797,6 +797,20 @@ defmodule CompilerTest do
     assert out == "[[:v], \"w\", [:v]]\n[:v]\n\"w\"\n[1]\n[2]\n[3]\n"
   end
 
+  test "Memo keeps values by value, and nothing with identity" do
+    {out, _} =
+      run_source(~S"""
+      Node = Struct.new(:op, :kids)
+      __native__(:Memo, :put, :t, [Node.new(:sel, [1, "a"])], "SQL")
+      p __native__(:Memo, :get, :t, [Node.new(:sel, [1, "a"])])
+      p __native__(:Memo, :get, :t, [Node.new(:sel, [1, "b"])])
+      __native__(:Memo, :put, :t, [:f, -> { 1 }], "no")
+      p __native__(:Memo, :get, :t, [:f, -> { 1 }])
+      """)
+
+    assert out == "\"SQL\"\n:__missing__\n:__missing__\n"
+  end
+
   test "autoload? answers nil: autoloads are loaded with the program" do
     {out, _} =
       run_source(~S"""

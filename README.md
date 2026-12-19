@@ -502,6 +502,13 @@ been done so far:
   sentinels of hoisted defaults, which went to `method_missing` in Hash subclasses. Lookups per
   `/posts/3` request: 455 → 318; `/posts` 1.58 → 1.38 ms, `/posts/3` 0.91 → 0.78 ms.
 
+- **SQL kept by Arel tree.** An Arel tree is a value here, and the SQL compiled from it follows
+  from it, the adapter's class and whether statements are prepared. `QueryIntent#compile_arel!`
+  (patch) looks it up in `Corundum::Native::Memo`, an ETS table keyed by value, before compiling.
+  Only SQL without bound values is kept (`Post.find` has them, and Rails' own statement cache), and
+  nothing with identity (a holder, a function) is stored. `Post.order(:id).to_a` 284 -> 246 us,
+  `/posts` about 3.5% faster.
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
