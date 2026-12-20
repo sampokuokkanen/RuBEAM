@@ -3019,6 +3019,32 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # `/\A[a-z]+\z/.match?(name)`, `name.match?(/x/)`: a regexp literal tested,
+  # run without building match data (Regexp#match? is sealed; String#match?
+  # with a Regexp too, as the receiver is checked to be a String)
+  defp node("call_node", %{"name" => "match?", "block" => nil, "receiver" => %{"type" => "regular_expression_node"} = re,
+                           "arguments" => %{"arguments" => [arg]}}, ctx)
+       when arg != nil and :erlang.map_get("type", arg) not in ["splat_node", "keyword_hash_node", "block_argument_node"] do
+    {rq, ctx} = c(re, ctx)
+    {aq, ctx} = c(arg, ctx)
+    {quote(do: Corundum.Regexp.match_p(unquote(rq), unquote(aq), env())), ctx}
+  end
+
+  defp node("call_node", %{"name" => "match?", "block" => nil, "receiver" => recv,
+                           "arguments" => %{"arguments" => [%{"type" => "regular_expression_node"} = re]}}, ctx)
+       when recv != nil do
+    {sq, ctx} = c(recv, ctx)
+    {rq, ctx} = c(re, ctx)
+    s = tmp()
+
+    {quote do
+       case unquote(sq) do
+         unquote(s) when is_binary(unquote(s)) -> Corundum.Regexp.match_p(unquote(rq), unquote(s), env())
+         unquote(s) -> RT.call(env(), unquote(s), "match?", [unquote(rq)], nil, nil)
+       end
+     end, ctx}
+  end
+
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
   # temporaries in order: Elixir doesn't share bindings between sibling args.
   defp node("call_node", %{"arguments" => %{"arguments" => [_, _ | _] = args}} = n, ctx)

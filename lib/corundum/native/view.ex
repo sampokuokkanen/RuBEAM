@@ -77,7 +77,13 @@ defmodule Corundum.Native.View do
   @doc "the attributes string, nil when there are none, or :__corundum_fallback__"
   def tag_options({:hash, []}, _escape, _types), do: nil
 
-  def tag_options({:hash, pairs}, escape, {:hash, types}) do
+  @doc "TAG_TYPES as a map, read by tag_options from then on (once, when tag_helper.rb loads)"
+  def load_tag_types({:hash, pairs}), do: (:persistent_term.put({__MODULE__, :tag_types}, Map.new(pairs)); nil)
+
+  def tag_options({:hash, pairs}, escape, {:hash, types_list}) do
+    # (the list is 106 pairs, and most attributes aren't in it: a scan per attribute)
+    types = :persistent_term.get({__MODULE__, :tag_types}, nil) || Map.new(types_list)
+
     try do
       case Enum.reduce(pairs, [], fn {k, v}, acc -> tag_option(k, v, escape, types, acc) end) do
         [] -> nil
@@ -90,13 +96,54 @@ defmodule Corundum.Native.View do
 
   def tag_options(_, _, _), do: @fallback
 
+  @doc """
+  TagBuilder#content_tag_string's string (`<a href="/x">text</a>`) for a tag
+  name and content of the common kinds, or :__corundum_fallback__ (a textarea,
+  whose content starts with a newline, or content of another kind)
+  """
+  def content_tag(name, content, options, escape, types) do
+    with n when is_binary(n) <- tag_name(name),
+         c when is_binary(c) or is_list(c) <- tag_content(content, escape),
+         o when is_binary(o) <- tag_attrs(options, escape, types) do
+      IO.iodata_to_binary([?<, n, o, ?>, c, "</", n, ?>])
+    else
+      _ -> @fallback
+    end
+  end
+
+  defp tag_name({:sym, n}) when is_binary(n), do: tag_name(n)
+  defp tag_name("textarea"), do: nil
+  defp tag_name(n) when is_binary(n), do: n
+  defp tag_name(_), do: nil
+
+  defp tag_attrs(nil, _, _), do: ""
+
+  defp tag_attrs(o, escape, types) do
+    case tag_options(o, escape, types) do
+      nil -> ""
+      s when is_binary(s) -> s
+      _ -> nil
+    end
+  end
+
+  # (as `escape && content.present?` then unwrapped_html_escape, or "#{content}")
+  defp tag_content(nil, _), do: ""
+  defp tag_content(s, escape) when is_binary(s), do: if(escape, do: escape(s), else: s)
+  defp tag_content({:sym, s}, escape) when is_binary(s), do: tag_content(s, escape)
+  defp tag_content(i, _) when is_integer(i), do: Integer.to_string(i)
+
+  defp tag_content(%Obj{class: "ActiveSupport::SafeBuffer", ivars: %{__value__: s} = iv}, escape) when is_binary(s),
+    do: if(escape and is_map_key(iv, :"@html_unsafe"), do: escape(s), else: s)
+
+  defp tag_content(_, _), do: nil
+
   defp tag_option(_k, nil, _escape, _types, acc), do: acc
 
   defp tag_option(k, v, escape, types, acc) do
     name = key_name(k)
 
-    case List.keyfind(types, k, 0) do
-      {_, {:sym, "boolean"}} ->
+    case types do
+      %{^k => {:sym, "boolean"}} ->
         cond do
           v == false -> acc
           name == "hidden" and (is_binary(v) or match?({:sym, _}, v)) -> [acc, " " | attr(name, v, escape)]

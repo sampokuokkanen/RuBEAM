@@ -600,6 +600,14 @@ been done so far:
   - A constant changed in its module body by a method without `!` lost the change
     (`BOOLEAN_ATTRIBUTES.merge(…)` on a Set).
 
+- **Whole tags natively.** `TagBuilder#content_tag_string` writes the tag
+  (`<a href="…">text</a>`) in one native call for a name and content of the common kinds
+  (strings, SafeBuffers, symbols, integers, nil); a textarea or other content goes to Rails.
+  The real cost had been `TAG_TYPES`: a 106-pair list, scanned for every attribute (most aren't
+  in it); it's a map in persistent_term, loaded once. `Regexp#match?` and `String#match?` with
+  a literal are sealed and run without building match data (0.44 → 0.36 µs). `link_to` 4.0 →
+  2.6 µs (CRuby: 2.2), `/posts` 794 → 781 µs (best of three alternating rounds).
+
 - **Partial collections set up once.** For every item of `render partial:, collection:`,
   `Template#render` and `Base#_run` checked for `!render_template` listeners, ran `compile!`,
   checked strict locals, passed keyword arguments, and saved and restored three of the view's

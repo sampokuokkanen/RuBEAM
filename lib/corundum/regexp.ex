@@ -204,6 +204,16 @@ defmodule Corundum.Regexp do
   # ------------------------------------------------------------------
 
   @doc "First match at or after character index `pos`, as a MatchData value (or nil)."
+  @doc "Regexp#match? of a string, without match data (as Ruby: $~ is left alone)"
+  def match_p({:regex, _, _} = re, str, _env) when is_binary(str) do
+    case cached(re) do
+      {_, _, _, {lit, false, false}} -> :binary.match(str, lit) != :nomatch
+      {pat, _, _, _} -> :re.run(str, pat, [{:capture, :none}]) == :match
+    end
+  end
+
+  def match_p(re, x, env), do: Corundum.Builtins.call(re, "match?", [x], nil, env)
+
   def match(re, str, pos \\ 0) do
     {pat, names, _, _} = entry = cached(re)
     offset = char_to_byte(str, pos)
