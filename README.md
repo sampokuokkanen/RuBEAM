@@ -440,7 +440,10 @@ view method that calls the controller. A controller's layout is found by a metho
 
 `test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
-error line numbers, and templates added while the server runs.
+error line numbers, and templates added while the server runs. A template outside those
+directories, or `render inline:`, is compiled at run time as Rails does, and that path doesn't
+work yet: its method finds a String in `@output_buffer`, and `ObjectSpace.define_finalizer`
+(which inline templates use) is missing. Put templates under `app/views` or a `--views` directory.
 
 ## Rails performance
 

@@ -4456,6 +4456,13 @@ defmodule Corundum.Compiler do
 
           slow = user_op(op, a, b, ctx)
 
+          # (`@state != expected`: a Symbol, nil, true or false on the left is
+          # equal only to itself, sealed; a String isn't: one equals a SafeBuffer)
+          slow =
+            if op in ["==", "!="],
+              do: quote(do: if(unquote(eq_identity(a)), do: unquote(erl(@cmp_ops[op], a, b)), else: unquote(slow))),
+              else: slow
+
           quote do
             unquote(a) = unquote(lq)
             unquote(b) = unquote(rq)
@@ -4476,7 +4483,7 @@ defmodule Corundum.Compiler do
             case op do
               o when o in ["==", "!="] ->
                 quote do
-                  if is_binary(unquote(a)) or is_atom(unquote(a)) or is_integer(unquote(a)),
+                  if is_binary(unquote(a)) or is_atom(unquote(a)) or is_integer(unquote(a)) or unquote(eq_identity(a)),
                     do: unquote(erl(@cmp_ops[o], a, b)),
                     else: unquote(slow)
                 end
@@ -4503,6 +4510,12 @@ defmodule Corundum.Compiler do
       end
 
     {q, ctx}
+  end
+
+  # a left operand equal only to itself: nil, true, false and a Symbol (their
+  # == is sealed)
+  defp eq_identity(a) do
+    quote(do: is_atom(unquote(a)) or (is_tuple(unquote(a)) and tuple_size(unquote(a)) == 2 and :erlang.element(1, unquote(a)) == :sym))
   end
 
   # Operators some user class defines (Vec#+) dispatch straight to the compiled method.
