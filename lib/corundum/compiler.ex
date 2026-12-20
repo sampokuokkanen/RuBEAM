@@ -4691,8 +4691,10 @@ defmodule Corundum.Compiler do
   # (`set_callback :save, :before, -> { @log << :x }` in a class body): it's
   # there to be instance_exec'd on one
   # (a block calling super belongs to its method: never a self-block)
+  # (in a self-block, whose context counts as an instance method's, a block using
+  # self may be another receiver's too: `Foo.class_eval { define_method(:x) { self } }`)
   defp self_block?(body, ctx),
-    do: (unresolved_within?(body, ctx) or (ctx.kind != :instance and self_state?(body))) and not calls_super?(body)
+    do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body))) and not calls_super?(body)
 
   # (a nested block's self is ours: `draw { 3.times { |i| resources … } }`)
   defp unresolved_within?(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: false

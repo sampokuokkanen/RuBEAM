@@ -396,6 +396,17 @@ boot, naming the class and method; the fix is to define it in the class's source
 are written out in `shims/patches/active_record/associations/collection_proxy.after.rb`, which
 checks its list against the one Rails computes and raises if Rails has changed it.
 
+A method defined on a core class at run time (`String.define_method(:shout) { … }`, or in
+`Array.class_eval { … }`) is found before the builtin of that name, as in Ruby, whether it's
+called by name, with `send` or through `method`. Calls on core values look for one only once a
+core class has changed since compiling. That flag is a function's code (`Corundum.CoreChanged`,
+reloaded when it turns true): a persistent term would cost 24 ns on about 250 calls a request.
+Rails' boot changes no core class, and requests time the same (`/posts` 799 µs both, best of
+three alternating rounds).
+After boot, strict mode raises instead (see `respond_to?` below). A block that uses `self`,
+nested in a block run with another `self` (`class_eval`, `instance_exec`), is compiled with
+`self` as a parameter too, since it may be a method's body itself.
+
 ## Routes, compiled as Phoenix compiles them
 
 ActionDispatch's routing DSL runs as it is (`resources`, `namespace`, `constraints`, `concern`,
@@ -882,8 +893,6 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
-- A method defined on a core class at run time (`String.define_method`) is seen by
-  `respond_to?`, but calling it on a core value raises NoMethodError.
 - Naming some Rails constants in the main script (`ActionView::LookupContext`,
   `ActionDispatch::ParamBuilder`) loads their files before CRuby would, and boot fails;
   look them up at run time (`Object.const_get`) meanwhile.

@@ -979,12 +979,9 @@ defmodule Corundum.Interpreter do
   @doc "Dispatch a method call on an explicit receiver."
   # Builtin values only have user methods when the program reopens their class
   # (compiled: see Corundum.Runtime.ext); otherwise skip the lookup.
-  def call(recv, name, args, kw, blk, env) when not is_struct(recv, Obj) and not (is_tuple(recv) and elem(recv, 0) == :class) do
-    case Corundum.Runtime.ext(env, recv, name) do
-      nil -> Builtins.call(recv, name, with_kw(args, kw), blk, env)
-      {mod, f, _} -> apply(mod, f, [recv, args, kw, blk])
-    end
-  end
+  # (a core value: a method a reopened core class adds, one defined at run time, or the builtin)
+  def call(recv, name, args, kw, blk, env) when not is_struct(recv, Obj) and not (is_tuple(recv) and elem(recv, 0) == :class),
+    do: Corundum.Runtime.call(env, recv, name, args, kw, blk)
 
   def call(recv, name, args, kw, blk, env) do
     case user_method(recv, name, env.program, false) do

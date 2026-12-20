@@ -1248,6 +1248,22 @@ defmodule CompilerTest do
     assert out == "[1, 2, 1]\n"
   end
 
+  test "a method defined on a core class at run time is called on core values, by name, send and method" do
+    {out, _} =
+      run_source("""
+      class Foo; end
+      Foo.class_eval { define_method(:me) { self.class } }
+      String.define_method(:shout) { upcase + "!" }
+      Array.class_eval { define_method(:second) { self[1] } }
+      Hash.define_method(:first_key) { keys.first }
+      Integer.define_method(:dbl) { self * 2 }
+      p Foo.new.me, "a".shout, [5, 6].second, [5, 6].public_send(:second), [5, 6].method(:second).call
+      p({a: 1}.first_key, 3.dbl, 3.send(:dbl), [1].respond_to?(:shout))
+      """)
+
+    assert out == "Foo\n\"A!\"\n6\n6\n6\n:a\n6\n6\nfalse\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

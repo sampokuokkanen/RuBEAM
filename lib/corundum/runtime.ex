@@ -14,8 +14,19 @@ defmodule Corundum.Runtime do
   # and the branches tripled the size of each.
 
   @doc "a method name only builtins have, and methods defined at run time"
-  def core_call(r, name, args, blk, env) when is_binary(r), do: Builtins.str_call(r, name, args, blk, env)
-  def core_call(r, name, args, blk, env) when is_list(r), do: Builtins.arr_call(r, name, args, blk, env)
+  def core_call(r, name, args, blk, env) when is_binary(r) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.str_call(r, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
+  def core_call(r, name, args, blk, env) when is_list(r) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.arr_call(r, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
   # (nor any compiled class: only a method defined at run time can answer
   # before the builtin)
   def core_call(%Obj{mod: m} = r, name, args, blk, env) when m != nil, do: static_rest(env, r, name, args, nil, blk)
@@ -37,7 +48,12 @@ defmodule Corundum.Runtime do
   # for before the builtin one)
   defp value_call(%Obj{} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
   defp value_call({:class, _} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
-  defp value_call(r, name, args, kw, blk, env), do: Builtins.call(r, name, wk(args, kw), blk, env)
+  defp value_call(r, name, args, kw, blk, env) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.call(r, name, wk(args, kw), blk, env)
+      e -> call_dyn(env, r, e, args, kw, blk)
+    end
+  end
 
   @doc """
   `x.respond_to?(:name)` (Compiler): for an object, what its class's table
@@ -81,7 +97,7 @@ defmodule Corundum.Runtime do
 
   # (a core class, or one every value has, given a method or a module at run time)
   @core_classes ~w(String Array Hash Integer Float Symbol NilClass TrueClass FalseClass Object Kernel BasicObject Comparable Enumerable Numeric)
-  def core_changed?(main), do: :persistent_term.get({:corundum_core_changed, main}, false)
+  def core_changed?(main), do: Corundum.CoreChanged.Mains.changed?(main)
 
   defp core_change(main, c, what) do
     if c in @core_classes do
@@ -91,7 +107,7 @@ defmodule Corundum.Runtime do
                 "as compiled code relies on what they answer. Do it at boot (a class body or an initializer), " <>
                 "or run with CORUNDUM_STRICT=0.")
 
-      if not core_changed?(main), do: :persistent_term.put({:corundum_core_changed, main}, true)
+      if not core_changed?(main), do: :global.trans({Corundum.CoreChanged, self()}, fn -> core_changed?(main) or Corundum.CoreChanged.mark(main) end)
     end
   end
 
@@ -227,11 +243,55 @@ defmodule Corundum.Runtime do
   def call(env, {:class, _} = r, "superclass", [], nil, nil), do: Builtins.call(r, "superclass", [], nil, env)
   def call(env, {:class, _} = r, name, args, kw, blk), do: I.call(r, name, args, kw, blk, env)
   def call(env, r, name, args, kw, blk) do
-    case ext(env, r, name) do
-      nil -> Builtins.call(r, name, wk(args, kw), blk, env)
-      {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
+    case core_dyn_call(env, r, name, args) do
+      nil ->
+        case ext(env, r, name) do
+          nil -> Builtins.call(r, name, wk(args, kw), blk, env)
+          {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
+        end
+
+      {e, args} ->
+        call_dyn(env, r, e, args, kw, blk)
     end
   end
+
+  # core_dyn for a call, and for the method a send names: {entry, its args} or nil
+  defp core_dyn_call(%{program: %{main: main}} = env, r, name, args) do
+    if Corundum.CoreChanged.Mains.changed?(main), do: core_dyn_send(env, r, name, args)
+  end
+
+  defp core_dyn_call(_env, _r, _name, _args), do: nil
+
+  defp core_dyn_send(env, r, name, args) do
+    case core_dyn(env, r, name) do
+      nil when name in ["send", "public_send", "__send__"] ->
+        case args do
+          [{:sym, m} | rest] -> with e when e != nil <- core_dyn(env, r, m), do: {e, rest}
+          [m | rest] when is_binary(m) -> with e when e != nil <- core_dyn(env, r, m), do: {e, rest}
+          _ -> nil
+        end
+
+      nil -> nil
+      e -> {e, args}
+    end
+  end
+
+  # `String.define_method(:shout) { … }`: a method a core class (or a module it
+  # includes, Object, Kernel) got at run time, defined after the compiled code
+  # and so ahead of it. Only looked for once a core class has changed since
+  # compiling (core_changed?): Rails' boot changes none
+  defp core_dyn(%{program: %{main: main} = program}, r, name) do
+    if Corundum.CoreChanged.Mains.changed?(main) and is_map_key(:persistent_term.get({:corundum_dyn_names, main}, %{}), name) do
+      Enum.find_value(Corundum.Values.ancestors(Corundum.Values.class_of(r), program), fn c ->
+        case dyn_method(program, c, name) do
+          {:dynamic_in, _, e} -> e
+          _ -> nil
+        end
+      end)
+    end
+  end
+
+  defp core_dyn(_env, _r, _name), do: nil
 
   @doc "A method a reopened builtin class adds (`class String; def squish`), or nil"
   def ext(%{program: %{ext: ext}}, r, name) when map_size(ext) > 0 do
@@ -738,6 +798,13 @@ defmodule Corundum.Runtime do
   end
 
   def mutating(env, recv, name, args, kw, blk) do
+    case core_dyn_call(env, recv, name, args) do
+      nil -> core_mutating(env, recv, name, args, kw, blk)
+      {e, args} -> mutating_dyn(env, recv, e, args, kw, blk)
+    end
+  end
+
+  defp core_mutating(env, recv, name, args, kw, blk) do
     if I.user_method(recv, name, env.program, false) do
       {call(env, recv, name, args, kw, blk), recv, :called}
     else
