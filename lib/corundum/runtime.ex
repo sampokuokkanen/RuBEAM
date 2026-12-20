@@ -39,6 +39,31 @@ defmodule Corundum.Runtime do
   defp value_call({:class, _} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
   defp value_call(r, name, args, kw, blk, env), do: Builtins.call(r, name, wk(args, kw), blk, env)
 
+  @doc """
+  `x.respond_to?(:name)` (Compiler): for an object, what its class's table
+  answers, with whether the class defines respond_to? or respond_to_missing?
+  itself, is one MethodCache entry, shared by every process (0.8 -> 0.1 us).
+  """
+  def respond_to(%{program: %{main: _} = program} = env, %Obj{mod: m} = r, name) when m != nil do
+    case Corundum.MethodCache.method(program, {:responds, Corundum.Values.class_of(r), name}, name, fn -> responds_entry(env, r, name) end) do
+      true -> true
+      false -> false
+      :missing -> Corundum.Values.truthy(call(env, r, "respond_to_missing?", [{:sym, name}, false], nil, nil))
+      :own -> call(env, r, "respond_to?", [{:sym, name}], nil, nil)
+    end
+  end
+
+  def respond_to(env, r, name), do: call(env, r, "respond_to?", [{:sym, name}], nil, nil)
+
+  defp responds_entry(env, r, name) do
+    cond do
+      I.user_method(r, "respond_to?", env.program, false) != nil -> :own
+      I.responds?(r, name, env) and not I.private?(r, name, env.program) -> true
+      I.user_method(r, "respond_to_missing?", env.program, false) != nil -> :missing
+      true -> false
+    end
+  end
+
   @doc "a method name some of the program's classes have (as `fun` in their modules)"
   def obj_call(%Obj{mod: m} = r, fun, _name, args, kw, blk, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
   def obj_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)

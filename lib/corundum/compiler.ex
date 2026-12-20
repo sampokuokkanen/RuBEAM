@@ -3045,6 +3045,15 @@ defmodule Corundum.Compiler do
      end, ctx}
   end
 
+  # `x.respond_to?(:name)`: answered from one MethodCache entry for the class
+  # and name (RT.respond_to), not by dispatching respond_to? first
+  defp node("call_node", %{"name" => "respond_to?", "block" => nil, "receiver" => recv,
+                           "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name}]}}, ctx)
+       when recv != nil and is_binary(name) do
+    {sq, ctx} = c(recv, ctx)
+    {quote(do: RT.respond_to(env(), unquote(sq), unquote(name))), ctx}
+  end
+
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
   # temporaries in order: Elixir doesn't share bindings between sibling args.
   defp node("call_node", %{"arguments" => %{"arguments" => [_, _ | _] = args}} = n, ctx)

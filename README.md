@@ -651,6 +651,12 @@ been done so far:
   keep a validated list and a union natively (`Memo`, keyed by the lists), as the lists repeat
   from render to render: `prepend_formats` 55 → 3.5 µs, `render plain:` 106 → 54 µs (CRuby: 33),
   `/posts` 791 → 736 µs, `/posts/3` 582 → 554 µs.
+- **`respond_to?` from the class table, kept.** `x.respond_to?(:name)` compiles to
+  `RT.respond_to`, which keeps, per class and name, in MethodCache (shared by every process,
+  dropped when a method is defined at run time), whether the class answers and whether it defines
+  `respond_to?` or `respond_to_missing?` itself (those are still called each time). A view asks
+  its controller twice as it's made: 1.2 → 0.55 µs a call in Rails (CRuby: 0.1), 0.39 → 0.12 µs
+  in a small program, `view_context` 7.1 → 5.8 µs (CRuby: 2.8). Requests: no change measurable.
 
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime

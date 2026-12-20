@@ -1118,6 +1118,31 @@ defmodule CompilerTest do
     assert out == "5\n{\"a\" => 1}\n3\n[[\"x\", \"y\"], \"x y\"]\n{\"s\" => 1, a: 2, \"t\" => 3}\n"
   end
 
+  test "respond_to? with a symbol: private methods, respond_to_missing?, a class's own respond_to?, a method defined later" do
+    {out, _} =
+      run_source("""
+      class A
+        def pub = 1
+        private def priv = 2
+      end
+      class B
+        def respond_to_missing?(n, p = false) = n.to_s.start_with?("dyn_")
+      end
+      class C
+        def respond_to?(n, p = false) = n == :magic
+      end
+      class D; end
+      a, b, c, d = A.new, B.new, C.new, D.new
+      p a.respond_to?(:pub), a.respond_to?(:priv), a.respond_to?(:nope), a.respond_to?(:inspect)
+      p b.respond_to?(:dyn_x), b.respond_to?(:other), c.respond_to?(:magic), c.respond_to?(:inspect)
+      p d.respond_to?(:later)
+      D.define_method(:later) { 3 }
+      p d.respond_to?(:later), 1.respond_to?(:+), "s".respond_to?(:upcase), nil.respond_to?(:zzz)
+      """)
+
+    assert out == "true\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

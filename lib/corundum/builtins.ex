@@ -2755,6 +2755,24 @@ defmodule Corundum.Builtins do
   defp generic(r, n__m, _n, [], _, _) when n__m in [:hash, :object_id, :__id__], do: :erlang.phash2(r)
   defp generic(r, :respond_to?, _, [m | rest], blk, env) when is_binary(m), do: generic(r, :respond_to?, "respond_to?", [{:sym, m} | rest], blk, env)
 
+  # (what the class table answers is kept in MethodCache, shared by every
+  # process and dropped when a method is defined at run time: it took 1.2 us,
+  # CRuby 0.1, and a view asks its controller twice as it's made. Only
+  # respond_to_missing? is asked each time.)
+  defp generic(%Obj{} = r, :respond_to?, _, [{:sym, m} | rest], _, %{program: %{main: _} = program} = env) do
+    priv = t?(List.first(rest))
+
+    {found, missing?} =
+      Corundum.MethodCache.method(program, {:responds, Values.class_of(r), m, priv}, m, fn ->
+        {(I.responds?(r, m, env) and (priv or not I.private?(r, m, program))) or
+           (priv and I.user_method(r, m, program, true) != nil),
+         I.user_method(r, "respond_to_missing?", program, false) != nil}
+      end)
+
+    found or
+      (missing? and t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
+  end
+
   defp generic(%Obj{} = r, :respond_to?, _, [{:sym, m} | rest], _, env) do
     (I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))) or
       (t?(List.first(rest)) and I.user_method(r, m, env.program, true) != nil) or
