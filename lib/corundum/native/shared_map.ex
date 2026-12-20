@@ -19,6 +19,7 @@ defmodule Corundum.Native.SharedMap do
     :persistent_term.get(__MODULE__, nil) || start()
     id = make_ref()
     PD.put({__MODULE__, id}, %{})
+    PD.put({__MODULE__, :local}, (PD.get({__MODULE__, :local}) || 0) + 1)
     {:shared_map, id}
   end
 
@@ -119,8 +120,16 @@ defmodule Corundum.Native.SharedMap do
   def to_h(sm), do: {:hash, for(k <- keys(sm), (v = get(sm, k)) != @missing, do: {k, v})}
 
   @doc "Make every map reachable from v one that all processes see. Returns v."
+  # (only this process's own maps are moved: with none, there's nothing to look
+  # for, and the walk, which goes into every holder's state, is skipped. A
+  # connection's checkin shares what the request changed: 232 calls)
   def share(v) do
-    if :persistent_term.get(__MODULE__, nil) != nil, do: walk(v, %{})
+    case PD.get({__MODULE__, :local}) do
+      nil -> :ok
+      0 -> :ok
+      _ -> walk(v, %{})
+    end
+
     v
   end
 
@@ -130,6 +139,7 @@ defmodule Corundum.Native.SharedMap do
         seen
 
       m ->
+        PD.put({__MODULE__, :local}, PD.get({__MODULE__, :local}) - 1)
         # (it's shared from here on: an entry that refers back to it ends there)
         Enum.reduce(m, seen, fn {k, {n, v}}, seen ->
           seen = walk(v, walk(k, seen))
