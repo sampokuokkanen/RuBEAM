@@ -3414,8 +3414,13 @@ defmodule Corundum.Compiler do
 
   # in a method that changes its arguments (`sql << x; super`), the current
   # values are passed, and what super changed in them comes back (see c_super)
+  # (a bare super passes the parameters as they are now: `properties =
+  # Hash[properties]; properties[:bufvar] ||= …; super` in Erubi's subclass)
   defp node("forwarding_super_node", n, ctx) do
-    ps = (ctx.kind in [:instance, :class] and (ctx.mut[ctx.method] || %{inout: []}).inout != [] and not ctx.init?) && own_params(ctx)
+    inout? = (ctx.mut[ctx.method] || %{inout: []}).inout != [] and not ctx.init?
+    own = ctx.kind in [:instance, :class] && own_def(ctx)
+    ps = own && own["parameters"]
+    ps = if ps && (inout? or (all_named?(ps) and rebinds_params?(own, ps))), do: ps, else: nil
 
     case ps && Namespaces.forwarded_args(ps) do
       {args, _} when is_list(args) and args != [] ->
@@ -6628,14 +6633,26 @@ defmodule Corundum.Compiler do
     {with_break(q, tag), ctx}
   end
 
-  defp own_params(ctx) do
+  defp own_def(ctx) do
     case ctx.classes[ctx.class] do
       %{methods: %{} = ms, smethods: %{} = ss} ->
         own = if ctx.kind == :class, do: ss[ctx.method], else: ms[ctx.method]
-        is_map(own) && own["parameters"]
+        if is_map(own), do: own
 
       _ -> nil
     end
+  end
+
+  # every parameter a variable super can pass on (not `*`, `**`, `...` nor a destructured one)
+  defp all_named?(ps) do
+    Enum.all?((ps["requireds"] || []) ++ (ps["optionals"] || []) ++ (ps["keywords"] || []), &is_binary(&1["name"])) and
+      (ps["rest"] == nil or is_binary(ps["rest"]["name"])) and
+      (ps["keyword_rest"] == nil or match?(%{"type" => "keyword_rest_parameter_node", "name" => n} when is_binary(n), ps["keyword_rest"]))
+  end
+
+  defp rebinds_params?(own, ps) do
+    names = for %{"name" => n} <- (ps["requireds"] || []) ++ (ps["optionals"] || []) ++ (ps["keywords"] || []) ++ List.wrap(ps["rest"]) ++ List.wrap(ps["keyword_rest"]), is_binary(n), do: n
+    not MapSet.disjoint?(assigned(own["body"]), MapSet.new(names))
   end
 
   # arguments super changed, rebound to the variables passed

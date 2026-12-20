@@ -1248,6 +1248,33 @@ defmodule CompilerTest do
     assert out == "[1, 2, 1]\n"
   end
 
+  test "a bare super passes the parameters as they are when it's called" do
+    {out, _} =
+      run_source("""
+      class A
+        def initialize(input, props = {}) = (p [input, props])
+        def m(a, b = 1, *r, k: 2) = [a, b, r, k]
+      end
+      class B < A
+        def initialize(input, properties = {})
+          properties = Hash[properties]
+          properties[:x] ||= 1
+          super
+        end
+        def m(a, b = 1, *r, k: 2)
+          a = a * 10
+          r = r + [0]
+          k = 9
+          super
+        end
+      end
+      B.new("in", y: 2)
+      p B.new("z").m(1, 2, 3)
+      """)
+
+    assert out == "[\"in\", {y: 2, x: 1}]\n[\"z\", {x: 1}]\n[10, 2, [3, 0], 9]\n"
+  end
+
   test "a method defined on a core class at run time is called on core values, by name, send and method" do
     {out, _} =
       run_source("""
