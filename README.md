@@ -600,6 +600,13 @@ been done so far:
   - A constant changed in its module body by a method without `!` lost the change
     (`BOOLEAN_ATTRIBUTES.merge(…)` on a Set).
 
+- **`send` to a compiled method.** `obj.public_send(m, …)` looked `send` up as a method of
+  the program's, then as `method_missing`, then as a builtin, before looking up `m`, and
+  then built the function's name with `String.to_atom` and looked it up again. Now an
+  object's `send` goes to the named method, and a compiled method, once found, is kept per
+  process (it can't be replaced at run time). 430 → 115 ns (CRuby: 68–113); the bench app's
+  partial row 10.3 → 8.4 µs.
+
 - **Whole tags natively.** `TagBuilder#content_tag_string` writes the tag
   (`<a href="…">text</a>`) in one native call for a name and content of the common kinds
   (strings, SafeBuffers, symbols, integers, nil); a textarea or other content goes to Rails.

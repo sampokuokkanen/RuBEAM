@@ -591,8 +591,68 @@ defmodule Corundum.Runtime do
     {nil, new, if(new === recv, do: :same, else: :mutated)}
   end
 
+  # `obj.public_send(m, …)` on an object whose class has no `send` of its own:
+  # the named method, without first looking `send` up as a method of the
+  # program's, then as method_missing, then as a builtin (430 ns a call)
+  @sends %{"send" => :rb_send, "public_send" => :rb_public_send, "__send__" => :rb___send__}
+  def mutating(env, %Obj{mod: m} = recv, s, [meth | rest], kw, blk)
+      when m != nil and is_map_key(@sends, s) and (is_binary(meth) or (tuple_size(meth) == 2 and elem(meth, 0) == :sym)) do
+    if function_exported?(m, Map.fetch!(@sends, s), 4) do
+      mutating_named(env, recv, s, [meth | rest], kw, blk)
+    else
+      name = if is_binary(meth), do: meth, else: elem(meth, 1)
+
+      {args, kw} =
+        case {kw, List.last(rest)} do
+          # (keywords that came as a trailing hash, as Builtins.mutate takes them)
+          {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
+          _ -> {rest, kw}
+        end
+
+      # (initialize returns the object: its own clause above)
+      if name == "initialize",
+        do: mutating(env, recv, name, args, kw, blk),
+        else: send_named(env, recv, m, name, args, kw, blk)
+    end
+  end
+
+  def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil, do: mutating_named(env, recv, name, args, kw, blk)
+
+  # a compiled method found once per process for a class and name: it can't be
+  # replaced at run time (check_override! raises), so the answer stays good
+  defp send_named(env, recv, m, name, args, kw, blk) do
+    case :erlang.get({:corundum_send, m, name}) do
+      {mod, fun, mut?} ->
+        send_apply(mod, fun, mut?, recv, args, kw, blk)
+
+      :undefined ->
+        # (the class's own function of that name, as static_mutating calls it:
+        # its __mut__ says which return convention it has)
+        fun = with {:compiled, _, _, _} <- I.user_method(recv, name, env.program, false),
+                   f = String.to_atom("rb_" <> name),
+                   true <- function_exported?(m, f, 4),
+                   do: f,
+                   else: (_ -> nil)
+
+        if fun do
+          mut? = is_map_key(m.__mut__(), name)
+          :erlang.put({:corundum_send, m, name}, {m, fun, mut?})
+          send_apply(m, fun, mut?, recv, args, kw, blk)
+        else
+          mutating_named(env, recv, name, args, kw, blk)
+        end
+    end
+  end
+
+  defp send_apply(mod, fun, true, recv, args, kw, blk) do
+    {v, new, _} = apply(mod, fun, [recv, args, kw, blk])
+    {v, new, if(new === recv, do: :same, else: :mutated)}
+  end
+
+  defp send_apply(mod, fun, false, recv, args, kw, blk), do: {apply(mod, fun, [recv, args, kw, blk]), recv, :called}
+
   # a compiled class's own mutating method (`Headers#[]=`): keep the new self
-  def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil do
+  defp mutating_named(env, %Obj{mod: m} = recv, name, args, kw, blk) do
     case I.user_method(recv, name, env.program, false) do
       {:dynamic, e} -> mutating_dyn(env, recv, e, args, kw, blk)
       {:writer, iv} -> (v = hd(args); {v, Corundum.Holder.put(recv, iv, v), :mutated})
