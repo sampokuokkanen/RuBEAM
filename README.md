@@ -657,6 +657,22 @@ been done so far:
   `respond_to?` or `respond_to_missing?` itself (those are still called each time). A view asks
   its controller twice as it's made: 1.2 → 0.55 µs a call in Rails (CRuby: 0.1), 0.39 → 0.12 µs
   in a small program, `view_context` 7.1 → 5.8 µs (CRuby: 2.8). Requests: no change measurable.
+- **`respond_to?` on core values decided by the compiler.** For a String, Array, Hash, number,
+  Symbol, nil, true or false, what `x.respond_to?(:name)` answers follows from the core's method
+  tables and the program's own reopenings, so each call site carries those answers
+  (`Compiler.core_answers`) and picks by the value's shape. They hold until a method is defined
+  in, or a module included into, a core class (or Object, Kernel…) at run time; Rails' boot does
+  neither. `Response#body=` asks its String body three times: 0.38 → 0.08 µs a call (CRuby: 0.06).
+- **Strict mode: core classes close when the app serves.** From the server's start until it stops,
+  defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
+  module into one raises, saying to do it at boot, so what the compiler decided about core
+  classes holds for every request. `CORUNDUM_STRICT=0` turns it off.
+- **No body, no body parsing.** A GET or HEAD with no body has no request parameters, but Rails
+  found that out by having Rack parse the empty form, building parameters from no pairs and
+  looking up the action's `param_encoding`. shims/patches/action_dispatch/http/request.after.rb
+  gives such a request the empty Hash directly (Rack's own `rack.request.form_*` keys aren't set
+  for it): `request_parameters` 12 → 2 µs. With the `respond_to?` change, `/posts` 737 → 709 µs
+  and `/posts/3` 545 → 527 µs.
 
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
@@ -832,6 +848,17 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark
 
 ## Not yet
+
+- `break` out of a block given to a method whose name may change its receiver ends the call
+  with the receiver as it was before the call: changes the method made before the break are
+  lost for a plain object (a holder keeps them).
+- A method defined on a core class at run time (`String.define_method`) is seen by
+  `respond_to?`, but calling it on a core value raises NoMethodError.
+- Naming some Rails constants in the main script (`ActionView::LookupContext`,
+  `ActionDispatch::ParamBuilder`) loads their files before CRuby would, and boot fails;
+  look them up at run time (`Object.const_get`) meanwhile.
+- `ActiveSupport::Subscriber` registrations are lost: Rails' structured event subscribers
+  (controller actions, SQL) aren't attached as they are in CRuby.
 
 Persistent vectors for every `Array` (only vec-mode locals have them) and a map-backed `Hash`, static type errors at compile
 time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,

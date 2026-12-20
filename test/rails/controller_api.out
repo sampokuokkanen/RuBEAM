@@ -5,3 +5,8 @@ POST /users -> 201 [["content-type", "application/json; charset=utf-8"], ["vary"
 DELETE /users/1 -> 204 [["x-after", "destroy"]] 
 GET /old -> 302 [["content-type", "text/html; charset=utf-8"], ["location", "http://example.org/users/1"], ["x-after", "old"]] 
 GET /plain?q=x -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "plain"]] hi GET x
+GET /form?q=1 -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "form"]] {} ActiveSupport::HashWithIndifferentAccess {"q" => "1"}
+GET /form -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "form"]] {"a" => "1"} ActiveSupport::HashWithIndifferentAccess {"a" => "1"}
+POST /form?q=2 -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "form"]] {"a" => "2", "b" => {"c" => "3"}} ActiveSupport::HashWithIndifferentAccess {"a" => "2", "b" => {"c" => "3"}, "q" => "2"}
+POST /form -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "form"]] {} ActiveSupport::HashWithIndifferentAccess {}
+HEAD /form -> 200 [["content-type", "text/plain; charset=utf-8"], ["vary", "Accept, X-Requested-With"], ["x-after", "form"]] {} ActiveSupport::HashWithIndifferentAccess {}

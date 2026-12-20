@@ -2780,7 +2780,8 @@ defmodule Corundum.Builtins do
          t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
   end
 
-  defp generic(r, :respond_to?, _, [{:sym, m} | _], _, env), do: I.responds?(r, m, env)
+  defp generic(r, :respond_to?, _, [{:sym, m} | rest], _, env),
+    do: I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))
   # enum_for(:each_pair, …): what the method yields, collected (so it must end)
   defp generic(r, n__m, _n, args, _, env) when n__m in [:enum_for, :to_enum] do
     {m, rest} = case args do

@@ -3051,7 +3051,34 @@ defmodule Corundum.Compiler do
                            "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name}]}}, ctx)
        when recv != nil and is_binary(name) do
     {sq, ctx} = c(recv, ctx)
-    {quote(do: RT.respond_to(env(), unquote(sq), unquote(name))), ctx}
+    {quote(do: RT.respond_to(env(), unquote(sq), unquote(name), unquote(Macro.escape(core_answers(ctx, name))))), ctx}
+  end
+
+  # What a core value of each class answers to respond_to?(name), decided here:
+  # the core's method tables and the program's own reopenings of the class
+  # (Interpreter.responds?, as the runtime would find them). :ask where the
+  # program gives the class its own respond_to? or respond_to_missing?. The
+  # runtime uses these unless a method was defined in, or a module included
+  # into, a core class at run time (RT.core_changed?).
+  @core_shapes ~w(String Array Hash Integer Float Symbol NilClass TrueClass FalseClass)
+  defp core_answers(ctx, name) do
+    Map.new(@core_shapes, fn k ->
+      own = fn m -> match?({_, _}, find_method(ctx, k, m)) end
+
+      answer =
+        cond do
+          own.("respond_to?") or own.("respond_to_missing?") -> :ask
+          name in Corundum.Interpreter.every_value() -> true
+          true ->
+            case find_method(ctx, k, name) do
+              {:method, info} -> not (match?(%{"__private" => true}, info.methods[name]) or (Map.get(info, :privates) != nil and MapSet.member?(info.privates, name)))
+              {:attr, info} -> not (Map.get(info, :privates) != nil and MapSet.member?(info.privates, name))
+              nil -> Corundum.MethodTables.responds?(k, name) == true
+            end
+        end
+
+      {k, answer}
+    end)
   end
 
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
@@ -4596,10 +4623,10 @@ defmodule Corundum.Compiler do
   # exit), and are read back after it. Blocks run in the caller's process, so this
   # is Ruby's semantics; a block that escapes and runs later finds no slot and
   # works on its own copies.
-  defp with_break(call, tag) do
+  defp with_break(call, tag, on_break \\ nil) do
     case Process.get({:corundum_box, tag}) do
       nil ->
-        with_break_only(call, tag)
+        with_break_only(call, tag, on_break)
 
       {ref, names} ->
         vars = Enum.map(names, &v/1)
@@ -4614,7 +4641,7 @@ defmodule Corundum.Compiler do
           quote(do: unquote(ref) = make_ref()),
           quote(do: Process.put(unquote(ref), unquote(tup(vars))))
         ] ++ tell ++ [
-          quote(do: unquote(r) = unquote(with_break_only(call, tag)))
+          quote(do: unquote(r) = unquote(with_break_only(call, tag, on_break)))
         ] ++ told ++ [
           quote(do: unquote(tup(vars)) = Process.delete(unquote(ref))),
           r
@@ -4622,13 +4649,16 @@ defmodule Corundum.Compiler do
     end
   end
 
-  defp with_break_only(call, tag) do
+  defp with_break_only(call, tag, on_break) do
     if flag?({:break, tag}) do
+      val = Macro.var(:val, __MODULE__)
+      got = if on_break, do: on_break.(val), else: val
+
       quote do
         try do
           unquote(call)
         catch
-          :throw, {:corundum_break, unquote(tag), val, _} -> val
+          :throw, {:corundum_break, unquote(tag), unquote(val), _} -> unquote(got)
         end
       end
     else
@@ -4982,6 +5012,20 @@ defmodule Corundum.Compiler do
           {nil, rq}
       end
 
+    # a block that breaks out of the call ends it without the callee's
+    # {value, receiver, inout args}: the receiver and arguments are held first,
+    # and a break gives them back as they were (Ruby keeps what the callee
+    # changed before the break; here those changes are lost: a holder's aren't)
+    {broke_pre, rq, aq, kw, bq, broke} =
+      if tag != nil and flag?({:break, tag}) and is_list(aq) and
+           Enum.all?(m.inout, &(&1 >= -length(aq) and &1 < length(aq))) do
+        rt = tmp()
+        {pre, aq, kw, bq} = once(aq, kw, bq)
+        {[quote(do: unquote(rt) = unquote(rq)) | pre], rt, aq, kw, bq, {rt, Enum.map(m.inout, &Enum.at(aq, &1))}}
+      else
+        {[], rq, aq, kw, bq, nil}
+      end
+
     call =
       cond do
         # in a reopened builtin (Object, Kernel…) self may be a raw value (1, "x"):
@@ -5076,7 +5120,8 @@ defmodule Corundum.Compiler do
 
     {ret, new} = {tmp(), tmp()}
     out_vars = Enum.map(m.inout, fn _ -> tmp() end)
-    head = quote(do: {unquote(ret), unquote(new), unquote(out_vars)} = unquote(with_break(call, tag)))
+    on_break = if broke, do: fn val -> {r0, outs} = broke; quote(do: {unquote(val), unquote(r0), unquote(outs)}) end
+    head = block(broke_pre ++ [quote(do: {unquote(ret), unquote(new), unquote(out_vars)} = unquote(with_break(call, tag, on_break)))])
 
     # a setter may be some class's attr_writer (which updates its receiver)
     # even where the table only knows another class's `x=` mutating its argument

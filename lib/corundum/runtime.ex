@@ -55,6 +55,56 @@ defmodule Corundum.Runtime do
 
   def respond_to(env, r, name), do: call(env, r, "respond_to?", [{:sym, name}], nil, nil)
 
+  @doc """
+  respond_to with the compiler's answers for core values (Compiler.core_answers),
+  used unless a core class changed at run time: 0.38 -> 0.0x us for a String.
+  """
+  def respond_to(env, r, name, answers) do
+    k =
+      cond do
+        is_binary(r) -> "String"
+        is_list(r) -> "Array"
+        is_integer(r) -> "Integer"
+        is_float(r) -> "Float"
+        r == nil -> "NilClass"
+        r == true -> "TrueClass"
+        r == false -> "FalseClass"
+        is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) in [:hash, :sym] -> if(elem(r, 0) == :hash, do: "Hash", else: "Symbol")
+        true -> nil
+      end
+
+    case k && :erlang.map_get(k, answers) do
+      a when is_boolean(a) -> if core_changed?(env.program.main), do: respond_to(env, r, name), else: a
+      _ -> respond_to(env, r, name)
+    end
+  end
+
+  # (a core class, or one every value has, given a method or a module at run time)
+  @core_classes ~w(String Array Hash Integer Float Symbol NilClass TrueClass FalseClass Object Kernel BasicObject Comparable Enumerable Numeric)
+  def core_changed?(main), do: :persistent_term.get({:corundum_core_changed, main}, false)
+
+  defp core_change(main, c, what) do
+    if c in @core_classes do
+      if :persistent_term.get(:corundum_booted, false) and System.get_env("CORUNDUM_STRICT") != "0",
+        do: RubyError.raise!("RuntimeError",
+              "#{what} after the app booted: core classes (#{Enum.join(@core_classes, ", ")}) are closed once it serves, " <>
+                "as compiled code relies on what they answer. Do it at boot (a class body or an initializer), " <>
+                "or run with CORUNDUM_STRICT=0.")
+
+      if not core_changed?(main), do: :persistent_term.put({:corundum_core_changed, main}, true)
+    end
+  end
+
+  @doc """
+  Strict mode: called when the server starts. From then on a method defined in,
+  or a module included into, a core class (or Object, Kernel…) raises, so what
+  the compiler decided about them (Compiler.core_answers) holds for every
+  request. CORUNDUM_STRICT=0 turns it off.
+  """
+  def boot_done, do: if(not :persistent_term.get(:corundum_booted, false), do: :persistent_term.put(:corundum_booted, true))
+  @doc "the server stopped: core classes open again (a script may serve, then go on)"
+  def boot_undone, do: if(:persistent_term.get(:corundum_booted, false), do: :persistent_term.erase(:corundum_booted))
+
   defp responds_entry(env, r, name) do
     cond do
       I.user_method(r, "respond_to?", env.program, false) != nil -> :own
@@ -365,6 +415,7 @@ defmodule Corundum.Runtime do
     * {:fn, mod, fun, mutating?} — compiled from source text (Corundum.Eval)
   """
   def put_dyn(main, c, name, entry) do
+    core_change(main, c, "#{c}##{name} defined")
     check_override!(main, c, name)
     Corundum.Sealed.check!(c, name)
     Corundum.Native.SharedMap.share(entry)
@@ -409,6 +460,7 @@ defmodule Corundum.Runtime do
   def dyn_includes(main, c), do: :persistent_term.get({:corundum_dinc, main, c}, [])
 
   def dyn_include(main, c, m) do
+    core_change(main, c, "#{inspect(m)} included into #{c}")
     key = {:corundum_dinc, main, c}
     :persistent_term.put(key, [m | List.delete(:persistent_term.get(key, []), m)])
     Corundum.MethodCache.changed()

@@ -1638,11 +1638,14 @@ defmodule Corundum.Interpreter do
   defp cmp3(a, b) when a > b, do: 1
   defp cmp3(_, _), do: 0
 
+  @every_value ~w(inspect to_s == class is_a? nil? then tap with method respond_to? send public_send object_id instance_variables
+                  instance_variable_get frozen? freeze dup clone hash eql? equal? !=  ! instance_of? kind_of? itself display)
+
+  @doc "methods every value answers (respond_to?), whatever its class"
+  def every_value, do: @every_value
+
   def responds?(v, name, env) do
-    user_method(v, name, env.program, false) != nil or
-      name in ~w(inspect to_s == class is_a? nil? then tap with method respond_to? send public_send object_id instance_variables
-                 instance_variable_get frozen? freeze dup clone hash eql? equal? !=  ! instance_of? kind_of? itself display) or
-      builtin_responds?(v, name, env)
+    user_method(v, name, env.program, false) != nil or name in @every_value or builtin_responds?(v, name, env)
   end
 
   # builtin values (and the value of `class X < Hash` instances): CRuby's method tables

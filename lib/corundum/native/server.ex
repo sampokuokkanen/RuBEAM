@@ -39,6 +39,8 @@ defmodule Corundum.Native.Server do
 
     Corundum.Native.SharedMap.share(handler)
     Corundum.Timing.memory("serving")
+    # the app has booted: core classes close (Runtime.boot_done)
+    Corundum.Runtime.boot_done()
     server = self()
     # the handler's code and env live in this process's module/persistent_term
     # state; connection processes only need the closure itself
@@ -48,6 +50,7 @@ defmodule Corundum.Native.Server do
 
     Enum.each(acceptors, &(Process.unlink(&1) && Process.exit(&1, :kill)))
     :gen_tcp.close(listen)
+    Corundum.Runtime.boot_undone()
     nil
   end
 

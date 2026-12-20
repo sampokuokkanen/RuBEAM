@@ -338,6 +338,34 @@ defmodule CompilerTest do
     end
   end
 
+  test "strict mode: while the server runs, a core class gets no new methods" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+    System.put_env("PORT", Integer.to_string(port))
+
+    task =
+      Task.async(fn ->
+        capture_io(fn -> Corundum.CLI.run_file("test/fixtures/server_strict.rb", %{mode: :compile, load_path: []}) end)
+      end)
+
+    sock = Enum.find_value(1..200, fn _ ->
+      case :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]) do
+        {:ok, s} -> s
+        _ -> (Process.sleep(50); nil)
+      end
+    end)
+
+    :ok = :gen_tcp.send(sock, "GET / HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n")
+    resp = Enum.reduce_while(1..50, "", fn _, acc ->
+      case :gen_tcp.recv(sock, 0, 2000) do {:ok, d} -> {:cont, acc <> d}; _ -> {:halt, acc} end
+    end)
+
+    assert resp =~ "true false String#late defined after the app booted: core classes"
+    assert resp =~ "CORUNDUM_STRICT=0"
+    assert Task.await(task, 60_000) == "true\n"
+  end
+
   test "corundum/server serves a Rack app over HTTP/1.1 (keep-alive, bodies, chunked)" do
     {:ok, l} = :gen_tcp.listen(0, [])
     {:ok, port} = :inet.port(l)
@@ -1141,6 +1169,53 @@ defmodule CompilerTest do
       """)
 
     assert out == "true\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\nfalse\n"
+  end
+
+  test "break out of a block given to a method whose name mutates gives the break's value" do
+    {out, _} =
+      run_source("""
+      class Q
+        def each_match(xs)
+          xs.each { |x| yield x }
+          false
+        end
+      end
+      class W
+        def initialize = @n = 0
+        def each_match = @n += 1
+      end
+      q = Q.new
+      p q.each_match([1, 2, 3]) { |x| break x * 10 if x == 2 }
+      p q.each_match([1]) { break }
+      p q.each_match([1]) { }
+      a = [5]
+      v = q.each_match(a) { |x| break [x, a.size] }
+      p v
+      """)
+
+    assert out == "20\nnil\nfalse\n[5, 1]\n"
+  end
+
+  test "respond_to? on core values: core tables, the program's reopenings, private methods, a method defined at run time" do
+    {out, _} =
+      run_source("""
+      class String
+        def shout = upcase + "!"
+        private def whisper = downcase
+      end
+      class Object
+        def everywhere = 1
+      end
+      module Extra
+        def extra = 2
+      end
+      def check(v) = [v.respond_to?(:to_str), v.respond_to?(:shout), v.respond_to?(:whisper), v.respond_to?(:each), v.respond_to?(:to_ary), v.respond_to?(:inspect), v.respond_to?(:later), v.respond_to?(:puts)]
+      [ "s", [1], { a: 1 }, 1, 1.5, :sym, nil, true, false ].each { |v| p check(v) }
+      String.define_method(:later) { 3 }
+      p check("s")
+      """)
+
+    assert out == "[true, true, false, false, false, true, false, false]\n[false, false, false, true, true, true, false, false]\n[false, false, false, true, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[true, true, false, false, false, true, true, false]\n"
   end
 
   defp run_source(src) do
