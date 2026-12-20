@@ -6379,6 +6379,20 @@ defmodule Corundum.Compiler do
       %{"type" => t} when t in ~w(hash_node array_node string_node interpolated_string_node) ->
         {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
 
+      # `ActiveSupport.event_reporter.subscribe(s)`: a class's state went back
+      # through its writer (RT.write_through), and the class is unchanged; a
+      # constant holding an object gets the changed object, as `LIST << x` does
+      %{"type" => t} = r when t in ["constant_read_node", "constant_path_node"] ->
+        {cq, ctx} = c(r, ctx)
+
+        back =
+          case cq do
+            {{:., _, [_, :const_get]}, _, [main, full]} when is_binary(full) -> quote(do: RT.const_write_back(unquote(main), unquote(full), unquote(new)))
+            _ -> quote(do: RT.const_changed_error(unquote(name)))
+          end
+
+        {block([head, quote(do: if(unquote(kind) == :mutated, do: unquote(back)))]), ctx}
+
       # `h.keys.sort!`: a value the call just made; nothing else holds it
       r ->
         cond do

@@ -268,6 +268,59 @@ defmodule Corundum.Native.SQLite do
 
   defp drop_rows(stmt), do: PD.delete({__MODULE__, :rows, stmt})
 
+  @doc """
+  A whole query on a statement, for the Active Record adapter's perform_query:
+  reset, bind, every row, and the rows it changed, as [columns, rows,
+  affected]. Done in Ruby, it was about eight NIF calls on dirty schedulers
+  (total_changes alone is two, asked before and after) and 40 µs; here it is
+  two calls for a SELECT, which can't change rows. Binds other than plain values
+  (a SQLite3::Blob, a Hash of named ones) answer nil: Ruby runs them.
+  """
+  def run(db, stmt, binds, sql) do
+    if Enum.all?(binds, &plain_bind?/1) do
+      readonly = select?(sql)
+      before = if readonly, do: 0, else: total_changes(db)
+      drop_rows(stmt)
+      ok!(NIF.reset(stmt))
+      bind_all(stmt, binds, 1)
+      cols = columns(db, stmt)
+      rows = step_all(db, stmt, [])
+      put_state(stmt, :done, true)
+
+      affected =
+        cond do
+          readonly -> 0
+          total_changes(db) > before -> value!(NIF.changes(db))
+          true -> 0
+        end
+
+      [cols, if(cols == [], do: [], else: rows), affected]
+    else
+      nil
+    end
+  end
+
+  defp plain_bind?(v),
+    do: v == nil or is_boolean(v) or is_integer(v) or is_float(v) or is_binary(v) or match?({:sym, _}, v)
+
+  defp bind_all(_stmt, [], _i), do: :ok
+  defp bind_all(stmt, [v | rest], i), do: (bind(stmt, i, v); bind_all(stmt, rest, i + 1))
+
+  defp step_all(db, stmt, acc) do
+    case NIF.multi_step(db, stmt, @chunk) do
+      {:rows, rows} -> step_all(db, stmt, rows ++ acc)
+      {:done, rows} -> :lists.reverse(rows ++ acc)
+      :busy -> RubyError.raise!("SQLite3::BusyException", "database is locked")
+      {:error, reason} -> raise_error(reason, "SQLException")
+    end
+  end
+
+  # a statement that can't change rows: SQLite has no SELECT with side effects
+  # here (Ruby functions can't be defined on a connection)
+  defp select?(<<c, rest::binary>>) when c in [?\s, ?\t, ?\n, ?\r, ?(], do: select?(rest)
+  defp select?(<<s::binary-size(6), _::binary>>), do: String.upcase(s) == "SELECT"
+  defp select?(_), do: false
+
   def columns(db, stmt) do
     case get_state(stmt, :columns, nil) do
       nil ->

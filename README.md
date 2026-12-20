@@ -673,6 +673,33 @@ been done so far:
   gives such a request the empty Hash directly (Rack's own `rack.request.form_*` keys aren't set
   for it): `request_parameters` 12 → 2 µs. With the `respond_to?` change, `/posts` 737 → 709 µs
   and `/posts/3` 545 → 527 µs.
+- **A query in one native call.** Rails' SQLite adapter ran a statement in about eight NIF calls,
+  each on a dirty scheduler: `total_changes` before and after (two each), `reset!`, a step per
+  chunk, and Ruby around each. `perform_query` (patch) hands the prepared statement and its binds
+  to `Corundum.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
+  two calls for a SELECT (which can't change rows here: a connection can't call Ruby functions).
+  Batches, and binds it doesn't take (a `SQLite3::Blob`, named binds), run Rails' code.
+- **Prepared statements kept.** `StatementPool` keeps a Hash per `Process.pid`, and its `[]=`
+  wrote into the Hash that `cache` returned: a copy here, so no statement was kept and every query
+  prepared its own. The patch keeps one Hash (a Corundum program can't fork). With the native
+  call, `Post.find(3)` 144 → 115 µs and `select_all` 104 → 78 µs in fresh threads (CRuby: 51 and
+  35). The pool hands out its five connections in turn, so each prepares its own statements once.
+- **Rails' event subscribers run, as in CRuby.** `ActiveSupport.event_reporter.subscribe(s)` at
+  load time changed the reporter that the reader returned, and the change was lost: with no
+  reporter subscriber, every structured event subscriber counted as silenced, and SQL, controller
+  and view events had no listener. A mutating call through a reader chain that starts at a
+  constant now goes back through the class's writer, as one starting at a variable did. Two copies
+  then showed: `Fanout::Handle#start` kept a group's start state (its `Event`, its start time) in
+  a copy, and an event-object subscriber crashed on a nil event; and the adapter fills in its
+  copy of a query's payload (`row_count`, `affected_rows`) after the handle took its own. Both are
+  patched (`active_support/notifications/fanout.after.rb`, `finish_intent_log`), and so is a
+  third: an `Instrumenter` kept a copy of the notifier it was made with, so an adapter's never saw
+  a subscription made after the connection opened; one made for the global notifier now reads it
+  when it instruments. `test/rails/ar_events.rb` compares what subscribers see with CRuby. The subscribers
+  cost what they cost in CRuby: `start_processing` and `process_action` 11 → 42 µs together
+  (CRuby: 40), and requests went from `/posts` 700 and `/posts/3` 520 µs to 800 and 589.
+  ActiveRecord's `sql` subscriber now builds its debug event only when a reporter subscriber would
+  take it (`emitting?`, as ActionController's subscribers do): 10.5 → 4.8 µs a query.
 
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
@@ -857,8 +884,12 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - Naming some Rails constants in the main script (`ActionView::LookupContext`,
   `ActionDispatch::ParamBuilder`) loads their files before CRuby would, and boot fails;
   look them up at run time (`Object.const_get`) meanwhile.
-- `ActiveSupport::Subscriber` registrations are lost: Rails' structured event subscribers
-  (controller actions, SQL) aren't attached as they are in CRuby.
+- A block compiled with the program doesn't keep its parameter list: `Proc#parameters` is
+  missing for it and `arity` is -1. `Notifications.subscribe("x") { |event| }` passes the five
+  values of a timed subscriber instead of an `Event`; subscribe an object with `call(event)`.
+- A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
+- `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
+  `@@subscribers ||= []` returned. The subscriptions themselves are made.
 
 Persistent vectors for every `Array` (only vec-mode locals have them) and a map-backed `Hash`, static type errors at compile
 time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,

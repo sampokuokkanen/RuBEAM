@@ -1218,6 +1218,36 @@ defmodule CompilerTest do
     assert out == "[true, true, false, false, false, true, false, false]\n[false, false, false, true, true, true, false, false]\n[false, false, false, true, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[false, false, false, false, false, true, false, false]\n[true, true, false, false, false, true, true, false]\n"
   end
 
+  test "a mutating call through a reader of a constant goes back through the class's writer" do
+    {out, _} =
+      run_source("""
+      class Rep
+        def initialize = @subs = []
+        def subscribe(x) = @subs << x
+        def size = @subs.size
+      end
+      module Top
+        @rep = Rep.new
+        singleton_class.attr_accessor :rep
+      end
+      module Top2
+        @rep = Rep.new
+        class << self
+          attr_accessor :rep
+        end
+      end
+      Top.rep.subscribe(1)
+      Top2.rep.subscribe(1)
+      Top2.rep.subscribe(2)
+      LIST = Rep.new
+      def add_to_list = LIST.subscribe(3)
+      add_to_list
+      p [Top.rep.size, Top2.rep.size, LIST.size]
+      """)
+
+    assert out == "[1, 2, 1]\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

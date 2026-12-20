@@ -51,3 +51,30 @@ module ActiveRecord
     end
   end
 end
+
+# Corundum: the handle was given the payload when the query started, and the
+# adapter fills in the intent's (affected_rows, row_count, an exception) after:
+# in Ruby they are one Hash, here they are two values. The handle finishes
+# with the intent's.
+module ActiveRecord
+  module ConnectionAdapters
+    module DatabaseStatements
+      def finish_intent_log(intent, exception: nil) # :nodoc:
+        handle = intent.log_handle
+        return unless handle
+
+        intent.log_handle = nil
+        @unfinalized_intents.delete(intent)
+
+        payload = intent.notification_payload
+        if exception
+          payload[:exception] = [exception.class.name, exception.message]
+          payload[:exception_object] = exception
+        end
+        handle.payload = payload if handle.respond_to?(:payload=)
+
+        handle.finish
+      end
+    end
+  end
+end

@@ -179,6 +179,8 @@ module SQLite3
     def column_decltype(_i) = nil
     def sql = @__sql
     def expanded_sql = @__sql
+    # the NIF handle, for the Active Record adapter's native query
+    def __stmt = @__stmt
 
     def named_params
       []

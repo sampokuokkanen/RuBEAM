@@ -461,12 +461,15 @@ defmodule Corundum.Mutation do
 
   @doc """
   The variable a reader chain starts from (`record` in `record.errors`):
-  {:local, name}, :ivar or :self; nil when it isn't a plain reader chain.
+  {:local, name}, :ivar, :self or :const; nil when it isn't a plain reader chain.
   """
   def reader_root(%{"type" => "local_variable_read_node", "name" => n}), do: {:local, n}
   def reader_root(%{"type" => "instance_variable_read_node"}), do: :ivar
   def reader_root(%{"type" => "self_node"}), do: :self
   def reader_root(nil), do: :self
+  # `ActiveSupport.event_reporter.subscribe(s)`: class-level state, back
+  # through the class's writer
+  def reader_root(%{"type" => t}) when t in ["constant_read_node", "constant_path_node"], do: :const
 
   def reader_root(%{"type" => "call_node", "name" => r, "arguments" => nil, "block" => nil} = c) do
     if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, r), do: reader_root(c["receiver"])
