@@ -131,6 +131,13 @@ BEAM variable and every method call target is known at compile time.
   bodies, methods and `begin/rescue` load up front. `require "x" if RUBY_VERSION < "3.5"` and
   `require_relative "m" unless defined?(Rack::Multipart)` are decided at compile time. Requires
   under a runtime condition stay unloaded.
+- An autoloaded file goes where Ruby's lazy load would have run it: after the files it uses as it
+  loads, including those that files it needs but that aren't loaded yet will use (each is parsed
+  once more for that: about 7% more loading time). `ActiveSupport.on_load` blocks and
+  `register_detail` blocks run later, so what they name doesn't count, but
+  `run_load_hooks(:name)` uses what the `on_load(:name)` blocks before it name.
+  `test/rails/boot_order.rb` names `ActionView::LookupContext` and `ActionDispatch::ParamBuilder`
+  in the main script.
 - `Struct.new(:a, :b, keyword_init:)`, `Forwardable` (`def_delegators`), `class X < Hash`/`Array`/`String`,
   `instance_eval`/`instance_exec` DSL blocks and static `defined?` are expanded at compile time.
 
@@ -893,9 +900,6 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
-- Naming some Rails constants in the main script (`ActionView::LookupContext`,
-  `ActionDispatch::ParamBuilder`) loads their files before CRuby would, and boot fails;
-  look them up at run time (`Object.const_get`) meanwhile.
 - A block compiled with the program doesn't keep its parameter list: `Proc#parameters` is
   missing for it and `arity` is -1. `Notifications.subscribe("x") { |event| }` passes the five
   values of a timed subscriber instead of an `Event`; subscribe an object with `call(event)`.

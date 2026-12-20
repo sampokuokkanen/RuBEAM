@@ -41,7 +41,7 @@ defmodule Corundum.Loader do
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
-    stmts = if MapSet.member?(seen, "corundum/views"), do: stmts ++ Corundum.Views.helpers(stmts), else: stmts
+    stmts = if MapSet.member?(seen, "corundum/views"), do: stmts ++ [Process.delete(:corundum_views_base) | Corundum.Views.helpers(stmts)], else: stmts
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
     |> Corundum.Desugar.run()
@@ -133,7 +133,14 @@ defmodule Corundum.Loader do
             :views ->
               if MapSet.member?(seen, "corundum/views"),
                 do: {[], seen},
-                else: expand_stmts(Corundum.Views.stmts(Process.get(:corundum_views, [])), file, load_path, MapSet.put(seen, "corundum/views"))
+                else: (
+                  # (the templates' methods, in a reopening of ActionView::Base, go at the
+                  # end with the helpers: here, required from template.rb, that reopening
+                  # would load Base, whose :action_view hooks need LookupContext, which
+                  # may be the file being loaded)
+                  [base | table] = Corundum.Views.stmts(Process.get(:corundum_views, []))
+                  Process.put(:corundum_views_base, base)
+                  expand_stmts(table, file, load_path, MapSet.put(seen, "corundum/views")))
 
             {:shim, src} ->
               key = "shim:" <> name
@@ -346,12 +353,7 @@ defmodule Corundum.Loader do
   # after the files it uses as it loads, when those are loaded already (Request
   # needs Mime, which a controller's file further down required)
   defp after_used(uses, stmts, decls, at, file, load_path, seen, anc) do
-    used =
-      for {_, c, p} <- decls, ms = uses[c],
-          owners = Process.get({:corundum_autoload_in, c, p}, [""]),
-          Enum.any?(ms, fn {prefix, lex} -> Enum.any?(owners, &means?(&1, prefix, lex, anc)) end),
-          path = cached_resolve(p, file, load_path), path != nil, key = seen_key(path, p), MapSet.member?(seen, key),
-          into: MapSet.new(), do: key
+    {used, _} = used_loaded(uses, decls, file, load_path, seen, anc, MapSet.new())
 
     if MapSet.size(used) == 0 do
       at
@@ -363,6 +365,55 @@ defmodule Corundum.Loader do
         {%{"__files" => {fs}}, i}, at -> if MapSet.disjoint?(fs, used), do: at, else: i + 1
         _, at -> at
       end)
+    end
+  end
+
+  # the loaded files that `uses` needs: directly, and through files it uses that
+  # aren't loaded yet, which will be forced in right before it (ParamError's
+  # superclass is in parameters.rb, whose `Mime[:json]` needs the types that a
+  # controller's file further down registered)
+  defp used_loaded(uses, decls, file, load_path, seen, anc, visited) do
+    Enum.reduce(decls, {MapSet.new(), visited}, fn {_, c, p}, {acc, visited} ->
+      with ms when ms != nil <- uses[c],
+           owners = Process.get({:corundum_autoload_in, c, p}, [""]),
+           true <- Enum.any?(ms, fn {prefix, lex} -> Enum.any?(owners, &means?(&1, prefix, lex, anc)) end),
+           path when path != nil <- cached_resolve(p, file, load_path),
+           key = seen_key(path, p),
+           false <- MapSet.member?(visited, key) do
+        cond do
+          MapSet.member?(seen, key) ->
+            {MapSet.put(acc, key), visited}
+
+          is_binary(path) ->
+            {sub, visited} = used_loaded(file_uses(path), decls, file, load_path, seen, anc, MapSet.put(visited, key))
+            {MapSet.union(acc, sub), visited}
+
+          true ->
+            {acc, visited}
+        end
+      else
+        _ -> {acc, visited}
+      end
+    end)
+  end
+
+  # what a file not loaded yet uses as it loads (parsed once more, untagged)
+  defp file_uses(path) do
+    case Process.get({:corundum_file_uses, path}) do
+      nil ->
+        {replacement, appended} = Corundum.Native.patch(path)
+        src = (replacement || File.read!(path)) <> "\n" <> (appended || "")
+        uses = try do
+          src |> Parser.parse!(path, signatures: false) |> body() |> load_time_uses()
+        rescue
+          _ -> %{}
+        end
+
+        Process.put({:corundum_file_uses, path}, uses)
+        uses
+
+      uses ->
+        uses
     end
   end
 
@@ -405,7 +456,27 @@ defmodule Corundum.Loader do
   # (`if: -> { … }`), nor `ActiveSupport.on_load` blocks (run later)
   defp load_time_consts(n, acc, lex \\ "")
   defp load_time_consts(%{"type" => t}, acc, _) when t in ["def_node", "lambda_node"], do: acc
-  defp load_time_consts(%{"type" => "call_node", "name" => "on_load"} = c, acc, lex), do: load_time_consts([c["receiver"], c["arguments"]], acc, lex)
+  # (but `run_load_hooks(:action_view, self)` runs the blocks registered before
+  # it, there and then: what they name, the file that runs them uses as it loads.
+  # Base needs LookupContext loaded first, for action_dispatch.rb's block)
+  defp load_time_consts(%{"type" => "call_node", "name" => "on_load"} = c, acc, lex) do
+    with %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]} <- c["arguments"],
+         %{} = blk <- c["block"] do
+      key = {:corundum_hook_consts, hook}
+      Process.put(key, Enum.uniq(load_time_consts(blk, [], lex) ++ Process.get(key, [])))
+    end
+
+    load_time_consts([c["receiver"], c["arguments"]], acc, lex)
+  end
+
+  # (LookupContext.register_detail keeps its block for each new context: its
+  # `ActionView::Base.default_formats` isn't read as lookup_context.rb loads)
+  defp load_time_consts(%{"type" => "call_node", "name" => "register_detail"} = c, acc, lex),
+    do: load_time_consts([c["receiver"], c["arguments"]], acc, lex)
+
+  defp load_time_consts(%{"type" => "call_node", "name" => "run_load_hooks",
+                          "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}} = c, acc, lex),
+    do: load_time_consts([c["receiver"], c["arguments"]], Process.get({:corundum_hook_consts, hook}, []) ++ acc, lex)
 
   # what a definition names is in the module around it: `module Tests` in
   # ActiveModel::Lint isn't I18n's
