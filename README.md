@@ -623,7 +623,10 @@ been done so far:
   item, only sets the locals and calls the template's method. An empty partial costs 5.5 → 2.65
   µs a row (CRuby: 1.5), the bench app's row 13.8 → 10.3 µs. `/posts` 858 → 828 µs (best of
   three alternating rounds). `test/rails/views_basic.rb` checks the counter and iteration
-  locals, a spacer and an error in an item against CRuby.
+  locals, a spacer and an error in an item against CRuby. For a `SameCollectionIterator` (every
+  item has the same locals) the local names are read once and the items are rendered by a
+  native (`View.run_collection`) that sets the locals and calls the template's compiled
+  function directly: an empty partial 2.4 → 1.66 µs a row (CRuby: 1.5).
 
 - **A view's setup.** `I18n.fallbacks[locale]` stores what it computes in the Fallbacks hash,
   a value read from a class variable, so the store was lost and every lookup context computed
@@ -631,9 +634,11 @@ been done so far:
   (shims/patches/i18n/locale/fallbacks.after.rb). `Array#-` compared every pair through
   closures (`instance_variables - _protected_ivars` in `view_assigns`); it uses the VM's member
   scan. A template's locals are looked up once, at the top of its method. `view_context` 20.5 →
-  14.1 µs (CRuby: 5.3), `/posts/3` 598 → 582 µs. Not yet: `I18n.fallbacks.map(…)` changes a
-  copy (a class's reader isn't written back through its writer: some writers, like
-  `ActiveSupport::Notifications.notifier=`, do more than store); assign with `I18n.fallbacks =`.
+  14.1 µs (CRuby: 5.3), `/posts/3` 598 → 582 µs.
+  `I18n::Locale::Fallbacks` is now native (shims/patches/i18n/locale/fallbacks.rb,
+  `Corundum.Native.I18nFallbacks`): an object holds an id, and its mappings, defaults and
+  computed chains live in persistent_term, so `I18n.fallbacks.map(…)` is seen through every
+  copy and process, as in Ruby, and a chain once computed is kept, as the gem keeps it.
 
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime

@@ -63,6 +63,39 @@ defmodule Corundum.Native.View do
   defp esc(<<>>, orig, 0, _, []), do: orig
   defp esc(<<>>, orig, from, len, acc), do: IO.iodata_to_binary([acc | binary_part(orig, from, len)])
 
+  # --- a partial collection ------------------------------------------------
+  @doc """
+  Renders `items` with the view's compiled template method `method` into the
+  buffer the view already writes to: per item, the three locals (`as`, its
+  counter, its iteration) and a direct call of the template's function
+  (shims/patches/action_view/renderer/collection_renderer.after.rb). The
+  iteration's index is kept as PartialIteration#iterate! keeps it. Returns
+  true, or nil when the template isn't a compiled function of the view's class.
+  """
+  def run_collection(%Obj{mod: m} = view, method, buffer, items, {:hash, _} = locals, as, counter, iter, %Obj{} = iteration)
+      when m != nil and is_binary(method) and is_list(items) do
+    fun = String.to_atom("rb_" <> method)
+
+    if function_exported?(m, fun, 4) do
+      Enum.reduce(items, {view, locals, iteration, 0}, fn item, {view, {:hash, pairs}, it, i} ->
+        it = Corundum.Holder.put(it, :"@index", i)
+        pairs = pairs |> Corundum.Values.h_put(as, item) |> Corundum.Values.h_put(counter, i) |> Corundum.Values.h_put(iter, it)
+
+        view =
+          case apply(m, fun, [view, [{:hash, pairs}, buffer], nil, nil]) do
+            {_, %Obj{} = v, _} -> v
+            _ -> view
+          end
+
+        {view, {:hash, pairs}, it, i + 1}
+      end)
+
+      true
+    end
+  end
+
+  def run_collection(_, _, _, _, _, _, _, _, _), do: nil
+
   # --- TagBuilder#tag_options ----------------------------------------------
   # The attributes of a tag (` class="a" href="/x"`) as Rails writes them
   # (actionview/lib/action_view/helpers/tag_helper.rb, tag_options and
@@ -74,11 +107,11 @@ defmodule Corundum.Native.View do
 
   @fallback {:sym, "__corundum_fallback__"}
 
-  @doc "the attributes string, nil when there are none, or :__corundum_fallback__"
-  def tag_options({:hash, []}, _escape, _types), do: nil
-
   @doc "TAG_TYPES as a map, read by tag_options from then on (once, when tag_helper.rb loads)"
   def load_tag_types({:hash, pairs}), do: (:persistent_term.put({__MODULE__, :tag_types}, Map.new(pairs)); nil)
+
+  @doc "the attributes string, nil when there are none, or :__corundum_fallback__"
+  def tag_options({:hash, []}, _escape, _types), do: nil
 
   def tag_options({:hash, pairs}, escape, {:hash, types_list}) do
     # (the list is 106 pairs, and most attributes aren't in it: a scan per attribute)

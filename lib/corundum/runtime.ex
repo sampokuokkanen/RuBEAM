@@ -733,7 +733,12 @@ defmodule Corundum.Runtime do
       new_args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
       {v, new, if(new !== recv, do: :mutated, else: :same), new_args}
     else
-      {v, new, kind} = mutating(env, recv, name, args, kw, blk)
+      {v, new, kind} =
+        case recv do
+          %Obj{mod: m} when m != nil and name != "initialize" -> send_named(env, recv, m, name, args, kw, blk)
+          _ -> mutating(env, recv, name, args, kw, blk)
+        end
+
       {v, new, kind, args}
     end
   end

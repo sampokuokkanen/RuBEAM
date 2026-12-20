@@ -30,3 +30,10 @@ require "i18n/backend/fallbacks"
 I18n.fallbacks = I18n::Locale::Fallbacks.new(:"en-GB", :"de-AT" => :"de-DE", ca: :"es-ES")
 p I18n.fallbacks[:"de-AT"], I18n.fallbacks[:ca], I18n.fallbacks["en-US"]
 p Thread.new { [I18n.fallbacks[:"de-AT"], I18n.fallbacks[:"fr-CA"]] }.value
+# mapped through the object I18n.fallbacks returns, then seen by every thread
+I18n.fallbacks.map(:"ar-PS" => :"he-IL", sms: [:"se-FI", :"fi-FI"])
+fallbacks = I18n.fallbacks
+fallbacks.map(ca: :"fr-FR")
+p I18n.fallbacks[:"ar-PS"], I18n.fallbacks[:sms], I18n.fallbacks[:ca], I18n.fallbacks.empty?
+p Thread.new { I18n.fallbacks[:"ar-EG"] }.value, I18n::Locale::Fallbacks.new.empty?, I18n.fallbacks.defaults
+p I18n::Locale::Fallbacks.new(:"en-GB", ca: :"es-ES").inspect

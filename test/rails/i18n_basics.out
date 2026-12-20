@@ -13,3 +13,11 @@ true
 [:ca, :"es-ES", :es, :"en-GB", :en]
 [:"en-US", :en, :"en-GB"]
 [[:"de-AT", :de, :"de-DE", :"en-GB", :en], [:"fr-CA", :fr, :"en-GB", :en]]
+[:"ar-PS", :ar, :"he-IL", :he, :"en-GB", :en]
+[:sms, :"se-FI", :se, :"fi-FI", :fi, :"en-GB", :en]
+[:ca, :"es-ES", :es, :"en-GB", :en]
+false
+[:"ar-EG", :ar, :"en-GB", :en]
+true
+[:"en-GB", :en]
+"#<I18n::Locale::Fallbacks @map={ca: [:\"es-ES\"]} @defaults=[:\"en-GB\", :en]>"

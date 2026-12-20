@@ -28,18 +28,44 @@ module ActionView
 end
 
 module ActionView
+  class CollectionRenderer
+    class SameCollectionIterator
+      # each item's [path, as, counter, iteration] (each_with_info yields these for every item)
+      def __corundum_info = [@path] + @variables # :nodoc:
+    end
+
+    class PreloadCollectionIterator
+      def __corundum_info # :nodoc:
+        preload!
+        [@path] + @variables
+      end
+    end
+  end
+end
+
+module ActionView
   class Base
     # Base#_run for every item of a collection (see above), its ivars set once
     def __corundum_run_collection(method, template, buffer, collection, locals, iteration) # :nodoc:
       _old_output_buffer, _old_virtual_path, _old_template = @output_buffer, @virtual_path, @current_template
       @current_template = template
       @output_buffer = buffer
-      collection.each_with_info do |object, (_path, as, counter, iter)|
-        locals[as] = object
-        locals[counter] = iteration.index
-        locals[iter] = iteration
-        public_send(method, locals, buffer)
-        iteration.iterate!
+      # every item of a SameCollectionIterator has the same locals: read them
+      # once (which also preloads a PreloadCollectionIterator), then render the
+      # items natively, calling the template's function directly
+      done = false
+      if collection.is_a?(CollectionRenderer::SameCollectionIterator)
+        _path, as, counter, iter = collection.__corundum_info
+        done = __native__(:View, :run_collection, self, method, buffer, collection.to_a, locals, as, counter, iter, iteration)
+      end
+      unless done
+        collection.each_with_info do |object, (_path, as, counter, iter)|
+          locals[as] = object
+          locals[counter] = iteration.index
+          locals[iter] = iteration
+          public_send(method, locals, buffer)
+          iteration.iterate!
+        end
       end
     ensure
       @output_buffer, @virtual_path, @current_template = _old_output_buffer, _old_virtual_path, _old_template
