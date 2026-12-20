@@ -640,6 +640,18 @@ been done so far:
   computed chains live in persistent_term, so `I18n.fallbacks.map(…)` is seen through every
   copy and process, as in Ruby, and a chain once computed is kept, as the gem keeps it.
 
+- **A render's formats, kept.** Every render prepends its format to the lookup context's
+  formats, which hold every registered MIME type (35), and `formats=` deduplicates and
+  validates the list: 55 µs per render (CRuby: 3.4). Three causes: `Array#uniq` built a small
+  Elixir map, whose insert compares the new key with each key in it, slow for `{:sym, "html"}`
+  tuples (35 symbols: 19 µs; now keyed by `phash2`, 3.3 µs, which also serves `|`, `&` and
+  `union`); `Mime::Mimes#valid_symbols?` called `Set#include?` per format (now one native pass);
+  and Rails' `formats=` appends to its copy of the list, which made it a persistent vector and
+  back. shims/patches/action_view/lookup_context.after.rb and renderer/abstract_renderer.after.rb
+  keep a validated list and a union natively (`Memo`, keyed by the lists), as the lists repeat
+  from render to render: `prepend_formats` 55 → 3.5 µs, `render plain:` 106 → 54 µs (CRuby: 33),
+  `/posts` 791 → 736 µs, `/posts/3` 582 → 554 µs.
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code

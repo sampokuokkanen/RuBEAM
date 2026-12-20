@@ -2086,7 +2086,7 @@ defmodule Corundum.Builtins do
   defp arr(a, :each_slice, _, [n], nil, _), do: Enum.chunk_every(a, n)
   defp arr(a, :each_slice, _, [n], blk, env), do: (Enum.each(Enum.chunk_every(a, n), &yield1(blk, &1, env)); a)
   defp arr(a, :each_cons, _, [n], nil, _), do: Enum.chunk_every(a, n, 1, :discard)
-  defp arr(a, :uniq, _, [], nil, _), do: Enum.uniq(a)
+  defp arr(a, :uniq, _, [], nil, _), do: uniq_list(a)
   defp arr(a, :uniq, _, [], blk, env), do: Enum.uniq_by(a, &yield1(blk, &1, env))
 
   defp arr(a, :product, _, others, blk, env) do
@@ -2149,8 +2149,8 @@ defmodule Corundum.Builtins do
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["U*", "U"], do: for(c <- a, into: "", do: <<c::utf8>>)
   defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: Corundum.Pack.pack(a, fmt)
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["C*", "c*", "C", "c"], do: for(c <- a, into: "", do: <<c::8>>)
-  defp arr(a, :"&", _, [b], _, _), do: a |> Enum.filter(fn x -> Enum.any?(b, &(&1 == x)) end) |> Enum.uniq()
-  defp arr(a, :"|", _, [b], _, _), do: Enum.uniq(a ++ b)
+  defp arr(a, :"&", _, [b], _, _), do: (inb = uniq_set(b); a |> Enum.filter(&uniq_in?(inb, &1)) |> uniq_list())
+  defp arr(a, :"|", _, [b], _, _), do: uniq_list(a ++ b)
   defp arr(a, n__m, _n, [i], _, _) when n__m in [:"[]", :at, :slice] and is_integer(i) and i >= 0, do: list_at(a, i)
   defp arr(a, n__m, _n, [i], _, _) when n__m in [:"[]", :at, :slice] and is_integer(i), do: Corundum.Runtime.list_at(a, i)
   defp arr(a, n__m, _n, [i, l], _, _) when n__m in [:"[]", :slice] and is_integer(i), do: Enum.slice(a, i, l)
@@ -2249,7 +2249,7 @@ defmodule Corundum.Builtins do
 
   defp arr(a, :difference, _, others, _, _), do: Enum.reduce(others, a, fn o, acc -> Enum.reject(acc, &(&1 in o)) end)
   defp arr(a, :intersection, _, others, _, _), do: Enum.reduce(others, Enum.uniq(a), fn o, acc -> Enum.filter(acc, &(&1 in o)) end)
-  defp arr(a, :union, _, others, _, _), do: Enum.uniq(a ++ Enum.concat(others))
+  defp arr(a, :union, _, others, _, _), do: uniq_list(a ++ Enum.concat(others))
   defp arr(a, :deconstruct, _, [], _, _), do: a
 
   defp arr(a, :fetch_values, _, idx, blk, env) do
@@ -2313,6 +2313,27 @@ defmodule Corundum.Builtins do
 
   defp reduce_list([], _blk, _env), do: nil
   defp reduce_list([h | t], blk, env), do: Enum.reduce(t, h, &I.call_block(blk, [&2, &1], env))
+
+  @doc """
+  Enum.uniq, for Ruby values: keyed by each element's phash2. A small map's
+  insert compares the new key with every key in it, and Ruby values are mostly
+  tuples holding binaries ({:sym, "html"}), slow to compare: Enum.uniq of 35
+  symbols took 19 us, this 3.5 (Rails' LookupContext#formats= does it per render).
+  """
+  def uniq_list(xs), do: uniq_list(xs, %{}, [])
+  defp uniq_list([], _, acc), do: :lists.reverse(acc)
+
+  defp uniq_list([x | t], seen, acc) do
+    h = :erlang.phash2(x)
+
+    case seen do
+      %{^h => l} -> if :lists.member(x, l), do: uniq_list(t, seen, acc), else: uniq_list(t, %{seen | h => [x | l]}, [x | acc])
+      _ -> uniq_list(t, Map.put(seen, h, [x]), [x | acc])
+    end
+  end
+
+  defp uniq_set(xs), do: Enum.reduce(xs, %{}, fn x, seen -> Map.update(seen, :erlang.phash2(x), [x], &[x | &1]) end)
+  defp uniq_in?(seen, x), do: (h = :erlang.phash2(x); case seen do %{^h => l} -> :lists.member(x, l); _ -> false end)
 
   defp range_to_elixir(nil, b, ex), do: range_to_elixir(0, b, ex)
   defp range_to_elixir(a, nil, _), do: a..-1//1

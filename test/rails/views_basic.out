@@ -55,3 +55,15 @@ GET /posts/spaced -> 200 text/html; charset=utf-8
 ActionView::Template::Error
 undefined method 'upcase' for nil
 NoMethodError
+[:js, :html]
+true
+[:text, :html]
+false
+[:json, :html, :text]
+true
+"Invalid formats: :nope"
+"Invalid formats: :nope"
+[:a, :b, :c]
+[1, "x"]
+[1, 1.0, "a"]
+[[1], [2]]

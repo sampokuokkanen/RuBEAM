@@ -41,3 +41,42 @@ module ActionView
     end
   end
 end
+
+# Corundum: formats= runs per render (prepend_formats), usually with every
+# registered format (35). Rails' version dups the list and appends to it, which
+# here turns the list into a persistent vector and back each call, then
+# deduplicates and validates it (15 us, CRuby 0.5). Here a list once validated
+# is kept natively (View.formats_known, keyed by the list given), and no list
+# is appended to. A list with "*/*" (expanded to the default formats, which
+# can be configured) isn't kept. (Mime types are registered at boot: a list
+# kept valid stays valid.)
+module ActionView
+  class LookupContext
+    JS_ONLY = [:js].freeze # :nodoc:
+    JS_HTML = [:js, :html].freeze # :nodoc:
+    ANY = ["*/*"].freeze # :nodoc:
+
+    def formats=(values)
+      unless values
+        @html_fallback_for_js = values
+        return super(values)
+      end
+
+      found = __native__(:View, :formats_known, values)
+      unless found
+        values = Array(values)
+        defaults = default_formats if values.include?("*/*")
+        found = __native__(:View, :uniq, defaults ? values - ANY : values)
+        Template.validate_formats(found)
+        if defaults
+          found = __native__(:View, :uniq, found + defaults)
+        else
+          __native__(:View, :formats_keep, values, found)
+        end
+      end
+
+      @html_fallback_for_js = found == JS_ONLY
+      super(@html_fallback_for_js ? JS_HTML : found)
+    end
+  end
+end

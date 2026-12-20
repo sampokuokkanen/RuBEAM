@@ -77,3 +77,19 @@ begin
 rescue => e
   puts e.class, e.message, e.cause.class
 end
+
+# LookupContext#formats=: deduplicated, validated, :js gets :html, "*/*" expands
+def lookup_context = PostsController.new.lookup_context
+lc = lookup_context
+lc.formats = [:js]
+p lc.formats, lc.html_fallback_for_js
+lc.formats = [:text, :html, :text]
+p lc.formats, lc.html_fallback_for_js
+lc.formats = [:json, "*/*"]
+p lc.formats.first(3), lc.formats.size == lc.formats.uniq.size
+2.times do
+  lc.formats = [:html, :nope]
+rescue ArgumentError => e
+  p e.message
+end
+p [:a, :b, :a] | [:b, :c], [1, 1.0, "x", 1] & [1, "x"], [1, 1.0, 1, "a", "a"].uniq, [[1], [1], [2]].uniq

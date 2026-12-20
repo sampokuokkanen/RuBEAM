@@ -63,6 +63,54 @@ defmodule Corundum.Native.View do
   defp esc(<<>>, orig, 0, _, []), do: orig
   defp esc(<<>>, orig, from, len, acc), do: IO.iodata_to_binary([acc | binary_part(orig, from, len)])
 
+  # LookupContext#formats= and AbstractRenderer#prepend_formats run per render,
+  # on every registered format (35 symbols): deduplicating and validating that
+  # list took 3 us each time, and the lists repeat from render to render. Kept in
+  # Memo, keyed by the lists: a hit is an ETS lookup.
+
+  @doc "`formats | current` (prepend_formats), kept"
+  def formats_union(formats, current) when is_list(formats) and is_list(current) do
+    key = {formats, current}
+
+    case Corundum.Native.Memo.get(:formats_union, key) do
+      {:sym, "__missing__"} -> Corundum.Native.Memo.put(:formats_union, key, Corundum.Builtins.uniq_list(formats ++ current))
+      found -> found
+    end
+  end
+
+  @doc "formats= on `values`: its deduplicated list once validated (formats_keep), or nil"
+  def formats_known(values) when is_list(values) do
+    case Corundum.Native.Memo.get(:formats, values) do
+      {:sym, "__missing__"} -> nil
+      found -> found
+    end
+  end
+
+  def formats_known(_), do: nil
+
+  @doc "Array#uniq (LookupContext#formats=)"
+  def uniq(xs) when is_list(xs), do: Corundum.Builtins.uniq_list(xs)
+
+  @doc "keeps formats= on `values` (validated): `found`"
+  def formats_keep(values, found) when is_list(values) and is_list(found), do: Corundum.Native.Memo.put(:formats, values, found)
+
+  # --- Mime::Mimes#valid_symbols? --------------------------------------------
+  @doc """
+  Whether every one of `xs` is in `known` (Mime::Mimes#valid_symbols?, which
+  LookupContext#formats= asks per render, with every registered format: 35
+  calls of Set#include? took 14 us). Keyed by phash2: a small map compares a
+  new key with every key in it, slow for {:sym, binary} tuples.
+  """
+  def all_in(xs, known) when is_list(xs) and is_list(known) do
+    cond do
+      xs == known -> true
+      length(xs) <= 4 -> Enum.all?(xs, &:lists.member(&1, known))
+      true ->
+        seen = Enum.reduce(known, %{}, fn k, seen -> Map.update(seen, :erlang.phash2(k), [k], &[k | &1]) end)
+        Enum.all?(xs, fn x -> h = :erlang.phash2(x); match?(%{^h => _}, seen) and :lists.member(x, seen[h]) end)
+    end
+  end
+
   # --- a partial collection ------------------------------------------------
   @doc """
   Renders `items` with the view's compiled template method `method` into the
