@@ -24,3 +24,9 @@ results.each { |r| p r }
 
 I18n.backend.store_translations(:en, greeting: "Hi, %{name}")
 p I18n.t(:greeting, name: "Bo"), Thread.new { [I18n.t(:greeting, name: "Cy"), I18n.t("errors.messages.too_long", count: 5)] }.value
+
+# locale fallbacks, computed once and kept for every thread
+require "i18n/backend/fallbacks"
+I18n.fallbacks = I18n::Locale::Fallbacks.new(:"en-GB", :"de-AT" => :"de-DE", ca: :"es-ES")
+p I18n.fallbacks[:"de-AT"], I18n.fallbacks[:ca], I18n.fallbacks["en-US"]
+p Thread.new { [I18n.fallbacks[:"de-AT"], I18n.fallbacks[:"fr-CA"]] }.value

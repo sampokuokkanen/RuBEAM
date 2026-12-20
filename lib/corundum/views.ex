@@ -233,8 +233,34 @@ defmodule Corundum.Views do
   end
 
   # --- locals --------------------------------------------------------------
-  # a bare name the template doesn't assign: `local_assigns[:post]` when given
-  defp locals(%{"type" => "def_node"} = d), do: %{d | "body" => locals_in(d["body"])}
+  # a bare name the template doesn't assign: `local_assigns[:post]` when given.
+  # Each name is looked up once, at the top (`__lk_post = local_assigns.key?(:post)`,
+  # `__lv_post = local_assigns[:post]`), and a use is `__lk_post ? __lv_post : post`:
+  # a row's `post` was looked up four times
+  defp locals(%{"type" => "def_node"} = d) do
+    body = locals_in(d["body"])
+    names = body |> used_locals(MapSet.new()) |> Enum.sort()
+    l = d["line"]
+    la = %{"type" => "local_variable_read_node", "name" => "local_assigns", "line" => l}
+
+    heads =
+      Enum.flat_map(names, fn n ->
+        args = %{"type" => "arguments_node", "arguments" => [%{"type" => "symbol_node", "unescaped" => n, "line" => l}], "line" => l}
+        send = fn name -> %{"type" => "call_node", "receiver" => la, "name" => name, "arguments" => args, "block" => nil, "safe_navigation" => false, "line" => l} end
+
+        [
+          %{"type" => "local_variable_write_node", "name" => "__lk_" <> n, "value" => send.("key?"), "line" => l},
+          %{"type" => "local_variable_write_node", "name" => "__lv_" <> n, "value" => send.("[]"), "line" => l}
+        ]
+      end)
+
+    %{d | "body" => update_in(body, ["body"], &(heads ++ &1))}
+  end
+
+  defp used_locals(%{"__view_local" => n} = node, acc), do: used_locals(Map.delete(node, "__view_local"), MapSet.put(acc, n))
+  defp used_locals(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &used_locals/2)
+  defp used_locals(l, acc) when is_list(l), do: Enum.reduce(l, acc, &used_locals/2)
+  defp used_locals(_, acc), do: acc
 
   defp locals_in(%{"type" => "call_node", "receiver" => nil, "arguments" => nil, "block" => nil, "name" => n} = c) do
     if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, n) and n not in @never_locals and not String.starts_with?(n, "__"),
@@ -248,16 +274,13 @@ defmodule Corundum.Views do
 
   defp local_or_call(n, call) do
     l = call["line"]
-    la = %{"type" => "local_variable_read_node", "name" => "local_assigns", "line" => l}
-    sym = %{"type" => "symbol_node", "unescaped" => n, "line" => l}
-    args = %{"type" => "arguments_node", "arguments" => [sym], "line" => l}
-    send = fn name -> %{"type" => "call_node", "receiver" => la, "name" => name, "arguments" => args, "block" => nil, "safe_navigation" => false, "line" => l} end
 
     %{
       "type" => "if_node",
       "line" => l,
-      "predicate" => send.("key?"),
-      "statements" => %{"type" => "statements_node", "body" => [send.("[]")], "line" => l},
+      "__view_local" => n,
+      "predicate" => %{"type" => "local_variable_read_node", "name" => "__lk_" <> n, "line" => l},
+      "statements" => %{"type" => "statements_node", "body" => [%{"type" => "local_variable_read_node", "name" => "__lv_" <> n, "line" => l}], "line" => l},
       "subsequent" => %{"type" => "else_node", "line" => l, "statements" => %{"type" => "statements_node", "body" => [call], "line" => l}}
     }
   end

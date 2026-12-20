@@ -9,3 +9,7 @@ true
 ["Hello, T2", "2 apples", ["Name is too long (maximum is 3 characters)"], true]
 "Hi, Bo"
 ["Hi, Cy", "is too long (maximum is 5 characters)"]
+[:"de-AT", :de, :"de-DE", :"en-GB", :en]
+[:ca, :"es-ES", :es, :"en-GB", :en]
+[:"en-US", :en, :"en-GB"]
+[[:"de-AT", :de, :"de-DE", :"en-GB", :en], [:"fr-CA", :fr, :"en-GB", :en]]

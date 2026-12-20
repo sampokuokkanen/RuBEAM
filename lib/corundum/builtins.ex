@@ -1893,12 +1893,24 @@ defmodule Corundum.Builtins do
   defp encoding({:encoding, n}, :dummy?, _, [], _, _), do: n in ["UTF-16", "UTF-32", "UTF-7", "ISO-2022-JP"]
   defp encoding(e, m__m, m, args, blk, env), do: generic(e, m__m, m, args, blk, env)
 
+  # as Ruby writes a symbol: bare when it reads back as one (`:a?`, `:[]=`,
+  # `:@iv`), quoted otherwise (`:"de-AT"`)
+  @sym_ops ~w(+ - * / % ** == === != =~ !~ < <= > >= <=> << >> & | ^ ~ ! [] []= +@ -@ `)
+  def sym_inspect(s) do
+    if s in @sym_ops or Regex.match?(~r/\A(?:[\p{L}_][\p{L}\p{N}_]*[?!=]?|@@?[\p{L}_][\p{L}\p{N}_]*|\$[\p{L}_][\p{L}\p{N}_]*)\z/u, s),
+      do: ":" <> s,
+      else: ":" <> Corundum.Str.inspect(s)
+  end
+
+  # a Hash's symbol key (`{a: 1, "de-AT": 2}`)
+  defp sym_key(s), do: if(Regex.match?(~r/\A[\p{L}_][\p{L}\p{N}_]*[?!]?\z/u, s), do: s, else: Corundum.Str.inspect(s))
+
   defp sym(r, n, args, blk, env), do: sym(r, ma(n), n, args, blk, env)
 
   defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:to_s, :name, :id2name], do: s
   defp sym(r, :to_sym, _, [], _, _), do: r
   defp sym({:sym, s}, :to_proc, _, [], _, _), do: {:symproc, s}
-  defp sym({:sym, s}, :inspect, _, [], _, _), do: ":" <> s
+  defp sym({:sym, s}, :inspect, _, [], _, _), do: sym_inspect(s)
   defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:length, :size], do: String.length(s)
   defp sym({:sym, s}, :upcase, _, [], _, _), do: {:sym, String.upcase(s)}
   defp sym({:sym, a}, :"<=>", _, [{:sym, b}], _, env), do: I.compare(a, b, env)
@@ -2123,7 +2135,11 @@ defmodule Corundum.Builtins do
   end
 
   defp arr(a, :"+", _, [b], _, _) when is_list(b), do: a ++ b
-  defp arr(a, :"-", _, [b], _, _) when is_list(b), do: Enum.reject(a, fn x -> Enum.any?(b, &(&1 == x)) end)
+  # (by eql?, as Ruby: `[1] - [1.0]` is [1]. The VM's member scan, no closure
+  # per pair: `instance_variables - _protected_ivars` for every view; a set
+  # cost more, the left side being a few names)
+  defp arr(a, :"-", _, [[]], _, _), do: a
+  defp arr(a, :"-", _, [b], _, _) when is_list(b), do: for(x <- a, not :lists.member(x, b), do: x)
   defp arr(a, :"*", _, [n], _, _) when is_integer(n), do: a |> List.duplicate(n) |> Enum.concat()
   defp arr(a, :"*", _, [s], _, env) when is_binary(s), do: arr(a, :join, "join", [s], nil, env)
   # Enumerable#to_set: the Set shim (shims/set.rb) must be loaded
@@ -2416,7 +2432,7 @@ defmodule Corundum.Builtins do
   defp hsh({:hash, p}, n__m, _n, [], _, env) when n__m in [:inspect, :to_s] do
     inner =
       Enum.map_join(p, ", ", fn
-        {{:sym, k}, v} -> "#{k}: #{insp(v, env)}"
+        {{:sym, k}, v} -> "#{sym_key(k)}: #{insp(v, env)}"
         {k, v} -> "#{insp(k, env)} => #{insp(v, env)}"
       end)
 

@@ -610,6 +610,16 @@ been done so far:
   three alternating rounds). `test/rails/views_basic.rb` checks the counter and iteration
   locals, a spacer and an error in an item against CRuby.
 
+- **A view's setup.** `I18n.fallbacks[locale]` stores what it computes in the Fallbacks hash,
+  a value read from a class variable, so the store was lost and every lookup context computed
+  the fallbacks again; they're kept in the shared memo table
+  (shims/patches/i18n/locale/fallbacks.after.rb). `Array#-` compared every pair through
+  closures (`instance_variables - _protected_ivars` in `view_assigns`); it uses the VM's member
+  scan. A template's locals are looked up once, at the top of its method. `view_context` 20.5 →
+  14.1 µs (CRuby: 5.3), `/posts/3` 598 → 582 µs. Not yet: `I18n.fallbacks.map(…)` changes a
+  copy (a class's reader isn't written back through its writer: some writers, like
+  `ActiveSupport::Notifications.notifier=`, do more than store); assign with `I18n.fallbacks =`.
+
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
   uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
