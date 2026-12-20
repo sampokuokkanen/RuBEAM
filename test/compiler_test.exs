@@ -1248,6 +1248,28 @@ defmodule CompilerTest do
     assert out == "[1, 2, 1]\n"
   end
 
+  test "an element made with ||= and then changed stays in its collection, Thread.current's too" do
+    {out, _} =
+      run_source("""
+      h = {}
+      (h[:a] ||= []) << 1
+      (h[:a] ||= []) << 2
+      (Thread.current[:evs] ||= []) << 3
+      Thread.current[:evs] << 4
+      class Reg
+        def initialize = @h = {}
+        def add(k, v) = (@h[k] ||= []) << v
+        def h = @h
+      end
+      r = Reg.new
+      r.add(:x, 5)
+      r.add(:x, 6)
+      p h, Thread.current[:evs], r.h
+      """)
+
+    assert out == "{a: [1, 2]}\n[3, 4]\n{x: [5, 6]}\n"
+  end
+
   test "a bare super passes the parameters as they are when it's called" do
     {out, _} =
       run_source("""

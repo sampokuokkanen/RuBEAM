@@ -62,6 +62,26 @@ defmodule Corundum.Desugar do
           "arguments" => %{"type" => "arguments_node", "arguments" => [calc], "line" => l}})
   end
 
+  # `(h[k] ||= []) << x` -> `h[k] ||= []; h[k] << x`: the element is read again
+  # through the variable, so the change goes back into h (the value `||=`
+  # returned is a copy). For a variable or Thread.current, and a plain key.
+  def run(%{"type" => "call_node", "line" => l,
+            "receiver" => %{"type" => "parentheses_node",
+                            "body" => %{"body" => [%{"type" => "index_or_write_node", "receiver" => r, "arguments" => %{"arguments" => [k]} = args} = orw]}}} = n)
+      when is_map(r) and is_map(k) do
+    if index_root?(r) and Corundum.Mutation.plain_key?(k) do
+      elem = %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => l}
+      run(%{"type" => "parentheses_node", "line" => l,
+            "body" => %{"type" => "statements_node", "line" => l, "body" => [orw, Map.put(n, "receiver", elem)]}})
+    else
+      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
+  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node"], do: true
+  defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
+  defp index_root?(_), do: false
+
   # `order_args.map! { … }.flatten!`: the first call returns its receiver, so the
   # second changes it too: `(order_args.map! { … }; order_args.flatten!)`. A whole
   # chain at once (`a.push(1).push(2).push(3)`), so no call lands on a temporary.

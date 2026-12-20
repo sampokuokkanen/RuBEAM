@@ -5184,15 +5184,23 @@ defmodule Corundum.Compiler do
               {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
               [upd]
             else
-              if index_through_reader?(r) do
-                [key] = r["arguments"]["arguments"]
-                {cq, _} = c(r["receiver"], ctx)
-                {kq, _} = c(key, ctx)
-                outer = quote(do: RT.write_index(env(), unquote(cq), unquote(kq), unquote(new), :maybe))
-                {upd, _} = rebind_receiver(r["receiver"], "[]=", outer, n, ctx)
-                [upd]
-              else
-                []
+              cond do
+                index_through_reader?(r) ->
+                  [key] = r["arguments"]["arguments"]
+                  {cq, _} = c(r["receiver"], ctx)
+                  {kq, _} = c(key, ctx)
+                  outer = quote(do: RT.write_index(env(), unquote(cq), unquote(kq), unquote(new), :maybe))
+                  {upd, _} = rebind_receiver(r["receiver"], "[]=", outer, n, ctx)
+                  [upd]
+
+                # `Thread.current[:evs] << e` (lowered to Thread.__tl_get): back under its key
+                match?(%{"name" => "__tl_get", "receiver" => %{"type" => "constant_read_node", "name" => "Thread"},
+                         "arguments" => %{"arguments" => [_]}}, r) and Corundum.Mutation.plain_key?(hd(r["arguments"]["arguments"])) ->
+                  {kq, _} = c(hd(r["arguments"]["arguments"]), ctx)
+                  [quote(do: Corundum.Native.Server.pput(unquote(kq), unquote(new)))]
+
+                true ->
+                  []
               end
             end
 
@@ -6412,6 +6420,17 @@ defmodule Corundum.Compiler do
           end
 
         {block([head, quote(do: if(unquote(kind) == :mutated, do: unquote(back)))]), ctx}
+
+      # `Thread.current[:evs] << e` (lowered to Thread.__tl_get): the changed
+      # value goes back under its key
+      %{"type" => "call_node", "name" => "__tl_get", "receiver" => %{"type" => "constant_read_node", "name" => "Thread"},
+        "arguments" => %{"arguments" => [key]}} ->
+        if Corundum.Mutation.plain_key?(key) do
+          {kq, ctx} = c(key, ctx)
+          {block([head, quote(do: if(unquote(kind) == :mutated, do: Corundum.Native.Server.pput(unquote(kq), unquote(new))))]), ctx}
+        else
+          temp_error(head, kind, name, n, ctx)
+        end
 
       # `h.keys.sort!`: a value the call just made; nothing else holds it
       r ->

@@ -46,6 +46,7 @@ runtime can explain the conversion instead of printing a bare syntax error.
 | `h[:k] = v`, `s.upcase!`, `p.x = 1`    | copy-on-write + rebind the variable                            |
 | `[1].push(2).push(3)`                  | `ImmutableError`: no variable to rebind                        |
 | `a << x << y`                          | same as Ruby: `<<` returns its receiver, so it's `a << x; a << y` |
+| `(h[k] \|\|= []) << x`, `Thread.current[:k] << x` | same as Ruby: the element is read again through `h` (a variable or `Thread.current`, with a plain key) and goes back into it |
 | blocks close over variables            | a block passed to a call (`map`, `each_pair_of(s) { h[k] = v }`, `super { }`) may rebind the caller's locals and, in a mutating method, `self`: the writes come back when the call returns. Escaping lambdas/procs close over **values**; reassigning an outer local raises |
 | `n.times { e = x }`, `xs.each { d[j] = e }` | same as Ruby: blocks of `times`/`upto`/`downto`/`each`/`each_with_index`/`each_char`/`reverse_each`/`each_pair`…/`loop` can't escape, so they run as loop bodies and may rebind locals |
 | `@x = ...` in any method               | allowed: the method is *mutating* (like Swift's `mutating func`) and the caller rebinds the receiver: `cb.discard_a(e)` rebinds `cb` |
@@ -897,6 +898,10 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark
 
 ## Not yet
+
+- Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add`
+  returns `self`) changes the copy the first call returned: `builder` gets only the first
+  change, unless it's a holder. Write the calls as separate statements.
 
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
