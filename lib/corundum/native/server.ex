@@ -312,7 +312,13 @@ defmodule Corundum.Native.Server do
     extra =
       [
         if(not has_len? and not no_body?, do: ["content-length: ", Integer.to_string(byte_size(body)), "\r\n"], else: []),
-        if(keep?, do: [], else: "connection: close\r\n")
+        # (an HTTP/1.0 client keeps the connection only when the response says
+        # so: without it, `ab -k` waits for the close)
+        cond do
+          not keep? -> "connection: close\r\n"
+          req.version != {1, 1} -> "connection: keep-alive\r\n"
+          true -> []
+        end
       ]
 
     head = [

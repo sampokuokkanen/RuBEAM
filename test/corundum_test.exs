@@ -261,4 +261,22 @@ defmodule CorundumTest do
   test "reading a missing key of a defaulting hash doesn't store it (reads never mutate)" do
     assert run("h = Hash.new { |hh, k| hh[k] = [] }\np h[1], h.size\nh[1] << 5\np h") == "[]\n0\n{1 => [5]}\n"
   end
+  test "the server keeps an HTTP/1.0 connection open when asked, and says so" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+    handler = fn [_req] -> [200, [["content-type", "text/plain"]], "ok"] end
+    server = Task.async(fn -> Corundum.Native.Server.serve("127.0.0.1", port, handler, {:hash, [{"quiet", true}, {"max_requests", 2}]}) end)
+    {:ok, s} = Enum.find_value(1..50, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(20); nil) end)
+
+    for _ <- 1..2 do
+      :ok = :gen_tcp.send(s, "GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")
+      {:ok, resp} = :gen_tcp.recv(s, 0, 2000)
+      assert resp =~ "connection: keep-alive\r\n"
+      assert String.ends_with?(resp, "\r\n\r\nok")
+    end
+
+    :gen_tcp.close(s)
+    Task.await(server)
+  end
 end
