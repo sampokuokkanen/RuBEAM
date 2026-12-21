@@ -43,3 +43,28 @@ module ActiveSupport
     end
   end
 end
+
+# Corundum: Fanout#start pushed the handle onto the stack in the execution
+# state through a local (`handle_stack = (state[:k] ||= []); handle_stack << h`),
+# which changes a copy here: #finish popped nil (Instrumenter#start/#finish, the
+# non-block API, raised NoMethodError). The stack is stored back, with the
+# handle once started (it's a value: the started one is the one to finish).
+module ActiveSupport
+  module Notifications
+    class Fanout
+      def start(name, id, payload)
+        handle = build_handle(name, id, payload)
+        handle.start
+        IsolatedExecutionState[:_fanout_handle_stack] = (IsolatedExecutionState[:_fanout_handle_stack] || []) + [handle]
+        nil
+      end
+
+      def finish(name, id, payload, listeners = nil)
+        handle_stack = IsolatedExecutionState[:_fanout_handle_stack]
+        handle = handle_stack.pop
+        IsolatedExecutionState[:_fanout_handle_stack] = handle_stack
+        handle.finish_with_values(name, id, payload)
+      end
+    end
+  end
+end

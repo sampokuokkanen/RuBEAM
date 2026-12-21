@@ -557,6 +557,14 @@ been done so far:
   value (`RT.obj_value_mcall`) went to the builtin without looking. It looks now, as `RT.call` and
   `RT.core_call` did; until a core class changes, that's one call answering a constant: about 200
   reductions a request (empty action 13,662 → 13,863, `/posts` 52,594 → 53,086), a few ns each.
+- **`IsolatedExecutionState` is the process's own state.** Rails' per-thread state (the
+  connection's owner, the notifications registry, the handle stack) was one Hash in the process
+  dictionary: each write built a new Hash and stored it back. Each key is now an entry of its own
+  (`Corundum.Native.ExecutionState`, through `__native__`); `key?` answers nil before the first
+  write, as Ruby's does before it makes the Hash. Reductions: `select_all` 7,545 → 7,237,
+  `/posts/3` 36,741 → 36,405, `/posts` 53,086 → 52,544 (about 1%). `Fanout#start` pushed its handle
+  onto the stack there through a local, a change to a copy: `Instrumenter#finish` popped nil. It
+  stores the stack back (`test/rails/execution_state.rb`).
 
 - **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
   superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's

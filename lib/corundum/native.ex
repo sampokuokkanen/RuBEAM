@@ -27,7 +27,7 @@ defmodule Corundum.Native do
               "Thread" => Corundum.Native.Thread, "Routes" => Corundum.Native.Routes,
               "Holder" => Corundum.Holder, "View" => Corundum.Native.View, "SharedMap" => Corundum.Native.SharedMap,
               "Memo" => Corundum.Native.Memo, "Arel" => Corundum.Native.Arel, "Record" => Corundum.Native.Record,
-              "I18nFallbacks" => Corundum.Native.I18nFallbacks}
+              "I18nFallbacks" => Corundum.Native.I18nFallbacks, "ExecutionState" => Corundum.Native.ExecutionState}
 
   @shim_dir Path.expand("../../shims", __DIR__)
   # shims/cgi/escape.rb answers `require "cgi/escape"`
