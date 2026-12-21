@@ -131,6 +131,10 @@ defmodule Corundum.Lexer do
   defp lex(<<"$", c, d, rest::binary>>, st) when c in ?1..?9 and d in ?0..?9,
     do: lex(rest, emit(st, :gvar, <<"$", c, d>>))
 
+  # `$-I`, `$-w`: the interpreter's option variables
+  defp lex(<<"$-", c, rest::binary>>, st) when c in ?a..?z or c in ?A..?Z,
+    do: lex(rest, emit(st, :gvar, <<"$-", c>>))
+
   defp lex(<<"$", c, rest::binary>>, st) when c in ~c"!@&`'+~=/\\,;.<>_0123456789*$?:\"",
     do: lex(rest, emit(st, :gvar, <<"$", c>>))
 
@@ -190,7 +194,7 @@ defmodule Corundum.Lexer do
   end
 
   # --- percent literals ---
-  defp lex(<<"%", t, d, rest::binary>>, st) when t in ~c"wWiIqQr" and d in ~c"([{<|!/^\"'#@~:,.-+$" do
+  defp lex(<<"%", t, d, rest::binary>>, st) when t in ~c"wWiIqQrx" and d in ~c"([{<|!/^\"'#@~:,.-+$%" do
     if literal_ok?(st, <<t>>), do: percent(t, d, rest, st), else: lex_op(<<"%", t, d, rest::binary>>, st)
   end
 
@@ -348,6 +352,11 @@ defmodule Corundum.Lexer do
         ?Q ->
           {parts, rest, line} = scan(rest, close, open, :dq, st.line)
           {:str, {parts, true}, rest, line}
+
+        # `%x{stty size}`: a command, as between backticks
+        ?x ->
+          {parts, rest, line} = scan(rest, close, open, :dq, st.line)
+          {:xstr, parts, rest, line}
 
         ?r ->
           {parts, rest, line} = scan(rest, close, open, :regex, st.line)
@@ -533,6 +542,11 @@ defmodule Corundum.Lexer do
   defp scan_code("}" <> rest, line, d, acc), do: scan_code(rest, line, d - 1, ["}" | acc])
   defp scan_code("{" <> rest, line, d, acc), do: scan_code(rest, line, d + 1, ["{" | acc])
   defp scan_code("\n" <> rest, line, d, acc), do: scan_code(rest, line + 1, d, ["\n" | acc])
+
+  # (an escaped character, in a regexp: `#{d.gsub(/[\\\"\[\]]/, …)}` in optparse.rb,
+  # where the \" doesn't start a string)
+  defp scan_code(<<"\\", c::utf8, rest::binary>>, line, d, acc) when c != ?\n,
+    do: scan_code(rest, line, d, [<<"\\", c::utf8>> | acc])
 
   defp scan_code(<<q, rest::binary>>, line, d, acc) when q in [?", ?'] do
     {lit, rest} = raw_string(rest, q, [<<q>>])

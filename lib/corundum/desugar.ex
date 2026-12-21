@@ -411,6 +411,21 @@ defmodule Corundum.Desugar do
     %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
   end
 
+  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.then { |t| t.uniq!; t }`, as below
+  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
+            "block" => %{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => m}}} = c)
+      when recv != nil and is_binary(m) do
+    l = c["line"]
+    t = "__tap_#{System.unique_integer([:positive])}"
+    read = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
+    call = %{"type" => "call_node", "name" => m, "receiver" => read, "arguments" => nil, "block" => nil, "line" => l}
+    params = %{"type" => "block_parameters_node", "line" => l,
+               "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => t, "line" => l}],
+                                 "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil}}
+    blk = %{"type" => "block_node", "line" => l, "parameters" => params, "body" => %{"type" => "statements_node", "body" => [call, read], "line" => l}}
+    run(%{c | "name" => "then", "block" => blk})
+  end
+
   # `obj.tap { |o| o.name = n }` -> `obj.then { |o| o.name = n; o }`: with value
   # semantics the block's own `o` (as it ends) is the result
   def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,

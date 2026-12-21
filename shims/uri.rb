@@ -8,7 +8,7 @@ module URI
   class BadURIError < Error; end
 
   class Generic
-    attr_accessor :scheme, :userinfo, :host, :port, :path, :query, :fragment
+    attr_accessor :scheme, :userinfo, :host, :port, :path, :query, :fragment, :opaque
 
     def self.default_port = nil
 
@@ -17,7 +17,8 @@ module URI
       @userinfo = userinfo
       @host = host
       @port = port.nil? ? self.class.default_port : port.to_i
-      @path = path || ""
+      @opaque = opaque
+      @path = opaque ? nil : (path || "")
       @query = query
       @fragment = fragment
     end
@@ -28,7 +29,7 @@ module URI
     def password = @userinfo.nil? ? nil : @userinfo.split(":", 2)[1]
     def absolute? = !@scheme.nil?
     def relative? = @scheme.nil?
-    def request_uri = @query.nil? ? (@path.empty? ? "/" : @path) : "#{@path.empty? ? '/' : @path}?#{@query}"
+    def request_uri = @opaque ? nil : (@query.nil? ? (@path.empty? ? "/" : @path) : "#{@path.empty? ? '/' : @path}?#{@query}")
 
     def to_s
       s = +""
@@ -39,7 +40,7 @@ module URI
         s << @host
         s << ":#{@port}" if @port && @port != default_port
       end
-      s << @path
+      s << (@opaque || @path)
       s << "?#{@query}" unless @query.nil?
       s << "##{@fragment}" unless @fragment.nil?
       s
@@ -119,6 +120,12 @@ module URI
             when "wss" then WSS
             else Generic
             end
+    # `sqlite3::memory:?pool=5`: a scheme and no "/" after it is opaque, the
+    # query with it (as both of CRuby's parsers do)
+    if scheme && host.nil? && path && !path.empty? && !path.start_with?("/")
+      opaque = query.nil? ? path : "#{path}?#{query}"
+      return klass.new(scheme, nil, nil, nil, nil, nil, opaque, nil, fragment)
+    end
     klass.new(scheme, userinfo, host, port, nil, path, nil, query, fragment)
   end
 

@@ -93,6 +93,8 @@ defmodule Corundum.CLI do
 
   defp run(parse, label, opts) do
     mode = Map.get(opts, :mode, :auto)
+    # $0: the script being run
+    :persistent_term.put(:corundum_program_name, label)
 
     try do
       cached = opts[:cache_key] && Corundum.Timing.phase("load cached", fn -> Corundum.Cache.load(opts[:cache_key]) end)
@@ -169,6 +171,8 @@ defmodule Corundum.CLI do
     # (8 MB to start with: a big program spent half its time collecting garbage
     # from a heap that kept being shrunk to fit)
     Process.flag(:min_heap_size, 1_000_000)
+    # $LOAD_PATH: what the program was compiled with
+    :persistent_term.put(:corundum_load_path, Enum.map(Map.get(opts, :load_path, []), &Path.expand/1))
     # (what compiling needed isn't kept while the program runs)
     :erlang.garbage_collect()
     Corundum.Timing.memory("loaded")

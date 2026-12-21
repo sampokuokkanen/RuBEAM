@@ -56,7 +56,7 @@ runtime can explain the conversion instead of printing a bare syntax error.
 | objects have identity                  | equality is structural; equal values are the same value (a bare `Object.new` sentinel is the exception: each is distinct) |
 | reopen a class                         | adds to it (methods, `include`s); a redefinition replaces the earlier method, in load order, and `alias_method` copies the one current at that point (ActiveSupport's `alias_method :x_without_y, :x` chains). All resolved at compile time |
 | redefine a basic operation of a core class (`Integer#+`, `String#==`, `Array#each`, `Hash#fetch`, `is_a?`), `equal?` in any class, or `==`, `!=`, `superclass` on a class (`def self.==`) | a `RuntimeError`, as in ZRuby: compiled code does these inline (list: `lib/corundum/sealed.ex`; `a.equal?(b)` is a match, 126 -> 7 ns). Any other core method can be redefined, and any class of the program's own can define them on its instances |
-| `$globals`                             | don't exist, except read-only `$stdout`/`$stderr`/`$stdin` (and `STDOUT`/`STDERR`/`STDIN`) |
+| `$globals`                             | don't exist, except read-only `$stdout`/`$stderr`/`$stdin` (and `STDOUT`/`STDERR`/`STDIN`), `$0`/`$PROGRAM_NAME`, and `$LOAD_PATH`/`$:` (the `-I` directories; changing it changes nothing loaded, as every require was resolved at compile time) |
 | `LIST << x`, `RENDERERS.target = @all` on a constant | in its module body, part of the constant's value; elsewhere the changed value is written back, and every process sees it (each write makes the VM scan every process: not per request). A constant bound to a literal is inlined where it's read, so a change to it raises |
 | `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](#activesupport-and-compile-time-lowering)) |
 | `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
@@ -949,6 +949,33 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `lib/corundum/timing.ex`: `CORUNDUM_TIME`, `CORUNDUM_PROFILE`, `CORUNDUM_PROFILE_CALLS`
 - `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark
 
+## Booting a Rails application
+
+`bench/rails_app/app.rb` is an application as `rails new` would make one, cut to one file: a
+`Rails::Application` subclass, the ActiveRecord and ActionController railties, `initialize!`, a
+route. It boots through railties' initializers. What railties needs that a script didn't:
+
+- **Railtie configuration through `method_missing`.** `config.x = …` on a `Railtie::Configuration`
+  or an `OrderedOptions` goes to `method_missing`, and the change goes back through the reader that
+  returned it (`Runtime.write_through`: the `x=` that `method_missing` answers, or a hidden
+  `__back_x=` writer that `delegate :config, to: :instance` gets in a `class << self`). A class's
+  own `method_missing` (`Rails::Railtie.method_missing` → `instance`) is called for class methods.
+- **Railties are compared by class** (`shims/patches/rails/railtie.after.rb`): Rails asks
+  `r == self` to find the application among the railties, and the application there is a copy.
+  Each railtie is its class's one instance, so the class says which it is.
+- **`caller_locations`/`caller`** read the BEAM stack (`Native.Thread`): frames of compiled Ruby,
+  with the tagged line of each, else the line the method was defined on, else the top-level
+  statement running. `Rails::Engine.inherited` finds the application's root by it.
+- **No Zeitwerk** (`shims/patches/rails/autoloaders.rb`): every file is loaded at compile time, so
+  the loaders are stubs, and `enable_reloading` raises. The application's `Executor`/`Reloader`
+  are named classes, not `Class.new(…)` (`rails/application.after.rb`), and one process holds one
+  application. `Rails::Paths` keeps only its root's path in each path, not the root
+  (`rails/paths.after.rb`): back references made every copy of the tree hold the whole tree.
+- **Tooling stays in CRuby.** A `require` of rake, thor, irb, minitest or the rails commands inside
+  a method raises `LoadError` saying so; at the top of a file it is followed as any other.
+
+It boots; the middleware stack it builds isn't served yet.
+
 ## Not yet
 
 - Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add`
@@ -958,9 +985,6 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
-- A block compiled with the program doesn't keep its parameter list: `Proc#parameters` is
-  missing for it and `arity` is -1. `Notifications.subscribe("x") { |event| }` passes the five
-  values of a timed subscriber instead of an `Event`; subscribe an object with `call(event)`.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
   `@@subscribers ||= []` returned. The subscriptions themselves are made.

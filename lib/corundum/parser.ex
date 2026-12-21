@@ -183,8 +183,9 @@ defmodule Corundum.Parser do
 
   defp modifiers(e, st) do
     case peek(st) do
+      # (the condition may start on the next line: `x.show if` ⏎ `cond`, rake)
       {:kw, kw, _, _} when kw in ["if", "unless", "while", "until"] ->
-        {c, st} = expr_stmt(skip1(st))
+        {c, st} = expr_stmt(skip_nl(skip1(st)))
 
         n =
           case kw do
@@ -197,7 +198,7 @@ defmodule Corundum.Parser do
         modifiers(n, st)
 
       {:kw, "rescue", _, _} ->
-        {r, st} = expr_stmt(skip1(st))
+        {r, st} = expr_stmt(skip_nl(skip1(st)))
         modifiers(node("rescue_modifier_node", e["line"], %{"expression" => e, "rescue_expression" => r}), st)
 
       _ ->
@@ -298,6 +299,13 @@ defmodule Corundum.Parser do
           t = node("local_variable_target_node", l, %{"name" => tmp})
           {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets, declare(skip1(st), tmp)}
 
+        # `MAJOR, *OTHER = …` (rake/version.rb): a hidden local, then the constant
+        [{:op, "*", l, _}, {:const, name, _, _}, {:op, o, _, _} | _] when o in [",", "="] ->
+          tmp = "__mlhs_#{System.unique_integer([:positive])}"
+          set = node("constant_write_node", l, %{"name" => name, "value" => lvar(tmp, l)})
+          t = node("local_variable_target_node", l, %{"name" => tmp})
+          {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets ++ [set], declare(skip1(skip1(st)), tmp)}
+
         [{:op, "*", l, _} | _] ->
           {t, st} = mlhs_target(skip1(st))
           {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets, st}
@@ -378,7 +386,9 @@ defmodule Corundum.Parser do
   end
 
   defp mlhs?([{t, _, _, _} | rest], n) when t in [:ident, :ivar, :gvar, :cvar], do: mlhs_after(rest, n + 1)
-  defp mlhs?([{:op, "*", _, _}, {t, _, _, _} | rest], n) when t in [:ident, :ivar], do: mlhs_after(rest, n + 1)
+  # `*values = fetch(key)` (optparse.rb): a splat alone
+  defp mlhs?([{:op, "*", _, _}, {t, _, _, _}, {:op, "=", _, _} | _], 0) when t in [:ident, :ivar], do: true
+  defp mlhs?([{:op, "*", _, _}, {t, _, _, _} | rest], n) when t in [:ident, :ivar, :const], do: mlhs_after(rest, n + 1)
   defp mlhs?([{:op, "*", _, _}, {:op, o, _, _} | _] = toks, n) when o in [",", "="], do: mlhs_after(tl(toks), n + 1)
   defp mlhs?(_, _), do: false
 
@@ -968,7 +978,10 @@ defmodule Corundum.Parser do
       :int -> {node("integer_node", l, %{"value" => v}), skip1(st)}
       :float -> {node("float_node", l, %{"value" => v}), skip1(st)}
       :str -> (fn {v, st} -> string_node(v, l, st) end).(adjacent_strings(v, skip1(st)))
-      :xstr -> {node("x_string_node", l, %{"parts" => v}), skip1(st)}
+      :xstr ->
+        {cmd, st} = string_node({v, true}, l, skip1(st))
+        {node("x_string_node", l, %{"command" => cmd}), st}
+
       :sym -> {node("symbol_node", l, %{"unescaped" => v}), skip1(st)}
       :dsym -> dsym_node(v, l, skip1(st))
       :regex -> regex_node(v, l, skip1(st))
@@ -1365,7 +1378,20 @@ defmodule Corundum.Parser do
     st = %{st | scopes: outer_scopes}
     fields = %{"name" => name, "receiver" => recv, "parameters" => params, "body" => body}
     fields = if sig = st.sigs[l], do: Map.put(fields, "signature", sig), else: fields
-    {node("def_node", l, fields), st}
+
+    case recv do
+      %{"type" => "__value_singleton", "name" => v} ->
+        msg = "singleton methods on a value (def #{v}.#{name}) aren't supported: values have no identity; " <>
+                "define the method in a class (or a module the value's class includes)"
+
+        {node("call_node", l, %{"receiver" => nil, "name" => "raise", "block" => nil,
+                                "arguments" => node("arguments_node", l, %{"arguments" => [
+                                  node("constant_read_node", l, %{"name" => "NotImplementedError"}),
+                                  node("string_node", l, %{"unescaped" => msg})]})}), st}
+
+      _ ->
+        {node("def_node", l, fields), st}
+    end
   end
 
   defp def_name(st) do
@@ -1381,13 +1407,17 @@ defmodule Corundum.Parser do
         {_, name, st} = def_name(st)
         {node("self_node", l, %{"const" => c}), name, st}
 
-      {{:ident, v, _, _}, {:op, ".", _, _}} ->
-        fail(st, "singleton methods on a value (def #{v}.…) aren't supported: values have no identity")
+      # (read whole, and made a raise where it runs: minitest's `def opts.…`
+      # mustn't stop a program that never runs it from compiling)
+      {{:ident, v, l, _}, {:op, ".", _, _}} ->
+        st = skip1(skip1(st))
+        {_, name, st} = def_name(st)
+        {node("__value_singleton", l, %{"name" => v}), name, st}
 
+      # an `=` against the name makes a setter, parameters in parentheses or
+      # not (`def name= o`, minitest): Ruby has no endless setter
       {{t, n, _, _}, {:op, "=", _, false}} when t in [:ident, :const, :kw] ->
-        if match?({:op, "(", _, _}, Enum.at(st.toks, 2)),
-          do: {nil, n <> "=", skip1(skip1(st))},
-          else: {nil, n, skip1(st)}
+        {nil, n <> "=", skip1(skip1(st))}
 
       {{t, n, _, _}, _} when t in [:ident, :const, :kw] ->
         {nil, n, skip1(st)}

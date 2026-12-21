@@ -546,6 +546,19 @@ defmodule Corundum.Compiler do
     end)
   end
 
+  defp inherited_const(_cref, _sname, _classes, _known?, 0), do: nil
+
+  defp inherited_const(cref, sname, classes, known?, n) do
+    case classes[cref] do
+      %{sup: sup} when is_binary(sup) and sup != "Object" ->
+        full = sup <> "::" <> sname
+        if known?.(full), do: full, else: inherited_const(sup, sname, classes, known?, n - 1)
+
+      _ ->
+        nil
+    end
+  end
+
   defp class_info(n, classes, main) do
     name = n["name"]
     lex = n["__lex"] || [name]
@@ -566,16 +579,25 @@ defmodule Corundum.Compiler do
           # resolved in the enclosing lexical scope, like Ruby
           aliases = Process.get({__MODULE__, :class_aliases}, %{})
 
+          known? = fn full -> Map.has_key?(classes, full) or (full != name and MapSet.member?(Process.get({__MODULE__, :all_classes}), full)) end
+
           Enum.find_value(tl(lex) ++ [nil], fn
             nil -> Map.get(aliases, sname, sname)
             cref ->
               full = cref <> "::" <> sname
 
               cond do
-                Map.has_key?(classes, full) or (full != name and MapSet.member?(Process.get({__MODULE__, :all_classes}), full)) -> full
+                known?.(full) -> full
                 Map.has_key?(aliases, full) -> aliases[full]
                 true -> nil
               end
+          end)
+          |> then(fn found ->
+            # then the ancestors of the innermost enclosing class, as Ruby looks
+            # (`class EmptyScope < EmptyLinkedList` in `class Scope < LinkedList`, rake)
+            if known?.(found) or Corundum.Values.builtin?(found) or tl(lex) == [],
+              do: found,
+              else: inherited_const(hd(tl(lex)), sname, classes, known?, 8) || found
           end)
 
         # `class X < DelegateClass(Y)` (stdlib or ActiveSupport::Delegation's):
@@ -697,6 +719,12 @@ defmodule Corundum.Compiler do
   defp program(classes, top, main, stmts) do
     base = Values.base_classes()
 
+    # where each method is defined, for caller_locations: a class module's
+    # frames carry no line of their own
+    def_lines =
+      for {_, c} <- classes, {kind, ms} <- [i: c.methods, s: c.smethods], {m, d} <- ms,
+          is_map(d) and is_integer(d["line"]), into: %{}, do: {{c.mod, kind, m}, d["line"]}
+
     base =
       Enum.reduce(classes, base, fn {name, c}, acc ->
         Map.put(acc, name, %Klass{
@@ -729,7 +757,8 @@ defmodule Corundum.Compiler do
       Enum.group_by(names, &parent_name/1, &(&1 |> String.split("::") |> List.last()))
 
     classes = Map.put(base, "Object", %{object | methods: Map.merge(object.methods, top_methods)})
-    %{classes: classes, consts: %{}, main: main, const_names: const_names, ext: ext_table(classes)}
+
+    %{classes: classes, consts: %{}, main: main, const_names: const_names, ext: ext_table(classes), def_lines: def_lines}
   end
 
   defp parent_name(full) do
@@ -1170,9 +1199,16 @@ defmodule Corundum.Compiler do
     # show up in a program class's subclasses or have its inherited hooks)
     run_stmts =
       Enum.flat_map(run_stmts, fn
+        # (with its line: an inherited hook may ask where the class is defined,
+        # Rails::Engine.inherited by caller_locations)
         %{"type" => "__class_mark", "name" => n} = st ->
           sup = ctx.classes[n] && ctx.classes[n].sup
-          if sup != nil and Map.has_key?(ctx.classes, sup), do: [st], else: []
+
+          cond do
+            sup == nil or not Map.has_key?(ctx.classes, sup) -> []
+            is_integer(st["line"]) -> [%{"type" => "__q__", "q" => quote(do: Process.put(:corundum_line, unquote(st["line"])))}, st]
+            true -> [st]
+          end
 
         st ->
           [%{"type" => "__q__", "q" => quote(do: Process.put(:corundum_line, unquote(st["line"])))}, st]
@@ -2747,6 +2783,17 @@ defmodule Corundum.Compiler do
   defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$stdout", "$stderr", "$stdin", "$,", "$/", "$;"],
     do: {Macro.escape(Corundum.Values.special_global(g)), ctx}
 
+  # $LOAD_PATH: the directories the program was compiled with. A change
+  # (`$LOAD_PATH.unshift(lib)`, Rails::Application) is kept and seen by later
+  # reads; the program stays what was compiled, so a `require` of a file it
+  # doesn't hold still raises LoadError
+  # $0: the script being run, as `__FILE__` names it (`if $0 == __FILE__`)
+  defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$0", "$PROGRAM_NAME"],
+    do: {quote(do: :persistent_term.get(:corundum_program_name, "-")), ctx}
+
+  defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$LOAD_PATH", "$:", "$-I"],
+    do: {quote(do: :persistent_term.get(:corundum_load_path, [])), ctx}
+
   defp node(t, _n, ctx) when t in ~w(global_variable_read_node global_variable_write_node global_variable_operator_write_node),
     do: {quote(do: RT.raise_error("NameError", "global variables don't exist in Corundum; pass values explicitly")), ctx}
 
@@ -3016,6 +3063,12 @@ defmodule Corundum.Compiler do
   defp node("lambda_node", n, ctx), do: c_block(n, ctx, true)
 
   # --- calls -------------------------------------------------------------
+  # `` `cmd` `` and `%x{cmd}`: the command's output, run by sh as CRuby does
+  defp node("x_string_node", %{"command" => cmd}, ctx) do
+    {q, ctx} = c(cmd, ctx)
+    {quote(do: RT.backtick(unquote(q))), ctx}
+  end
+
   # native shims (Corundum.Native): `__native__(:Mod, :fun, args...)`
   # the sentinels of hoisted defaults (Desugar): never a method, so never dispatched
   # (in a Hash subclass's method a receiverless call would look up self's class)
@@ -3504,6 +3557,40 @@ defmodule Corundum.Compiler do
        quote(do: unquote(val) = RT.op(env(), unquote(n["binary_operator"]), unquote(cur), unquote(rhs))),
        upd,
        val
+     ]), ctx}
+  end
+
+  # `app.config.action_controller.assets_dir ||= x` (`&&=`): the reader, then
+  # the writer only when the value is (isn't) nil or false. The receiver is
+  # evaluated once, as in Ruby.
+  defp node(t, n, ctx) when t in ["call_or_write_node", "call_and_write_node"] do
+    {r, ctx} = c(n["receiver"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    rv = tmp()
+    cur = tmp()
+    ret = tmp()
+
+    # the branch gives {value, receiver, kind}, bound outside it: the
+    # receiver's write-back can't rebind a variable inside a case
+    write =
+      quote do
+        val = unquote(rhs)
+        {_, new, kind} = RT.mutating(env(), unquote(rv), unquote(n["write_name"]), [val], nil, nil)
+        {val, new, kind}
+      end
+
+    keep = quote(do: {unquote(cur), unquote(rv), :same})
+    mut = if t == "call_or_write_node",
+      do: quote(do: if(unquote(cur), do: unquote(keep), else: unquote(write))),
+      else: quote(do: if(unquote(cur), do: unquote(write), else: unquote(keep)))
+
+    {upd, ctx} = rebind_receiver(n["receiver"], n["write_name"], mut, n, ctx, ret)
+
+    {block([
+       quote(do: unquote(rv) = unquote(r)),
+       quote(do: unquote(cur) = RT.call(env(), unquote(rv), unquote(n["read_name"]), [], nil, nil)),
+       upd,
+       ret
      ]), ctx}
   end
 
@@ -5708,6 +5795,11 @@ defmodule Corundum.Compiler do
       name in ["include", "private"] and ctx.kind == :class ->
         c(%{n | "receiver" => %{"type" => "self_node", "line" => n["line"]}}, ctx)
 
+      # in a block, whose self is known only when it runs (`ActiveSupport.on_load(:action_controller)
+      # { include app.routes.mounted_helpers }` in an initializer): a call on self
+      name in ["attr_reader", "attr_accessor", "attr_writer", "include"] and (ctx.in_block or Map.get(ctx, :self_block) == true) ->
+        c(%{n | "receiver" => %{"type" => "self_node", "line" => n["line"]}}, ctx)
+
       name in ["attr_reader", "attr_accessor", "attr_writer", "private", "include"] ->
         unsupported(n, "#{name} outside a class body")
 
@@ -6469,6 +6561,9 @@ defmodule Corundum.Compiler do
           do: {block([head, quote(do: rb_self = unquote(new))]), ctx},
           else: {block([head, quote(do: _ = {unquote(new), unquote(kind)})]), ctx}
 
+      %{"type" => "global_variable_read_node", "name" => g} when g in ["$LOAD_PATH", "$:", "$-I"] ->
+        {block([head, quote(do: if(unquote(kind) == :mutated, do: :persistent_term.put(:corundum_load_path, unquote(new))))]), ctx}
+
       # a literal receiver (`{a: 1}.merge!(h)`): nothing else can see it, so the
       # mutation is just its result
       %{"type" => t} when t in ~w(hash_node array_node string_node interpolated_string_node) ->
@@ -6482,6 +6577,8 @@ defmodule Corundum.Compiler do
 
         back =
           case cq do
+            # ENV: the process's environment, changed in place (`ENV["X"] ||= y`)
+            {{:., _, [_, :os_env]}, _, []} -> quote(do: RT.os_env_write(unquote(new)))
             {{:., _, [_, :const_get]}, _, [main, full]} when is_binary(full) -> quote(do: RT.const_write_back(unquote(main), unquote(full), unquote(new)))
             _ -> quote(do: RT.const_changed_error(unquote(name)))
           end

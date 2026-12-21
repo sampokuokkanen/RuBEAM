@@ -1,0 +1,12 @@
+["sqlite3", ":memory:?pool=5", nil, nil, "sqlite3::memory:?pool=5"]
+["db/x.sqlite3", nil]
+[nil, "/c", "d", "http://a.b/c?d"]
+#<Pathname:/a/c/d>
+#<Pathname:../b/c>
+#<Pathname:x.erb>
+#<Pathname:a>
+"/a/b"
+"/a/b"
+true
+false
+true

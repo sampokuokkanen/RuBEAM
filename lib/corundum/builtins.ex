@@ -1220,9 +1220,34 @@ defmodule Corundum.Builtins do
 
   defp klass(c, :public_instance_methods, _, args, blk, env), do: klass(c, :instance_methods, "instance_methods", args, blk, env)
 
+  # `Klass.methods(false)`: its class methods (its own, or with its
+  # superclasses'), those compiled and those defined at run time. Private
+  # class methods aren't recorded apart, so `private_methods(false)` has none
+  # (CurrentAttributes uses both only to refuse attribute names that would
+  # shadow its own methods).
+  defp klass(c, n__m, _n, args, _, env) when n__m in [:methods, :public_methods, :singleton_methods] do
+    own = fn k ->
+      static = case env.program.classes[k] do
+        %{smethods: sm} -> Map.keys(sm)
+        _ -> []
+      end
+
+      static ++ Map.keys(:persistent_term.get({:corundum_dm, env.program[:main], Corundum.Runtime.singleton_key(k)}, %{}))
+    end
+
+    classes = if args == [false], do: [c], else: Enum.take_while(Values.ancestors(c, env.program), &(&1 not in ["Object", "Kernel", "BasicObject"]))
+    classes |> Enum.flat_map(own) |> Enum.reject(&String.starts_with?(&1, "__")) |> Enum.uniq() |> Enum.map(&{:sym, &1})
+  end
+
+  defp klass(_c, :private_methods, _, _args, _, _env), do: []
+
   # (protected methods count as private ones: the two aren't told apart)
   defp klass(c, n__m, n, args, _, env) when n__m in [:instance_methods, :private_instance_methods] do
-    private? = fn k, m -> match?(%{privates: %MapSet{}}, env.program.classes[k]) and MapSet.member?(env.program.classes[k].privates, m) end
+    # (initialize and its kin are always private, as in Ruby)
+    private? = fn k, m ->
+      m in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?) or
+        (match?(%{privates: %MapSet{}}, env.program.classes[k]) and MapSet.member?(env.program.classes[k].privates, m))
+    end
 
     own = fn k ->
       klass = env.program.classes[k]
@@ -1323,7 +1348,18 @@ defmodule Corundum.Builtins do
   defp klass("Encoding", :name_list, _, [], _, _), do: Corundum.Encoding.name_list()
   defp klass("Encoding", :find, _, [name], _, _), do: Corundum.Encoding.find(name)
   defp klass("Encoding", :default_external, _, [], _, _), do: {:encoding, "UTF-8"}
-  defp klass("Encoding", :default_internal, _, [], _, _), do: nil
+  defp klass("Encoding", :default_internal, _, [], _, _), do: :persistent_term.get(:corundum_default_internal, nil)
+
+  # (railties sets both to UTF-8 at boot, what they are here already)
+  defp klass("Encoding", w__m, w, [e], _, _) when w__m in [:"default_external=", :"default_internal="] do
+    case e do
+      {:encoding, "UTF-8"} -> if w == "default_internal=", do: :persistent_term.put(:corundum_default_internal, e)
+      nil when w == "default_internal=" -> :persistent_term.erase(:corundum_default_internal)
+      other -> err("NotImplementedError", "Encoding.#{w} #{inspect(other)}: strings are UTF-8 under Corundum, and only UTF-8 can be the default")
+    end
+
+    e
+  end
   # Math converts its arguments with to_f (BigDecimal, Rational, …)
   defp klass("Math", _f__m, f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
 
@@ -2640,6 +2676,7 @@ defmodule Corundum.Builtins do
 
   defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> Corundum.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
   defp obj(%Obj{ivars: iv}, :instance_variable_get, _, [n], _, _), do: Corundum.Holder.get(iv, String.to_atom(const_str(n)))
+  defp obj(%Obj{ivars: iv}, :instance_variable_defined?, _, [n], _, _), do: Corundum.Holder.key?(iv, String.to_atom(const_str(n)))
 
   # Module.new / Class.new without a constant: anonymous
   defp obj(%Obj{class: c}, :name, _, [], _, _) when c in ["Module", "Class"], do: nil

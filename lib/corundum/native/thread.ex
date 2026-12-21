@@ -9,6 +9,77 @@ defmodule Corundum.Native.Thread do
   """
   alias Corundum.{Interpreter, RubyError}
 
+  @doc """
+  `caller_locations(start, length)`: the compiled Ruby frames on the stack,
+  innermost first, as [path, line, label]. Frame 0 is the shim's own method.
+  A method that ends in a tail call has left the stack (the BEAM keeps no frame
+  for it), so a frame Ruby would show can be missing.
+  """
+  def caller_locations(start, len) do
+    old = :erlang.system_flag(:backtrace_depth, 200)
+    {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
+    :erlang.system_flag(:backtrace_depth, old)
+
+    frames =
+      for {m, f, _a, info} <- stack, ruby_frame?(m), line = info[:line] || def_line(m, f) || top_line(m, f), is_integer(line) do
+        {file, l} = Corundum.Loader.decode_line(line)
+        [file || to_string(info[:file] || m.module_info(:compile)[:source] || ""), l, frame_label(f)]
+      end
+
+    # (the shim's own method may have left the stack already, by its tail call;
+    # one Ruby method can be two functions, rs_x__plain calling prs_x)
+    frames =
+      frames
+      |> Enum.drop_while(fn [_, _, label] -> label in ["caller_locations", "caller"] end)
+      |> Enum.dedup_by(fn [file, _, label] -> {file, label} end)
+      |> Enum.drop(start || 1)
+
+    if is_integer(len), do: Enum.take(frames, len), else: frames
+  end
+
+  defp ruby_frame?(m), do: String.starts_with?(Atom.to_string(m), "Elixir.Corundum.Prog.")
+
+  # a top-level statement with no line of its own (a tagged line past the
+  # BEAM's line table): the one the program recorded as it began running it
+  # (Compiler: `Process.put(:corundum_line, …)` before each), as only one
+  # top-level chunk runs at a time
+  defp top_line(m, f) do
+    if not String.contains?(Atom.to_string(m), ".C_") and String.starts_with?(Atom.to_string(f), "run_") do
+      case Process.get(:corundum_line) do
+        l when is_integer(l) -> l
+        _ -> 0
+      end
+    end
+  end
+
+  # a class module's frame: the line its method is defined on (the program's
+  # env records them: Compiler.program)
+  defp def_line(m, f) do
+    with [main | _] <- String.split(Atom.to_string(m), ".C_"),
+         env = Module.concat([main, "Env__"]),
+         true <- function_exported?(env, :__env__, 0),
+         [_, kind, name] <- Regex.run(~r/^-?(p?r[bs]|orb)_(.+?)(?:__plain)?(?:\/\d+-fun-\d+-)?$/, Atom.to_string(f)) do
+      kind = if String.ends_with?(kind, "s"), do: :s, else: :i
+      get_in(env.__env__(), [Access.key(:program), :def_lines, {m, kind, name}])
+    else
+      _ -> nil
+    end
+  end
+
+  defp frame_label(f) do
+    s = Atom.to_string(f)
+
+    case Regex.run(~r/^-?(?:p?r[bs]|orb)_(.+?)(?:\/\d+-fun-\d+-)?$/, s) do
+      [whole, name] ->
+        name = String.replace_suffix(name, "__plain", "")
+        if String.contains?(whole, "-fun-"), do: "block in " <> name, else: name
+      _ -> if String.contains?(s, "main"), do: "<main>", else: s
+    end
+  end
+
+  @doc "Etc.nprocessors: the CPUs the VM schedules on"
+  def nprocessors, do: System.schedulers_online()
+
   def start(blk, args) do
     Corundum.Native.SharedMap.share({blk, args})
     owner = self()

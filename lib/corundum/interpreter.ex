@@ -994,6 +994,27 @@ defmodule Corundum.Interpreter do
   def no_user_method({:class, c}, "new", args, kw, blk, env), do: construct(c, args, kw, blk, env)
   # the original constructor, kept by `alias_method :create, :new`
   def no_user_method({:class, c}, "__orig_new", args, kw, blk, env), do: construct(c, args, kw, blk, env)
+
+  # a class-level method_missing (Rails::Railtie's, which sends what the class
+  # doesn't have to its instance: `BenchApp.initialize!`): after the builtin
+  # class methods, as in Ruby
+  def no_user_method({:class, c} = recv, name, args, kw, blk, env) when name != "method_missing" do
+    case find_in_chain(c, env.program, &Map.get(&1.smethods, "method_missing")) do
+      nil ->
+        Builtins.call(recv, name, with_kw(args, kw), blk, env)
+
+      mm ->
+        try do
+          Builtins.call(recv, name, with_kw(args, kw), blk, env)
+        rescue
+          e in RubyError ->
+            if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(e.value.ivars[:"@message"]), "'#{name}'"),
+              do: invoke_value(mm, recv, [{:sym, name} | args], kw, blk, env),
+              else: reraise(e, __STACKTRACE__)
+        end
+    end
+  end
+
   def no_user_method(recv, name, args, kw, blk, env), do: Builtins.call(recv, name, with_kw(args, kw), blk, env)
 
   def user_method({:class, c}, name, %{main: _} = program, allow_private),
@@ -1008,6 +1029,15 @@ defmodule Corundum.Interpreter do
 
   def user_method(recv, name, program, allow_private), do: find_instance_method(Values.class_of(recv), name, program, allow_private)
 
+  # Module's own methods, which a class finds before Object's and Kernel's:
+  # ActiveSupport's `Kernel#class_eval` (singleton_class.class_eval) must not
+  # answer for a class, whose singleton class is itself here
+  @module_builtins ~w(class_eval module_eval class_exec module_exec instance_method public_instance_method
+                      const_get const_set const_defined? constants ancestors included_modules include?
+                      method_defined? public_method_defined? private_method_defined? instance_methods
+                      private_instance_methods define_method alias_method remove_method undef_method
+                      attr_reader attr_writer attr_accessor name)
+
   # (a method defined at run time: {:dynamic_in, the class whose table has it, entry})
   defp find_class_method(c, name, program, allow_private) do
     find_in_chain(c, program, fn k ->
@@ -1015,7 +1045,7 @@ defmodule Corundum.Interpreter do
     end) ||
       # a class is a Class and a Module: their reopenings (`class Module; def module_parent`)
       Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && public_method(Map.get(program.classes[k].methods, name), allow_private) end) ||
-      (allow_private && find_in_chain("Object", program, fn k -> Map.get(k.methods, name) end)) ||
+      (allow_private and name not in @module_builtins && find_in_chain("Object", program, fn k -> Map.get(k.methods, name) end)) ||
       nil
   end
 

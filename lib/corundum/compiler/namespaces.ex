@@ -1032,8 +1032,10 @@ defmodule Corundum.Compiler.Namespaces do
           %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} ->
             {defs, hoisted}
 
-          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [_ | _] = mods}} ->
-            {[%{"type" => "__module_extend", "mods" => mods, "__lex" => lex} | defs], hoisted}
+          # (one spliced from an included hook, `base.extend ClassMethods`, is
+          # looked up where it was written first, as in a class body)
+          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [_ | _] = mods}} = ext ->
+            {[%{"type" => "__module_extend", "mods" => mods, "__lex" => (ext["__clex"] || []) ++ lex} | defs], hoisted}
 
           %{"type" => "call_node", "receiver" => nil, "name" => n} = vis
           when n in ~w(extend module_function private public private_constant deprecate_constant protected private_class_method public_class_method ruby2_keywords) ->
@@ -1237,7 +1239,7 @@ defmodule Corundum.Compiler.Namespaces do
   # evaluated once, in order, at load time, and later reads in the body (not in
   # method bodies, which have their own scope) read the constant.
   def locals_to_consts(stmts) do
-    stmts = fold_const_builds(stmts)
+    stmts = stmts |> Enum.flat_map(&expand_mlhs/1) |> fold_const_builds()
 
     {out, _} =
       Enum.map_reduce(stmts, %{}, fn
@@ -1254,6 +1256,53 @@ defmodule Corundum.Compiler.Namespaces do
 
     out
   end
+
+  # `A, B, *C = "1.2.3".split "."` (rake/version.rb) or `a, b = …` in a body:
+  # the parser makes the constants' values hidden locals of a multiple
+  # assignment; here each local is a write of its own (a hidden constant, as
+  # any body local), read by index from the values, as Ruby splits them
+  defp expand_mlhs(%{"type" => "parentheses_node", "body" => %{"type" => "statements_node", "body" => [%{"type" => "multi_write_node"} = mw | more]}} = n) do
+    case expand_mlhs(mw) do
+      [^mw] -> [n]
+      writes -> writes ++ more
+    end
+  end
+
+  defp expand_mlhs(%{"type" => "multi_write_node", "lefts" => lefts, "rest" => rest, "value" => value} = mw)
+       when not is_map_key(mw, "after_rest") do
+    rest_name =
+      case rest do
+        nil -> nil
+        %{"type" => "splat_node", "expression" => %{"type" => "local_variable_target_node", "name" => r}} -> r
+        _ -> :other
+      end
+
+    if rest_name != :other and lefts != [] and Enum.all?(lefts, &match?(%{"type" => "local_variable_target_node"}, &1)) do
+      u = System.unique_integer([:positive])
+      {v0, all} = {"__mlhs_v#{u}", "__mlhs_a#{u}"}
+      names = Enum.map(lefts, & &1["name"])
+
+      src =
+        Enum.join(
+          ["#{v0} = nil", "#{all} = #{v0}.respond_to?(:to_ary) ? #{v0}.to_ary : [#{v0}]"] ++
+            Enum.with_index(names, fn n, i -> "#{n} = #{all}[#{i}]" end) ++
+            if(rest_name, do: ["#{rest_name} = #{all}.drop(#{length(names)})"], else: []),
+          "\n"
+        )
+
+      [first | others] = Corundum.Parser.parse_string!(src, "(multiple assignment)")["statements"]["body"] |> relined(mw["line"])
+      [%{first | "value" => value} | others]
+    else
+      [mw]
+    end
+  end
+
+  defp expand_mlhs(st), do: [st]
+
+  defp relined(%{"line" => _} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, relined(v, l)} end)
+  defp relined(%{} = n, l), do: Map.new(n, fn {k, v} -> {k, relined(v, l)} end)
+  defp relined(xs, l) when is_list(xs), do: Enum.map(xs, &relined(&1, l))
+  defp relined(x, _), do: x
 
   # `TABLE = {}` followed by load-time statements that fill it
   # (`%w(a b).each { |k| TABLE[k] = k.upcase }`): the statements become part of
@@ -1362,6 +1411,11 @@ defmodule Corundum.Compiler.Namespaces do
 
         # singleton-level DSL calls run at load time with self = the class
         %{"type" => "call_node", "receiver" => nil, "name" => n} = st, {ds, cs} when n not in @class_declarations ->
+          {ds, cs ++ [module_stmt(st, lex)]}
+
+        # a call on another receiver (`TaskManager.record_task_metadata = false`,
+        # rake): run at load time, in order, as in a module body
+        %{"type" => "call_node", "receiver" => r} = st, {ds, cs} when r != nil and :erlang.map_get("type", r) != "self_node" ->
           {ds, cs ++ [module_stmt(st, lex)]}
 
         st, acc -> if declaration?(st), do: acc, else: raise(Unsupported, message: "class << body statement #{st["type"]} (line #{st["line"]})", line: st["line"])
@@ -1679,6 +1733,14 @@ defmodule Corundum.Compiler.Namespaces do
   # (the program is closed): the taken branch's statements, in place
   defp static_branches(stmts) do
     Enum.flat_map(stmts, fn
+      # `public alias_method :reset, :initialize` (ActiveRecord::RuntimeRegistry):
+      # the alias, then the visibility of the name it defines
+      %{"type" => "call_node", "receiver" => nil, "name" => v,
+        "arguments" => %{"arguments" => [%{"type" => "call_node", "receiver" => nil, "name" => "alias_method",
+                                           "arguments" => %{"arguments" => [new, _]}} = al]} = args} = n
+      when v in ["private", "protected", "public"] ->
+        [al, %{n | "arguments" => %{args | "arguments" => [new]}}]
+
       %{"type" => t, "predicate" => p} = n when t in ["if_node", "unless_node"] ->
         case static_defined(p) do
           v when is_boolean(v) ->

@@ -493,6 +493,19 @@ defmodule Corundum.Runtime do
   @doc "ENV: the OS environment as a Hash of strings"
   def os_env, do: {:hash, System.get_env() |> Enum.sort() |> Enum.map(fn {k, v} -> {k, v} end)}
 
+  @doc "ENV after a change (`ENV[k] = v`, `ENV.delete(k)`): the difference goes to the OS environment"
+  def os_env_write({:hash, pairs}) do
+    now = System.get_env()
+    new = Map.new(pairs, fn {k, v} -> {env_str(k), v && env_str(v)} end)
+    for {k, _} <- now, not is_map_key(new, k), do: System.delete_env(k)
+    for {k, v} <- new, Map.get(now, k) != v, do: if(v == nil, do: System.delete_env(k), else: System.put_env(k, v))
+    :ok
+  end
+
+  defp env_str(s) when is_binary(s), do: s
+  defp env_str(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
+  defp env_str(x), do: raise_error("TypeError", "no implicit conversion of #{inspect(x)} into String")
+
   @doc "defined?(recv.name) / defined?(name): does the method exist"
   @doc """
   A class definition runs: Sub is among Super's subclasses, and
@@ -768,6 +781,12 @@ defmodule Corundum.Runtime do
 
   def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
 
+  @doc "`` `cmd` ``: what the command printed (its status isn't kept: $? isn't supported)"
+  def backtick(cmd) when is_binary(cmd) do
+    {out, _status} = System.cmd("/bin/sh", ["-c", cmd], stderr_to_stdout: false)
+    out
+  end
+
   def kernel(env, name, args, kw, blk) do
     case Builtins.kernel(name, args, kw, blk, env) do
       {:ok, v} -> v
@@ -928,7 +947,7 @@ defmodule Corundum.Runtime do
   # (`bag.color = "red"`): {value, new self}
   defp via_missing(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil and name != "method_missing" do
     if is_map_key(m.__mut__(), "method_missing") and I.user_method(r, "method_missing", env.program, true) != nil and
-         not Corundum.MethodTables.object?(name) and not is_map_key(r.ivars, :__value__) and
+         not Corundum.MethodTables.object?(name) and not value_method?(r, name) and
          not (Corundum.MethodTables.responds?("Enumerable", name) and Corundum.Values.is_a?(r, "Enumerable", env.program)) do
       {v, new, _} = apply(m, :rb_method_missing, [r, [{:sym, name} | args], kw, blk])
       {v, new}
@@ -936,6 +955,22 @@ defmodule Corundum.Runtime do
   end
 
   defp via_missing(_, _, _, _, _, _), do: nil
+
+  # a Hash or Array subclass's instance (ActiveSupport::OrderedOptions) answers
+  # its value's own methods; any other name reaches method_missing
+  # (`config.action_dispatch.tld_length = 1`), whose change to self is kept
+  defp value_method?(%Obj{ivars: %{__value__: v}}, name) do
+    cls = case v do
+      {:hash, _} -> "Hash"
+      l when is_list(l) -> "Array"
+      s when is_binary(s) -> "String"
+      _ -> nil
+    end
+
+    cls == nil or Corundum.MethodTables.responds?(cls, name) != false
+  end
+
+  defp value_method?(_, _), do: false
 
   defp builtin_mutating(env, recv, name, args, kw, blk) do
     case Builtins.mutate(recv, name, wk(args, kw), blk, env) do
@@ -1026,6 +1061,16 @@ defmodule Corundum.Runtime do
       Corundum.Holder.key?(outer.ivars, iv) ->
         {nil, Corundum.Holder.put(outer, iv, new), :mutated}
 
+      # a reader method_missing answers (Rails::Railtie::Configuration's
+      # `config.action_dispatch`): back through the writer it answers too
+      I.user_method(outer, r, env.program, true) == nil and I.user_method(outer, "method_missing", env.program, true) != nil ->
+        if kind == :maybe and I.call(outer, r, [], nil, nil, env) === new do
+          {nil, outer, :same}
+        else
+          {_, o2, k} = mutating(env, outer, r <> "=", [new], nil, nil)
+          {nil, o2, k}
+        end
+
       # (a writer of its own, `def children=`, isn't called: it may do more than
       # store, like moving nodes in a document. A shim opts in with __back_x=)
       kind == :maybe ->
@@ -1047,6 +1092,11 @@ defmodule Corundum.Runtime do
 
       I.user_method(outer, r <> "=", env.program, true) != nil ->
         I.call(outer, r <> "=", [new], nil, nil, env)
+        {nil, outer, :same}
+
+      # a delegated reader's hidden writer (Lower.delegate_defs)
+      I.user_method(outer, "__back_" <> r <> "=", env.program, true) != nil ->
+        I.call(outer, "__back_" <> r <> "=", [new], nil, nil, env)
         {nil, outer, :same}
 
       :persistent_term.get({:corundum_civar, env.program.main, c, String.to_atom("@" <> r)}, :__corundum_undef__) != :__corundum_undef__ ->

@@ -25,7 +25,8 @@ defmodule Corundum.Loader do
   @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "to_set" => "set",
-              "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal"}
+              "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal",
+              "caller_locations" => "corundum/backtrace", "caller" => "corundum/backtrace"}
 
   def expand(ast, file, load_path \\ []) do
     Process.put(:corundum_files, :persistent_term.get(:corundum_files, %{}))
@@ -663,6 +664,17 @@ defmodule Corundum.Loader do
   defp mentions(%{"type" => t, "name" => c} = n, lex, {names, anc}) when t in ["constant_read_node", "constant_path_node"],
     do: n |> Map.delete("name") |> Map.delete("type") |> mentions(lex, {mention(names, c, {nil, lex}), anc})
 
+  # `ActiveSupport.on_load(:action_controller_test_case) { ActionController::TestCase… }`
+  # (action_controller/railtie): the block runs when test support loads, and
+  # only tests load that, requiring it themselves. Its mentions would pull in
+  # ActionController::TestCase, rails-dom-testing and minitest for every app.
+  defp mentions(%{"type" => "call_node", "name" => "on_load", "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}} = n, lex, acc)
+       when is_binary(hook) do
+    if String.ends_with?(hook, ["_test_case", "_integration_test"]),
+      do: acc,
+      else: n |> Map.delete("type") |> mentions(lex, acc)
+  end
+
   defp mentions(%{"type" => "call_node", "name" => i, "arguments" => %{"arguments" => args}} = n, lex, acc) when i in ["include", "extend", "prepend"] do
     acc = Enum.reduce(args, acc, &ancestor(&2, lex, &1))
     n |> Map.delete("name") |> Map.delete("type") |> mentions(lex, acc)
@@ -759,13 +771,37 @@ defmodule Corundum.Loader do
 
   # requires inside methods (loaded lazily in Ruby) and begin/rescue blocks
   # (`begin; require "x"; rescue LoadError; end`): loaded when found
-  defp strip_requires(%{"type" => t} = n, acc) when t in ~w(def_node rescue_node begin_node),
+  defp strip_requires(%{"type" => "def_node"} = n, acc) do
+    outer = Process.put(:corundum_in_def, true)
+    r = strip_requires_in(n, acc, true)
+    Process.put(:corundum_in_def, outer)
+    r
+  end
+
+  defp strip_requires(%{"type" => t} = n, acc) when t in ~w(rescue_node begin_node),
     do: strip_requires_in(n, acc, true)
 
   defp strip_requires(%{"type" => _} = n, acc) do
     case required(n) do
       nil ->
         strip_requires_in(n, acc, false)
+
+      # Rails' command-line tooling, required by the methods that start it
+      # (Engine#load_tasks, #load_generators, #load_console): it doesn't run here,
+      # and compiling it would add rake, Thor, the generators and minitest to
+      # every app. Run there, it raises, saying so.
+      {"require", name} = req when req != nil ->
+        if Process.get(:corundum_in_def) && tooling?(name) do
+          l = n["line"]
+          msg = "#{name} is Rails' command-line tooling (rake tasks, generators, the console), which doesn't run under Corundum: " <>
+                  "run it with CRuby (bin/rails, bin/rake)"
+          {%{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => l,
+             "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+               %{"type" => "constant_read_node", "name" => "LoadError", "line" => l},
+               %{"type" => "string_node", "unescaped" => msg, "line" => l}]}}, acc}
+        else
+          {%{"type" => "nil_node", "line" => n["line"], "__require" => req}, [n | acc]}
+        end
 
       {kind, name} ->
         {%{"type" => "nil_node", "line" => n["line"], "__require" => {kind, name}}, [n | acc]}
@@ -778,6 +814,9 @@ defmodule Corundum.Loader do
   end
 
   defp strip_requires(other, acc), do: {other, acc}
+
+  @tooling ~w(rake thor irb minitest rails/generators rails/command rails/commands rails/console rails/test_unit rails/tasks)
+  defp tooling?(name), do: Enum.any?(@tooling, &(name == &1 or String.starts_with?(name, &1 <> "/")))
 
   # requires under a condition we can't decide are optional: loaded when found
   # A file that doesn't exist here leaves `raise LoadError` in its place, so
@@ -993,6 +1032,9 @@ defmodule Corundum.Loader do
   defp mentioned_names(%{"type" => "call_node", "name" => "to_set"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "to_set"))
 
+  defp mentioned_names(%{"type" => "call_node", "receiver" => nil, "name" => n} = node, acc) when n in ["caller", "caller_locations"],
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, n))
+
   defp mentioned_names(%{"type" => "constant_read_node", "name" => c} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, c))
 
@@ -1009,6 +1051,11 @@ defmodule Corundum.Loader do
   defp resolve("require", "corundum/views", _file, _load_path), do: :views
 
   defp resolve("require", name, file, load_path) do
+    # CORUNDUM_DEBUG_REQUIRE=<substring>: which file requires a name having it
+    with d when is_binary(d) <- System.get_env("CORUNDUM_DEBUG_REQUIRE"),
+         true <- String.contains?(name, d),
+         do: IO.puts(:stderr, "[require] #{name} from #{file}")
+
     case Corundum.Native.shim(name) do
       nil ->
         if hd(String.split(name, "/")) in @c_extension_gems, do: nil, else: resolve_path(name, file, load_path)

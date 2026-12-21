@@ -641,8 +641,12 @@ defmodule Corundum.Lower do
   end
 
   # `class << self`: macros there define singleton methods; same owner for @@x
-  defp walk(%{"type" => "singleton_class_node"} = n, owner),
-    do: Map.put(n, "body", n["body"] && walk_body(n["body"], owner))
+  defp walk(%{"type" => "singleton_class_node"} = n, owner) do
+    outer = Process.put({__MODULE__, :in_singleton}, true)
+    body = n["body"] && walk_body(n["body"], owner)
+    Process.put({__MODULE__, :in_singleton}, outer)
+    Map.put(n, "body", body)
+  end
 
   # `@@cache[a][b] ||= v` / `@@list[i] = x` / `@@log << x`: the class variable
   # is copied to a local, mutated there, and written back
@@ -1213,6 +1217,16 @@ defmodule Corundum.Lower do
 
             allow_nil ->
               "def #{name}(...)\n  __t = #{recv}\n  __t.nil? ? nil : #{send_src("__t", m)}\nend"
+
+            # (a class's, to its instance, with a hidden writer, so a change to
+            # what it returns goes back to the instance, and the instance to the
+            # class: `config.eager_load = false` where `class << self; delegate
+            # :config, to: :instance`, Rails::Railtie; see Runtime.write_through.
+            # Only there: elsewhere a delegated reader's target seldom has a
+            # writer, `delegate :model_name, to: :class`)
+            Process.get({__MODULE__, :in_singleton}) == true and Regex.match?(~r/\A[a-z_]\w*\z/, m) and Regex.match?(~r/\A@?[a-z_]\w*\z/, recv) ->
+              "def #{name}(...)\n  #{send_src(recv, m)}\nend\n" <>
+                "def __back_#{name}=(v)\n  #{recv}.#{m} = v\nend"
 
             true ->
               "def #{name}(...)\n  #{send_src(recv, m)}\nend"

@@ -1,0 +1,5 @@
+{a: 1}
+{a: 1, h: {x: 1, y: 2}}
+"went 2"
+"Sub"
+NoMethodError

@@ -1,4 +1,5 @@
-# `require "pathname"` for Corundum: path arithmetic on strings (no file system access).
+# `require "pathname"` for Corundum: path arithmetic on strings, and the file
+# system through File and Dir (Rails::Paths asks `exist?`, `glob`, `realpath`).
 class Pathname
   attr_reader :path
 
@@ -29,6 +30,50 @@ class Pathname
     @path.split("/").reject(&:empty?).each { |f| yield f }
     nil
   end
+
+  def hash = @path.hash
+  def eql?(other) = self == other
+  def <=>(other) = other.is_a?(Pathname) ? @path <=> other.path : nil
+  def parent = self + ".."
+  def sub_ext(ext) = Pathname.new(@path.delete_suffix(extname) + ext)
+
+  # "a/./b/../c" -> "a/c", without the file system
+  def cleanpath
+    abs = absolute?
+    out = []
+    @path.split("/").each do |part|
+      next if part.empty? || part == "."
+      if part == ".." && !out.empty? && out.last != ".."
+        out.pop
+      elsif part != ".." || !abs
+        out << part
+      end
+    end
+    s = out.join("/")
+    Pathname.new(abs ? "/#{s}" : (s.empty? ? "." : s))
+  end
+
+  def relative_path_from(base)
+    from = Pathname.new(base.to_s).cleanpath.to_s.split("/").reject(&:empty?)
+    to = cleanpath.to_s.split("/").reject(&:empty?)
+    from, to = from.drop(1), to.drop(1) while !from.empty? && !to.empty? && from.first == to.first
+    parts = [".."] * from.size + to
+    Pathname.new(parts.empty? ? "." : parts.join("/"))
+  end
+
+  def exist? = File.exist?(@path)
+  def file? = File.file?(@path)
+  def directory? = File.directory?(@path)
+  def readable? = File.readable?(@path)
+  def read(*) = File.read(@path)
+  def readlines(*) = File.readlines(@path)
+  def expand_path(dir = nil) = Pathname.new(dir ? File.expand_path(@path, dir.to_s) : File.expand_path(@path))
+  def realpath(dir = nil) = Pathname.new(dir ? File.realpath(@path, dir.to_s) : File.realpath(@path))
+  def children(with_dir = true) = Dir.children(@path).map { |c| with_dir ? self + c : Pathname.new(c) }
+  def entries = Dir.entries(@path).map { |c| Pathname.new(c) }
+  def glob(pattern) = Dir.glob(File.join(@path, pattern.to_s)).map { |f| Pathname.new(f) }
+  def self.glob(pattern) = Dir.glob(pattern).map { |f| Pathname.new(f) }
+  def self.pwd = Pathname.new(Dir.pwd)
 
   def __basename(p) = p == "/" ? "/" : p.delete_suffix("/").split("/").last.to_s
 end
