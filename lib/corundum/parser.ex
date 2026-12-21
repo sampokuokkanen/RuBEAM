@@ -1729,8 +1729,10 @@ defmodule Corundum.Parser do
     {node("module_node", l, %{"constant_path" => cpath, "name" => name, "body" => body}), %{st | scopes: outer}}
   end
 
-  # `module ::Kernel`: top-level
-  defp const_path(%{toks: [{:op, "::", _, _}, {:const, _, _, _} | _]} = st), do: const_path(skip1(st))
+  # `module ::Kernel`, `class ::A::B` inside another module: top-level (the
+  # root as Prism has it, a path with no parent)
+  defp const_path(%{toks: [{:op, "::", _, _}, {:const, n, l, _} | _]} = st),
+    do: const_path_rest(node("constant_path_node", l, %{"parent" => nil, "name" => n}), n, skip1(skip1(st)))
 
   defp const_path(st) do
     case peek(st) do

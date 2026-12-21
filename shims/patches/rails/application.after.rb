@@ -9,11 +9,23 @@
 # (their superclasses first: Rails has them by autoload)
 require "active_support/executor"
 require "active_support/reloader"
+# (and the initializers every application has, which Rails autoloads the first
+# time `initialize!` asks for them: loaded by need here, they could come after
+# the program's own call of `initialize!`, when a class further down the
+# program needed them as it loaded)
+require "rails/application/bootstrap"
+require "rails/application/finisher"
 
 module Rails
   class Application
     class Executor < ActiveSupport::Executor; end
-    class Reloader < ActiveSupport::Reloader; end
+    class Reloader < ActiveSupport::Reloader
+      # (the :set_routes_reloader_hook initializer adds this at boot:
+      # `app.reloader.singleton_class.attr_accessor :routes_reloader`)
+      class << self
+        attr_accessor :routes_reloader
+      end
+    end
 
     def initialize(initial_variable_values = {}, &block)
       super()
@@ -45,6 +57,21 @@ module Rails
       # are these actually used?
       @initial_variable_values = initial_variable_values
       @block = block
+    end
+  end
+end
+
+# Corundum: once initialized, the application (a holder, see
+# rails/railtie.after.rb) and every holder it reaches are published, so the
+# processes that serve requests read the state the initializers built.
+module Rails
+  class Application
+    def initialize!(group = :default) # :nodoc:
+      raise "Application has been already initialized." if @initialized
+      run_initializers(group, self)
+      @initialized = true
+      __native__(:Holder, :publish, self)
+      self
     end
   end
 end

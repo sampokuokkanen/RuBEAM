@@ -18,6 +18,12 @@ class Thread
       def inspect = to_s.inspect
     end
   end
+
+  # the caller's caller first, as Ruby's (each frame read at once here)
+  def self.each_caller_location(&block)
+    __native__(:Thread, :caller_locations, 2, nil).each { |(path, line, label)| yield Backtrace::Location.new(path, line, label) }
+    nil
+  end
 end
 
 def caller_locations(start = 1, length = nil)

@@ -170,8 +170,18 @@ defmodule Corundum.Builtins do
   defp k("String", [v], _, env), do: {:ok, str(v, env)}
   defp k("Array", [v], _, _), do: {:ok, Values.to_list(v)}
 
-  defp k(r, _, _, _) when r in ["require", "require_relative", "load"],
-    do: err("NotImplementedError", "#{r} isn't supported: Corundum runs single files")
+  # (a require the loader followed is gone from the program; one left is under
+  # a condition decided at run time, of a name computed then, or of a file it
+  # couldn't find. Of a file the program has, it does what Ruby's does for a
+  # file already loaded: nothing, and returns false)
+  defp k("require", [name], _, _) when is_binary(name) do
+    if Corundum.Loader.loaded?(name),
+      do: {:ok, false},
+      else: err("NotImplementedError", "require #{inspect(name)} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
+  end
+
+  defp k(r, args, _, _) when r in ["require", "require_relative", "load"],
+    do: err("NotImplementedError", "#{r} #{inspect(List.first(args))} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
 
   defp k(r, _, _, _)
        when r in ["eval", "instance_eval", "class_eval", "define_method", "instance_variable_set", "binding"],
@@ -1119,9 +1129,48 @@ defmodule Corundum.Builtins do
   defp klass(c, :include, _, [_ | _] = mods, nil, env) do
     for {:class, "#<" <> _ = m} <- mods, do: Corundum.Runtime.dyn_include(env.program.main, c, m)
 
-    if Enum.all?(mods, &match?({:class, "#<" <> _}, &1)),
+    # (a named module the class has already is no change, as in Ruby: the
+    # patches include at compile time what Rails' load hooks include at boot,
+    # `include app.routes.mounted_helpers` in ActionController::Base)
+    has? = fn m -> Values.is_a?(%Obj{class: c}, m, env.program) end
+
+    if Enum.all?(mods, &(match?({:class, "#<" <> _}, &1) or (match?({:class, m} when is_binary(m), &1) and has?.(elem(&1, 1))))),
       do: {:class, c},
-      else: err("NotImplementedError", "include of a named module at run time (#{c}: #{inspect(mods)})")
+      else: err("NotImplementedError", "include of a named module at run time (#{c}: #{inspect(mods)}): include it in the class's body (a patch, for a library)")
+  end
+
+  # `attr_accessor :x` at run time (`app.reloader.singleton_class.attr_accessor
+  # :routes_reloader` in Rails' Finisher): done already if the class has the
+  # methods, declared in its body (a patch, for a library)
+  defp klass(c, n__m, n, [_ | _] = names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
+    wanted =
+      for x <- names, x = Corundum.Runtime.method_name(x, env), m <- (if n != "attr_writer", do: [x], else: []) ++ (if n != "attr_reader", do: [x <> "="], else: []), do: m
+
+    has? = fn m -> I.user_method({:class, c}, m, env.program, true) != nil or I.user_method(%Obj{class: c}, m, env.program, true) != nil end
+
+    if Enum.all?(wanted, has?),
+      do: nil,
+      else: err("NotImplementedError", "#{n} at run time (#{c}: #{Enum.join(wanted, ", ")}): declare it in the class's body (a patch, for a library)")
+  end
+
+  # `extend M` at run time: done already if the class has M's methods as its
+  # own class methods (extended at compile time, by the class or a patch: the
+  # railties' load hooks extend ActionController::Base at boot)
+  defp klass(c, :extend, _, [_ | _] = mods, nil, env) do
+    done? = fn
+      {:class, m} when is_binary(m) ->
+        case env.program.classes[m] do
+          %{methods: ms} -> Enum.all?(Map.keys(ms), &(I.user_method({:class, c}, &1, env.program, true) != nil))
+          _ -> false
+        end
+
+      _ ->
+        false
+    end
+
+    if Enum.all?(mods, done?),
+      do: {:class, c},
+      else: err("NotImplementedError", "extend at run time (#{c}: #{inspect(mods)}): extend it in the class's body (a patch, for a library)")
   end
 
   # `define_method(name) { … }` with a computed name, at load time (boot): the
@@ -1336,6 +1385,7 @@ defmodule Corundum.Builtins do
   defp klass("Hash", :"[]", _, [{:dhash, p, _}], _, _), do: {:hash, p}
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {tag, p, _}}}], _, _) when tag == :dhash, do: {:hash, p}
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:hash, _} = h}}], _, _), do: h
+  defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:dhash, p, _}}}], _, _), do: {:hash, p}
   defp klass("Hash", :"[]", _, [l], _, _) when is_list(l), do: {:hash, l |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
   defp klass("Hash", :"[]", _, kvs, _, _) when rem(length(kvs), 2) == 0,
     do: {:hash, kvs |> Enum.chunk_every(2) |> Enum.map(fn [k, v] -> {k, v} end) |> dedup_pairs()}
@@ -2457,9 +2507,12 @@ defmodule Corundum.Builtins do
       Enum.reduce(others, p, fn other, acc ->
         {:hash, q} =
           case other do
-            # a Hash subclass instance (HashWithIndifferentAccess)
+            # a Hash subclass instance (HashWithIndifferentAccess); a default
+            # isn't merged, only the entries
             %Obj{ivars: %{__value__: {:hash, _} = v}} -> v
+            %Obj{ivars: %{__value__: {:dhash, q, _}}} -> {:hash, q}
             {:hash, _} -> other
+            {:dhash, q, _} -> {:hash, q}
             _ -> err("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
           end
 

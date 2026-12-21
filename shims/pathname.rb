@@ -65,6 +65,18 @@ class Pathname
   def file? = File.file?(@path)
   def directory? = File.directory?(@path)
   def readable? = File.readable?(@path)
+  def writable? = File.writable?(@path)
+  def symlink? = File.symlink?(@path)
+  def size = File.size(@path)
+  def zero? = File.zero?(@path)
+  def empty? = directory? ? Dir.children(@path).empty? : File.zero?(@path)
+  def mtime = File.mtime(@path)
+  def binread(*) = File.binread(@path)
+  def write(data, *) = File.write(@path, data)
+  def delete = File.delete(@path)
+  alias_method :unlink, :delete
+  def split = [dirname, basename]
+  def each_child(with_dir = true, &block) = children(with_dir).each(&block)
   def read(*) = File.read(@path)
   def readlines(*) = File.readlines(@path)
   def expand_path(dir = nil) = Pathname.new(dir ? File.expand_path(@path, dir.to_s) : File.expand_path(@path))

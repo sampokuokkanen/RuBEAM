@@ -71,6 +71,13 @@ module ActiveRecord
 
         def leased_pools = leases.values.map { |lease| lease[0] }
 
+        # the pools whose query cache this process has made (Rails: the pools
+        # used in this unit of work, which the query cache's executor hooks
+        # turn on and clear)
+        def each_used_pool(&block)
+          (ActiveSupport::IsolatedExecutionState[:active_record_used_pools] || {}).each_value(&block)
+        end
+
         # a value kept per process and pool (query cache, schema cache)
         def local(name, key)
           all = ActiveSupport::IsolatedExecutionState[name] || {}
@@ -285,6 +292,7 @@ module ActiveRecord
       # --- query cache: this process's ---------------------------------------
       def query_cache
         ConnectionPool.local(:active_record_query_caches, key) do
+          ConnectionPool.local(:active_record_used_pools, key) { self }
           max = db_config.query_cache
           max = nil if max == 0 || max == false
           max = QueryCache::DEFAULT_SIZE unless max.is_a?(Integer) || db_config.query_cache == false || db_config.query_cache == 0

@@ -31,6 +31,7 @@ defmodule Corundum.Lower do
     ast = update_in(ast, ["statements"], &(&1 && reopen_loops(&1)))
     Process.put({__MODULE__, :dm_defs}, [])
     Process.put({__MODULE__, :class_defs}, class_defs(ast))
+    Process.put({__MODULE__, :def_counts}, def_counts(ast))
     ast = walk(ast, "Object")
 
     # hidden methods of computed-name define_methods (see walk/2): on Object, so
@@ -787,9 +788,15 @@ defmodule Corundum.Lower do
     inst = MapSet.difference(readers.(unwrapped), defined_below(cname))
 
     # memoizing readers (`def context_for_validation = @x ||= Ctx.new`): name -> the `||=`
+    # (not one a subclass overrides either: Rails::Engine::Configuration#root=
+    # writes `paths.path = …`, and Application::Configuration's `paths` adds
+    # its own paths to the engine's)
+    below = defined_in_subclasses(cname)
+
     memo =
       for st <- unwrapped,
           %{"type" => "def_node", "receiver" => nil, "parameters" => nil, "name" => name, "body" => body} <- (if st["type"] == "def_node", do: [st], else: []),
+          not MapSet.member?(below, name),
           %{"type" => "instance_variable_or_write_node"} = w <- [memo_body(body)],
           into: %{}, do: {name, w}
 
@@ -840,6 +847,35 @@ defmodule Corundum.Lower do
       {own, mods} = Map.get(defs, c, {MapSet.new(), []})
       mods = if c == cname, do: [], else: mods
       Enum.reduce(mods, MapSet.union(acc, own), fn m, acc -> MapSet.union(acc, elem(Map.get(defs, m, {MapSet.new(), []}), 0)) end)
+    end)
+  end
+
+  # (the subclasses' own methods and their modules', not the class's. Classes
+  # are known here by their last name, and Rails has three `Configuration`s,
+  # each a subclass of the one before: a method defined more than once under
+  # the class's name may be a subclass's override too)
+  defp defined_in_subclasses(cname) do
+    {defs, below} = Process.get({__MODULE__, :class_defs}, {%{}, %{}})
+
+    subs =
+      below |> descend([cname], MapSet.new()) |> MapSet.delete(cname) |> Enum.reduce(MapSet.new(), fn c, acc ->
+        {own, mods} = Map.get(defs, c, {MapSet.new(), []})
+        Enum.reduce(mods, MapSet.union(acc, own), fn m, acc -> MapSet.union(acc, elem(Map.get(defs, m, {MapSet.new(), []}), 0)) end)
+      end)
+
+    twice = for {{^cname, m}, n} <- Process.get({__MODULE__, :def_counts}, %{}), n > 1, into: MapSet.new(), do: m
+    MapSet.union(subs, twice)
+  end
+
+  # {class's last name, method} -> how many class bodies define it
+  defp def_counts(ast) do
+    nodes = collect(ast, fn %{"type" => t} = n when t in ["class_node", "module_node"] -> n; _ -> nil end)
+
+    Enum.reduce(nodes, %{}, fn n, acc ->
+      name = last_name(n["constant_path"]) || n["name"]
+      stmts = case n["body"] do %{"body" => b} when is_list(b) -> Enum.flat_map(b, &unwrap_visibility/1); _ -> [] end
+      own = for %{"type" => "def_node", "receiver" => nil, "name" => m, "parameters" => nil} <- stmts, uniq: true, do: m
+      Enum.reduce(own, acc, fn m, acc -> Map.update(acc, {name, m}, 1, &(&1 + 1)) end)
     end)
   end
 
@@ -1665,9 +1701,15 @@ defmodule Corundum.Lower do
     reader = fn self? -> defn(sym, self?, [], [getq.()], l) end
     writer = fn self? -> defn(sym <> "=", self?, ["val"], [setq.(val)], l) end
 
+    # a reader without a writer gets a hidden one, so that a change to what it
+    # returns goes back (`config.deterministic_key = k` where `mattr_reader
+    # :config`, ActiveRecord::Encryption; see Runtime.write_through)
+    back = fn self? -> defn("__back_" <> sym <> "=", self?, ["val"], [setq.(val)], l) end
+
     init ++
       if(reader?, do: [reader.(true)] ++ if(inst_reader?, do: [reader.(false)], else: []), else: []) ++
-      if(writer?, do: [writer.(true)] ++ if(inst_writer?, do: [writer.(false)], else: []), else: [])
+      if(writer?, do: [writer.(true)] ++ if(inst_writer?, do: [writer.(false)], else: []), else: []) ++
+      if(reader? and not writer?, do: [back.(true)] ++ if(inst_reader?, do: [back.(false)], else: []), else: [])
   end
 
   defp defn(name, self?, params, body, l) do

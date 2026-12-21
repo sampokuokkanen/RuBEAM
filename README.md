@@ -973,8 +973,35 @@ route. It boots through railties' initializers. What railties needs that a scrip
   (`rails/paths.after.rb`): back references made every copy of the tree hold the whole tree.
 - **Tooling stays in CRuby.** A `require` of rake, thor, irb, minitest or the rails commands inside
   a method raises `LoadError` saying so; at the top of a file it is followed as any other.
+- **What Rails loads at run time is loaded at compile time.** A `require` at run time of a file the
+  program has loaded returns false; of any other, it raises saying to require it at the top of a
+  file. Patches load what Rails would find by name or autoload late: the cache stores, the session
+  stores (`config.session_store :cookie_store`), `rails/application/bootstrap` and `finisher`
+  (autoloaded where `initialize!` first asks for them, they could land after a class that needed
+  them as it loaded).
+- **Run-time `include`, `extend` and `attr_accessor`** are no-ops when the class already has what
+  they'd add, declared in its body (a patch, for a library: `ActionController::Base` gets the routes'
+  helper modules that way, `Application::Reloader` its `routes_reloader`); otherwise they raise.
+- **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
+  something are reopenings of the class that runs them, placed after its definition (`Lower`).
+  Cookies, flash and the permissions policy reach `ActionDispatch::Request` so.
+- **Identities kept as holders:** railties, `ActiveSupport::Deprecation` (the application's
+  `deprecators.behavior = :silence` must reach `ActiveRecord.deprecator`). `initialize!` publishes
+  the application, so every request's process reads its state without copying it.
 
-It boots; the middleware stack it builds isn't served yet.
+`app.rb` builds the same 18 middlewares as CRuby and serves `/ping` through them
+(`zsh test/rails/run.sh` doesn't run it yet: it needs railties' `-I`).
+
+### Rack's response idioms
+
+Middlewares change the response they pass on through aliases: `_, headers, _ = response =
+@app.call(env)`, then `headers[k] = v` and `response` returned (Rack::Runtime, ContentLength). A
+destructured array whose variable is then only read, or written at a literal index, is read back
+from its parts (`Desugar.alias_destructured`), so a change to `headers` shows in `response`. A
+repeated target (`_, _, body`) and a target assigned again (`body = BodyProxy.new(body)`) get slots
+of their own. `response << BodyProxy.new(response.pop)` evaluates the argument first, as an argument
+that changes its receiver's variable always is. Two names for one array (`returned = response =
+x`, then `response.pop`) still aren't one array.
 
 ## Not yet
 

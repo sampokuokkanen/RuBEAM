@@ -53,6 +53,7 @@ defmodule Corundum.Native.Files do
   defp file_call("File", n, [p]) when n in ["exist?", "exists?"], do: File.exists?(p)
   defp file_call("File", "file?", [p]), do: File.regular?(p)
   defp file_call("File", "directory?", [p]), do: File.dir?(p)
+  defp file_call("File", "symlink?", [p]), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
   defp file_call("File", "readable?", [p]), do: match?({:ok, %{access: a}} when a in [:read, :read_write], File.stat(p))
   defp file_call("File", "writable?", [p]), do: match?({:ok, %{access: a}} when a in [:write, :read_write], File.stat(p))
   defp file_call("File", "size", [p]), do: stat!(p).size

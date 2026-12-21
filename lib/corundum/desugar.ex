@@ -27,7 +27,7 @@ defmodule Corundum.Desugar do
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
   def run(%{"type" => "def_node", "name" => n} = d) when not is_map_key(d, "__named"),
-    do: run(d |> Map.put("__named", true) |> Map.update!("body", &own_name(&1, n)))
+    do: run(d |> Map.put("__named", true) |> Map.update!("body", &(&1 |> own_name(n) |> setter_tail())))
 
   # `conn.query_cache ||= v` -> `conn.query_cache || (conn.query_cache = v)`
   # (and `&&=`), for a receiver that's safe to evaluate twice (a variable, or a
@@ -43,8 +43,7 @@ defmodule Corundum.Desugar do
     write = %{"type" => "call_node", "receiver" => r, "name" => wn, "block" => nil, "line" => l,
               "arguments" => %{"type" => "arguments_node", "arguments" => [v], "line" => l}}
 
-    paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => [write], "line" => l}}
-    run(%{"type" => if(t == "call_or_write_node", do: "or_node", else: "and_node"), "left" => read, "right" => paren, "line" => l})
+    run(%{"type" => if(t == "call_or_write_node", do: "or_node", else: "and_node"), "left" => read, "right" => setter_value(write), "line" => l})
   end
 
   # `self.select_values |= fields` -> `self.select_values = select_values | fields`,
@@ -531,6 +530,14 @@ defmodule Corundum.Desugar do
   # `walk = ->(t) { … walk.call(x) … }`: a block captures values, and walk has
   # none yet when the lambda is made. It's made by a function given itself:
   #     walk = (mk = ->(mk2) { ->(t) { me = mk2.call(mk2); … me.call(x) … } }; mk.call(mk))
+  # `a = x.y = v`, `@root = paths.path = v`: see setter_value
+  def run(%{"type" => "local_variable_write_node", "value" => %{"type" => "call_node"} = v} = w) when not is_map_key(w, "__set"),
+    do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
+
+  def run(%{"type" => t, "value" => %{"type" => "call_node"} = v} = w)
+      when t in ~w(instance_variable_write_node class_variable_write_node constant_write_node constant_path_write_node) and not is_map_key(w, "__set"),
+      do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
+
   def run(%{"type" => "local_variable_write_node", "name" => x, "value" => v} = w) do
     v = with %{} = blk <- lambda_block(v), true <- reads?(blk["body"], x), false <- changed_local?(blk["body"], x) do
       l = w["line"]
@@ -554,10 +561,49 @@ defmodule Corundum.Desugar do
     %{w | "value" => run(v)}
   end
 
+  # `p(x.y = 5)`: an argument's value too (see setter_value)
+  def run(%{"type" => "call_node", "arguments" => %{"arguments" => [_ | _] = as} = args} = c) when not is_map_key(c, "__set") do
+    as2 = Enum.map(as, &setter_value/1)
+    c = Map.put(c, "__set", true)
+    run(if(as2 == as, do: c, else: %{c | "arguments" => %{args | "arguments" => as2}}))
+  end
+
   def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
 
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
+
+  # `x.y = v` is v, whatever `y=` returns (Rails::Paths::Root#path= returns
+  # its paths hash). Where the value is used, `(t = v; x.y = t; t)`; a setter
+  # standing as a statement stays as it was, for the lowerings that match it.
+  defp setter_value(%{"type" => "call_node", "name" => name, "receiver" => r, "block" => nil,
+                      "arguments" => %{"arguments" => [arg]} = args} = c)
+       when r != nil and is_map(arg) do
+    if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*=\z/, name) and arg["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"] do
+      l = c["line"]
+
+      if pure?(arg) do
+        %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [c, arg]}}
+      else
+        t = "__set_#{System.unique_integer([:positive])}"
+        read = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
+        assign = %{"type" => "local_variable_write_node", "name" => t, "value" => arg, "line" => l, "__set" => true}
+        call = %{c | "arguments" => %{args | "arguments" => [read]}}
+        %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [assign, call, read]}}
+      end
+    else
+      c
+    end
+  end
+
+  defp setter_value(n), do: n
+
+  # a method's value is its last expression's
+  defp setter_tail(%{"type" => "statements_node", "body" => [_ | _] = b} = s),
+    do: %{s | "body" => List.update_at(b, -1, &setter_value/1)}
+
+  defp setter_tail(%{"type" => "call_node"} = c), do: setter_value(c)
+  defp setter_tail(other), do: other
 
   # reading it twice is the same as once
   defp pure?(%{"type" => t}) when t in ~w(local_variable_read_node instance_variable_read_node class_variable_read_node
@@ -660,16 +706,58 @@ defmodule Corundum.Desugar do
 
   defp alias_destructured([%{"type" => "multi_write_node", "rest" => nil, "lefts" => lefts,
                               "value" => %{"type" => "local_variable_write_node", "name" => r}} = st | rest] = all) do
+    # `_, headers, _ = r`: a repeated target takes the last value, so the
+    # earlier ones get names of their own, for r's reads
+    {lefts, _} =
+      lefts
+      |> Enum.with_index()
+      |> Enum.map_reduce(nil, fn
+        {%{"type" => "local_variable_target_node", "name" => t} = l, i}, acc ->
+          if Enum.any?(Enum.drop(lefts, i + 1), &(&1["name"] == t)), do: {%{l | "name" => "__dup#{i}_#{t}"}, acc}, else: {l, acc}
+
+        {l, _}, acc ->
+          {l, acc}
+      end)
+
+    st = %{st | "lefts" => lefts}
     targets = for %{"type" => "local_variable_target_node", "name" => t} <- lefts, do: t
 
-    if length(targets) == length(lefts) and targets != [] and aliasable?(rest, r) do
-      [st | Enum.map(rest, &alias_reads(&1, r, targets))]
+    # a target assigned again (`body = BodyProxy.new(body)`) doesn't change
+    # r: r's slot is a variable of its own, a copy of the target's value. One
+    # also changed in place could be either: not aliased
+    written = Enum.filter(targets, &written?(rest, &1))
+    slots = Enum.map(Enum.with_index(targets), fn {t, i} -> if t in written, do: "__slot#{i}_#{t}", else: t end)
+
+    if length(targets) == length(lefts) and targets != [] and not Enum.any?(written, &changed_in_place?(rest, &1)) and
+         aliasable?(rest, r) do
+      l = st["line"]
+
+      copies =
+        for {t, sl} <- Enum.zip(targets, slots), t != sl,
+            do: %{"type" => "local_variable_write_node", "name" => sl, "line" => l, "value" => %{"type" => "local_variable_read_node", "name" => t, "line" => l}}
+
+      [st | copies] ++ Enum.map(rest, &alias_reads(&1, r, slots))
     else
       [hd(all) | alias_destructured(rest)]
     end
   end
 
   defp alias_destructured([st | rest]), do: [st | alias_destructured(rest)]
+
+  defp changed_in_place?(%{"type" => t}, _n) when t in ~w(def_node class_node module_node), do: false
+
+  defp changed_in_place?(%{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => n}, "name" => m} = c, n),
+    do: Corundum.Mutation.mutator?(m) or m == "[]=" or changed_in_place?(Map.delete(c, "receiver"), n)
+
+  defp changed_in_place?(%{"type" => _} = node, n), do: Enum.any?(Map.values(node), &changed_in_place?(&1, n))
+  defp changed_in_place?(list, n) when is_list(list), do: Enum.any?(list, &changed_in_place?(&1, n))
+  defp changed_in_place?(_, _n), do: false
+
+  defp written?(%{"type" => t}, _n) when t in ~w(def_node class_node module_node), do: false
+  defp written?(%{"type" => t, "name" => n}, n) when t not in ["local_variable_read_node", "call_node"], do: true
+  defp written?(%{"type" => _} = node, n), do: Enum.any?(Map.values(node), &written?(&1, n))
+  defp written?(list, n) when is_list(list), do: Enum.any?(list, &written?(&1, n))
+  defp written?(_, _n), do: false
 
   # every later use of r is a read or `r[literal] = x`
   defp aliasable?(stmts, r), do: not Enum.any?(List.wrap(stmts), &other_use?(&1, r))

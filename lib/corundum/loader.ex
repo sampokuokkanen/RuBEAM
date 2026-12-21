@@ -233,6 +233,12 @@ defmodule Corundum.Loader do
   # everybody's (each change of a persistent term scans every process's heap)
   defp files, do: Process.get(:corundum_files) || :persistent_term.get(:corundum_files, %{})
 
+  @doc "Is a feature (`require`'s name: \"active_support/all\") one of the program's files?"
+  def loaded?(name) do
+    suffix = "/" <> String.replace_suffix(name, ".rb", "") <> ".rb"
+    not String.starts_with?(name, ".") and Enum.any?(Map.values(files()), &(is_binary(&1) and String.ends_with?(&1, suffix)))
+  end
+
   @doc "The gem file a file of decode_line names (a patch's appended code has its own name)"
   def gem_file(file), do: String.replace_suffix(file, @patch_suffix, "")
 
@@ -1034,6 +1040,10 @@ defmodule Corundum.Loader do
 
   defp mentioned_names(%{"type" => "call_node", "receiver" => nil, "name" => n} = node, acc) when n in ["caller", "caller_locations"],
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, n))
+
+  # `Thread.each_caller_location { |loc| }` (ActionDispatch's route source locations)
+  defp mentioned_names(%{"type" => "call_node", "name" => "each_caller_location"} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "caller_locations"))
 
   defp mentioned_names(%{"type" => "constant_read_node", "name" => c} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, c))

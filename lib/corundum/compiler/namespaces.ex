@@ -421,6 +421,23 @@ defmodule Corundum.Compiler.Namespaces do
     end)
   end
 
+  # the names that `super` calls in a method are pinned to (an alias's copy)
+  defp pinned_supers(%{"type" => t, "__super_name" => n}) when t in ["super_node", "forwarding_super_node"], do: [n]
+  defp pinned_supers(%{"type" => t}) when t in ~w(def_node class_node module_node), do: []
+  defp pinned_supers(%{} = n), do: Enum.flat_map(Map.values(n), &pinned_supers/1)
+  defp pinned_supers(list) when is_list(list), do: Enum.flat_map(list, &pinned_supers/1)
+  defp pinned_supers(_), do: []
+
+  # a pinned super into an included module's method that the class keeps as
+  # __super_<name>
+  defp rewrite_pinned_super(%{"type" => t, "__super_name" => n} = node, copies, fwd) when t in ["super_node", "forwarding_super_node"] and is_map_key(copies, n),
+    do: rewrite_super(node, "__super_" <> n, fwd)
+
+  defp rewrite_pinned_super(%{"type" => t} = node, _copies, _fwd) when t in ~w(def_node class_node module_node), do: node
+  defp rewrite_pinned_super(%{} = node, copies, fwd), do: Map.new(node, fn {k, v} -> {k, rewrite_pinned_super(v, copies, fwd)} end)
+  defp rewrite_pinned_super(list, copies, fwd) when is_list(list), do: Enum.map(list, &rewrite_pinned_super(&1, copies, fwd))
+  defp rewrite_pinned_super(other, _copies, _fwd), do: other
+
   @doc false
   def super_to_call(%{"parameters" => ps} = d, target) do
     %{d | "body" => rewrite_super(d["body"], target, forwarded_args(ps))}
@@ -658,15 +675,23 @@ defmodule Corundum.Compiler.Namespaces do
               d <- Map.get(table, full, []), d["type"] == "def_node", not MapSet.member?(own_s, d["name"]),
               do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
 
-        %{c | "body" => %{b | "body" => body ++ added}}
+        # (and the modules it includes, for its ancestors: its methods have them
+        # copied in already)
+        mod_includes = Map.get(minc, c["name"], []) |> Enum.reverse() |> Enum.flat_map(&trans.(trans, &1, [c["name"]])) |> Enum.uniq()
+        Map.put(%{c | "body" => %{b | "body" => body ++ added}}, "__includes", mod_includes)
 
       %{"type" => "class_node", "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
         own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
 
         # an own method calling `super` into an included module's version of it:
         # that version is kept as __super_<name>, and the super calls go there
+        # (and an alias of it ahead of the own method, whose super names it:
+        # Request's `alias raw_request_method request_method`)
         supers =
           for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- body, calls_super?(d["body"]), into: MapSet.new(), do: n
+
+        supers =
+          for %{"type" => "def_node", "receiver" => nil} = d <- body, n <- pinned_supers(d["body"]), MapSet.member?(own, n), into: supers, do: n
 
         super_mods =
           for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} = inc <- body,
@@ -691,7 +716,10 @@ defmodule Corundum.Compiler.Namespaces do
 
         body =
           Enum.map(body, fn
-            %{"type" => "def_node", "receiver" => nil, "name" => n} = d when is_map_key(super_copies, n) -> super_to_call(d, "__super_" <> n)
+            %{"type" => "def_node", "receiver" => nil, "name" => n} = d ->
+              d = %{d | "body" => rewrite_pinned_super(d["body"], super_copies, forwarded_args(d["parameters"]))}
+              if is_map_key(super_copies, n), do: super_to_call(d, "__super_" <> n), else: d
+
             st -> st
           end) ++ Enum.concat(Map.values(super_copies))
 
@@ -927,7 +955,7 @@ defmodule Corundum.Compiler.Namespaces do
         _ -> c
       end
 
-    full = qualify(path_name(c["constant_path"]) || c["name"], lex)
+    full = qualify(path_name(c["constant_path"]) || c["name"], if(rooted?(c["constant_path"]), do: [], else: lex))
     {inner, body} = split_body(c["body"], [full | lex])
     # where the definition runs: from here on the class is among its
     # superclass's subclasses (see Class#subclasses)
@@ -981,7 +1009,7 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   defp module(m, lex) do
-    full = qualify(path_name(m["constant_path"]) || m["name"], lex)
+    full = qualify(path_name(m["constant_path"]) || m["name"], if(rooted?(m["constant_path"]), do: [], else: lex))
     lex = [full | lex]
     stmts = m["body"] |> body_list() |> static_branches() |> locals_to_consts()
 
@@ -1672,6 +1700,12 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   def path_name(_), do: nil
+
+  # `class ::A::B` (written so inside another module, or made by a hoisted
+  # load hook): named from the top, whatever encloses it
+  defp rooted?(%{"type" => "constant_path_node", "parent" => nil}), do: true
+  defp rooted?(%{"type" => "constant_path_node", "parent" => p}), do: rooted?(p)
+  defp rooted?(_), do: false
 
   defp body_list(nil), do: []
   defp body_list(%{"type" => "statements_node", "body" => b}), do: unfold_defs(b)

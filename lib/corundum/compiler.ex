@@ -1882,7 +1882,7 @@ defmodule Corundum.Compiler do
 
   # `yield x`: the block may change x (see the yield_node compilation)
   defp assigned(%{"type" => "yield_node", "arguments" => %{"arguments" => args}} = node) do
-    for %{"type" => t} = a <- args, t in ["local_variable_read_node", "instance_variable_read_node"], into: assigned_children(node),
+    for %{"type" => t} = a <- args, t in ["local_variable_read_node", "instance_variable_read_node", "self_node"], into: assigned_children(node),
       do: if(t == "local_variable_read_node", do: a["name"], else: "__self__")
   end
 
@@ -2755,10 +2755,21 @@ defmodule Corundum.Compiler do
     {quote(do: unquote(cur) || unquote(ivar_put_or(n["name"], q, q))), ctx}
   end
 
+  # (a value that changes self, `@app ||= begin config.middleware = …; … end` in
+  # Rails::Engine#app, is `@app || (@app = …)`: inside an Elixir `||` its
+  # changes to self would be lost)
   defp node("instance_variable_or_write_node", n, ctx) do
-    {cur, ctx} = node("instance_variable_read_node", n, ctx)
-    {q, ctx} = c(n["value"], ctx)
-    set_ivar(n["name"], quote(do: unquote(cur) || unquote(q)), ctx)
+    if MapSet.member?(assigned(n["value"]), "__self__") do
+      l = n["line"]
+      read = %{"type" => "instance_variable_read_node", "name" => n["name"], "line" => l}
+      write = %{"type" => "instance_variable_write_node", "name" => n["name"], "value" => n["value"], "line" => l}
+      paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
+      c(%{"type" => "or_node", "left" => read, "right" => paren, "line" => l}, ctx)
+    else
+      {cur, ctx} = node("instance_variable_read_node", n, ctx)
+      {q, ctx} = c(n["value"], ctx)
+      set_ivar(n["name"], quote(do: unquote(cur) || unquote(q)), ctx)
+    end
   end
 
   defp node("__const_mutate", n, ctx) do
@@ -3206,7 +3217,11 @@ defmodule Corundum.Compiler do
          Regex.match?(~r/\A[a-z_]\w*\z/, attr) and
          # class-level state through any setter; an object's only through a plain
          # attr_accessor (a custom `root=` on a shared Nokogiri node does more)
-         ((rr != nil and rr["type"] in ~w(constant_read_node constant_path_node) and setter_known?(ctx, attr)) or
+         # (of the class itself when it's known: some other class's `config=`
+         # isn't ActiveRecord::Encryption's, whose mattr_reader :config goes
+         # back through write_through)
+         ((rr != nil and rr["type"] in ~w(constant_read_node constant_path_node) and
+             (if class_receiver(rr, ctx) != nil, do: static_smethod(rr, attr <> "=", ctx) != nil, else: setter_known?(ctx, attr))) or
             ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr) and
                own_attr_setter?(ctx, rr, attr))) do
       l = n["line"]
@@ -3414,7 +3429,13 @@ defmodule Corundum.Compiler do
   defp node("yield_node", %{"arguments" => %{"arguments" => [_ | _] = args}} = n, ctx)
        when not is_map_key(n, "__yb") and ctx.method != nil do
     plain = Enum.all?(args, &(&1["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node", "forwarding_arguments_node"]))
-    assignable = for {%{"type" => t} = a, i} <- Enum.with_index(args), t in ["local_variable_read_node", "instance_variable_read_node"], do: {a, i}
+    # (and self, where self can be rebound: `yield(self) if block_given?` in an
+    # initialize, ActionDispatch::MiddlewareStack.new { |m| m.use X })
+    self_ok? = ctx.kind == :instance and (ctx.init? or ctx.mut?) and not ctx.in_block
+
+    assignable =
+      for {%{"type" => t} = a, i} <- Enum.with_index(args),
+          t in ["local_variable_read_node", "instance_variable_read_node"] or (t == "self_node" and self_ok?), do: {a, i}
 
     if plain and assignable != [] do
       l = n["line"]
@@ -3424,8 +3445,11 @@ defmodule Corundum.Compiler do
       writes =
         for {a, i} <- assignable do
           pick = %{"type" => "__yb_pick", "id" => id, "i" => i, "cur" => a, "line" => l}
-          type = if a["type"] == "local_variable_read_node", do: "local_variable_write_node", else: "instance_variable_write_node"
-          %{"type" => type, "name" => a["name"], "value" => pick, "line" => l}
+          case a["type"] do
+            "self_node" -> %{"type" => "__self_write", "value" => pick, "line" => l}
+            "local_variable_read_node" -> %{"type" => "local_variable_write_node", "name" => a["name"], "value" => pick, "line" => l}
+            _ -> %{"type" => "instance_variable_write_node", "name" => a["name"], "value" => pick, "line" => l}
+          end
         end
 
       stmts =
@@ -3460,13 +3484,21 @@ defmodule Corundum.Compiler do
      end, ctx}
   end
 
+  # self as the block left it (see yield_node)
+  defp node("__self_write", %{"value" => v}, ctx) do
+    {q, ctx} = c(v, ctx)
+    {quote(do: rb_self = unquote(q)), ctx}
+  end
+
   defp node("__yb_pick", %{"id" => id, "i" => i, "cur" => cur}, ctx) do
     {q, ctx} = c(cur, ctx)
 
     {quote do
+       # (a block taking fewer parameters than it's given (`yield(v, klass)`
+       # to `do |v|`) hands back only those: the others are as they were)
        case Process.get({:corundum_ybv, unquote(id)}) do
-         nil -> unquote(q)
-         vals -> Enum.at(vals, unquote(i))
+         vals when is_list(vals) and length(vals) > unquote(i) -> Enum.at(vals, unquote(i))
+         _ -> unquote(q)
        end
      end, ctx}
   end
@@ -4767,15 +4799,41 @@ defmodule Corundum.Compiler do
             do: {[quote(do: Process.put(:corundum_sbox, {unquote(ref), rb_self}))], [quote(do: Process.delete(:corundum_sbox))]},
             else: {[], []}
 
-        block([
-          quote(do: unquote(ref) = make_ref()),
-          quote(do: Process.put(unquote(ref), unquote(tup(vars))))
-        ] ++ tell ++ [
-          quote(do: unquote(r) = unquote(with_break_only(call, tag, on_break)))
-        ] ++ told ++ [
-          quote(do: unquote(tup(vars)) = Process.delete(unquote(ref))),
-          r
-        ])
+        # (a call that is itself `rb_self = …`, a `super` into initialize: the
+        # self it returns is the one that counts, not the box's, taken before
+        # it: InheritableOptions' `super() { |h, k| @parent._get(k) }`)
+        self_call =
+          case call do
+            {:=, _, [{:rb_self, _, _}, rhs]} -> rhs
+            {:__block__, _, [{:=, _, [{:rb_self, _, _}, rhs]}, nil]} -> rhs
+            _ -> nil
+          end
+
+        case {self_call, "__self__" in names} do
+          {rhs, true} when rhs != nil ->
+            s = tmp()
+
+            block([
+              quote(do: unquote(ref) = make_ref()),
+              quote(do: Process.put(unquote(ref), unquote(tup(vars))))
+            ] ++ tell ++ [
+              quote(do: unquote(s) = unquote(with_break_only(rhs, tag, on_break)))
+            ] ++ told ++ [
+              quote(do: unquote(tup(vars)) = Process.delete(unquote(ref))),
+              quote(do: rb_self = unquote(s))
+            ])
+
+          _ ->
+            block([
+              quote(do: unquote(ref) = make_ref()),
+              quote(do: Process.put(unquote(ref), unquote(tup(vars))))
+            ] ++ tell ++ [
+              quote(do: unquote(r) = unquote(with_break_only(call, tag, on_break)))
+            ] ++ told ++ [
+              quote(do: unquote(tup(vars)) = Process.delete(unquote(ref))),
+              r
+            ])
+        end
     end
   end
 
@@ -4847,6 +4905,11 @@ defmodule Corundum.Compiler do
   defp unresolved_calls(%{} = n, ctx), do: n |> Types.children() |> Enum.flat_map(&unresolved_calls(&1, ctx))
   defp unresolved_calls(list, ctx) when is_list(list), do: Enum.flat_map(list, &unresolved_calls(&1, ctx))
   defp unresolved_calls(_, _ctx), do: []
+
+  # (`include`/`extend`/`prepend` in a block change whatever class the block
+  # runs on: `ActiveSupport.on_load(:action_controller) { include X }` is run
+  # with ActionController::Base as self)
+  defp resolvable?(name, _ctx) when name in ["include", "extend", "prepend"], do: false
 
   defp resolvable?(name, ctx) do
     name in @kernel_names or Map.has_key?(ctx.top, name) or
@@ -5127,6 +5190,7 @@ defmodule Corundum.Compiler do
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
     bq = bq || nil
     kw = kw || nil
+    {args_pre, aq, kw, bq} = if n["__recv"] == nil, do: args_first(n, aq, kw, bq), else: {[], aq, kw, bq}
     recv = n["receiver"]
     {rq, ctx} = if recv == nil, do: {self_var(), ctx}, else: c(n["__recv"] || recv, ctx)
 
@@ -5376,6 +5440,7 @@ defmodule Corundum.Compiler do
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
     done = (core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
+    done = if args_pre == [], do: done, else: block(args_pre ++ [done])
 
     case orig do
       {o, q} -> {block([quote(do: unquote(o) = unquote(q)), done]), ctx}
@@ -6491,11 +6556,28 @@ defmodule Corundum.Compiler do
     {rq, ctx} = c(n["receiver"], ctx)
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
+    {pre, aq, kw, bq} = args_first(n, aq, kw, bq)
     mut = with_break(quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq))), tag)
     ret = tmp()
     {upd, ctx} = rebind_receiver(n["receiver"], n["name"], mut, n, ctx, ret)
-    {block([upd, ret]), ctx}
+    {block(pre ++ [upd, ret]), ctx}
   end
+
+  # `response << BodyProxy.new(response.pop)`: an argument that changes the
+  # receiver's variable is evaluated first, so the call gets the receiver as
+  # the argument left it (Ruby's receiver is the object, changed in place)
+  defp args_first(%{"receiver" => %{"type" => "local_variable_read_node", "name" => l}} = n, aq, kw, bq) do
+    # (the block stays in the call: a block that breaks is compiled inside
+    # the call's break box)
+    if MapSet.member?(assigned(n["arguments"]), l) do
+      {pre, aq, kw, nil} = once(aq, kw, nil)
+      {pre, aq, kw, bq}
+    else
+      {[], aq, kw, bq}
+    end
+  end
+
+  defp args_first(_n, aq, kw, bq), do: {[], aq, kw, bq}
 
   # A holder (Corundum.Holder) changes in place and a call hands back the same
   # handle: nothing to store back, which skips reading and comparing its state.
@@ -6857,7 +6939,7 @@ defmodule Corundum.Compiler do
       ctx.init? or (name == "initialize" and ctx.kind == :instance) ->
         case Enum.find(chain(ctx, info.sup), &Map.has_key?(&1.methods, "initialize")) do
           nil ->
-            {quote(do: rb_self = RT.super_default_init(env(), rb_self, unquote(info.sup), unquote(aq), unquote(kw))), ctx}
+            {quote(do: rb_self = RT.super_default_init(env(), rb_self, unquote(info.sup), unquote(aq), unquote(kw), unquote(bq))), ctx}
 
           owner ->
             {quote(do: rb_self = unquote(owner.mod).rb_initialize(rb_self, unquote(aq), unquote(kw), unquote(bq))), ctx}

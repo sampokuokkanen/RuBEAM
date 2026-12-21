@@ -1062,8 +1062,11 @@ defmodule Corundum.Runtime do
         {nil, Corundum.Holder.put(outer, iv, new), :mutated}
 
       # a reader method_missing answers (Rails::Railtie::Configuration's
-      # `config.action_dispatch`): back through the writer it answers too
-      I.user_method(outer, r, env.program, true) == nil and I.user_method(outer, "method_missing", env.program, true) != nil ->
+      # `config.action_dispatch`): back through the writer it answers too.
+      # (Not a builtin every object has, which method_missing never sees:
+      # `dup.concat(…)` changed a new object. NilClass's are Object's, and a few.)
+      I.user_method(outer, r, env.program, true) == nil and I.user_method(outer, "method_missing", env.program, true) != nil and
+          not Corundum.MethodTables.responds?("NilClass", r) ->
         if kind == :maybe and I.call(outer, r, [], nil, nil, env) === new do
           {nil, outer, :same}
         else
@@ -1228,6 +1231,11 @@ defmodule Corundum.Runtime do
   def hash(pairs), do: {:hash, Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)}
 
   def hash_merge(pairs, {:hash, other}), do: Enum.reduce(other, pairs, fn {k, v}, acc -> Values.h_put(acc, k, v) end)
+  # `**options` of a hash with a default, or of a Hash subclass's instance: its entries
+  def hash_merge(pairs, {:dhash, other, _}), do: hash_merge(pairs, {:hash, other})
+  def hash_merge(pairs, %Obj{ivars: %{__value__: v}}) when elem(v, 0) in [:hash, :dhash], do: hash_merge(pairs, v)
+  def hash_merge(pairs, nil), do: pairs
+  def hash_merge(_pairs, other), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
 
   # Block argument normalisation (procs are lenient; auto-splat a single array).
   def arg1([x | _]), do: x
@@ -1325,6 +1333,26 @@ defmodule Corundum.Runtime do
 
   # --- objects -----------------------------------------------------------
   def default_init(env, obj, args, kw), do: I.default_init(obj, args, kw, env)
+
+  def super_default_init(env, self, sup, args, kw, nil), do: super_default_init(env, self, sup, args, kw)
+
+  # `super() { |h, k| @parent[k] }` in a Hash subclass's initialize
+  # (ActiveSupport::InheritableOptions): the block is the hash's default, and
+  # what the hash holds already stays
+  def super_default_init(env, %Obj{ivars: %{__value__: v} = iv} = self, sup, args, kw, blk) do
+    base = Corundum.Values.value_base(sup, env.program) || Corundum.Values.class_of(v)
+
+    new =
+      case {Corundum.Builtins.new_builtin(base, wk(args, kw || []), blk, env), v} do
+        {{:dhash, [], d}, {:hash, p}} -> {:dhash, p, d}
+        {{:dhash, [], d}, {:dhash, p, _}} -> {:dhash, p, d}
+        {n, _} -> n
+      end
+
+    %{self | ivars: Map.put(iv, :__value__, new)}
+  end
+
+  def super_default_init(env, self, sup, args, kw, _blk), do: super_default_init(env, self, sup, args, kw)
 
   # `super(str)` from a String/Array/Hash subclass's initialize: the builtin
   # initialize sets the wrapped value

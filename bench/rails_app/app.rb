@@ -8,6 +8,7 @@ require "action_controller/railtie"
 class BenchApp < Rails::Application
   config.root = __dir__
   config.eager_load = false
+  config.enable_reloading = false
   config.secret_key_base = "x" * 64
   config.logger = Logger.new(nil)
   config.hosts.clear
