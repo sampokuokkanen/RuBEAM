@@ -1313,6 +1313,30 @@ defmodule CompilerTest do
     assert out == "Foo\n\"A!\"\n6\n6\n6\n:a\n6\n6\nfalse\n"
   end
 
+  test "a bare super() in a Hash subclass, class methods of core classes, and calls on objects of unknown class" do
+    {out, _} =
+      run_source("""
+      class Opts < Hash
+        def initialize(c = nil)
+          c.nil? ? super() : super(c)
+        end
+      end
+      o = Opts.new
+      o[:a] = 1
+      class Counter
+        def initialize = @n = 0
+        def bump(by) = @n += by
+        def n = @n
+      end
+      def twice(c) = (c.bump(1); c.bump(2); c)
+      t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      x = [1, 2].sum.to_s.dup
+      p o, Opts.new.size, twice(Counter.new).n, t.is_a?(Float), x.upcase
+      """)
+
+    assert out == "{a: 1}\n0\n3\ntrue\n\"3\"\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

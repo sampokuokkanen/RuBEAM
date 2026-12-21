@@ -8,6 +8,8 @@ module ActionDispatch
   class Response
     include Corundum::Holder
 
+    # (typed, so @headers stays a Rack::Headers and its calls compile direct)
+    #: (Rack::Headers) -> void
     def __headers=(value)
       @headers = value
     end

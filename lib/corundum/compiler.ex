@@ -5260,7 +5260,7 @@ defmodule Corundum.Compiler do
       end)
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
-    done = core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow
+    done = (core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
 
     case orig do
       {o, q} -> {block([quote(do: unquote(o) = unquote(q)), done]), ctx}
@@ -5346,7 +5346,7 @@ defmodule Corundum.Compiler do
             Enum.find_value(chain(ctx, c), fn info -> info.methods[n] end)
           end
           |> Enum.all?(fn
-            %{"line" => l} -> match?({f, _} when is_binary(f), Corundum.Loader.decode_line(l)) and String.ends_with?(elem(Corundum.Loader.decode_line(l), 0), "active_support/core_ext/object/blank.rb")
+            %{"line" => l} -> match?({f, _} when is_binary(f), Corundum.Loader.decode_line(l)) and String.ends_with?(Corundum.Loader.gem_file(elem(Corundum.Loader.decode_line(l), 0)), "active_support/core_ext/object/blank.rb")
             _ -> false
           end)
 
@@ -5608,6 +5608,42 @@ defmodule Corundum.Compiler do
   end
 
   defp core_read(_, _, _), do: nil
+
+  # An object calls its class module's function where the call is, not through
+  # RT.obj_value_mcall's apply (~70 ns a call). Done last, on the finished code:
+  # core_read and core_blank find the calls they rewrite by matching them.
+  defp obj_direct(q) do
+    Macro.prewalk(q, fn
+      {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]} = f, meta, [r, fun, ma, nm, aq, kw, bq | rest]} = call ->
+        if meta[:corundum_direct] do
+          call
+        else
+          # (evaluated once each, in the order the call evaluated them)
+          {binds, [r, aq, kw, bq]} =
+            Enum.map_reduce([r, aq, kw, bq], [], fn x, binds ->
+              if simple_q?(x), do: {x, binds}, else: (t = tmp(); {t, binds ++ [quote(do: unquote(t) = unquote(x))]})
+            end)
+            |> then(fn {items, binds} -> {binds, items} end)
+
+          mod = Macro.unique_var(:mod, __MODULE__)
+          direct = {{:., [], [mod, fun]}, [], [r, aq, kw, bq]}
+          fallback = {f, [corundum_direct: true] ++ meta, [r, fun, ma, nm, aq, kw, bq | rest]}
+
+          clauses = quote do
+            %Corundum.Obj{mod: unquote(mod)} when unquote(mod) != nil -> unquote(direct)
+            _ -> unquote(fallback)
+          end
+
+          block(binds ++ [{:case, [], [r, [do: clauses]]}])
+        end
+
+      x ->
+        x
+    end)
+  end
+
+  defp simple_q?(l) when is_list(l), do: Enum.all?(l, &(const_q?(&1) or var_q?(&1)))
+  defp simple_q?(x), do: const_q?(x) or var_q?(x)
 
   # the Ruby variables (and self) a block of generated code assigns
   defp rebound(q) do
@@ -6076,6 +6112,9 @@ defmodule Corundum.Compiler do
        else: dyn_call(ctx.classes[c].mod, :__new__, [aq, kw, bq])
   end
 
+  # (a name no core class has a compiled method of needs no look for one: RT.call_plain)
+  defp call_fun(ctx, name), do: if(MapSet.member?(ctx.ext_names, name), do: :call, else: :call_plain)
+
   # Zero-arg core methods inlined behind a type test; anything else (including
   # user classes, which can't reopen Integer) goes through generic dispatch.
   defp inline_core(name, r) do
@@ -6231,7 +6270,7 @@ defmodule Corundum.Compiler do
             quote do
               if unquote(guard),
                 do: unquote(fast),
-                else: RT.call(env(), unquote(r), unquote(name), [], nil, nil)
+                else: RT.unquote(call_fun(ctx, name))(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), [], nil, nil)
             end
         end
 
@@ -6240,7 +6279,7 @@ defmodule Corundum.Compiler do
           case unquote(r) do
             f when is_function(f, 1) -> f.(unquote(aq))
             %Corundum.Proc{body: {:compiled, f}} -> f.(unquote(aq))
-            _ -> RT.call(env(), unquote(r), "call", unquote(aq), nil, nil)
+            _ -> RT.unquote(call_fun(ctx, "call"))(env(), unquote(r), :call, "call", unquote(aq), nil, nil)
           end
         end
 
@@ -6248,10 +6287,10 @@ defmodule Corundum.Compiler do
       kw == nil and not Map.has_key?(@no_direct, name) ->
         if MapSet.member?(ctx.other_names, name),
           do: quote(do: RT.core_call_any(unquote(r), unquote(name), unquote(aq), unquote(bq), env())),
-          else: quote(do: RT.core_call(unquote(r), unquote(name), unquote(aq), unquote(bq), env()))
+          else: quote(do: RT.core_call(unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(bq), env()))
 
       true ->
-        quote(do: RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+        quote(do: RT.unquote(call_fun(ctx, name))(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
     end
   end
 

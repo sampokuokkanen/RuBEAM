@@ -45,6 +45,8 @@ and Corundum's own build; changed sources are noticed. `CORUNDUM_NO_CACHE=1` com
 | `CORUNDUM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
 | `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed, with totals by layer |
 | `CORUNDUM_PROFILE_CALLERS=<runs>` | with `CORUNDUM_PROFILE`: every call into the runtime, exactly counted, by callee, by caller and by pair, per run |
+| `CORUNDUM_PROFILE_RUBY=1` | with `CORUNDUM_PROFILE_CALLERS`: compiled Ruby functions counted too (how many runtime calls each Ruby call costs). Setting the trace takes seconds: run thousands of requests and normalize by a function called once per request |
+| `CORUNDUM_PROFILE_DUMP=f.bin` | with `CORUNDUM_PROFILE_CALLERS` or `CORUNDUM_PROFILE_CALLS`: the full counts (and times) as a binary term, for your own sums. Call times minus ~100 ns a traced call (calibrate against the untraced time) estimate each function's own cost |
 | `CORUNDUM_REDUCTIONS=<n>` | the reductions (BEAM work) of each thread, averaged over the last n: compares two builds on a busy machine, where timing can't |
 
 Compiled Ruby methods are functions of `Corundum.Prog.<hash>.C_<Class>`: `rb_x`/`prb_x` for an

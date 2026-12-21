@@ -20,6 +20,8 @@ defmodule Corundum.Loader do
   end
 
   # core classes that are shims: loaded when a program uses them without a require
+  # (a patch's appended code is a file of its own, named for the gem file)
+  @patch_suffix " (corundum patch)"
   @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "to_set" => "set",
@@ -176,7 +178,10 @@ defmodule Corundum.Loader do
       # library's are documentation (Rails has them, and its tests don't run them)
       opts = [offset: line_offset(path), signatures: not library?(path, load_path)]
       stmts = (replacement || read!(path)) |> Parser.parse!(path, opts) |> body()
-      stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> " (corundum patch)", opts) |> body() |> mark_patch()), else: stmts
+      # (the appended code's lines are its own file's, not the gem file's: its
+      # RBS comments are read from it, and its errors point at it)
+      patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
+      stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
       expand_stmts(stmts, path, load_path, MapSet.put(seen, path))
     end
   end
@@ -226,6 +231,24 @@ defmodule Corundum.Loader do
   # the table of files: this process's own while it loads a program, then
   # everybody's (each change of a persistent term scans every process's heap)
   defp files, do: Process.get(:corundum_files) || :persistent_term.get(:corundum_files, %{})
+
+  @doc "The gem file a file of decode_line names (a patch's appended code has its own name)"
+  def gem_file(file), do: String.replace_suffix(file, @patch_suffix, "")
+
+  @doc "The source a file of decode_line names was parsed from: a patch's, if it has one"
+  def source(file) do
+    if String.ends_with?(file, @patch_suffix) do
+      case Corundum.Native.patch(gem_file(file)) do
+        {_, appended} when is_binary(appended) -> {:ok, appended}
+        _ -> {:error, :enoent}
+      end
+    else
+      case Corundum.Native.patch(file) do
+        {replacement, _} when is_binary(replacement) -> {:ok, replacement}
+        _ -> File.read(file)
+      end
+    end
+  end
 
   @doc "A tagged line -> {file or nil for the main file, line}"
   def decode_line(l) when is_integer(l) and l >= @line_unit do

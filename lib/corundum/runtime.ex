@@ -39,6 +39,41 @@ defmodule Corundum.Runtime do
 
   def core_call(r, name, args, blk, env), do: value_call(r, name, args, nil, blk, env)
 
+  @doc """
+  core_call with the name's atom, which the compiler knows: Builtins then
+  skips turning the name into one (binary_to_existing_atom, ~35 ns a call)
+  """
+  def core_call(r, ma, name, args, blk, env) when is_binary(r) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.str_call(r, ma, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
+  def core_call(r, ma, name, args, blk, env) when is_list(r) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.arr_call(r, ma, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
+  def core_call(%Obj{mod: m} = r, _ma, name, args, blk, env) when m != nil, do: static_rest(env, r, name, args, nil, blk)
+  # (`Process.clock_gettime(…)`: the builtin, unless a method was defined at run time)
+  def core_call({:class, _} = r, ma, name, args, blk, env) do
+    cond do
+      is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), name) -> call(env, r, name, args, nil, blk)
+      name in ["new", "__orig_new"] -> I.no_user_method(r, name, args, nil, blk, env)
+      true -> Builtins.call(r, ma, name, args, blk, env)
+    end
+  end
+
+  def core_call(r, ma, name, args, blk, env) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.call(r, ma, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
   @doc "core_call for a name that's also a class method's or an attr_writer's"
   def core_call_any(r, name, args, blk, env) when is_binary(r), do: Builtins.str_call(r, name, args, blk, env)
   def core_call_any(r, name, args, blk, env) when is_list(r), do: Builtins.arr_call(r, name, args, blk, env)
@@ -252,6 +287,37 @@ defmodule Corundum.Runtime do
 
       {e, args} ->
         call_dyn(env, r, e, args, kw, blk)
+    end
+  end
+
+  @doc "call/6 with the name's atom, from the compiler (see core_call/6)"
+  def call(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
+  def call(env, {:class, _} = r, _ma, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
+
+  def call(env, r, ma, name, args, kw, blk) do
+    case core_dyn_call(env, r, name, args) do
+      nil ->
+        case ext(env, r, name) do
+          nil -> Builtins.call(r, ma, name, wk(args, kw), blk, env)
+          {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
+        end
+
+      {e, args} ->
+        call_dyn(env, r, e, args, kw, blk)
+    end
+  end
+
+  @doc """
+  call/7 for a name no core class has a compiled method of (the compiler knows
+  them all: Compiler.ext_names), so there's no extension to look for
+  """
+  def call_plain(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
+  def call_plain(env, {:class, _} = r, _ma, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
+
+  def call_plain(env, r, ma, name, args, kw, blk) do
+    case core_dyn_call(env, r, name, args) do
+      nil -> Builtins.call(r, ma, name, wk(args, kw), blk, env)
+      {e, args} -> call_dyn(env, r, e, args, kw, blk)
     end
   end
 
@@ -1203,6 +1269,10 @@ defmodule Corundum.Runtime do
     base = Corundum.Values.value_base(sup, env.program) || Corundum.Values.class_of(v)
     %{self | ivars: Map.put(iv, :__value__, Corundum.Builtins.new_builtin(base, wk(args, kw || []), nil, env))}
   end
+
+  # (`super()` in a Hash or Array subclass's initialize, as HashWithIndifferentAccess
+  # does: the builtin's constructor given nothing leaves the value as it is)
+  def super_default_init(_env, %Obj{ivars: %{__value__: _}} = self, _sup, [], nil), do: self
 
   def super_default_init(env, %Obj{} = self, sup, args, kw) do
     base = I.default_init(%Obj{class: sup}, args, kw, env)

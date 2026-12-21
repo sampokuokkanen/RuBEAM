@@ -523,6 +523,25 @@ been done so far:
   (`obj_value_mcall`, inlined core reads), and `Builtins.call` hands it on to the per-type
   functions, so those calls skip the conversion. Together, `/posts` 6–9% faster.
 
+- **What a call is known to need, decided when compiling.** Counted exactly, an empty action
+  (`head :ok`) ran 1,236 compiled Ruby functions and 5,100 runtime functions: the runtime calls,
+  not the Ruby code, were the time. Several layers did at run time what the compiler knows:
+  - the name's atom is passed to `RT.call`/`RT.core_call` too (not only `obj_value_mcall`);
+  - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
+    (`RT.call_plain`; the look, `ext`, was about 110 ns);
+  - a call on an object of a class the compiler can't tell calls the class module's function
+    where it is, not through `obj_value_mcall`'s `apply` (about 70 ns a call). It's applied to the
+    finished code, as `core_read` and `core_blank` find the calls they rewrite by matching them;
+  - `Process.clock_gettime(…)` and other builtin class methods go to `Builtins` directly, and a
+    bare `super()` in a Hash or Array subclass's `initialize` (HashWithIndifferentAccess) returns
+    the object instead of building an empty one to merge;
+  - a patch's RBS comments are read: an appended patch is a file of its own (its lines were the
+    gem file's, so its comments were looked for there). `Response#__headers=` declares
+    `Rack::Headers`, so `@headers` is typed and `@headers[k]` calls `Rack::Headers#[]` directly.
+
+  Reductions per request: empty action 14,348 → 13,662, `/posts/3` 38,343 → 36,691, `/posts`
+  55,031 → 52,650 (about 4–5%). Not timed: the machine's load average stayed above 9.
+
 - **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
   superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's
   `__ca_x_box` through the method cache, plus `==` and `superclass`. Records read several of these
@@ -766,7 +785,8 @@ Pure-Ruby stdlib pieces whose CRuby versions are C or rely on identity are shims
 
 A gem file that leans on aliasing can be patched without editing the gem:
 `shims/patches/<gem>/<file>.rb` replaces the file whose path ends in `lib/<gem>/<file>.rb`, and
-`<file>.after.rb` is appended to it. Besides the ActiveSupport and tzinfo ones above, three are for Loofah's stack: crass's parser
+`<file>.after.rb` is appended to it (as a file of its own, `<path> (corundum patch)`, in errors and
+for its RBS comments). Besides the ActiveSupport and tzinfo ones above, three are for Loofah's stack: crass's parser
 (`input.collect { ... input.consume ... }` inlined), Loofah's
 `const_set` of a mutated Set, and Loofah's per-document node decorators.
 

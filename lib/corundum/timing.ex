@@ -127,7 +127,7 @@ defmodule Corundum.Timing do
     Process.put(:traced, {:callers, tracer})
     ms = [{:_, [], [{:message, {:caller}}]}]
 
-    for m <- counted(), not String.starts_with?(Atom.to_string(m), ["Elixir.Corundum.Prog", "Elixir.Eval"]),
+    for m <- counted(), System.get_env("CORUNDUM_PROFILE_RUBY") != nil or not String.starts_with?(Atom.to_string(m), ["Elixir.Corundum.Prog", "Elixir.Eval"]),
         do: :erlang.trace_pattern({m, :_, :_}, ms, [:local])
 
     :erlang.trace(:all, true, [:call, {:tracer, tracer}])
@@ -143,8 +143,10 @@ defmodule Corundum.Timing do
     end
   end
 
+  # (:erlang.loaded, not :code.all_loaded: a program's class modules are loaded
+  # without the code server, which lists only the modules it loaded)
   defp counted do
-    for({m, _} <- :code.all_loaded(), String.starts_with?(Atom.to_string(m), ["Elixir.Corundum", "Elixir.Eval"]) and m != __MODULE__, do: m) ++
+    for(m <- :erlang.loaded(), String.starts_with?(Atom.to_string(m), ["Elixir.Corundum", "Elixir.Eval"]) and m != __MODULE__, do: m) ++
       [:persistent_term, :ets, Process, DBConnection.Holder]
   end
 
@@ -161,6 +163,7 @@ defmodule Corundum.Timing do
 
     rows = Enum.filter(rows, &(elem(&1, 1) > 0))
     total = rows |> Enum.map(&elem(&1, 2)) |> Enum.sum()
+    if d = System.get_env("CORUNDUM_PROFILE_DUMP"), do: File.write!(d, :erlang.term_to_binary(rows))
 
     # by layer: the program's own code, code eval'd at run time, the runtime's modules
     layer = fn {{m, _, _}, _, _} ->
@@ -214,6 +217,7 @@ defmodule Corundum.Timing do
     :erlang.trace(:all, false, [:call])
     send(tracer, {:report, self()})
     acc = receive do: ({:callers, acc} -> acc)
+    if d = System.get_env("CORUNDUM_PROFILE_DUMP"), do: File.write!(d, :erlang.term_to_binary(acc))
     n = String.to_integer(System.get_env("CORUNDUM_PROFILE_CALLERS"))
     short = fn
       {m, f, a} -> "#{m |> inspect() |> String.replace(~r/^Corundum\.Prog\.\w+\./, "")}.#{f}/#{a}"

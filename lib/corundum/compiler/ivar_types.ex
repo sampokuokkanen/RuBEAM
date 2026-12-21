@@ -454,7 +454,7 @@ defmodule Corundum.Compiler.IvarTypes do
         # (one line per key: a lookup copies only the line it asks for; a file
         # without RBS comments isn't kept)
         if :ets.insert_new(src, {{:file, file}, false}) do
-          with {:ok, b} <- File.read(file), {_, _} <- :binary.match(b, "#:") do
+          with {:ok, b} <- Corundum.Loader.source(file), {_, _} <- :binary.match(b, "#:") do
             b |> String.split("\n") |> Enum.with_index(1) |> Enum.each(fn {line, i} -> :ets.insert(src, {{file, i}, line}) end)
             :ets.insert(src, {{:file, file}, true})
           end
