@@ -1337,29 +1337,21 @@ defmodule CompilerTest do
     assert out == "{a: 1}\n0\n3\ntrue\n\"3\"\n"
   end
 
-  test "a core read at a site of unknown receiver: core values, objects, a missing method, a run-time redefinition" do
+  test "a method a core class gets at run time is found where the name takes the mutating protocol" do
+    # (Fake#none? changes self, so every `v.none?` hands back its receiver)
     {out, _} =
       run_source("""
       class Fake
         def initialize = @n = 0
         def none? = (@n += 1; true)
-        def swapcase = "fake"
-        def n = @n
       end
-      def probe(v) = [v.none?, v.swapcase]
-      def sw(v) = v.swapcase
-      def try_probe(v)
-        probe(v)
-      rescue NoMethodError
-        "no method"
-      end
-      f = Fake.new
-      p probe(f), [].none?, {a: 1}.has_value?(1), sw("aB"), try_probe("s")
-      String.define_method(:swapcase) { "redefined" }
-      p sw("aB")
+      def nn(v) = v.none?
+      p nn([1]), nn(Fake.new), {a: 1}.has_value?(1)
+      Array.define_method(:none?) { "redefined" }
+      p nn([1])
       """)
 
-    assert out == "[true, \"fake\"]\ntrue\ntrue\n\"Ab\"\n\"no method\"\n\"redefined\"\n"
+    assert out == "false\ntrue\ntrue\n\"redefined\"\n"
   end
 
   defp run_source(src) do

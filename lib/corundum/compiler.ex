@@ -5260,7 +5260,7 @@ defmodule Corundum.Compiler do
       end)
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
-    done = (core_read(call, name, slow, ctx) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
+    done = (core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
 
     case orig do
       {o, q} -> {block([quote(do: unquote(o) = unquote(q)), done]), ctx}
@@ -5531,14 +5531,12 @@ defmodule Corundum.Compiler do
   @core_reads %{"[]" => 1, "size" => 0, "length" => 0, "empty?" => 0, "key?" => 1, "has_key?" => 1, "member?" => 1, "include?" => 1, "fetch" => 2}
 
   # (arguments: receiver, fun, name as an atom, name, args, kw, block, …)
-  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, aq, nil, nil | _]}, name, slow, ctx)
-       when is_list(aq) do
-    spec = if is_map_key(@core_reads, name), do: [], else: spec_types(name, ctx)
-
+  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, aq, nil, nil | _]}, name, slow)
+       when is_map_key(@core_reads, name) and is_list(aq) do
     # (a receiver or argument read as a literal nil may be a variable not bound
     # yet, `coder = Coder.new { coder.dump(x) }`, which the slow path binds and
     # the fast one couldn't hand back)
-    if (length(aq) == @core_reads[name] or spec != []) and rq != nil and nil not in aq and Enum.all?(aq, &(not match?({:splat, _}, &1))) do
+    if length(aq) == @core_reads[name] and rq != nil and nil not in aq and Enum.all?(aq, &(not match?({:splat, _}, &1))) do
       {pre, [rt | args]} =
         Enum.map_reduce([rq | aq], [], fn q, pre ->
           if const_q?(q) or var_q?(q), do: {q, pre}, else: (t = tmp(); {t, pre ++ [quote(do: unquote(t) = unquote(q))]})
@@ -5557,8 +5555,6 @@ defmodule Corundum.Compiler do
 
       clauses =
         case {name, args} do
-          _ when spec != [] -> spec_clauses(name, args, kept, spec)
-
           {"[]", [k]} ->
             quote do
               {:hash, unquote(p)} ->
@@ -5604,50 +5600,14 @@ defmodule Corundum.Compiler do
         _ -> (unquote(res) = unquote(slow); {unquote(res), unquote_splicing(kept)})
       end
 
-      # (a speculated name may have been defined on a core class at run time:
-      # then every value takes the slow path, which finds it)
-      subject = if spec != [], do: quote(do: if(Corundum.CoreChanged.Mains.changed?(env().program.main), do: :__core_changed__, else: unquote(rt))), else: rt
-
       block(pre ++ [
-        quote(do: {unquote(res), unquote_splicing(kept)} = case(unquote(subject), do: unquote(clauses ++ other))),
+        quote(do: {unquote(res), unquote_splicing(kept)} = case(unquote(rt), do: unquote(clauses ++ other))),
         res
       ])
     end
   end
 
-  defp core_read(_, _, _, _), do: nil
-
-  # A method that core classes have and that changes nothing (`s.encoding`,
-  # `h.has_value?(v)`, `a.none?`), called where the receiver's class isn't
-  # known: on a String, Hash or Array it goes to that type's builtin, with
-  # the name's atom, without RT.obj_value_mcall and the write-back. Not for a
-  # name a compiled method of a core class, Object or Kernel has (`blank?`,
-  # `presence`), nor Object's own (`class`, `==`), nor one Builtins.call
-  # answers before the type's function.
-  @spec_types [{"String", :str_call}, {"Hash", :hsh_call}, {"Array", :arr_call}]
-  @spec_never ~w(clamp catch throw)
-
-  defp spec_types(name, ctx) do
-    if Corundum.Builtins.mutator?(name) or MapSet.member?(ctx.ext_names, name) or name in @spec_never or
-         Corundum.MethodTables.public_object?(name),
-       do: [],
-       else: for({c, f} <- @spec_types, Corundum.MethodTables.responds?(c, name), do: {c, f})
-  end
-
-  defp spec_clauses(name, args, kept, spec) do
-    x = Macro.unique_var(:x, __MODULE__)
-    ma = String.to_atom(name)
-
-    Enum.flat_map(spec, fn {c, f} ->
-      call = quote(do: {Corundum.Builtins.unquote(f)(unquote(x), unquote(ma), unquote(name), unquote(args), nil, env()), unquote_splicing(kept)})
-
-      case c do
-        "String" -> quote(do: (unquote(x) when is_binary(unquote(x)) -> unquote(call)))
-        "Array" -> quote(do: (unquote(x) when is_list(unquote(x)) -> unquote(call)))
-        "Hash" -> quote(do: ({:hash, _} = unquote(x) -> unquote(call)))
-      end
-    end)
-  end
+  defp core_read(_, _, _), do: nil
 
   # An object calls its class module's function where the call is, not through
   # RT.obj_value_mcall's apply (~70 ns a call). Done last, on the finished code:

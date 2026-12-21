@@ -213,10 +213,16 @@ defmodule Corundum.Runtime do
   def obj_value_mcall(r, _fun, _ma, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :class),
     do: mcall(env, r, name, args, kw, blk, pos)
 
-  def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, false, env),
-    do: {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
-
-  def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, true, env), do: builtin_mcall(env, r, ma, name, args, kw, blk, outs(pos, args))
+  # (a core value: a method a core class got at run time, `Array.define_method(:none?)`,
+  # comes first, as on the other call paths; it's called as a read)
+  # (the check inline, not core_dyn_call: this runs a few hundred times a request)
+  def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, mut?, env) do
+    case Corundum.CoreChanged.Mains.changed?(env.program.main) and core_dyn_send(env, r, name, args) do
+      {e, dargs} -> {call_dyn(env, r, e, dargs, kw, blk), r, outs(pos, args)}
+      _ when mut? -> builtin_mcall(env, r, ma, name, args, kw, blk, outs(pos, args))
+      _ -> {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
+    end
+  end
 
   # Interpreter.with_kw without the call when there are no keywords (most calls)
   @compile {:inline, wk: 2}
