@@ -985,6 +985,16 @@ route. It boots through railties' initializers. What railties needs that a scrip
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
   something are reopenings of the class that runs them, placed after its definition (`Lower`).
   Cookies, flash and the permissions policy reach `ActionDispatch::Request` so.
+- **Callbacks run inside their target** (`shims/patches/active_support/callbacks.after.rb`):
+  master runs each through a lambda given the target, which here would change a copy. Symbol
+  callbacks are `send`s on self, blocks `instance_exec`s, callback objects get self. Each chain's
+  plan (master's callback sequence, with each callback's scope and how to call it) is built when
+  the chain is stored, at boot; a request only walks it, which took the `Executor` from 78 to
+  31 µs. An around callback that changes the object and also yields to callbacks that change it
+  keeps only its own changes.
+- **The executor's hook state is a cell** (`active_support/execution_wrapper.after.rb`): run
+  hooks store what `hook.run` returned for the complete hooks in a hash on the wrapper, changed in
+  place; on a copy, complete hooks never ran.
 - **Identities kept as holders:** railties, `ActiveSupport::Deprecation` (the application's
   `deprecators.behavior = :silence` must reach `ActiveRecord.deprecator`). `initialize!` publishes
   the application, so every request's process reads its state without copying it.
@@ -993,15 +1003,15 @@ route. It boots through railties' initializers. What railties needs that a scrip
 (`zsh test/rails/run.sh` doesn't run it yet: it needs railties' `-I`).
 
 `bench/rails_app/stack.rb` times `/ping` through the stack from each middleware down, each request
-in a fresh process; a middleware's own cost is its row minus the next. Load average 4-6, best of 5
-rounds of 300:
+in a fresh process; a middleware's own cost is its row minus the next. Load average 2-6, best of 5
+rounds of 300-500:
 
 | | Corundum | CRuby 3.4 + YJIT |
 |---|---|---|
-| whole stack | 596 µs | 165 µs |
-| routes and the action | 339 µs | 85 µs |
-| `Static` (stat(2)s for `/ping`, `ping.html`, compressed variants) | 105 µs | 59 µs |
-| `Executor` (the executor's run and complete hooks) | 86 µs | 8 µs |
+| whole stack | 512 µs | 165 µs |
+| routes and the action | 333 µs | 85 µs |
+| `Static` (stat(2)s for `/ping`, `ping.html`, compressed variants) | 79 µs | 59 µs |
+| `Executor` (the executor's run and complete hooks) | 31 µs | 8 µs |
 | each of the other 15 | 0-13 µs | 0-4 µs |
 
 (CRuby's rows include ~32 µs of thread start; Corundum's process start is ~3 µs.) The action costs

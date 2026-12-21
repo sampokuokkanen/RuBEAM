@@ -14,14 +14,90 @@
 # the block's copy diverge).
 #
 # Chains are still built by master's code (set_callback, skip_callback,
-# CallbackChain); this replaces only run_callbacks. The order is master's:
-# before and around callbacks in the order set, after callbacks reversed, and
-# an around callback wraps everything set after it.
+# CallbackChain); this replaces only how they run.
 module ActiveSupport
   module Callbacks
     class Callback # :nodoc:
       def __if = @if
       def __unless = @unless
+
+      # What running this callback needs, worked out once:
+      # [filter, scope, [ifs, unlesses] or nil, how to call the filter, chain name]
+      def __plan_entry
+        f = @filter
+        how =
+          case f
+          when Symbol then 0
+          when Conditionals::Value then 1
+          when ::Proc
+            case f.arity
+            when 2 then 2
+            when 1, -2 then 3
+            else 4
+            end
+          else 5
+          end
+        conds = @if.empty? && @unless.empty? ? nil : [@if, @unless]
+        [f, current_scopes.join("_").to_sym, conds, how, @name]
+      end
+    end
+
+    # Corundum: master compiles a chain into lambdas the first time it runs
+    # and caches them in the chain. Here that cache would be class state
+    # written during a request (persistent_term). The plan is built when the
+    # chain is stored instead (set_callbacks, at boot), and a request only
+    # walks it.
+    class CallbackChain # :nodoc:
+      def __plan(type)
+        type.nil? && @__plan ? @__plan : __build_plan(type)
+      end
+
+      def __prepare_plan
+        @__plan = __build_plan(nil)
+        self
+      end
+
+      # master's compile_sequence, as nested arrays:
+      # a node is [befores, around or nil, nested node, afters]
+      def __build_plan(type)
+        befores = []
+        afters = []
+        around = nil
+        nested = nil
+        @chain.reverse_each do |cb|
+          next unless type.nil? || type == cb.kind
+
+          e = cb.__plan_entry
+          case cb.kind
+          when :before then befores = [e] + befores
+          when :after then afters = afters + [e]
+          when :around
+            nested = [befores, around, nested, afters]
+            befores = []
+            afters = []
+            around = e
+          end
+        end
+        terminator = @config[:terminator]
+        terminator = nil if terminator.is_a?(DefaultTerminator)
+        [[befores, around, nested, afters], @config[:skip_after_callbacks_if_terminated], terminator]
+      end
+    end
+
+    module ClassMethods
+      protected
+        def set_callbacks(name, callbacks) # :nodoc:
+          name = name.to_sym
+          callbacks = callbacks.dup.__prepare_plan
+          callback_sets = __callbacks.dup
+          callbacks_was = callback_sets[name]
+          if (callbacks_was.nil? || callbacks_was.empty?) && !callbacks.empty?
+            alias_method("_run_#{name}_callbacks", "_run_#{name}_callbacks!")
+          end
+          callback_sets[name] = callbacks
+
+          self.__callbacks = Ractors.try_make_shareable(callback_sets)
+        end
     end
 
     def run_callbacks(kind, type = nil, &block)
@@ -30,114 +106,97 @@ module ActiveSupport
       if chain.empty?
         block ? yield : nil
       else
-        seq = __callbacks_sequence(chain, type)
-        state = { halted: false, value: nil }
-        state = __run_callback_sequence(seq, chain.config, state, &block)
-        state[:value]
+        plan = chain.__plan(type)
+        __run_callback_node(plan[0], plan, false, nil, &block)[1]
       end
     end
 
     private
-      # master's compile_sequence, as plain hashes
-      def __callbacks_sequence(chain, type)
-        seq = { before: [], after: [], around: nil, nested: nil }
+      # Returns [halted, value]. The order is master's: before and around
+      # callbacks in the order set, after callbacks reversed, and an around
+      # callback wraps everything set after it.
+      def __run_callback_node(node, plan, halted, value, &block)
+        node[0].each do |e|
+          break if halted
+          next unless __callback_conditions?(e, value)
 
-        chain.to_a.reverse_each do |cb|
-          next unless type.nil? || type == cb.kind
-
-          case cb.kind
-          when :before then seq = seq.merge(before: [cb] + seq[:before])
-          when :after then seq = seq.merge(after: seq[:after] + [cb])
-          when :around then seq = { before: [], after: [], around: cb, nested: seq }
+          if __callback_halts?(e, plan[2], value)
+            halted = true
+            halted_callback_hook(e[0], e[4])
           end
         end
 
-        seq
-      end
-
-      def __run_callback_sequence(seq, config, state, &block)
-        seq[:before].each do |cb|
-          next if state[:halted]
-          next unless __callback_conditions?(cb, state[:value])
-
-          halted = __callback_halts?(cb, config, state[:value])
-          if halted
-            state = state.merge(halted: true)
-            halted_callback_hook(cb.filter, cb.name)
-          end
-        end
-
-        around = seq[:around]
+        around = node[1]
         if around.nil?
-          state = state.merge(value: !state[:halted] && (!block || yield))
-        elsif !__callback_conditions?(around, state[:value])
-          state = __run_callback_sequence(seq[:nested], config, state, &block)
+          value = !halted && (!block || yield)
+        elsif !__callback_conditions?(around, value)
+          halted, value = __run_callback_node(node[2], plan, halted, value, &block)
         else
-          inner = state
-          __invoke_callback(around, state[:value], __callback_scope(around)) do
-            inner = __run_callback_sequence(seq[:nested], config, inner, &block)
-            inner[:value]
+          inner = [halted, value]
+          __invoke_filter(around[0], around[3], value, around[1]) do
+            inner = __run_callback_node(node[2], plan, inner[0], inner[1], &block)
+            inner[1]
           end
-          state = inner
+          halted, value = inner
         end
 
-        seq[:after].each do |cb|
-          next if state[:halted] && config[:skip_after_callbacks_if_terminated]
-          next unless __callback_conditions?(cb, state[:value])
+        node[3].each do |e|
+          next if halted && plan[1]
+          next unless __callback_conditions?(e, value)
 
-          __invoke_callback(cb, state[:value], __callback_scope(cb))
+          __invoke_filter(e[0], e[3], value, e[1])
         end
 
-        state
-      end
-
-      def __callback_scope(cb)
-        cb.current_scopes.join("_").to_sym
+        [halted, value]
       end
 
       # true when the callback stopped the chain (`throw :abort`, or the
-      # chain's own terminator)
-      def __callback_halts?(cb, config, value)
-        terminator = config[:terminator]
-
-        if terminator.nil? || terminator.is_a?(CallbackChain::DefaultTerminator)
+      # chain's own terminator; nil is master's DefaultTerminator)
+      def __callback_halts?(e, terminator, value)
+        if terminator.nil?
           terminate = true
           catch(:abort) do
-            __invoke_callback(cb, value, __callback_scope(cb))
+            __invoke_filter(e[0], e[3], value, e[1])
             terminate = false
           end
           terminate
         else
-          result = __invoke_callback(cb, value, __callback_scope(cb))
+          result = __invoke_filter(e[0], e[3], value, e[1])
           terminator.call(self, -> { result })
         end
       end
 
-      def __callback_conditions?(cb, value)
-        scope = __callback_scope(cb)
-        cb.__if.all? { |c| __invoke_filter(c, value, scope) } &&
-          cb.__unless.none? { |c| __invoke_filter(c, value, scope) }
+      def __callback_conditions?(e, value)
+        conds = e[2]
+        return true if conds.nil?
+
+        scope = e[1]
+        conds[0].all? { |c| __invoke_filter(c, nil, value, scope) } &&
+          conds[1].none? { |c| __invoke_filter(c, nil, value, scope) }
       end
 
-      def __invoke_callback(cb, value, scope, &block)
-        __invoke_filter(cb.filter, value, scope, &block)
-      end
-
-      # master's CallTemplate, run on self
-      def __invoke_filter(filter, value, scope, &block)
-        case filter
-        when Symbol
-          send(filter, &block)
-        when Conditionals::Value
-          filter.call(self, value)
-        when ::Proc
-          case filter.arity
-          when 2 then instance_exec(self, block, &filter)
-          when 1, -2 then instance_exec(self, &filter)
-          else instance_exec(&filter)
-          end
+      # master's CallTemplate, run on self; `how` is from __plan_entry (nil:
+      # work it out, for conditions)
+      def __invoke_filter(filter, how, value, scope, &block)
+        case how
+        when 0 then send(filter, &block)
+        when 1 then filter.call(self, value)
+        when 2 then instance_exec(self, block, &filter)
+        when 3 then instance_exec(self, &filter)
+        when 4 then instance_exec(&filter)
+        when 5 then filter.public_send(scope, self, &block)
         else
-          filter.public_send(scope, self, &block)
+          case filter
+          when Symbol then send(filter, &block)
+          when Conditionals::Value then filter.call(self, value)
+          when ::Proc
+            case filter.arity
+            when 2 then instance_exec(self, block, &filter)
+            when 1, -2 then instance_exec(self, &filter)
+            else instance_exec(&filter)
+            end
+          else filter.public_send(scope, self, &block)
+          end
         end
       end
   end
