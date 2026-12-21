@@ -1354,6 +1354,17 @@ defmodule CompilerTest do
     assert out == "false\ntrue\ntrue\n\"redefined\"\n"
   end
 
+  test "a String subclass's instance as the argument of String#+ and <=> (SafeBuffer into Rack::ETag's digest)" do
+    {out, _} =
+      run_source("""
+      class S < String; end
+      s = S.new("x")
+      p "a" + s, ("a" + s).class, "a" <=> s
+      """)
+
+    assert out == "\"ax\"\nString\n-1\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

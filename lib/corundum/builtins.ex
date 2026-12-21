@@ -1517,11 +1517,14 @@ defmodule Corundum.Builtins do
 
   defp string(s, :"=~", _, [nil], _, _), do: (_ = s; nil)
   defp string(s, :"+", _, [o], _, _) when is_binary(o), do: s <> o
+  # (a String subclass's instance, SafeBuffer: its string; the result is a String)
+  defp string(s, :"+", _, [%Obj{ivars: %{__value__: o}}], _, _) when is_binary(o), do: s <> o
   defp string(_, :"+", _, [o], _, _), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into String")
   defp string(s, :"*", _, [n], _, _) when is_integer(n), do: String.duplicate(s, n)
   defp string(s, :"%", _, [args], _, env), do: format(s, if(is_list(args), do: args, else: [args]), env)
   defp string(s, op__m, op, [o], _, _) when is_binary(o) and op__m in ~w(< > <= >=)a, do: apply(Kernel, String.to_existing_atom(op), [s, o])
   defp string(s, :"<=>", _, [o], _, env) when is_binary(o), do: I.compare(s, o, env)
+  defp string(s, :"<=>", _, [%Obj{ivars: %{__value__: o}}], _, env) when is_binary(o), do: I.compare(s, o, env)
   defp string(s, n__m, _n, [], _, _) when n__m in [:length, :size], do: Corundum.Str.length(s)
   defp string(s, :bytesize, _, [], _, _), do: byte_size(s)
   # +"x" / -"x" (unfrozen / frozen copies): strings are values, so both are the string
