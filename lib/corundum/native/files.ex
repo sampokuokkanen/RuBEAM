@@ -50,15 +50,15 @@ defmodule Corundum.Native.Files do
   defp file_call("File", n, [p]) when n in ["expand_path", "absolute_path", "realpath"], do: expand(p, File.cwd!())
   defp file_call("File", n, [p, dir]) when n in ["expand_path", "absolute_path", "realpath"], do: expand(p, expand(dir || ".", File.cwd!()))
   defp file_call("File", "absolute_path?", [p]), do: String.starts_with?(p, "/")
-  defp file_call("File", n, [p]) when n in ["exist?", "exists?"], do: File.exists?(p)
-  defp file_call("File", "file?", [p]), do: File.regular?(p)
-  defp file_call("File", "directory?", [p]), do: File.dir?(p)
-  defp file_call("File", "symlink?", [p]), do: match?({:ok, %{type: :symlink}}, File.lstat(p))
-  defp file_call("File", "readable?", [p]), do: match?({:ok, %{access: a}} when a in [:read, :read_write], File.stat(p))
-  defp file_call("File", "writable?", [p]), do: match?({:ok, %{access: a}} when a in [:write, :read_write], File.stat(p))
+  defp file_call("File", n, [p]) when n in ["exist?", "exists?"], do: match?({:ok, _}, info(p))
+  defp file_call("File", "file?", [p]), do: match?({:ok, {:file_info, _, :regular, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
+  defp file_call("File", "directory?", [p]), do: match?({:ok, {:file_info, _, :directory, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
+  defp file_call("File", "symlink?", [p]), do: match?({:ok, {:file_info, _, :symlink, _, _, _, _, _, _, _, _, _, _, _}}, info(p, :link))
+  defp file_call("File", "readable?", [p]), do: match?({:ok, {:file_info, _, _, a, _, _, _, _, _, _, _, _, _, _}} when a in [:read, :read_write], info(p))
+  defp file_call("File", "writable?", [p]), do: match?({:ok, {:file_info, _, _, a, _, _, _, _, _, _, _, _, _, _}} when a in [:write, :read_write], info(p))
   defp file_call("File", "size", [p]), do: stat!(p).size
-  defp file_call("File", "size?", [p]), do: (case File.stat(p) do {:ok, %{size: s}} when s > 0 -> s; _ -> nil end)
-  defp file_call("File", n, [p]) when n in ["zero?", "empty?"], do: match?({:ok, %{size: 0}}, File.stat(p))
+  defp file_call("File", "size?", [p]), do: (case info(p) do {:ok, {:file_info, s, _, _, _, _, _, _, _, _, _, _, _, _}} when s > 0 -> s; _ -> nil end)
+  defp file_call("File", n, [p]) when n in ["zero?", "empty?"], do: match?({:ok, {:file_info, 0, _, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
   defp file_call("File", "mtime", [p]), do: stat!(p).mtime |> NaiveDateTime.from_erl!() |> NaiveDateTime.diff(~N[1970-01-01 00:00:00])
   defp file_call("File", n, [p | _]) when n in ["read", "binread"], do: read!(p)
   defp file_call("File", "readlines", [p | _]), do: p |> read!() |> lines()
@@ -67,7 +67,7 @@ defmodule Corundum.Native.Files do
   defp file_call("File", "unlink", paths), do: call("File", "delete", paths)
   defp file_call("Dir", "pwd", []), do: File.cwd!()
   defp file_call("Dir", "getwd", []), do: File.cwd!()
-  defp file_call("Dir", n, [p]) when n in ["exist?", "exists?"], do: File.dir?(p)
+  defp file_call("Dir", n, [p]) when n in ["exist?", "exists?"], do: match?({:ok, {:file_info, _, :directory, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
   defp file_call("Dir", "entries", [p]), do: [".", ".." | Enum.sort(File.ls!(p))]
   defp file_call("Dir", "children", [p]), do: Enum.sort(File.ls!(p))
   defp file_call("Dir", n, [pat | _]) when n in ["glob", "[]"], do: pat |> List.wrap() |> Enum.flat_map(&Path.wildcard/1) |> Enum.sort()
@@ -115,6 +115,15 @@ defmodule Corundum.Native.Files do
 
   defp expand("~" <> rest, _dir), do: Path.expand(System.user_home!() <> rest)
   defp expand(p, dir), do: Path.expand(p, dir)
+
+  # a file's #file_info, asked of the file driver directly (`:raw`): Elixir's
+  # File.exists? & co. go through the file server process, a message and a
+  # reply each (ActionDispatch::Static asks for a few names a request: ~15 us
+  # each that way, ~2 us so)
+  defp info(p, kind \\ :file) do
+    p = IO.chardata_to_string(p)
+    if kind == :link, do: :file.read_link_info(p, [:raw, {:time, :posix}]), else: :file.read_file_info(p, [:raw, {:time, :posix}])
+  end
 
   defp stat!(p) do
     case File.stat(p) do

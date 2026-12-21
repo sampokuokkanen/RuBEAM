@@ -992,6 +992,26 @@ route. It boots through railties' initializers. What railties needs that a scrip
 `app.rb` builds the same 18 middlewares as CRuby and serves `/ping` through them
 (`zsh test/rails/run.sh` doesn't run it yet: it needs railties' `-I`).
 
+`bench/rails_app/stack.rb` times `/ping` through the stack from each middleware down, each request
+in a fresh process; a middleware's own cost is its row minus the next. Load average 4-6, best of 5
+rounds of 300:
+
+| | Corundum | CRuby 3.4 + YJIT |
+|---|---|---|
+| whole stack | 596 µs | 165 µs |
+| routes and the action | 339 µs | 85 µs |
+| `Static` (stat(2)s for `/ping`, `ping.html`, compressed variants) | 105 µs | 59 µs |
+| `Executor` (the executor's run and complete hooks) | 86 µs | 8 µs |
+| each of the other 15 | 0-13 µs | 0-4 µs |
+
+(CRuby's rows include ~32 µs of thread start; Corundum's process start is ~3 µs.) The action costs
+22,700 reductions, the bench app's empty action (no railties) 13,900: the railties' subscribers
+(structured events, log subscribers, controller and view runtimes) are the difference. Each
+structured event asks `caller_locations(depth, 1)` for its source location; Corundum works out
+those few frames only (`Native.Thread.caller_locations` is lazy), which took the action from 726 to
+301 µs. File tests (`exist?`, `file?`, `directory?`) ask the file driver directly, not Elixir's file
+server process.
+
 ### Rack's response idioms
 
 Middlewares change the response they pass on through aliases: `_, headers, _ = response =

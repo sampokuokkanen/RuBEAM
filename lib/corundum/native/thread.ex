@@ -20,21 +20,27 @@ defmodule Corundum.Native.Thread do
     {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
     :erlang.system_flag(:backtrace_depth, old)
 
+    # (lazily: `caller_locations(2, 1)`, as ActiveSupport::EventReporter asks
+    # for each event, works out the few frames it takes, not the whole stack)
     frames =
-      for {m, f, _a, info} <- stack, ruby_frame?(m), line = info[:line] || def_line(m, f) || top_line(m, f), is_integer(line) do
-        {file, l} = Corundum.Loader.decode_line(line)
-        [file || to_string(info[:file] || m.module_info(:compile)[:source] || ""), l, frame_label(f)]
-      end
+      Stream.flat_map(stack, fn {m, f, _a, info} ->
+        with true <- ruby_frame?(m), line when is_integer(line) <- info[:line] || def_line(m, f) || top_line(m, f) do
+          {file, l} = Corundum.Loader.decode_line(line)
+          [[file || to_string(info[:file] || m.module_info(:compile)[:source] || ""), l, frame_label(f)]]
+        else
+          _ -> []
+        end
+      end)
 
     # (the shim's own method may have left the stack already, by its tail call;
     # one Ruby method can be two functions, rs_x__plain calling prs_x)
     frames =
       frames
-      |> Enum.drop_while(fn [_, _, label] -> label in ["caller_locations", "caller"] end)
-      |> Enum.dedup_by(fn [file, _, label] -> {file, label} end)
-      |> Enum.drop(start || 1)
+      |> Stream.drop_while(fn [_, _, label] -> label in ["caller_locations", "caller"] end)
+      |> Stream.dedup_by(fn [file, _, label] -> {file, label} end)
+      |> Stream.drop(start || 1)
 
-    if is_integer(len), do: Enum.take(frames, len), else: frames
+    if is_integer(len), do: Enum.take(frames, len), else: Enum.to_list(frames)
   end
 
   defp ruby_frame?(m), do: String.starts_with?(Atom.to_string(m), "Elixir.Corundum.Prog.")
