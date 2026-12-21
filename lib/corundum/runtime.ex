@@ -57,6 +57,13 @@ defmodule Corundum.Runtime do
     end
   end
 
+  def core_call({:hash, _} = r, ma, name, args, blk, env) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.hsh_call(r, ma, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
   def core_call(%Obj{mod: m} = r, _ma, name, args, blk, env) when m != nil, do: static_rest(env, r, name, args, nil, blk)
   # (`Process.clock_gettime(…)`: the builtin, unless a method was defined at run time)
   def core_call({:class, _} = r, ma, name, args, blk, env) do

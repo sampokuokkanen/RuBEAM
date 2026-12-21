@@ -102,6 +102,7 @@ defmodule Corundum.Timing do
 
         if found != [] and Process.get(:traced) == nil do
           cond do
+            System.get_env("CORUNDUM_PROFILE_SITES") -> count_sites()
             System.get_env("CORUNDUM_PROFILE_CALLERS") -> count_callers()
             System.get_env("CORUNDUM_PROFILE_CALLS") -> count_calls()
             true -> trace(pid)
@@ -131,6 +132,53 @@ defmodule Corundum.Timing do
         do: :erlang.trace_pattern({m, :_, :_}, ms, [:local])
 
     :erlang.trace(:all, true, [:call, {:tracer, tracer}])
+  end
+
+  # CORUNDUM_PROFILE_SITES=<n>: each dispatch the runtime does for compiled
+  # code, by the Ruby method that made it, the method's name and the
+  # receiver's class; the n busiest sites printed
+  # {module, function, arity, receiver's position, name's position}
+  @site_entries [{Corundum.Runtime, :obj_value_mcall, 10, 1, 4}, {Corundum.Runtime, :call, 6, 2, 3}, {Corundum.Runtime, :call, 7, 2, 4},
+                 {Corundum.Runtime, :call_plain, 7, 2, 4}, {Corundum.Runtime, :core_call, 5, 1, 2}, {Corundum.Runtime, :core_call, 6, 1, 3},
+                 {Corundum.Runtime, :mcall, 7, 2, 3}, {Corundum.Runtime, :mcall_core, 7, 2, 3}, {Corundum.Runtime, :mutating, 6, 2, 3},
+                 {Corundum.Runtime, :obj_call, 7, 1, 3}, {Corundum.Runtime, :obj_value_call, 7, 1, 3}, {Corundum.Runtime, :obj_core_call, 7, 1, 3},
+                 {Corundum.Runtime, :static_rest, 6, 2, 3}, {Corundum.Runtime, :send_inout, 5, 2, 3}]
+
+  defp count_sites do
+    tracer = spawn(fn -> sites(%{}) end)
+    Process.put(:traced, {:sites, tracer})
+
+    # (by the calling function and the method's name: compiled code's lines,
+    # tagged with their file, are mostly past what the VM's line table holds)
+    for {m, f, a, pos, npos} <- @site_entries do
+      head = for i <- 1..a, do: (cond do i == pos -> :"$1"; i == npos -> :"$2"; true -> :_ end)
+      :erlang.trace_pattern({m, f, a}, [{head, [], [{:message, {{{:caller}, :"$1", :"$2"}}}]}], [:local])
+    end
+
+    :erlang.trace_pattern({Corundum.Native.Thread, :start, 2}, true, [:local])
+    :erlang.trace(:all, true, [:call, {:tracer, tracer}])
+  end
+
+  defp sites(acc) do
+    receive do
+      {:trace, _, :call, {Corundum.Native.Thread, :start, _}} ->
+        sites(Map.update(acc, :runs, 1, &(&1 + 1)))
+
+      {:trace, _, :call, {_, f, _}, {{cm, cf, ca}, recv, name}} when is_atom(cm) ->
+        if String.starts_with?(Atom.to_string(cm), "Elixir.Corundum.Prog.") do
+          name = with [n | _] when f == :send_inout <- name, do: n
+          key = {{{cm, cf, ca}, inspect(name)}, f, Corundum.Values.class_of(recv)}
+          sites(Map.update(acc, key, 1, &(&1 + 1)))
+        else
+          sites(acc)
+        end
+
+      {:report, to} ->
+        send(to, {:sites, acc})
+
+      _ ->
+        sites(acc)
+    end
   end
 
   defp callers(acc) do
@@ -212,6 +260,34 @@ defmodule Corundum.Timing do
   end
 
   defp report_traced(nil), do: :ok
+
+  defp report_traced({:sites, tracer}) do
+    :erlang.trace(:all, false, [:call])
+    send(tracer, {:report, self()})
+    acc = receive do: ({:sites, acc} -> acc)
+    runs = max(Map.get(acc, :runs, 0), 1)
+    sites = acc |> Map.delete(:runs) |> Enum.group_by(fn {{site, _, _}, _} -> site end)
+    total = acc |> Map.delete(:runs) |> Map.values() |> Enum.sum()
+    IO.puts(:stderr, "[sites] #{div(total, runs)} dispatches from compiled code per run (#{runs} runs), #{map_size(sites)} sites")
+
+    rows =
+      for {site, l} <- sites do
+        n = l |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+        classes = l |> Enum.group_by(fn {{_, _, c}, _} -> c end, &elem(&1, 1)) |> Enum.map(fn {c, ns} -> {c, Enum.sum(ns)} end)
+        callees = l |> Enum.map(fn {{_, f, _}, _} -> f end) |> Enum.uniq()
+        {site, n, classes, callees}
+      end
+
+    mono = rows |> Enum.filter(fn {_, _, cs, _} -> length(cs) == 1 end) |> Enum.map(&elem(&1, 1)) |> Enum.sum()
+    IO.puts(:stderr, "[sites] one receiver class at the site: #{div(mono, runs)} per run")
+    if d = System.get_env("CORUNDUM_PROFILE_DUMP"), do: File.write!(d, :erlang.term_to_binary({runs, rows}))
+
+    for {{mfa, name}, n, cs, fs} <- rows |> Enum.sort_by(&(-elem(&1, 1))) |> Enum.take(String.to_integer(System.get_env("CORUNDUM_PROFILE_SITES"))) do
+      cls = cs |> Enum.sort_by(&(-elem(&1, 1))) |> Enum.map(fn {c, k} -> "#{c} #{Float.round(k / runs, 1)}" end) |> Enum.join(", ")
+      {m, f, _} = mfa
+      IO.puts(:stderr, "  #{Float.round(n / runs, 1)}  #{m |> inspect() |> String.replace(~r/^Corundum\.Prog\.\w+\./, "")}.#{f}  .#{name}  [#{Enum.join(fs, " ")}] #{cls}")
+    end
+  end
 
   defp report_traced({:callers, tracer}) do
     :erlang.trace(:all, false, [:call])

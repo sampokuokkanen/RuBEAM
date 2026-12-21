@@ -692,6 +692,7 @@ defmodule Corundum.Builtins do
   # (the name's atom given by the compiler, which knows it: no lookup per call)
   def str_call(s, ma, name, args, blk, env), do: string(s, ma, name, args, blk, env)
   def arr_call(a, ma, name, args, blk, env), do: arr(a, ma, name, args, blk, env)
+  def hsh_call(h, ma, name, args, blk, env), do: hsh(h, ma, name, args, blk, env)
 
   # Object methods that act on the object itself, not on a value subclass's value
   @value_obj_methods ~w(class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get

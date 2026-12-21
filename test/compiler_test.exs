@@ -1337,6 +1337,31 @@ defmodule CompilerTest do
     assert out == "{a: 1}\n0\n3\ntrue\n\"3\"\n"
   end
 
+  test "a core read at a site of unknown receiver: core values, objects, a missing method, a run-time redefinition" do
+    {out, _} =
+      run_source("""
+      class Fake
+        def initialize = @n = 0
+        def none? = (@n += 1; true)
+        def swapcase = "fake"
+        def n = @n
+      end
+      def probe(v) = [v.none?, v.swapcase]
+      def sw(v) = v.swapcase
+      def try_probe(v)
+        probe(v)
+      rescue NoMethodError
+        "no method"
+      end
+      f = Fake.new
+      p probe(f), [].none?, {a: 1}.has_value?(1), sw("aB"), try_probe("s")
+      String.define_method(:swapcase) { "redefined" }
+      p sw("aB")
+      """)
+
+    assert out == "[true, \"fake\"]\ntrue\ntrue\n\"Ab\"\n\"no method\"\n\"redefined\"\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

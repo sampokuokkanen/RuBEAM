@@ -542,6 +542,22 @@ been done so far:
   Reductions per request: empty action 14,348 → 13,662, `/posts/3` 38,343 → 36,691, `/posts`
   55,031 → 52,650 (about 4–5%). Not timed: the machine's load average stayed above 9.
 
+- **Core reads speculated at each call site.** Counted by site (`CORUNDUM_PROFILE_SITES`), an empty
+  action made 303 dispatches through the runtime from compiled code, at 154 sites, and 287 of them
+  only ever saw one receiver class there, mostly a String, Hash or Array that came in as a
+  parameter, an untyped ivar or another method's result: no type inference reaches those. So a
+  call whose receiver isn't known gets, where the name's protocol is the mutating one
+  (`s.encoding`, `a.none?`, `h.has_value?(v)`), a clause per core class that has the name: a
+  String, Hash or Array goes to that type's builtin with the name's atom, without
+  `obj_value_mcall` and the write-back. Not for names a core class, Object or Kernel has a compiled
+  method of, Object's own (`class`, `to_s`, `==`: other values answer them, and `call_plain` is
+  already two calls), or names that mutate. Once a core class has changed at run time
+  (`String.define_method`), every value takes the generic path, which finds the new method.
+  `RT.core_call` also sends a Hash straight to its builtin, as it did a String or Array.
+  Dispatches per empty action 303 → 276; reductions 13,659 → 13,499 (empty action), 36,649 →
+  36,430 (`/posts/3`), 52,584 → 52,324 (`/posts`), about 1%. Most of what is left is Object's names
+  (`nil?`, `to_s`, `==`, `dup`) and calls with a block or that mutate (`@env[k] = v`).
+
 - **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
   superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's
   `__ca_x_box` through the method cache, plus `==` and `superclass`. Records read several of these
