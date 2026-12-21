@@ -1365,6 +1365,42 @@ defmodule CompilerTest do
     assert out == "\"ax\"\nString\n-1\n"
   end
 
+  test "a block's arity and parameters, as a Proc (Rails picks a notification subscriber's kind by them)" do
+    {out, _} =
+      run_source("""
+      def m(&blk) = blk
+      a = m { |e| e }
+      d = m { |a, b = 1, *r, k:, **o, &bl| a }
+      p a.arity, a.parameters, d.arity, d.parameters, m { }.arity, m { |(x, y), z| x }.arity
+      """)
+
+    assert out ==
+             "1\n[[:opt, :e]]\n-3\n[[:opt, :a], [:opt, :b], [:rest, :r], [:keyreq, :k], [:keyrest, :o], [:block, :bl]]\n0\n2\n"
+  end
+
+  test "attr_accessor writers, compiled: an override in a subclass, public_send, a write through an argument" do
+    {out, _} =
+      run_source("""
+      class A
+        attr_accessor :x, :y
+      end
+      class B < A
+        def y=(v)
+          @y = v * 10
+        end
+      end
+      a = A.new
+      r = (a.y = 7)
+      b = B.new
+      b.y = 2
+      b.x = 3
+      def set(o) = (o.x = 42; o)
+      p a.y, r, b.y, b.x, a.public_send(:x=, 9), a.x, set(A.new).x
+      """)
+
+    assert out == "7\n7\n20\n3\n9\n9\n42\n"
+  end
+
   defp run_source(src) do
     path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)

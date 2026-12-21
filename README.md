@@ -565,6 +565,14 @@ been done so far:
   `/posts/3` 36,741 → 36,405, `/posts` 53,086 → 52,544 (about 1%). `Fanout#start` pushed its handle
   onto the stack there through a local, a change to a copy: `Instrumenter#finish` popped nil. It
   stores the stack back (`test/rails/execution_state.rb`).
+- **A block knows its parameters; an `attr_accessor` writer is a function.** A compiled block is
+  a bare function, so `Proc#arity` was -1 and `#parameters` didn't exist: Rails, which picks a
+  notification subscriber's kind by them, gave `subscribe(name) { |event| … }` the event's name, not
+  the Event. The block's function now has a second clause: called with `:__corundum_params__`
+  (never an argument list) it answers its parameter list, and `arity`/`parameters` ask it for a
+  function compiled from Ruby. And a class module had its `attr_accessor`'s reader but no writer:
+  `event.payload = p` (each notification) went through `$handle_undefined_function` and
+  `RT.missing_method`. The writer is compiled now. `/posts` 52,544 → 52,107 reductions.
 
 - **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
   superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's

@@ -977,7 +977,32 @@ defmodule Corundum.Compiler do
         end
       end
 
-    defined = MapSet.new(Map.keys(own) ++ Enum.map(info.attrs, &elem(&1, 0)))
+    # an attr_accessor's writer, as RT.missing_method's {:writer, …} did on every
+    # call through $handle_undefined_function (Event#payload= on each notification)
+    writers =
+      for {a, :accessor} <- info.attrs, w = a <> "=", not Map.has_key?(own, w) do
+        iv = String.to_atom("@" <> a)
+        v = Macro.var(:v, __MODULE__)
+
+        case ctx.mut[w] do
+          %{inout: inout} ->
+            outs = Enum.map(inout, fn i -> if i == 0, do: v, else: nil end)
+
+            quote do
+              def unquote(fname(w))(rb_self, [unquote(v)], _, _), do: {unquote(v), Corundum.Holder.put(rb_self, unquote(iv), unquote(v)), unquote(outs)}
+              def unquote(fname(w))(_, args, _, _), do: RT.arity_error(unquote(w), length(args), "1")
+            end
+
+          nil ->
+            quote do
+              # (a holder's state is in the process dictionary: the write stays)
+              def unquote(fname(w))(rb_self, [unquote(v)], _, _), do: (_ = Corundum.Holder.put(rb_self, unquote(iv), unquote(v)); unquote(v))
+              def unquote(fname(w))(_, args, _, _), do: RT.arity_error(unquote(w), length(args), "1")
+            end
+        end
+      end
+
+    defined = MapSet.new(Map.keys(own) ++ Enum.map(info.attrs, &elem(&1, 0)) ++ for({a, :accessor} <- info.attrs, do: a <> "="))
 
     inherited =
       for n <- ctx.user_names, not MapSet.member?(defined, n),
@@ -1071,7 +1096,7 @@ defmodule Corundum.Compiler do
         unquote(missing_handler(ctx.main))
         unquote(newf)
         unquote(newp)
-        unquote_splicing(methods ++ readers ++ inherited ++ smethods ++ plain)
+        unquote_splicing(methods ++ readers ++ writers ++ inherited ++ smethods ++ plain)
       end
     end
   end
@@ -4985,8 +5010,11 @@ defmodule Corundum.Compiler do
           [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names))))]
       end
 
-    f = quote(do: fn unquote(args) -> unquote(block(bind ++ [body])) end)
     params = Macro.escape(elem(b["__params"] || {%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil}}, 0))
+    # (a block is a bare function; asked with this atom, never an argument list,
+    # it answers its parameters, for Proc#arity and #parameters: Rails picks a
+    # notification subscriber's kind by them)
+    f = quote(do: fn :__corundum_params__ -> unquote(params); unquote(args) -> unquote(block(bind ++ [body])) end)
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter

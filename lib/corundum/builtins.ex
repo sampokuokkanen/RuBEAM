@@ -2539,6 +2539,18 @@ defmodule Corundum.Builtins do
   defp prc(_, :source_location, _, [], _, _), do: nil
   defp prc(%Proc{lambda: l}, :lambda?, _, [], _, _), do: l
 
+  defp block_params(f) do
+    {:module, m} = :erlang.fun_info(f, :module)
+
+    case Atom.to_string(m) do
+      # (code eval'd at run time too: its modules are the program's)
+      "Elixir.Corundum.Prog." <> _ -> f.(:__corundum_params__)
+      _ -> nil
+    end
+  rescue
+    FunctionClauseError -> nil
+  end
+
   defp prc(%Proc{params: ps} = pr, :arity, _, [], _, _) do
     n = length(ps.req)
     req_kw? = Enum.any?(ps.kw, &match?({_, :required}, &1))
@@ -2558,7 +2570,15 @@ defmodule Corundum.Builtins do
       if(ps.kwrest, do: [name.("keyrest", ps.kwrest)], else: []) ++
       if(ps.block, do: [name.("block", ps.block)], else: [])
   end
-  # a compiled block doesn't keep its parameter list: arity unknown, as for |*a|
+  # a compiled block answers its parameter list when asked (Compiler.c_block2);
+  # a function made elsewhere doesn't know it: arity unknown, as for |*a|
+  defp prc(f, n__m, n, [], blk, env) when is_function(f, 1) and n__m in [:arity, :parameters] do
+    case block_params(f) do
+      nil -> if n__m == :arity, do: -1, else: [[{:sym, "rest"}]]
+      ps -> prc(%Proc{params: ps, lambda: false}, n__m, n, [], blk, env)
+    end
+  end
+
   defp prc(f, :arity, _, [], _, _) when is_function(f), do: -1
   defp prc(%Proc{lambda: true}, n__m, _n, [], _, _) when n__m in [:inspect, :to_s], do: "#<Proc (lambda)>"
   defp prc(_, n__m, _n, [], _, _) when n__m in [:inspect, :to_s], do: "#<Proc>"
