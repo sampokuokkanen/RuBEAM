@@ -78,3 +78,27 @@ module ActiveRecord
     end
   end
 end
+
+# Corundum: a read on an open connection skips the QueryIntent. Rails makes one
+# per query (30 instance variables), with a log handle, a retry budget and
+# checks for async, batches and reconnecting, to run one prepared statement: 79
+# of a find's 127 µs. The adapter answers nil for what it doesn't take, and
+# Rails' code runs that. Below the query cache, so a miss there is direct too.
+module ActiveRecord
+  module ConnectionAdapters
+    module DatabaseStatements
+      alias_method :__rails_select_all, :select_all
+
+      def select_all(arel, name = nil, binds = [], preparable: nil, async: false, allow_retry: false)
+        unless async
+          arel = arel_from_relation(arel)
+          result = __direct_select(arel, name, binds, preparable, allow_retry)
+          return result if result
+        end
+        __rails_select_all(arel, name, binds, preparable: preparable, async: async, allow_retry: allow_retry)
+      end
+
+      def __direct_select(_arel, _name, _binds, _preparable, _allow_retry) = nil
+    end
+  end
+end

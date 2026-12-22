@@ -281,7 +281,11 @@ defmodule Corundum.Native.SQLite do
       readonly = select?(sql)
       before = if readonly, do: 0, else: total_changes(db)
       drop_rows(stmt)
-      ok!(NIF.reset(stmt))
+      # A statement that ran to its end is reset already (exqlite's multi_step
+      # does it), so only one left partway needs the call. It's worth asking:
+      # each call here goes to a dirty scheduler, asleep unless a query ran in
+      # the last few µs, and waking it takes 5-15 µs.
+      if not done(stmt), do: ok!(NIF.reset(stmt))
       bind_all(stmt, binds, 1)
       cols = columns(db, stmt)
       rows = step_all(db, stmt, [])
@@ -308,7 +312,11 @@ defmodule Corundum.Native.SQLite do
 
   defp step_all(db, stmt, acc) do
     case NIF.multi_step(db, stmt, @chunk) do
-      {:rows, rows} -> step_all(db, stmt, rows ++ acc)
+      {:rows, rows} ->
+        # (partway, should this process be killed before the rest)
+        if acc == [], do: put_state(stmt, :done, false)
+        step_all(db, stmt, rows ++ acc)
+
       {:done, rows} -> :lists.reverse(rows ++ acc)
       :busy -> RubyError.raise!("SQLite3::BusyException", "database is locked")
       {:error, reason} -> raise_error(reason, "SQLException")

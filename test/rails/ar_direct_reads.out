@@ -1,0 +1,26 @@
+find: [["Item Load", "SELECT \"items\".* FROM \"items\" WHERE \"items\".\"id\" = ? LIMIT ?", [3, 1], 1, 0, nil, nil, false, true, true, ActiveRecord::ConnectionAdapters::SQLite3Adapter, true]]
+kept: [["Item Load", "SELECT \"items\".* FROM \"items\" WHERE \"items\".\"n\" = ? ORDER BY \"items\".\"id\" ASC", [5], 1, 0, nil, nil, false, true, true, ActiveRecord::ConnectionAdapters::SQLite3Adapter, true]]
+literal: [["Item Pluck", "SELECT \"items\".\"name\" FROM \"items\" WHERE (n > ?)", [66], 3, 0, nil, nil, false, false, true, ActiveRecord::ConnectionAdapters::SQLite3Adapter, true]]
+count: [["Item Count", "SELECT COUNT(*) FROM \"items\" WHERE \"items\".\"n\" BETWEEN ? AND ?", [1, 4], 1, 0, nil, nil, false, true, true, ActiveRecord::ConnectionAdapters::SQLite3Adapter, true]]
+none: [["Item Load", "SELECT \"items\".* FROM \"items\" WHERE \"items\".\"n\" = ?", [999], 0, 0, nil, nil, false, true, true, ActiveRecord::ConnectionAdapters::SQLite3Adapter, true]]
+transaction: [["TRANSACTION", "BEGIN immediate TRAN", 0, 0, false], ["Item Load", "SELECT \"items\".* FRO", 1, 0, false], ["Item Update", "UPDATE \"items\" SET \"", 0, 1, false], ["Item Load", "SELECT \"items\".* FRO", 1, 0, false], ["TRANSACTION", "COMMIT TRANSACTION", 0, 0, true]]
+many rows: [70, 69, 2415]
+first of many, then all: [0, 70, 0]
+types: [{"id" => 2, "name" => "i1", "n" => 1, "f" => 0.5, "m" => 2}]
+blob: 70
+nil: [[], [1]]
+out of range: [[], nil, 0]
+strings: [3, [8], 9]
+no such column: [ActiveRecord::StatementInvalid, "SQLite3::SQLException: no such column: nope", SQLite3::SQLException, "SELECT \"items\".* FROM \"items\" WHERE (nope = 1)"]
+no such table: [ActiveRecord::StatementInvalid, "SQLite3::SQLException: no such table: nowhere", SQLite3::SQLException, "SELECT * FROM nowhere"]
+failed event: [["Item Load", 0, "ActiveRecord::StatementInvalid"]]
+after an error: 1
+not found: [ActiveRecord::RecordNotFound, "Couldn't find Item with 'id'=999", NilClass, nil]
+read only: [4, [6]]
+write, read only: [ActiveRecord::ReadOnlyError, "Write query attempted while in readonly mode: INSERT INTO \"items\" (\"name\") VALUES (?) RETURNING \"id\"", NilClass, nil]
+returning: [[500]]
+there: 1
+cache: [["Item Load", 1, nil], ["Item Load", 1, true], ["Item Load", 1, nil], ["Item Load", 1, true]]
+inside: 77
+rolled back: 0
+new column: [8, ["id", "name", "n", "data", "f", "extra"], 8]
