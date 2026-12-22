@@ -919,6 +919,16 @@ been done so far:
   to `Corundum.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
   two calls for a SELECT (which can't change rows here: a connection can't call Ruby functions).
   Batches, and binds it doesn't take (a `SQLite3::Blob`, named binds), run Rails' code.
+- **Reads go straight to SQLite.** Rails makes a `QueryIntent` for each query, with a log handle, a
+  retry budget and checks for async and reconnecting. A SELECT on an open connection now skips it
+  (`__direct_select`, `shims/patches/active_record/connection_adapters/`), below the query cache;
+  what it doesn't take (no prepared statements, query log tags) goes through Rails' code. Events, their payloads and errors are Rails'
+  (`test/rails/ar_direct_reads.rb`). exqlite's calls run on dirty schedulers, which sleep between
+  queries: a call takes about 2 µs while they're awake and 5-15 after a pause. The `reset` before each
+  run was one such call, and exqlite has reset a finished statement already, so only one left partway
+  is reset. The columns' types are kept with the statement. `Post.find` 175 -> 130 µs,
+  `Post.order(:id).to_a` 195 -> 142, `/posts/3` 598 -> 544, `/posts` 719 -> 647 (best of four
+  alternating rounds, load average 12-20).
 - **Prepared statements kept.** `StatementPool` keeps a Hash per `Process.pid`, and its `[]=`
   wrote into the Hash that `cache` returned: a copy here, so no statement was kept and every query
   prepared its own. The patch keeps one Hash (a Corundum program can't fork). With the native
@@ -1212,6 +1222,7 @@ x`, then `response.pop`) still aren't one array.
   lost for a plain object (a holder keeps them).
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
+- SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
   `@@subscribers ||= []` returned. The subscriptions themselves are made.

@@ -29,7 +29,15 @@ A test is its files, in no list: `test/fixtures/<name>.rb` with `<name>.out` (re
 runs compiled; `test/rails/<name>.rb` with `<name>.out` runs in `run.sh`. Only a fixture the
 interpreter runs too, or one with a test of its own, is named (in `test/corundum_test.exs`).
 
-Run both test suites before every commit. Rails scripts need `-I` flags for each Rails library;
+What to run, and when (all the Rails scripts compiled cold take 10-16 minutes on a busy laptop; CI
+runs them in 8 parallel jobs, 7-9 minutes in all):
+
+- **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
+  (`zsh test/rails/run.sh ar_basics ar_dirty`).
+- **Before merging a PR:** CI green on everything.
+- **Before a commit straight to `main`, or for a risky compiler change:** both suites in full, locally.
+
+Rails scripts need `-I` flags for each Rails library;
 `test/rails/run.sh` shows them. In zsh, a variable holding several flags is split with `$=I`.
 Give long runs `</dev/null` so nothing waits on stdin. Set
 `ERL_CRASH_DUMP=/tmp/erl_crash.dump` so crash dumps don't land in the repository.
