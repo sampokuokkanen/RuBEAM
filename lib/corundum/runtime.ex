@@ -427,6 +427,15 @@ defmodule Corundum.Runtime do
   defp core_dyn(_env, _r, _name), do: nil
 
   @doc "A method a reopened builtin class adds (`class String; def squish`), or nil"
+  # (by name first: the class's table holds every name its ancestors added,
+  # Object's included, and the class is found among 25 by comparing strings)
+  def ext(%{program: %{ext_by_name: by}}, r, name) do
+    case by do
+      %{^name => cs} -> Map.get(cs, Corundum.Values.class_of(r))
+      _ -> nil
+    end
+  end
+
   def ext(%{program: %{ext: ext}}, r, name) when map_size(ext) > 0 do
     case Map.get(ext, Corundum.Values.class_of(r)) do
       %{^name => m} -> m

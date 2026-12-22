@@ -759,7 +759,16 @@ defmodule Corundum.Compiler do
 
     classes = Map.put(base, "Object", %{object | methods: Map.merge(object.methods, top_methods)})
 
-    %{classes: classes, consts: %{}, main: main, const_names: const_names, ext: ext_table(classes), def_lines: def_lines}
+    ext = ext_table(classes)
+    %{classes: classes, consts: %{}, main: main, const_names: const_names, ext: ext, ext_by_name: ext_by_name(ext), def_lines: def_lines}
+  end
+
+  # the extension table by name, then class (Runtime.ext): most names called
+  # on a core value have no extension, which one lookup of the name tells
+  defp ext_by_name(ext) do
+    for {c, ms} <- ext, {m, e} <- ms, reduce: %{} do
+      acc -> Map.update(acc, m, %{c => e}, &Map.put(&1, c, e))
+    end
   end
 
   defp parent_name(full) do

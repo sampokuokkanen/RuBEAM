@@ -505,6 +505,12 @@ been done so far:
   payload as the block left it: subscribers never saw `payload[:status]` or the exception the
   block raised (`test/rails/notifications.rb`). Most of what's left is the EventReporter's filters
   and `consumes?` checks (3.2 µs a `notify` against 0.6).
+- **Extension lookup by name.** A call on a core value that isn't compiled inline asks whether
+  the program added a method of that name to the value's class (`class String; def squish`):
+  about 150 times an empty action. The table was by class, each class's holding every name its
+  ancestors added (Object's, which ActiveSupport fills, included), found among 25 by comparing
+  strings; it's now by name first, so a name nobody added is one lookup. Empty action 213 → 210 µs,
+  `/mixed` (before, after and around callbacks) 225 → 216 µs (load average 7-10).
 - **Method lookup.** A method defined at run time (`define_method`, `class_eval`: Rails' attribute
   readers) is kept by the process that looked it up: 400 → 170 ns a call. Each request is a new
   process, so that copy started empty every time (about 360 lookups a request copied a row out of
