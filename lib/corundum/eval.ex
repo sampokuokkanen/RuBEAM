@@ -29,7 +29,7 @@ defmodule Corundum.Eval do
     main = env.program.main
 
     ctx =
-      case :persistent_term.get({:corundum_ctx, main}, nil) do
+      case Corundum.Cache.ctx(main) do
         nil -> RubyError.raise!("NotImplementedError", "module_eval of source text: no compile context")
         ctx -> ctx
       end
@@ -55,6 +55,9 @@ defmodule Corundum.Eval do
 
     if other != [],
       do: RubyError.raise!("NotImplementedError", "module_eval: only method definitions are supported (#{hd(other)["type"]} #{hd(other)["name"]})")
+
+    # (nothing to compile: remembered too, or each boot would find that out again)
+    if defs == [], do: Corundum.Cache.eval_compiled(main, ekey, [], [])
 
     if defs != [] do
       Corundum.Mutation.put_defined(Compiler.defined_names(ctx.classes, %{}) ++ Enum.map(defs, & &1["name"]))

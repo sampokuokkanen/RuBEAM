@@ -607,8 +607,8 @@ defmodule Corundum.Runtime do
   # own are replaced: dispatch looks them up first). Ignoring it would run
   # the inherited one silently.
   defp check_override!(main, c, name) do
-    case :persistent_term.get({:corundum_ctx, main}, nil) do
-      %{classes: %{^c => %{mod: m, methods: own}}} when m != nil and not is_map_key(own, name) ->
+    case :persistent_term.get({:corundum_own_methods, main}, nil) do
+      %{^c => {m, own}} when m != nil and not is_map_key(own, name) ->
         Code.ensure_loaded(m)
 
         if function_exported?(m, String.to_atom("rb_" <> name), 4),
