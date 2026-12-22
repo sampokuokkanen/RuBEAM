@@ -71,7 +71,7 @@ defmodule Corundum.Interpreter do
       Enum.reduce(n["elements"], {[], env}, fn
         %{"type" => "splat_node", "expression" => e}, {acc, env} ->
           {v, env} = ev(e, env)
-          {Enum.reverse(Values.to_list(v), acc), env}
+          {Enum.reverse(splat(v, env), acc), env}
 
         e, {acc, env} ->
           {v, env} = ev(e, env)
@@ -874,7 +874,7 @@ defmodule Corundum.Interpreter do
 
         %{"type" => "splat_node", "expression" => e}, {pos, kw, env} ->
           {v, env} = ev(e, env)
-          {Enum.reverse(Values.to_list(v), pos), kw, env}
+          {Enum.reverse(splat(v, env), pos), kw, env}
 
         a, {pos, kw, env} ->
           {v, env} = ev(a, env)
@@ -1067,11 +1067,27 @@ defmodule Corundum.Interpreter do
     end
   end
 
+  @doc "`*v`: an object with a to_a gives what that returns (a Set, a Struct, a Relation)"
+  def splat(%Corundum.Obj{} = v, env) do
+    if user_method(v, "to_a", env.program, true) != nil,
+      do: v |> call("to_a", [], nil, nil, env) |> Values.to_list(),
+      else: Values.to_list(v)
+  end
+
+  def splat(v, _env), do: Values.to_list(v)
+
   @doc "is the method the object would run a private (or protected) one"
   def private?(recv, name, program) do
+    main = program[:main]
+
     find_in_chain(Values.class_of(recv), program, fn k ->
-      if is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0),
-        do: if(k.privates != nil and MapSet.member?(k.privates, name), do: :private, else: :public)
+      cond do
+        main != nil and Corundum.Runtime.dyn_private?(main, k.name, name) -> :private
+        main != nil and is_map_key(Corundum.Runtime.dyn_table(main, k.name), name) -> :public
+        is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0) ->
+          if(k.privates != nil and MapSet.member?(k.privates, name), do: :private, else: :public)
+        true -> nil
+      end
     end) == :private
   end
 

@@ -638,8 +638,22 @@ defmodule Corundum.Runtime do
     :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
     names = :persistent_term.get({:corundum_dyn_names, main}, %{})
     if not is_map_key(names, name), do: :persistent_term.put({:corundum_dyn_names, main}, Map.put(names, name, true))
+    put_dyn_private(main, c, name, false)
     Corundum.MethodCache.changed()
     {:sym, name}
+  end
+
+  @doc "is a method private by what the program did as it ran"
+  def dyn_private?(main, c, name), do: is_map_key(:persistent_term.get({:corundum_dyn_private, main}, %{}), {c, name})
+
+  # (public ones aren't recorded: put_dyn defines a method public)
+  def put_dyn_private(main, c, name, private?) do
+    t = :persistent_term.get({:corundum_dyn_private, main}, %{})
+
+    if private? != is_map_key(t, {c, name}) do
+      :persistent_term.put({:corundum_dyn_private, main}, if(private?, do: Map.put(t, {c, name}, true), else: Map.delete(t, {c, name})))
+      Corundum.MethodCache.changed()
+    end
   end
 
   @doc """
@@ -677,7 +691,7 @@ defmodule Corundum.Runtime do
     key = {:corundum_dm, main, c}
 
     case :persistent_term.get(key, %{}) do
-      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); Corundum.MethodCache.changed(); true)
+      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); put_dyn_private(main, c, name, false); Corundum.MethodCache.changed(); true)
       _ -> false
     end
   end
@@ -1310,6 +1324,7 @@ defmodule Corundum.Runtime do
   def to_s(env, v), do: I.to_s(v, env)
 
   def to_list(v), do: Values.to_list(v)
+  def splat(env, v), do: I.splat(v, env)
 
   def hash(pairs), do: {:hash, Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)}
 

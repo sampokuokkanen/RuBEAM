@@ -2753,7 +2753,7 @@ defmodule Corundum.Compiler do
     {elems, ctx} = Enum.map_reduce(n["elements"], ctx, &c_elem/2)
 
     if Enum.any?(elems, &match?({:splat, _}, &1)) do
-      chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.to_list(unquote(q))); q -> [q] end)
+      chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.splat(env(), unquote(q))); q -> [q] end)
       {quote(do: Enum.concat(unquote(chunks))), ctx}
     else
       {elems, ctx}
@@ -4167,7 +4167,7 @@ defmodule Corundum.Compiler do
 
   defp c_test(%{"type" => "splat_node", "expression" => e}, s, true, ctx) do
     {q, ctx} = c(e, ctx)
-    {quote(do: Enum.any?(RT.to_list(unquote(q)), &RT.case_eq(env(), &1, unquote(s)))), ctx}
+    {quote(do: Enum.any?(RT.splat(env(), unquote(q)), &RT.case_eq(env(), &1, unquote(s)))), ctx}
   end
 
   defp c_test(pat, s, true, ctx), do: object_test(pat, s, ctx)
@@ -4871,7 +4871,7 @@ defmodule Corundum.Compiler do
 
     args =
       if Enum.any?(pos, &match?({:splat, _}, &1)) do
-        chunks = Enum.map(pos, fn {:splat, q} -> quote(do: RT.to_list(unquote(q))); q -> [q] end)
+        chunks = Enum.map(pos, fn {:splat, q} -> quote(do: RT.splat(env(), unquote(q))); q -> [q] end)
         quote(do: Enum.concat(unquote(chunks)))
       else
         pos

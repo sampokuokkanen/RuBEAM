@@ -12,6 +12,7 @@ defmodule Corundum.Eval do
   """
   alias Corundum.{Compiler, Runtime, RubyError}
 
+  @visibilities ~w(private protected public)
   @hints ~w(silence_redefinition_of_method private public protected ruby2_keywords module_function)
 
   def module_eval(env, owner, src, file \\ "(eval)", line \\ 1) do
@@ -20,7 +21,7 @@ defmodule Corundum.Eval do
 
     # compiled at an earlier boot (see Corundum.Cache): its module is loaded
     case Corundum.Cache.eval_hit(main, ekey) do
-      %{entries: entries} -> (for {k, name, e} <- entries, do: Runtime.put_dyn(main, entry_owner(k, owner), name, e)); nil
+      %{entries: entries} -> install(main, owner, entries)
       nil -> compile_eval(env, owner, src, file, line, ekey)
     end
   end
@@ -41,17 +42,7 @@ defmodule Corundum.Eval do
       |> Corundum.Desugar.run()
       |> Corundum.Lower.run()
 
-    stmts =
-      ast["statements"]
-      |> body_list()
-      |> Enum.reject(fn
-        %{"type" => "nil_node"} -> true
-        # visibility and CRuby redefinition hints: no effect here
-        %{"type" => "call_node", "receiver" => nil, "name" => n} when n in @hints -> true
-        _ -> false
-      end)
-
-    {defs, other} = Enum.split_with(stmts, &match?(%{"type" => "def_node", "receiver" => r} when r == nil or :erlang.map_get("type", r) == "self_node", &1))
+    {defs, vis, other} = ast["statements"] |> body_list() |> declarations()
 
     if other != [],
       do: RubyError.raise!("NotImplementedError", "module_eval: only method definitions are supported (#{hd(other)["type"]} #{hd(other)["name"]})")
@@ -112,25 +103,77 @@ defmodule Corundum.Eval do
         Corundum.Mutation.put(prev)
       end
 
+      # with the owner left out (an anonymous module's name differs from boot to
+      # boot): what the cache keeps
       entries =
         for d <- defs do
           name = d["name"]
 
           if d["receiver"],
-            do: {Runtime.singleton_key(owner), name, {:fn, mod, String.to_atom("rs_" <> name), Map.has_key?(mut, name)}},
-            else: {owner, name, {:fn, mod, String.to_atom("rb_" <> name), Map.has_key?(mut, name)}}
+            do: {:singleton, name, {:fn, mod, String.to_atom("rs_" <> name), Map.has_key?(mut, name)}},
+            else: {:owner, name, {:fn, mod, String.to_atom("rb_" <> name), Map.has_key?(mut, name)}}
         end
 
-      for {k, name, e} <- entries, do: Runtime.put_dyn(main, k, name, e)
+      finish(main, owner, ekey, Process.delete({__MODULE__, :beams}) || [], entries ++ vis)
+    else
+      finish(main, owner, ekey, [], vis)
+    end
+  end
 
-      # cached with the owner left out (an anonymous module's name differs
-      # from boot to boot)
-      portable = for {k, name, e} <- entries, do: {if(k == owner, do: :owner, else: :singleton), name, e}
-      Corundum.Cache.eval_compiled(main, ekey, Process.delete({__MODULE__, :beams}) || [], portable)
+  defp finish(main, owner, ekey, beams, entries) do
+    install(main, owner, entries)
+    Corundum.Cache.eval_compiled(main, ekey, beams, entries)
+    nil
+  end
+
+  # the methods, then which of them are private
+  defp install(main, owner, entries) do
+    for {k, name, e} <- entries do
+      if k == :visibility,
+        do: Runtime.put_dyn_private(main, owner, name, e == :private),
+        else: Runtime.put_dyn(main, entry_owner(k, owner), name, e)
     end
 
     nil
   end
+
+  # The text's defs, the visibility it gives them ({:visibility, name, :private |
+  # :public}, protected counting as private, as in the compiled program), and the
+  # statements that are neither. `private` alone is for the defs after it,
+  # `private def x` and `private :x` for those they name. CRuby's hints
+  # (`ruby2_keywords def x`) leave just the def.
+  defp declarations(stmts) do
+    {defs, vis, other, _} =
+      Enum.reduce(stmts, {[], [], [], :public}, fn
+        %{"type" => "nil_node"}, acc ->
+          acc
+
+        %{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => nil}, {defs, vis, other, now} when n in @hints ->
+          {defs, vis, other, if(n in @visibilities, do: visibility(n), else: now)}
+
+        %{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args}}, {defs, vis, other, now} when n in @hints ->
+          {ds, vs, os} = declarations(args)
+          given = if n in @visibilities, do: visibility(n), else: now
+          names = for({:visibility, m, _} <- vs, do: m) ++ for(%{"type" => t, "unescaped" => m} when t in ["symbol_node", "string_node"] <- os, do: m)
+          names = if n in @visibilities, do: names, else: for({:visibility, m, _} <- vs, do: m)
+          os = Enum.reject(os, &(&1["type"] in ["symbol_node", "string_node"]))
+          {defs ++ ds, vis ++ for(m <- names, do: {:visibility, m, given}), other ++ os, now}
+
+        %{"type" => "def_node", "receiver" => nil} = d, {defs, vis, other, now} ->
+          {defs ++ [d], vis ++ [{:visibility, d["name"], now}], other, now}
+
+        %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d, {defs, vis, other, now} ->
+          {defs ++ [d], vis, other, now}
+
+        st, {defs, vis, other, now} ->
+          {defs, vis, other ++ [st], now}
+      end)
+
+    {defs, vis, other}
+  end
+
+  defp visibility("public"), do: :public
+  defp visibility(_), do: :private
 
   defp entry_owner(:owner, owner), do: owner
   defp entry_owner(:singleton, owner), do: Runtime.singleton_key(owner)
