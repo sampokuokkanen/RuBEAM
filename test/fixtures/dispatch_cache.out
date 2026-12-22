@@ -1,0 +1,6 @@
+[false, "no votes", "no extra"]
+[true, 3, "no extra"]
+[true, 3, "extra 3"]
+[true, 30, "extra 30"]
+[true, 30, "no extra"]
+[true, 30, "no extra"]

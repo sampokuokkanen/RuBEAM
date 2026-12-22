@@ -64,6 +64,18 @@ defmodule Corundum.Runtime do
     end
   end
 
+  # (an object of a compiled class, with a name none of its compiled methods
+  # has: a method defined at run time, an ActiveRecord attribute's reader, else
+  # the builtin)
+  def core_call(%Obj{mod: m} = r, ma, name, args, blk, %{program: %{main: main} = program} = env) when m != nil and is_atom(ma) and ma != nil do
+    found =
+      cached_method({:corundum_dc, m, ma}, fn ->
+        if is_map_key(:persistent_term.get({:corundum_dyn_names, main}, %{}), name), do: I.user_method(r, name, program, false)
+      end)
+
+    if found, do: I.invoke_value(found, r, args, nil, blk, env), else: I.no_user_method(r, name, args, nil, blk, env)
+  end
+
   def core_call(%Obj{mod: m} = r, _ma, name, args, blk, env) when m != nil, do: static_rest(env, r, name, args, nil, blk)
   # (`Process.clock_gettime(…)`: the builtin, unless a method was defined at run time)
   def core_call({:class, _} = r, ma, name, args, blk, env) do
@@ -78,6 +90,25 @@ defmodule Corundum.Runtime do
     case core_dyn(env, r, name) do
       nil -> Builtins.call(r, ma, name, args, blk, env)
       e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
+  # What the method cache answers for a compiled class's objects and a name,
+  # kept in this process under the class's module and the name's atom (cheap
+  # to hash, where the cache's own key holds both as strings) for as long as
+  # the cache's version holds: a method defined at run time 196 -> 93 ns a
+  # call (class_eval), 166 -> 67 ns (define_method)
+  defp cached_method(k, find) do
+    v = Corundum.MethodCache.version()
+
+    case :erlang.get(k) do
+      {^v, found} ->
+        found
+
+      _ ->
+        found = find.()
+        :erlang.put(k, {v, found})
+        found
     end
   end
 
@@ -103,7 +134,13 @@ defmodule Corundum.Runtime do
   itself, is one MethodCache entry, shared by every process (0.8 -> 0.1 us).
   """
   def respond_to(%{program: %{main: _} = program} = env, %Obj{mod: m} = r, name) when m != nil do
-    case Corundum.MethodCache.method(program, {:responds, Corundum.Values.class_of(r), name}, name, fn -> responds_entry(env, r, name) end) do
+    # (kept in this process too, under the class's module: cached_method)
+    found =
+      cached_method({:corundum_resp, m, name}, fn ->
+        Corundum.MethodCache.method(program, {:responds, Corundum.Values.class_of(r), name}, name, fn -> responds_entry(env, r, name) end)
+      end)
+
+    case found do
       true -> true
       false -> false
       :missing -> Corundum.Values.truthy(call(env, r, "respond_to_missing?", [{:sym, name}, false], nil, nil))
@@ -117,6 +154,8 @@ defmodule Corundum.Runtime do
   respond_to with the compiler's answers for core values (Compiler.core_answers),
   used unless a core class changed at run time: 0.38 -> 0.0x us for a String.
   """
+  def respond_to(env, %Obj{mod: m} = r, name, _answers) when m != nil, do: respond_to(env, r, name)
+
   def respond_to(env, r, name, answers) do
     k =
       cond do
@@ -304,6 +343,13 @@ defmodule Corundum.Runtime do
   end
 
   @doc "call/6 with the name's atom, from the compiler (see core_call/6)"
+  def call(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil and is_atom(ma) and ma != nil and is_map_key(env.program, :main) do
+    case cached_method({:corundum_dm_obj, m, ma}, fn -> I.user_method(r, name, env.program, false) end) do
+      nil -> I.no_user_method(r, name, args, kw, blk, env)
+      found -> I.invoke_value(found, r, args, kw, blk, env)
+    end
+  end
+
   def call(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
   def call(env, {:class, _} = r, _ma, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 

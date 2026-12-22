@@ -749,6 +749,13 @@ been done so far:
   `attr_accessor`'s are known, writes the ivar (`Holder.put`) in a clause per those classes instead
   of `RT.mutating` looking the method up: 177 → 71 ns in a loop that also writes `o` back.
   Together: `/posts` 52,491 → 52,050 reductions, `/posts/3` 37,255 → 36,941.
+- **Methods defined at run time, found once per process.** A call the compiler can't bind (an
+  ActiveRecord attribute's reader, a `class_eval`'d or `define_method`'d method: `post.votes` in a
+  view) asked the method cache each time, under a key holding the class's and the method's names
+  as strings, hashed at each lookup. `RT.core_call`/`RT.call` on an object of a compiled class, and
+  `respond_to?` on one, now keep the answer in the process dictionary under the class's module
+  and the name's atom, with the cache's version: 196 → 93 ns a call (`class_eval`), 166 → 67 ns
+  (`define_method`), `respond_to?` 91 → 61 ns (CRuby: about 1 each). `/posts` makes 60 such calls.
 - **Strict mode: core classes close when the app serves.** From the server's start until it stops,
   defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
   module into one raises, saying to do it at boot, so what the compiler decided about core
