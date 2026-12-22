@@ -9,6 +9,12 @@ AP="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/actionview/lib -I $V/act
 OUT=$(mktemp -d)
 names=($@)
 [ $#names -eq 0 ] && names=(am_basics i18n_basics arel_basics ar_basics ar_sql ar_pool ar_events boot_order routes_basics routes_dsl concern_base class_attr controller_api rails_json views_basic views_runtime tag_helpers execution_state railtie_config notifications controller_config)
+# SHARD=2/4: the second of four parts, every fourth script (CI runs them side by side)
+if [ -n "$SHARD" ]; then
+  n=${SHARD%/*} of=${SHARD#*/} part=()
+  for i in {1..$#names}; do (( (i - 1) % of == n - 1 )) && part+=($names[i]); done
+  names=($part)
+fi
 fail=0
 for f in $names; do
   case $f in

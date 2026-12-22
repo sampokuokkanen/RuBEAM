@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The versions the README names. Rails and Elixir are pinned so that a failure
+# is this repository's: move them here and there together.
+env:
+  OTP_VERSION: "28.3"
+  ELIXIR_COMMIT: de7e28da8a063369acf9ad9eb507df4188d4e1ef
+  RUBY_VERSION: "4.0.10"
+  RAILS_COMMIT: fa4220e52bb9183b3f8936da3090d90d5cf5b8c5
+  BUNDLE_GEMFILE: ${{ github.workspace }}/test/Gemfile
+
+jobs:
+  test:
+    name: mix test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: mix test </dev/null
+
+  rails:
+    name: Rails scripts (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rails/rails
+          ref: ${{ env.RAILS_COMMIT }}
+          path: vendor/rails
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh
+      - name: Each script against CRuby's recorded output, compiled and then from the cache
+        env:
+          RAILS: ${{ github.workspace }}/vendor/rails
+          SHARD: ${{ matrix.shard }}
+        run: |
+          zsh test/rails/run.sh
+          zsh test/rails/run.sh
