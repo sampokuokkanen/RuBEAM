@@ -45,6 +45,7 @@ defmodule Corundum.Loader do
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
     stmts = if MapSet.member?(seen, "corundum/views"), do: stmts ++ [Process.delete(:corundum_views_base) | Corundum.Views.helpers(stmts)], else: stmts
+    stmts = Corundum.KeptQueries.run(stmts)
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
     |> Corundum.Desugar.run()

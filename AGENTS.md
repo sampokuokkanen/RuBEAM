@@ -64,8 +64,12 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 - **`bench/rails/phases.rb`** times the pieces of a request alone (a query, routing and the
   controller, the full pages), against CRuby on the same file; `PIECE=<substring>` runs one, to
   profile it.
-- **Check the machine is idle** (`uptime`): a load average over 2 makes numbers useless. Compare two
-  builds by alternating them (old, new, old, new), several rounds each, and take the best of each.
+- **Compare two builds by alternating them** (old, new, old, new), several rounds each, and take the
+  best of each. The machine needn't be idle, but don't time while your own builds or tests run, and
+  give the load average (`uptime`) with the numbers. A difference counts when the two builds' ranges
+  don't overlap; if they do, run longer (`N=1000 ROUNDS=8` for `phases.rb`: rounds of 0.1 s on a busy
+  machine have shown a faster build as slower). Absolute numbers, like the README's table against
+  CRuby, need a quiet machine.
 - **The sampler is biased.** `CORUNDUM_PROFILE` reads stacks with `Process.info`, which sees a
   process where it was descheduled: NIF calls and receives show up more than they cost. A method
   ending in a tail call isn't on the stack: profile the loop that calls it. Treat its percentages
@@ -109,6 +113,6 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 - **Commit messages:** the subject says what changed and the measured effect ("…: 7-10% more
   requests/s"). The body is a short list of the changes. Commit milestones on `main`.
 - **README:** keep it current. Each feature's section says how it works, what it costs, and what
-  isn't supported yet, with numbers measured on an idle machine.
+  isn't supported yet, with measured numbers and the load average they were measured at.
 - **Code comments** say why, not what. Don't reformat files you didn't change (`mix format` on a
   whole file rewrites unrelated lines).

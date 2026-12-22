@@ -1,0 +1,91 @@
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC", [], nil]
+order: Post 1, Special 2, Post 3, Special 4, Post 5, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC", [], nil]
+order: Post 1, Special 2, Post 3, Special 4, Post 5, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"votes\" DESC, \"posts\".\"id\" ASC LIMIT ?", [2], nil]
+order desc: Special 6, Post 5
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [3], nil]
+id 3: Post 3
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [1], nil]
+id 1: Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [2], nil]
+id "2": Special 2
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [99], nil]
+id 99: 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" IS NULL", [], nil]
+id nil: 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" IN (?, ?)", [1, 2], nil]
+id [1, 2]: Post 1, Special 2
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" BETWEEN ? AND ?", [2, 3], nil]
+id 2..3: Special 2, Post 3
+id 1180591620717411303424: 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [nil], nil]
+id "x": 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [1], nil]
+id true: Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"votes\" ASC", ["t1"], nil]
+title "t1": Special 2, Post 5
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"votes\" ASC", ["t2"], nil]
+title :t2: Post 3, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" IS NULL ORDER BY \"posts\".\"votes\" ASC", [], nil]
+title nil: 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"votes\" ASC", ["5"], nil]
+title 5: 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"title\" = ?", [1, "t0"], nil]
+live true: Post 1, Special 4
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"title\" = ?", [0, "t0"], nil]
+live false: 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"title\" = ?", [0, "t0"], nil]
+live "0": 
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"author_id\" = ?", [1], nil]
+author Author: Post 3
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"author_id\" IS NULL", [], nil]
+author NilClass: Post 1, Special 2, Special 4, Post 5, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"votes\" = ?", ["t1", 4], nil]
+two wheres: Post 5
+  ["Special Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"type\" = ? ORDER BY \"posts\".\"id\" ASC", ["Special"], nil]
+subclass: Special 2, Special 4, Special 6
+  ["Special Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"type\" = ? AND \"posts\".\"title\" = ?", ["Special", "t1"], nil]
+subclass where: Special 2
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"nope\" = ?", [1], nil]
+no column: ActiveRecord::StatementInvalid
+  ["Popular Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > 3) ORDER BY \"posts\".\"id\" ASC", [], nil]
+default scope: Popular 5, Popular 6
+  ["Popular Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > 3) ORDER BY \"posts\".\"id\" ASC", [], nil]
+default scope: Popular 5, Popular 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"id\" ASC", [0], nil]
+scoping: Post 5, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC", [], nil]
+  ["Special Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"type\" = ? AND \"posts\".\"live\" = ? ORDER BY \"posts\".\"id\" ASC", ["Special", 0], nil]
+scoping a subclass: Post 1, Special 2, Post 3, Special 4, Post 5, Special 6, Special 6
+  ["Popular Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC", [], nil]
+unscoped: Popular 1, Popular 2, Popular 3, Popular 4, Popular 5, Popular 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC", [], nil]
+after scoping: Post 1, Special 2, Post 3, Special 4, Post 5, Special 6
+  ["Tenant Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"votes\" = ?", [1, 1], nil]
+own where, 1: Tenant 2
+  ["Tenant Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"votes\" = ?", [1, 2], nil]
+own where, 2: Tenant 3
+note 1
+note t0
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ? AND \"posts\".\"title\" = ?", [1, "t0"], nil]
+note 1
+note t0
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ? AND \"posts\".\"title\" = ?", [1, "t0"], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [1], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [1], nil]
+again: Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [1], nil]
+"t0"
+  ["TRANSACTION", "BEGIN immediate TRANSACTION", [], nil]
+  ["Post Create", "INSERT INTO \"posts\" (\"title\", \"votes\") VALUES (?, ?) RETURNING \"id\"", ["new", 9], nil]
+  ["TRANSACTION", "COMMIT TRANSACTION", [], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"votes\" = ?", [9], nil]
+after a write: Post 7
+  [nil, "ALTER TABLE \"posts\" ADD \"extra\" varchar DEFAULT 'e'", [], nil]
+  ["ActiveRecord::InternalMetadata Load", "SELECT * FROM \"ar_internal_metadata\" WHERE \"ar_internal_metadata\".\"key\" = ? ORDER BY \"ar_internal_metadata\".\"key\" ASC LIMIT 1", ["environment"], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"id\" = ?", [1], nil]
+["id", "title", "type", "votes", "live", "author_id", "extra"]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"extra\" = ? LIMIT ?", ["e", 1], nil]
+new column: Post 1
+[:id, :shelf]
