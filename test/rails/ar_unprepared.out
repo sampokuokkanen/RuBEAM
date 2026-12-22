@@ -1,0 +1,50 @@
+plain
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+["post 0", "post 1", "post 2"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 2
+["post 1"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 3 LIMIT 1
+"post 2"
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" = 'post 1' LIMIT 1
+2
+  SELECT "posts"."title" FROM "posts" WHERE "posts"."votes" BETWEEN 2 AND 4 ORDER BY "posts"."votes" DESC LIMIT 2
+["post 2", "post 1"]
+  SELECT COUNT(*) FROM "posts" WHERE (votes > 1)
+2
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+["post 0", "post 1", "post 2"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 2
+["post 1"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 3 LIMIT 1
+"post 2"
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" = 'post 1' LIMIT 1
+2
+  SELECT "posts"."title" FROM "posts" WHERE "posts"."votes" BETWEEN 2 AND 4 ORDER BY "posts"."votes" DESC LIMIT 2
+["post 2", "post 1"]
+  SELECT COUNT(*) FROM "posts" WHERE (votes > 1)
+2
+tagged
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC /*application:Blog*/
+["post 0", "post 1", "post 2"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 2 /*application:Blog*/
+["post 1"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 3 LIMIT 1 /*application:Blog*/
+"post 2"
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" = 'post 1' LIMIT 1 /*application:Blog*/
+2
+  SELECT "posts"."title" FROM "posts" WHERE "posts"."votes" BETWEEN 2 AND 4 ORDER BY "posts"."votes" DESC LIMIT 2 /*application:Blog*/
+["post 2", "post 1"]
+  SELECT COUNT(*) FROM "posts" WHERE (votes > 1) /*application:Blog*/
+2
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC /*application:Blog*/
+["post 0", "post 1", "post 2"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 2 /*application:Blog*/
+["post 1"]
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 3 LIMIT 1 /*application:Blog*/
+"post 2"
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" = 'post 1' LIMIT 1 /*application:Blog*/
+2
+  SELECT "posts"."title" FROM "posts" WHERE "posts"."votes" BETWEEN 2 AND 4 ORDER BY "posts"."votes" DESC LIMIT 2 /*application:Blog*/
+["post 2", "post 1"]
+  SELECT COUNT(*) FROM "posts" WHERE (votes > 1) /*application:Blog*/
+2
