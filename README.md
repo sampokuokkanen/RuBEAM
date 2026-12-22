@@ -49,6 +49,13 @@ one to a helper that `ActionView::Base` includes (9 modules, one of them the big
 Corundum itself still compiles everything. An edit that makes a method name mutating changes the code
 of every class calling that name. `CORUNDUM_TIME=1` says how many modules were as they were.
 
+What a boot compiles is kept in the entry as well: methods from source text (`class_eval`), and the
+module a route set compiles to. It's added when the program ends, or when its server starts listening.
+The compile context (every class's syntax tree: 46 MB for the bench app) stays packed until code that
+isn't in the entry has to be compiled, such as a template rendered from a directory given at run time.
+The bench app's warm start, load average 7-9, best of three alternating rounds: loading 2.5 -> 1.6 s, boot
+1.96 -> 1.45 s, 4.9 -> 3.5 s in all, and the VM's memory 350 -> 227 MB.
+
 The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
 Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
 The parser accepts Ruby constructs Corundum rejects (globals, `@@vars`, `module`, …) so the
@@ -470,8 +477,16 @@ template doesn't assign (`post`) is read from `local_assigns` when it's there, a
 call otherwise. Classes are closed, so there's no view class per controller. The app's own
 `…Helper` modules and the modules given to `helper` are included into `ActionView::Base`, as
 Rails' default `helper :all` would have them on every controller. Each `helper_method` becomes a
-view method that calls the controller. A controller's layout is found by a method reading
+view method that calls the controller, and so do the flash types (`alert`, `notice`, those of
+`add_flash_types`). A controller's layout is found by a method reading
 `layout`, its conditions and the implied name, instead of one generated per class.
+
+The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`), so what a
+controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
+from `class_eval`'d text keep the visibility the text gives them (`private def x`), as far as
+visibility goes here: private methods aren't listed, answered for, or actions, but calling one
+doesn't raise. Not yet: sessions in cookies. With `ActionDispatch::Session::CookieStore` no session
+cookie is sent, so nothing in the session, a notice included, reaches the next request.
 
 `test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
@@ -529,6 +544,12 @@ been done so far:
   the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
   at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217
   (load average 11, best of three alternating).
+- **Builtins of a value self.** In a Hash, Array or String subclass, a call without a receiver
+  to a builtin of the base (`default_proc`, `key?`) that no class self may be defines, and with
+  no `method_missing` among them, calls the builtin. It doesn't look the name up first, but
+  still checks for methods defined at run time (`RT.static_rest/7`;
+  `test/fixtures/value_self_builtin.rb`). `HashWithIndifferentAccess#dup` 4.4 -> 3.9 µs, CRuby
+  0.31.
 - **Controller config inherits live.** A controller class's config is an InheritableOptions over
   its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
   so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached

@@ -146,6 +146,10 @@ defmodule Corundum.Compiler do
     # kept for methods compiled while the program boots (Corundum.Eval: a
     # class_eval/module_eval of source text)
     :persistent_term.put({:corundum_ctx, main}, ctx)
+    # each class's module and own methods, which every method defined at run
+    # time is checked against (Runtime.check_override!): apart from the context,
+    # as a cached program's boot needs these and mostly not that
+    :persistent_term.put({:corundum_own_methods, main}, Map.new(classes, fn {c, i} -> {c, {i.mod, Map.new(i.methods, fn {m, _} -> {m, true} end)}} end))
 
     # memoizing readers (`def errors = @errors ||= Errors.new(self)`), for
     # writing a mutation back through `record.errors.add(...)`
@@ -2749,7 +2753,7 @@ defmodule Corundum.Compiler do
     {elems, ctx} = Enum.map_reduce(n["elements"], ctx, &c_elem/2)
 
     if Enum.any?(elems, &match?({:splat, _}, &1)) do
-      chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.to_list(unquote(q))); q -> [q] end)
+      chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.splat(env(), unquote(q))); q -> [q] end)
       {quote(do: Enum.concat(unquote(chunks))), ctx}
     else
       {elems, ctx}
@@ -4163,7 +4167,7 @@ defmodule Corundum.Compiler do
 
   defp c_test(%{"type" => "splat_node", "expression" => e}, s, true, ctx) do
     {q, ctx} = c(e, ctx)
-    {quote(do: Enum.any?(RT.to_list(unquote(q)), &RT.case_eq(env(), &1, unquote(s)))), ctx}
+    {quote(do: Enum.any?(RT.splat(env(), unquote(q)), &RT.case_eq(env(), &1, unquote(s)))), ctx}
   end
 
   defp c_test(pat, s, true, ctx), do: object_test(pat, s, ctx)
@@ -4867,7 +4871,7 @@ defmodule Corundum.Compiler do
 
     args =
       if Enum.any?(pos, &match?({:splat, _}, &1)) do
-        chunks = Enum.map(pos, fn {:splat, q} -> quote(do: RT.to_list(unquote(q))); q -> [q] end)
+        chunks = Enum.map(pos, fn {:splat, q} -> quote(do: RT.splat(env(), unquote(q))); q -> [q] end)
         quote(do: Enum.concat(unquote(chunks)))
       else
         pos
@@ -6112,6 +6116,12 @@ defmodule Corundum.Compiler do
             name in @kernel ->
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
 
+            # a builtin of the value self wraps (`default_proc` in a Hash
+            # subclass) that no class self may be defines: the builtin, unless a
+            # method of the name was defined at run time (static_rest)
+            value_self_builtin?(ctx, name) ->
+              quote(do: RT.static_rest(env(), rb_self, unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+
             true ->
               quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
           end
@@ -7134,6 +7144,17 @@ defmodule Corundum.Compiler do
   end
 
   # "Hash"/"Array"/"String" when the class extends one of them
+  defp value_self_builtin?(ctx, name) do
+    with true <- ctx.kind == :instance and ctx.class != nil and Map.get(ctx, :self_block) != true,
+         false <- Corundum.Builtins.mutator?(name),
+         base when base != nil <- value_base(ctx, ctx.class),
+         true <- Corundum.MethodTables.responds?(base, name) do
+      Enum.all?(subclasses(ctx, ctx.class), &(find_method(ctx, &1, name) == nil and find_method(ctx, &1, "method_missing") == nil))
+    else
+      _ -> false
+    end
+  end
+
   defp value_base(ctx, name) do
     Enum.find_value(Stream.iterate(name, &(ctx.classes[&1] && ctx.classes[&1].sup)) |> Enum.take(50), fn
       c when c in ["Hash", "Array", "String"] -> c

@@ -174,6 +174,8 @@ defmodule Corundum.CLI do
     Process.flag(:min_heap_size, 1_000_000)
     # $LOAD_PATH: what the program was compiled with
     :persistent_term.put(:corundum_load_path, Enum.map(Map.get(opts, :load_path, []), &Path.expand/1))
+    # (which program Corundum.Cache.compiled adds to)
+    :persistent_term.put(:corundum_cached_main, opts[:cache_key] && main)
     # (what compiling needed isn't kept while the program runs)
     :erlang.garbage_collect()
     Corundum.Timing.memory("loaded")

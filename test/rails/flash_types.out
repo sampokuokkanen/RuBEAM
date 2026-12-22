@@ -1,0 +1,27 @@
+{"notice" => "saved <ok>", "alert" => "careful", "warning" => "odd"}
+{"discard" => [], "flashes" => {"notice" => "saved <ok>", "alert" => "careful", "warning" => "odd"}}
+GET /notes -> 200 
+["saved <ok>", "careful", "odd"]
+{"notice" => "saved <ok>", "warning" => "odd"}
+{"discard" => [], "flashes" => {"notice" => "saved <ok>", "warning" => "odd"}}
+GET /notes/view -> 200 
+<p>saved &lt;ok&gt;</p><p>odd</p><p>nil</p>
+{"notice" => "now", "alert" => "now too", "warning" => "next"}
+{"discard" => [], "flashes" => {"warning" => "next"}}
+GET /notes/now -> 200 
+["now", "now too", "next"]
+{"notice" => "bye", "warning" => "moved"}
+{"discard" => [], "flashes" => {"notice" => "bye", "warning" => "moved"}}
+GET /notes/leave -> 302 http://example.org/notes
+
+GET /notes/warning: AbstractController::ActionNotFound: The action 'warning' could not be found for NotesController
+GET /notes/alert: AbstractController::ActionNotFound: The action 'alert' could not be found for NotesController
+{"notice" => "from before", "warning" => "odd"}
+{"discard" => [], "flashes" => {"warning" => "odd"}}
+GET /notes/view -> 200 
+<p>from before</p><p>odd</p><p>nil</p>
+["index", "leave", "now", "view"]
+false
+true
+false
+[:alert, :notice, :warning]
