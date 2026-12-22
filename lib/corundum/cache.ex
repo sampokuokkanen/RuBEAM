@@ -11,7 +11,8 @@ defmodule Corundum.Cache do
 
   The boot snapshot: modules compiled while the program boots (`module_eval`
   of source text, see Corundum.Eval) are kept in the entry too, keyed by
-  owner and source, so a later boot loads them instead of compiling.
+  owner and source, so a later boot loads them instead of compiling. So is the
+  module a route set compiles to (Corundum.Native.Routes).
 
   When a file has changed, the program is parsed and its code generated again,
   but a module whose code comes out the same is taken from the old entry
@@ -26,7 +27,7 @@ defmodule Corundum.Cache do
   CORUNDUM_NO_CACHE=1 turns the cache off.
   """
 
-  @version 2
+  @version 3
 
   def enabled?, do: System.get_env("CORUNDUM_NO_CACHE") in [nil, "", "0"]
 
@@ -81,11 +82,13 @@ defmodule Corundum.Cache do
       load_beams(e.beams ++ Enum.flat_map(Map.values(e.evals), & &1.beams))
 
       :persistent_term.put(:corundum_files, e.file_table)
-      :persistent_term.put({:corundum_ctx, e.main}, e.ctx)
+      # (decoded when something asks: see ctx/1)
+      :persistent_term.put({:corundum_ctx_packed, e.main}, e.ctx)
+      :persistent_term.put({:corundum_own_methods, e.main}, e.own_methods)
       :persistent_term.put({:corundum_memo_readers, e.main}, e.memo)
       :persistent_term.put({:corundum_eval_cache, e.main}, e.evals)
       main = e.main
-      # the decoded entry (the compile context is megabytes) mustn't stay on
+      # the decoded entry (megabytes) mustn't stay on
       # this process's heap: every persistent_term update GCs the heap
       Process.put({__MODULE__, :entry}, key)
       # most recently used first when pruning
@@ -100,6 +103,22 @@ defmodule Corundum.Cache do
 
       _ ->
         :miss
+    end
+  end
+
+  @doc """
+  The program's compile context, or nil. Only code compiled at run time needs
+  it, and a boot whose module_evals are all in the entry compiles none: tens of
+  megabytes, two thirds of the time an entry takes to decode, so it's kept
+  packed until it's asked for.
+  """
+  def ctx(main) do
+    with nil <- :persistent_term.get({:corundum_ctx, main}, nil),
+         packed when packed != nil <- :persistent_term.get({:corundum_ctx_packed, main}, nil) do
+      # in a process of its own: left on this one's heap, it would be scanned at
+      # every change of a persistent term, which a boot makes thousands of
+      Task.await(Task.async(fn -> :persistent_term.put({:corundum_ctx, main}, :erlang.binary_to_term(packed)) end), :infinity)
+      :persistent_term.get({:corundum_ctx, main})
     end
   end
 
@@ -136,7 +155,8 @@ defmodule Corundum.Cache do
       units: Process.get(:corundum_units, []),
       file_table: files,
       files: for(p <- sources, File.regular?(p), into: %{}, do: {p, file_hash(p)}),
-      ctx: :persistent_term.get({:corundum_ctx, main}),
+      ctx: :erlang.term_to_binary(:persistent_term.get({:corundum_ctx, main}), compressed: 1),
+      own_methods: :persistent_term.get({:corundum_own_methods, main}),
       memo: :persistent_term.get({:corundum_memo_readers, main}, %{}),
       evals: %{}
     }
@@ -148,7 +168,7 @@ defmodule Corundum.Cache do
     write(key, e)
   end
 
-  @doc "After a run: adds the modules its boot compiled (Corundum.Eval) to the entry"
+  @doc "After a run, or when its server starts: adds the modules its boot compiled to the entry"
   def store_evals(main) do
     new = :persistent_term.get({:corundum_eval_new, main}, %{})
 
@@ -173,6 +193,15 @@ defmodule Corundum.Cache do
       key = {:corundum_eval_new, main}
       :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), ekey, %{beams: beams, entries: entries}))
     end
+  end
+
+  @doc """
+  Records a module made as the program runs that isn't a module_eval's (the
+  routes'), under a name that says what's in it: the entry's modules are all
+  loaded before the program starts, so whoever makes it finds it loaded.
+  """
+  def compiled(mod, beams) do
+    if main = :persistent_term.get(:corundum_cached_main, nil), do: eval_compiled(main, {:module, mod}, beams, [])
   end
 
   # an anonymous module (`#<Module:0x…>`) gets a new name every boot

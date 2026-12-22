@@ -86,7 +86,8 @@ defmodule Corundum.Views do
   on every controller's views (classes are closed here: there's no view class
   per controller). The app's own `…Helper` modules and the modules given to
   `helper` are included; a controller's `helper_method :x` is a view method
-  calling the controller's.
+  calling the controller's, and so are its flash types (`alert`, `notice` and
+  those given to `add_flash_types`), which Rails makes with it.
   """
   def helpers(stmts) do
     {mods, meths} = scan(stmts, [], {[], []})
@@ -116,6 +117,7 @@ defmodule Corundum.Views do
         do: {[Enum.join(full, "::") | elem(acc, 0)], elem(acc, 1)},
         else: acc
 
+    acc = if not app? and full == ["ActionController", "Flash"], do: {elem(acc, 0), ["notice", "alert" | elem(acc, 1)]}, else: acc
     acc = if app?, do: Enum.reduce((n["body"] && n["body"]["body"]) || [], acc, &helper_call/2), else: acc
     scan(n["body"], full, acc)
   end
@@ -128,7 +130,8 @@ defmodule Corundum.Views do
     {Enum.reverse(for(a <- args, m = Corundum.Compiler.Namespaces.path_name(a), do: m)) ++ mods, meths}
   end
 
-  defp helper_call(%{"type" => "call_node", "receiver" => nil, "name" => "helper_method", "arguments" => %{"arguments" => args}}, {mods, meths}) do
+  defp helper_call(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args}}, {mods, meths})
+       when n in ["helper_method", "add_flash_types"] do
     {mods, Enum.reverse(for(%{"type" => "symbol_node", "unescaped" => m} <- args, do: m)) ++ meths}
   end
 
