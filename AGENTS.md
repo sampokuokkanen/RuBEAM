@@ -9,7 +9,8 @@ part works. The current goal is running Rails master, unmodified, as fast as pos
 - **Rails master only**, used as it is. What doesn't suit Corundum is changed in
   `shims/patches/<gem path>.rb` (replaces the file) or `.after.rb` (appended to it), never in the
   Rails checkout. A patch says why, in a comment.
-- **Elixir master** on OTP 28, from source. **SQLite** through exqlite.
+- **Elixir master** on OTP 29, from source, native (`file $(which erl)` must say arm64 on a Mac: an
+  x86 Erlang under Rosetta segfaults, exit 139). **SQLite** through exqlite.
 - CRuby is the oracle: a Rails script's output is recorded from CRuby in `test/rails/<name>.out`,
   and Corundum must print the same.
 - When a Ruby or Rails feature can't be supported under value semantics, it raises with a message

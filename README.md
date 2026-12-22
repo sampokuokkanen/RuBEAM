@@ -17,8 +17,9 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
 
 ## Setting up
 
-- **Elixir master** (built from source; the code uses recent compiler APIs) on **OTP 28**.
-  Development so far: Elixir `de7e28da8a06` (2026-12-15), OTP 28.3.
+- **Elixir master** (built from source; the code uses recent compiler APIs) on **OTP 29**, native
+  (arm64 on Apple silicon: an x86 Erlang under Rosetta segfaults). Development so far: Elixir
+  `f44e5f76f`, OTP 29.2.1; until 2026-12-22, OTP 28.
 - `mix deps.get && mix escript.build`. exqlite compiles its NIF and the SQLite amalgamation, so a
   C compiler is needed (Xcode command line tools on macOS).
 - `mix test`: the compiler, interpreter and parser tests. The parser oracle test uses `ruby` (Prism)
