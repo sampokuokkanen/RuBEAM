@@ -706,8 +706,9 @@ defmodule Corundum.Builtins do
   defp dhash_default(_h, {:value, v}, _k, _env), do: v
   defp dhash_default(h, {:block, blk}, k, env), do: I.call_block(blk, [h, k], env)
 
-  # (eight bytes at a time: String#blank? asks it of every string it's given)
-  defp ascii_only?(<<w::64, rest::binary>>) when Bitwise.band(w, 0x8080808080808080) == 0, do: ascii_only?(rest)
+  # (seven bytes at a time, a small integer: String#blank? asks it of every
+  # string it's given)
+  defp ascii_only?(<<w::56, rest::binary>>) when Bitwise.band(w, 0x80808080808080) == 0, do: ascii_only?(rest)
   defp ascii_only?(<<c, rest::binary>>) when c < 128, do: ascii_only?(rest)
   defp ascii_only?(<<>>), do: true
   defp ascii_only?(_), do: false

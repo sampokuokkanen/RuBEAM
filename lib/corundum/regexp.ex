@@ -36,7 +36,7 @@ defmodule Corundum.Regexp do
     case :persistent_term.get(key, nil) do
       nil ->
         rx = do_compile(src, flags)
-        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags)}
+        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags) || prog(src, flags)}
         :persistent_term.put(key, entry)
         entry
 
@@ -78,6 +78,14 @@ defmodule Corundum.Regexp do
 
   defp literal(_, _), do: nil
 
+  # without groups or alternation: Regexp.Simple, with PCRE behind it
+  defp prog(src, flags) do
+    case Corundum.Regexp.Simple.compile(src, flags) do
+      nil -> nil
+      p -> {:prog, p}
+    end
+  end
+
   defp lit_body(<<"\\", c, rest::binary>>, acc) when c in ~c".\\/-^$*+?()[]{}|", do: lit_body(rest, [acc, c])
   defp lit_body(<<c, _::binary>>, _) when c in ~c".\\^$*+?()[]{}|", do: nil
   defp lit_body(<<c, rest::binary>>, acc), do: lit_body(rest, [acc, c])
@@ -85,6 +93,13 @@ defmodule Corundum.Regexp do
 
   # first match at byte `offset`: :nomatch | [{start, len}, ...groups]
   defp first({pat, _, _, nil}, str, offset), do: re_first(pat, str, offset)
+
+  defp first({pat, _, _, {:prog, p}}, str, offset) do
+    case Corundum.Regexp.Simple.first(p, str, offset) do
+      :fallback -> re_first(pat, str, offset)
+      found -> found
+    end
+  end
 
   defp first({pat, _, _, {lit, pre, suf}}, str, offset) do
     if (pre or suf) and :binary.match(str, "\n") != :nomatch do
@@ -208,6 +223,7 @@ defmodule Corundum.Regexp do
   def match_p({:regex, _, _} = re, str, _env) when is_binary(str) do
     case cached(re) do
       {_, _, _, {lit, false, false}} -> :binary.match(str, lit) != :nomatch
+      {_, _, _, {:prog, _}} = entry -> first(entry, str, 0) != :nomatch
       {pat, _, _, _} -> :re.run(str, pat, [{:capture, :none}]) == :match
     end
   end
@@ -238,6 +254,13 @@ defmodule Corundum.Regexp do
   defp run_all({_, _, _, {lit, false, false}}, str),
     do: Enum.map(:binary.matches(str, lit), &[&1])
 
+  # (one match after another; PCRE's rules for an empty match are its own)
+  defp run_all({pat, _, _, {:prog, p}}, str) do
+    if Corundum.Regexp.Simple.can_be_empty?(p),
+      do: run_all({pat, nil, nil, nil}, str),
+      else: (try do prog_all(p, str, 0) catch :fallback -> run_all({pat, nil, nil, nil}, str) end)
+  end
+
   defp run_all({pat, _, _, _} = entry, str) do
     case first(entry, str, 0) do
       :nomatch ->
@@ -252,6 +275,14 @@ defmodule Corundum.Regexp do
       _ ->
         {:match, all} = :re.run(str, pat, [:global, {:capture, :all, :index}])
         all
+    end
+  end
+
+  defp prog_all(p, str, offset) do
+    case Corundum.Regexp.Simple.first(p, str, offset) do
+      :nomatch -> []
+      :fallback -> throw(:fallback)
+      [{b, l}] = m -> [m | prog_all(p, str, b + l)]
     end
   end
 

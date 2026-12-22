@@ -236,6 +236,22 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
 - `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
   restores its caller's last match; methods without regexps pay nothing
 
+**Simple regexps skip PCRE.** On OTP 29 `:re.run` costs ≈250 ns a call before it looks at the
+subject (≈500 with Unicode options); CRuby's whole `match?` takes ≈60. A regexp without groups,
+alternation or `\b` (literals, `.`, `\s\d\w\h` and their negations, bracket classes with ranges and
+`[:space:]`, `^ $ \A \z \Z`, greedy and lazy quantifiers, flags `i` and `m`) is compiled once into a
+list of items (`lib/corundum/regexp_simple.ex`) and matched by a backtracking loop over the binary.
+Start positions come from a loop over the bytes that tests the first item, and an `/i` literal
+(`/XMLHttpRequest/i`) compares 7 bytes at a time with the case bit masked. A match it can't decide as
+PCRE would (a non-ASCII subject under `/i`, which PCRE folds by Unicode's tables, or invalid UTF-8
+where it must decode) goes to PCRE. Times per `match?`, PCRE in brackets:
+`/[;,"\s]/` on `"text/html"` 106 ns (274), `/\A[[:space:]]*\z/` (`String#blank?`) 95 (303),
+`/XMLHttpRequest/i` 152 (345), `/[^a-z]/` on 16 letters 117 (288). A request for `/posts` takes
+698–708 → 678–680 µs, `/posts/3` 564–571 → 555–559 µs (load average 6–7). `test/regexp_simple_test.exs`
+matches random patterns against PCRE at every offset. Not yet: groups and alternation, which most
+`gsub`/`scan` rule tables have; and finding the regexp costs ≈40 ns (`persistent_term` keyed by
+its source, which is hashed on every call).
+
 ## Mutation: Swift-style value semantics
 
 Objects are values, but Ruby code that mutates them keeps working. A whole-program pass
