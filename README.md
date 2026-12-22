@@ -1018,8 +1018,9 @@ rounds of 300-500:
 22,700 reductions, the bench app's empty action (no railties) 13,900: the railties' subscribers
 (structured events, log subscribers, controller and view runtimes) are the difference. Each
 structured event asks `caller_locations(depth, 1)` for its source location; Corundum works out
-those few frames only (`Native.Thread.caller_locations` is lazy), which took the action from 726 to
-301 µs. File tests (`exist?`, `file?`, `directory?`) ask the file driver directly, not Elixir's file
+those few frames only (`Native.Thread.caller_locations` reads 32 BEAM frames first and walks only
+as far as it must, parsing function names without regexes, which OTP 28 compiles again at each
+use), which took the action from 726 to 301 µs, and one call from 5.8 to 2.1 µs. File tests (`exist?`, `file?`, `directory?`) ask the file driver directly, not Elixir's file
 server process.
 
 ### Rack's response idioms

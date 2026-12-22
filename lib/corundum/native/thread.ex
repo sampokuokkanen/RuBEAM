@@ -16,32 +16,67 @@ defmodule Corundum.Native.Thread do
   for it), so a frame Ruby would show can be missing.
   """
   def caller_locations(start, len) do
-    old = :erlang.system_flag(:backtrace_depth, 200)
+    # (a few frames, as EventReporter asks for one per event, come from a
+    # shallow stack first: the BEAM builds each frame it returns, file and line
+    # included. The frames taken from a stream don't depend on how much of the
+    # stack follows them, so when enough came back they're the ones a deep
+    # read would give.)
+    if is_integer(len) and is_integer(start) and start + len <= 8 do
+      found = locations(stack(32), start, len)
+      if length(found) == len, do: found, else: locations(stack(200), start, len)
+    else
+      locations(stack(200), start, len)
+    end
+  end
+
+  defp stack(depth) do
+    old = :erlang.system_flag(:backtrace_depth, depth)
     {:current_stacktrace, stack} = Process.info(self(), :current_stacktrace)
     :erlang.system_flag(:backtrace_depth, old)
-
-    # (lazily: `caller_locations(2, 1)`, as ActiveSupport::EventReporter asks
-    # for each event, works out the few frames it takes, not the whole stack)
-    frames =
-      Stream.flat_map(stack, fn {m, f, _a, info} ->
-        with true <- ruby_frame?(m), line when is_integer(line) <- info[:line] || def_line(m, f) || top_line(m, f) do
-          {file, l} = Corundum.Loader.decode_line(line)
-          [[file || to_string(info[:file] || m.module_info(:compile)[:source] || ""), l, frame_label(f)]]
-        else
-          _ -> []
-        end
-      end)
-
-    # (the shim's own method may have left the stack already, by its tail call;
-    # one Ruby method can be two functions, rs_x__plain calling prs_x)
-    frames =
-      frames
-      |> Stream.drop_while(fn [_, _, label] -> label in ["caller_locations", "caller"] end)
-      |> Stream.dedup_by(fn [file, _, label] -> {file, label} end)
-      |> Stream.drop(start || 1)
-
-    if is_integer(len), do: Enum.take(frames, len), else: Enum.to_list(frames)
+    stack
   end
+
+  # (the shim's own method may have left the stack already, by its tail call,
+  # so leading caller_locations/caller frames are skipped; one Ruby method can
+  # be two functions, rs_x__plain calling prs_x, so a frame of the same file
+  # and label as the one before is one frame. Walked by hand, and only as far
+  # as the frames asked for: EventReporter asks for one, for each event.)
+  defp locations(stack, start, len), do: walk(stack, start || 1, len, true, nil, [])
+
+  defp walk(_, _, 0, _, _, acc), do: Enum.reverse(acc)
+  defp walk([], _, _, _, _, acc), do: Enum.reverse(acc)
+
+  defp walk([{m, f, _a, info} | rest], drop, len, leading, last, acc) do
+    case frame(m, f, info) do
+      nil ->
+        walk(rest, drop, len, leading, last, acc)
+
+      {file, l, label} ->
+        key = {file, label}
+
+        cond do
+          leading and label in ["caller_locations", "caller"] -> walk(rest, drop, len, true, last, acc)
+          key == last -> walk(rest, drop, len, false, last, acc)
+          drop > 0 -> walk(rest, drop - 1, len, false, key, acc)
+          true -> walk(rest, 0, if(len, do: len - 1), false, key, [[file_name(file, m), l, label] | acc])
+        end
+    end
+  end
+
+  # (the file as the frame has it, a binary or the BEAM's charlist: made a
+  # string only for the frames returned)
+  defp frame(m, f, info) do
+    with true <- ruby_frame?(m), line when is_integer(line) <- info[:line] || def_line(m, f) || top_line(m, f) do
+      {file, l} = Corundum.Loader.decode_line(line)
+      {file || info[:file], l, frame_label(f)}
+    else
+      _ -> nil
+    end
+  end
+
+  defp file_name(file, _m) when is_binary(file), do: file
+  defp file_name(nil, m), do: to_string(m.module_info(:compile)[:source] || "")
+  defp file_name(file, _m), do: to_string(file)
 
   defp ruby_frame?(m), do: String.starts_with?(Atom.to_string(m), "Elixir.Corundum.Prog.")
 
@@ -64,8 +99,7 @@ defmodule Corundum.Native.Thread do
     with [main | _] <- String.split(Atom.to_string(m), ".C_"),
          env = Module.concat([main, "Env__"]),
          true <- function_exported?(env, :__env__, 0),
-         [_, kind, name] <- Regex.run(~r/^-?(p?r[bs]|orb)_(.+?)(?:__plain)?(?:\/\d+-fun-\d+-)?$/, Atom.to_string(f)) do
-      kind = if String.ends_with?(kind, "s"), do: :s, else: :i
+         {kind, name, _block} <- ruby_fun(f) do
       get_in(env.__env__(), [Access.key(:program), :def_lines, {m, kind, name}])
     else
       _ -> nil
@@ -73,15 +107,57 @@ defmodule Corundum.Native.Thread do
   end
 
   defp frame_label(f) do
-    s = Atom.to_string(f)
-
-    case Regex.run(~r/^-?(?:p?r[bs]|orb)_(.+?)(?:\/\d+-fun-\d+-)?$/, s) do
-      [whole, name] ->
-        name = String.replace_suffix(name, "__plain", "")
-        if String.contains?(whole, "-fun-"), do: "block in " <> name, else: name
-      _ -> if String.contains?(s, "main"), do: "<main>", else: s
+    case ruby_fun(f) do
+      {_, name, true} -> "block in " <> name
+      {_, name, false} -> name
+      nil -> if String.contains?(Atom.to_string(f), "main"), do: "<main>", else: Atom.to_string(f)
     end
   end
+
+  # A compiled method's function name, `rb_x`, `prs_x__plain`, or a block in
+  # one, `-prb_x/3-fun-0-`: {:i | :s, "x", block?}, else nil. (Parsed by hand:
+  # a `~r` regex is compiled again at each use on OTP 28, ~2 µs, and this runs
+  # for each frame of every event EventReporter reports.)
+  defp ruby_fun(f) do
+    s = Atom.to_string(f)
+    s = with "-" <> r <- s, do: r
+
+    {kind, rest} =
+      case s do
+        "prb_" <> r -> {:i, r}
+        "rb_" <> r -> {:i, r}
+        "orb_" <> r -> {:i, r}
+        "prs_" <> r -> {:s, r}
+        "rs_" <> r -> {:s, r}
+        _ -> {nil, nil}
+      end
+
+    if kind do
+      {name, block} = split_fun_suffix(rest)
+      if name == "", do: nil, else: {kind, String.replace_suffix(name, "__plain", ""), block}
+    end
+  end
+
+  # "x/3-fun-0-" -> {"x", true}
+  defp split_fun_suffix(s) do
+    with true <- String.ends_with?(s, "-") and String.contains?(s, "-fun-"),
+         [_ | _] = slashes <- :binary.matches(s, "/"),
+         {at, 1} = List.last(slashes),
+         suffix = binary_part(s, at + 1, byte_size(s) - at - 1),
+         [arity, "fun", n, ""] <- String.split(suffix, "-"),
+         true <- digits?(arity) and digits?(n) do
+      {binary_part(s, 0, at), true}
+    else
+      _ -> {s, false}
+    end
+  end
+
+  defp digits?(""), do: false
+  defp digits?(s), do: all_digits?(s)
+
+  defp all_digits?(<<c, r::binary>>) when c in ?0..?9, do: all_digits?(r)
+  defp all_digits?(<<>>), do: true
+  defp all_digits?(_), do: false
 
   @doc "Etc.nprocessors: the CPUs the VM schedules on"
   def nprocessors, do: System.schedulers_online()
