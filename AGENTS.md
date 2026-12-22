@@ -21,9 +21,13 @@ part works. The current goal is running Rails master, unmodified, as fast as pos
 ```sh
 export PATH=$HOME/elixir/bin:$PATH
 mix escript.build                 # ./corundum
-mix test                          # ~40 s
-zsh test/rails/run.sh             # every Rails script vs CRuby's output; or: zsh test/rails/run.sh views_basic
+mix test                          # ~20 s
+zsh test/rails/run.sh             # every Rails script vs CRuby's output, 4 at a time (JOBS=n); or: zsh test/rails/run.sh views_basic
 ```
+
+A test is its files, in no list: `test/fixtures/<name>.rb` with `<name>.out` (recorded from CRuby)
+runs compiled; `test/rails/<name>.rb` with `<name>.out` runs in `run.sh`. Only a fixture the
+interpreter runs too, or one with a test of its own, is named (in `test/corundum_test.exs`).
 
 Run both test suites before every commit. Rails scripts need `-I` flags for each Rails library;
 `test/rails/run.sh` shows them. In zsh, a variable holding several flags is split with `$=I`.

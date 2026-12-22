@@ -420,12 +420,7 @@ defmodule CompilerTest do
     assert Task.await(task, 120_000) == "served\n"
   end
 
-  for fixture <- ~w(is_a_static nokogiri_xml nokogiri_html nokogiri_xpath nokogiri_encoding nokogiri_edit nokogiri_namespaces shim_set shim_strscan shim_cgi lang_extras) do
-    test "the Nokogiri native shim matches the real gem: #{fixture}" do
-      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: :compile, load_path: []}) end)
-      assert out == File.read!("test/fixtures/#{unquote(fixture)}.out")
-    end
-  end
+  # (the Nokogiri and stdlib shim fixtures run with every other: corundum_test.exs)
 
   test "strings are UTF-8; other encodings convert at the boundary like CRuby" do
     out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/encoding.rb", %{mode: :compile, load_path: []}) end)

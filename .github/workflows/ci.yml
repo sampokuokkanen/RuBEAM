@@ -57,6 +57,8 @@ jobs:
         env:
           RAILS: ${{ github.workspace }}/vendor/rails
           SHARD: ${{ matrix.shard }}
+          # (one at a time: a compile already uses every core, and peaks at 3.6 GB)
+          JOBS: 1
         run: |
           zsh test/rails/run.sh
           zsh test/rails/run.sh
