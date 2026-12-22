@@ -926,6 +926,12 @@ been done so far:
   to `Corundum.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
   two calls for a SELECT (which can't change rows here: a connection can't call Ruby functions).
   Batches, and binds it doesn't take (a `SQLite3::Blob`, named binds), run Rails' code.
+- **A log file belongs to a process of its own.** A file closes when the process that opened it ends,
+  and each request is a process, so `Logger.new(path)` keeps its file in one that lasts
+  (`Corundum.Native.LogFile`, `shims/patches/logger/log_device.rb`). Every copy of the logger writes
+  through it, so rotation (by size or period) and `reopen` in one request hold for all. A line takes
+  13 µs (CRuby 5; load average 6) and is with the system when the call returns
+  (`test/rails/logger_devices.rb`).
 - **Events nobody would hear aren't built.** Each action, template and query makes a notification,
   which Rails' structured subscribers turn into an event for the event reporter; whether any
   reporter subscriber takes that one (a logger, at its level) was asked once it was built.
@@ -1237,8 +1243,11 @@ x`, then `response.pop`) still aren't one array.
   lost for a plain object (a holder keeps them).
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
-- `Logger.new(path)` and `Logger.new(STDOUT)` raise (`File#autoclose=` is missing, and the log device
-  makes a String of the stream). A logger on an object with `write` and `close` works.
+- `ActiveSupport::TaggedLogging`, which a Rails app wraps its logger in at boot, raises: it extends
+  one object with a module (`logger.extend(M)`), which isn't supported.
+- Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).
+- A class that includes a module with a bare `module_function` doesn't get its methods.
+- `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf` and `mv`.
 - Each controller class gets its own copy of ActionController::Base's functions, and the names fill
   the VM's atom table (1,048,576 by default): a test program with 15 controllers ran out.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.

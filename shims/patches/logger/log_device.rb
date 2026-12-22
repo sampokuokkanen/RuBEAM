@@ -2,10 +2,36 @@
 
 require_relative 'period'
 
+# Corundum: a log file is held by a process of its own (Corundum.Native.LogFile),
+# because the original's File is the opener's, and its rotation replaces @dev,
+# which other copies of the logger (each request has one) wouldn't see. The
+# file's writes, rotation and reopening happen there; when to rotate and the
+# names are worked out here, as in the original. Two programs rotating one log
+# at the same moment aren't kept apart: there's no flock on the BEAM.
 class Logger
+  # What LogDevice#dev is for a file.
+  class LogFile # :nodoc:
+    def initialize(path, header) = @file = __native__(:LogFile, :open, path, header)
+    def limits(max_size, next_at) = __native__(:LogFile, :limits, @file, max_size, next_at)
+    # nil, or the number to give to shift, before write_now
+    def write_unless_due(message) = __native__(:LogFile, :write, @file, message)
+    def write_now(message) = __native__(:LogFile, :write_now, @file, message)
+    def shift(number, target, keep, header, next_at) = __native__(:LogFile, :shift, @file, number, target, keep, header, next_at)
+    def open_again(path, header) = __native__(:LogFile, :reopen, @file, path, header)
+    def path = __native__(:LogFile, :path, @file)
+    def closed? = __native__(:LogFile, :closed?, @file)
+    def close = __native__(:LogFile, :close, @file)
+
+    def write(message)
+      write_now(message)
+      message.bytesize
+    end
+  end
+
   # Device used for logging messages.
   class LogDevice
-    include Period
+    # (Period's methods are called on it: a class including a module with a bare
+    # module_function doesn't get its methods in Corundum yet)
 
     attr_reader :dev
     attr_reader :filename
@@ -26,23 +52,20 @@ class Logger
 
     def write(message)
       handle_write_errors("writing") do
-        synchronize do
-          if @shift_age and @dev.respond_to?(:stat)
-            handle_write_errors("shifting") {check_shift_log}
+        if LogFile === @dev
+          due = @dev.write_unless_due(message)
+          if due
+            handle_write_errors("shifting") { shift_log(due) }
+            @dev.write_now(message)
           end
-          handle_write_errors("writing") {@dev.write(message)}
+        else
+          @dev.write(message)
         end
       end
     end
 
     def close
-      begin
-        synchronize do
-          @dev.close rescue nil
-        end
-      rescue Exception
-        @dev.close rescue nil
-      end
+      @dev.close rescue nil
     end
 
     def reopen(log = nil, shift_age: nil, shift_size: nil, shift_period_suffix: nil, binmode: nil)
@@ -50,14 +73,16 @@ class Logger
       log ||= @filename if @filename
       @binmode = binmode unless binmode.nil?
       if log
-        synchronize do
-          if @filename and @dev
-            @dev.close rescue nil # close only file opened by Logger
-            @filename = nil
-          end
+        if LogFile === @dev && !stream?(log)
+          # (the same process, so that every copy of the logger follows)
+          @dev.open_again(path_of(log), log_header)
+          @filename = log
+        else
+          @dev.close rescue nil if @filename # close only file opened by Logger
+          @filename = nil
           set_dev(log)
-          set_file(shift_age, shift_size, shift_period_suffix) if @filename
         end
+        set_file(shift_age, shift_size, shift_period_suffix) if @filename
       end
       self
     end
@@ -66,17 +91,12 @@ class Logger
 
     # :stopdoc:
 
-    MODE = File::WRONLY | File::APPEND
-    # TruffleRuby < 24.2 does not have File::SHARE_DELETE
-    if File.const_defined? :SHARE_DELETE
-      MODE_TO_OPEN = MODE | File::SHARE_DELETE | File::BINARY
-    else
-      MODE_TO_OPEN = MODE | File::BINARY
-    end
-    MODE_TO_CREATE = MODE_TO_OPEN | File::CREAT | File::EXCL
+    def stream?(log) = log.respond_to?(:write) && log.respond_to?(:close) && !log.is_a?(Pathname)
+
+    def path_of(log) = log.respond_to?(:to_path) ? log.to_path : log
 
     def set_dev(log)
-      if log.respond_to?(:write) and log.respond_to?(:close)
+      if stream?(log)
         @dev = log
         if log.respond_to?(:path) and path = log.path
           if File.exist?(path)
@@ -84,7 +104,7 @@ class Logger
           end
         end
       else
-        @dev = open_logfile(log)
+        @dev = LogFile.new(path_of(log), log_header)
         @filename = log
       end
     end
@@ -94,54 +114,15 @@ class Logger
       @shift_size = shift_size || @shift_size || 1048576
       @shift_period_suffix = shift_period_suffix || @shift_period_suffix || '%Y%m%d'
 
-      unless @shift_age.is_a?(Integer)
-        base_time = @dev.respond_to?(:stat) ? @dev.stat.mtime : Time.now
-        @next_rotate_time = next_rotate_time(base_time, @shift_age)
-      end
-    end
+      by_size = @shift_age.is_a?(Integer)
+      return if by_size && @shift_age <= 0 && !(LogFile === @dev)
 
-    if MODE_TO_OPEN == MODE
-      def fixup_mode(dev)
-        dev
-      end
-    else
-      def fixup_mode(dev)
-        return dev if @binmode
-        dev.autoclose = false
-        old_dev = dev
-        dev = File.new(dev.fileno, mode: MODE, path: dev.path)
-        old_dev.close
-        PathAttr.set_path(dev, filename) if defined?(PathAttr)
-        dev
-      end
-    end
-
-    def open_logfile(filename)
-      begin
-        dev = File.open(filename, MODE_TO_OPEN)
-      rescue Errno::ENOENT
-        create_logfile(filename)
+      # a File given by the caller (Rails' default_log_file) that is to be rotated
+      @dev = LogFile.new(path_of(@filename), log_header) unless LogFile === @dev
+      if by_size
+        @dev.limits(@shift_age > 0 ? @shift_size : nil, nil)
       else
-        dev = fixup_mode(dev)
-        dev.sync = true
-        dev.binmode if @binmode
-        dev
-      end
-    end
-
-    def create_logfile(filename)
-      begin
-        logdev = File.open(filename, MODE_TO_CREATE)
-        logdev.flock(File::LOCK_EX)
-        logdev = fixup_mode(logdev)
-        logdev.sync = true
-        logdev.binmode if @binmode
-        add_log_header(logdev) unless @skip_header
-        logdev.flock(File::LOCK_UN)
-        logdev
-      rescue Errno::EEXIST
-        # file is created by another process
-        open_logfile(filename)
+        @dev.limits(nil, Period.next_rotate_time(Time.at(File.mtime(path_of(@filename))), @shift_age).to_f)
       end
     end
 
@@ -153,104 +134,29 @@ class Logger
       warn("log #{mesg} failed. #{$!}")
     end
 
-    def add_log_header(file)
-      file.write(
-        "# Logfile created on %s by %s\n" % [Time.now.to_s, Logger::ProgName]
-      ) if file.size == 0
+    def log_header
+      "# Logfile created on %s by %s\n" % [Time.now.to_s, Logger::ProgName] unless @skip_header
     end
 
-    def check_shift_log
+    def shift_log(due)
       if @shift_age.is_a?(Integer)
-        # Note: always returns false if '0'.
-        if @filename && (@shift_age > 0) && (@dev.stat.size > @shift_size)
-          lock_shift_log { shift_log_age }
-        end
+        @dev.shift(due, nil, @shift_age, log_header, nil)
       else
         now = Time.now
-        if now >= @next_rotate_time
-          @next_rotate_time = next_rotate_time(now, @shift_age)
-          lock_shift_log { shift_log_period(previous_period_end(now, @shift_age)) }
-        end
+        target = age_file(Period.previous_period_end(now, @shift_age))
+        @dev.shift(due, target, 0, log_header, Period.next_rotate_time(now, @shift_age).to_f)
       end
     end
 
-    def lock_shift_log
-      retry_limit = 8
-      retry_sleep = 0.1
-      begin
-        File.open(@filename, MODE_TO_OPEN) do |lock|
-          lock.flock(File::LOCK_EX) # inter-process locking. will be unlocked at closing file
-          if File.identical?(@filename, lock) and File.identical?(lock, @dev)
-            yield # log shifting
-          else
-            # log shifted by another process (i-node before locking and i-node after locking are different)
-            @dev.close rescue nil
-            @dev = open_logfile(@filename)
-          end
-        end
-        true
-      rescue Errno::ENOENT
-        # @filename file would not exist right after #rename and before #create_logfile
-        if retry_limit <= 0
-          warn("log rotation inter-process lock failed. #{$!}")
-        else
-          sleep retry_sleep
-          retry_limit -= 1
-          retry_sleep *= 2
-          retry
-        end
-      end
-    rescue
-      warn("log rotation inter-process lock failed. #{$!}")
-    end
-
-    def shift_log_age
-      (@shift_age-3).downto(0) do |i|
-        if FileTest.exist?("#{@filename}.#{i}")
-          File.rename("#{@filename}.#{i}", "#{@filename}.#{i+1}")
-        end
-      end
-      shift_log_file("#{@filename}.0")
-    end
-
-    def shift_log_period(period_end)
+    def age_file(period_end)
       suffix = period_end.strftime(@shift_period_suffix)
-      age_file = "#{@filename}.#{suffix}"
-      if FileTest.exist?(age_file)
-        # try to avoid filename crash caused by Timestamp change.
-        idx = 0
-        # .99 can be overridden; avoid too much file search with 'loop do'
-        while idx < 100
-          idx += 1
-          age_file = "#{@filename}.#{suffix}.#{idx}"
-          break unless FileTest.exist?(age_file)
-        end
-      end
-      shift_log_file(age_file)
-    end
-
-    def shift_log_file(shifted)
-      stat = @dev.stat
-      @dev.close rescue nil
-      File.rename(@filename, shifted)
-      @dev = create_logfile(@filename)
-      mode, uid, gid = stat.mode, stat.uid, stat.gid
-      begin
-        @dev.chmod(mode) if mode
-        mode = nil
-        @dev.chown(uid, gid)
-      rescue Errno::EPERM
-        if mode
-          # failed to chmod, probably nothing can do more.
-        elsif uid
-          uid = nil
-          retry # to change gid only
-        end
-      end
-      return true
+      base = "#{path_of(@filename)}.#{suffix}"
+      return base unless File.exist?(base)
+      # try to avoid filename crash caused by Timestamp change.
+      # .99 can be overridden; avoid too much file search with 'loop do'
+      idx = 1
+      idx += 1 while idx < 100 && File.exist?("#{base}.#{idx}")
+      "#{base}.#{idx}"
     end
   end
 end
-
-# corundum: CRuby probes here whether File.new(fd, path:) works and defines
-# PathAttr only when it doesn't; it does, so there's no PathAttr

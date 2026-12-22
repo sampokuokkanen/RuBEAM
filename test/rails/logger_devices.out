@@ -1,0 +1,67 @@
+# Logfile created on T by logger.rb/v1.7.0
+I, [T #pid]  INFO -- : first
+W, [T #pid]  WARN -- : 日本 é
+# Logfile created on T by logger.rb/v1.7.0
+I, [T #pid]  INFO -- : first
+W, [T #pid]  WARN -- : 日本 é
+I, [T #pid]  INFO -- : from a thread
+E, [T #pid] ERROR -- : appended
+streams
+INFO to stdout é
+to $stdout
+"<STDOUT>"
+true
+false
+by size
+s.log
+9 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+10 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+11 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+s.log.0
+6 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+7 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+8 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+s.log.1
+3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+4 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+5 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+rotated in a thread, seen by all
+t.log
+# Logfile created on T by logger.rb/v1.7.0
+after it
+t.log.0
+# Logfile created on T by logger.rb/v1.7.0
+in the thread
+by period
+d.log
+# Logfile created on T by logger.rb/v1.7.0
+two
+d.log.S
+old
+d.log.S.1
+# Logfile created on T by logger.rb/v1.7.0
+one
+e.log
+today
+today too
+reopened
+before
+after
+a File given
+é through a File
+and in a thread
+true
+false
+true
+broadcast
+to both
+to both
+No such file or directory @ rb_sysopen - DIR/no/such/dir.log
+flags
+not there
+there
+abcdé
+directories
+["f", "y"]
+File exists @ dir_s_mkdir - DIR/x
+false
