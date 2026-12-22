@@ -41,6 +41,8 @@ defmodule Corundum.Native.Server do
     Corundum.Timing.memory("serving")
     # the app has booted: core classes close (Runtime.boot_done)
     Corundum.Runtime.boot_done()
+    # (now: a server is mostly stopped by a signal, which nothing runs after)
+    if main = :persistent_term.get(:corundum_cached_main, nil), do: Corundum.Cache.store_evals(main)
     server = self()
     # the handler's code and env live in this process's module/persistent_term
     # state; connection processes only need the closure itself

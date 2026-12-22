@@ -98,6 +98,64 @@ defmodule Corundum.CacheTest do
     assert Map.new(entry.beams) == Map.new(clean.beams)
   end
 
+  # the compile context, as a run that loaded the program from the cache has it
+  defp forget(entry) do
+    for k <- [:corundum_ctx, :corundum_ctx_packed, :corundum_own_methods], do: :persistent_term.erase({k, entry.main})
+  end
+
+  defp unpacked?(entry), do: :persistent_term.get({:corundum_ctx, entry.main}, nil) != nil
+
+  test "a cached run unpacks the compile context only to compile", %{dir: dir} do
+    src = fn body -> "class A\n  def base = 40\nend\nA.class_eval(\"def more = #{body}\")\np A.new.more\n" end
+    write(dir, %{"main.rb" => src.("base + ENV.fetch('CORUNDUM_T', '2').to_i")})
+    assert {"42\n", entry} = run(dir)
+    assert map_size(entry.evals) == 1
+    forget(entry)
+    assert {"42\n", _} = run(dir)
+    refute unpacked?(entry)
+
+    # (nothing to compile is remembered as well)
+    write(dir, %{"main.rb" => "class A\n  def base = 40\nend\nA.class_eval(\"private\")\np A.new.base\n"})
+    assert {"40\n", entry} = run(dir)
+    forget(entry)
+    assert {"40\n", _} = run(dir)
+    refute unpacked?(entry)
+
+    # (a text the entry doesn't have: compiled against the context)
+    write(dir, %{"main.rb" => "class A\n  def base = 40\nend\nA.class_eval(ENV.fetch('CORUNDUM_T', 'def more = base'))\np A.new.more\n"})
+    assert {"40\n", entry} = run(dir)
+    forget(entry)
+    System.put_env("CORUNDUM_T", "def more = base + 3")
+    on_exit(fn -> System.delete_env("CORUNDUM_T") end)
+    assert {"43\n", _} = run(dir)
+    assert unpacked?(entry)
+  end
+
+  test "a cached run still refuses a method over an inherited compiled one", %{dir: dir} do
+    write(dir, %{"main.rb" => "class A\n  def x = 1\nend\nclass B < A; end\nbegin\n  B.define_method(:x) { 2 }\nrescue NotImplementedError => e\n  puts e.message[0, 25]\nend\n"})
+    {out, entry} = run(dir)
+    assert out == "B#x is defined at run time\n" |> String.slice(0, 25) |> Kernel.<>("\n")
+    forget(entry)
+    assert {^out, _} = run(dir)
+    refute unpacked?(entry)
+  end
+
+  test "a route set's module is kept", %{dir: dir} do
+    write(dir, %{"main.rb" => "p 1\n"})
+    {_, entry} = run(dir)
+    routes = [[["GET"], [["/"], ["lit", "cache_test"]], true]]
+    mod = Corundum.Native.Routes.compile(routes)
+    Corundum.Cache.store_evals(entry.main)
+    {_, entry} = run(dir)
+    assert [{^mod, _}] = Enum.flat_map(Map.values(entry.evals), & &1.beams)
+    :code.purge(mod)
+    :code.delete(mod)
+    refute :erlang.module_loaded(mod)
+    run(dir)
+    assert :erlang.module_loaded(mod)
+    assert Corundum.Native.Routes.find(mod, "GET", "/cache_test", 0) == [0, []]
+  end
+
   test "ids: by line, and by class" do
     Corundum.Fresh.reset()
     assert [Corundum.Fresh.id(7), Corundum.Fresh.id(7), Corundum.Fresh.id(8)] == ["7x0", "7x1", "8x0"]

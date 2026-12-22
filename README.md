@@ -44,6 +44,13 @@ one to a helper that `ActionView::Base` includes (9 modules, one of them the big
 Corundum itself still compiles everything. An edit that makes a method name mutating changes the code
 of every class calling that name. `CORUNDUM_TIME=1` says how many modules were as they were.
 
+What a boot compiles is kept in the entry as well: methods from source text (`class_eval`), and the
+module a route set compiles to. It's added when the program ends, or when its server starts listening.
+The compile context (every class's syntax tree: 46 MB for the bench app) stays packed until code that
+isn't in the entry has to be compiled, such as a template rendered from a directory given at run time.
+The bench app's warm start, load average 7-9, best of three alternating rounds: loading 2.5 -> 1.6 s, boot
+1.96 -> 1.45 s, 4.9 -> 3.5 s in all, and the VM's memory 350 -> 227 MB.
+
 The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
 Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
 The parser accepts Ruby constructs Corundum rejects (globals, `@@vars`, `module`, …) so the

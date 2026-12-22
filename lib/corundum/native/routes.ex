@@ -53,7 +53,9 @@ defmodule Corundum.Native.Routes do
 
       try do
         # (a route that an earlier one shadows is a clause that never matches)
-        Code.with_diagnostics(fn -> Code.compile_quoted(quoted, "routes") end)
+        {beams, _} = Code.with_diagnostics(fn -> Code.compile_quoted(quoted, "routes") end)
+        # the next boot finds the module loaded
+        Corundum.Cache.compiled(mod, beams)
       after
         Code.compiler_options(opts)
       end
