@@ -1295,6 +1295,7 @@ defmodule Corundum.Builtins do
     # (initialize and its kin are always private, as in Ruby)
     private? = fn k, m ->
       m in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?) or
+        Corundum.Runtime.dyn_private?(env.program[:main], k, m) or
         (match?(%{privates: %MapSet{}}, env.program.classes[k]) and MapSet.member?(env.program.classes[k].privates, m))
     end
 

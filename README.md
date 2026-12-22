@@ -465,8 +465,16 @@ template doesn't assign (`post`) is read from `local_assigns` when it's there, a
 call otherwise. Classes are closed, so there's no view class per controller. The app's own
 `…Helper` modules and the modules given to `helper` are included into `ActionView::Base`, as
 Rails' default `helper :all` would have them on every controller. Each `helper_method` becomes a
-view method that calls the controller. A controller's layout is found by a method reading
+view method that calls the controller, and so do the flash types (`alert`, `notice`, those of
+`add_flash_types`). A controller's layout is found by a method reading
 `layout`, its conditions and the implied name, instead of one generated per class.
+
+The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`), so what a
+controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
+from `class_eval`'d text keep the visibility the text gives them (`private def x`), as far as
+visibility goes here: private methods aren't listed, answered for, or actions, but calling one
+doesn't raise. Not yet: sessions in cookies. With `ActionDispatch::Session::CookieStore` no session
+cookie is sent, so nothing in the session, a notice included, reaches the next request.
 
 `test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
