@@ -270,6 +270,9 @@ changes is **aliasing**: `d = c; d.incr` leaves `c` alone, because no two variab
 object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate it
 (`ImmutableError`, also for `@h[k] = v` or `@a << x` there; a holder keeps the change). Iterator blocks (`each`, `times`, `loop`…) run as loop bodies, so they can.
 
+`dup` and `clone` of an object run its class's `initialize_dup` or `initialize_clone`, then
+`initialize_copy`, on the copy, as in Ruby. A class without them pays only the lookup; a record, which has seven, takes 56-161 µs to `dup`.
+
 ### Instance variable types
 
 (A name a core class changes its receiver with, like `push` or `delete`, keeps doing so when the
@@ -438,6 +441,15 @@ associations keep it as their owner, so `post.author = a` writes `author_id` int
 were lost. It costs about 2% on a page that lists records (`/posts` 1062 -> 1087 µs, best of four
 alternating rounds; `/posts/3` unchanged). A record's state lives in the process that made it:
 `give`/`take` move it to another.
+
+**Change tracking.** In Ruby a record and its mutation tracker share one set of attributes. Here
+the tracker held a copy, so what was assigned after anything had asked `changed?` was left out of
+the SQL of `save`: `post.comments.create!(…)` saved a nil `post_id`.
+`shims/patches/active_model/dirty.after.rb` makes the tracker from the attributes as they are at
+each use, and keeps only the forced changes (`test/rails/ar_dirty.rb`). `/posts` (717 µs, `main`
+716), `/posts/3` (596, `main` 591) and `create!` (721, `main` 671; the ranges overlap) time the same,
+best of four alternating rounds. Finding and updating a record went from 782-983 to 1025-1097 µs: it
+now reads the old `updated_at` and writes the new one, which it used to leave out (load average 7-15).
 
 A method made at run time (`define_method`, a `class_eval` string, `delegate`) can't replace one
 the class inherits compiled: its objects call their module's functions directly. That raises at
@@ -1195,6 +1207,8 @@ x`, then `response.pop`) still aren't one array.
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
+- Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
+  the record, and isn't saved. Assign it: `comment.body += "!"`.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
   `@@subscribers ||= []` returned. The subscriptions themselves are made.

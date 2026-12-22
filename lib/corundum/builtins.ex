@@ -865,6 +865,10 @@ defmodule Corundum.Builtins do
   defp value_result(o, _v, name, ret) when name in ~w(dup clone), do: put_value(o, ret)
   defp value_result(_o, _v, _name, ret), do: ret
 
+  defp value_copied(%Obj{} = copy, o, "dup", env), do: Corundum.Runtime.copied(env, copy, o, "initialize_dup")
+  defp value_copied(%Obj{} = copy, o, "clone", env), do: Corundum.Runtime.copied(env, copy, o, "initialize_clone")
+  defp value_copied(ret, _o, _name, _env), do: ret
+
   # the method's name as an atom, to select a clause on (a jump, where a string
   # is compared with one clause after another): nil when no atom has that name,
   # as then no clause names it either (and none is made from outside input)
@@ -1004,7 +1008,7 @@ defmodule Corundum.Builtins do
     if Corundum.MethodTables.responds?(Values.class_of(v), name) == false and
          I.user_method(r, "method_missing", env.program, false) != nil,
        do: I.call(r, "method_missing", [{:sym, name} | args], nil, blk, env),
-       else: value_result(r, v, name, call(v, name__m, name, args, blk, env))
+       else: value_result(r, v, name, call(v, name__m, name, args, blk, env)) |> value_copied(r, name, env)
   end
 
   def call(%Obj{} = r, name__m, name, args, blk, env), do: obj(r, name__m, name, args, blk, env)
@@ -2822,7 +2826,10 @@ defmodule Corundum.Builtins do
 
   # a connection's state isn't something to print (and may refer back to it)
   defp obj(%Obj{ivars: %{__holder__: _}} = o, :inspect, _, [], _, _), do: "#<#{o.class}>"
-  defp obj(%Obj{ivars: %{__holder__: _}} = o, n__m, _n, [], _, _) when n__m in [:dup, :clone], do: Corundum.Holder.dup(o)
+  defp obj(%Obj{ivars: iv} = o, n__m, _n, args, _, env) when n__m in [:dup, :clone] and (args == [] or n__m == :clone) do
+    copy = if is_map_key(iv, :__holder__), do: Corundum.Holder.dup(o), else: o
+    Corundum.Runtime.copied(env, copy, o, if(n__m == :dup, do: "initialize_dup", else: "initialize_clone"))
+  end
 
   defp obj(%Obj{} = o, :inspect, _, [], _, env) do
     if Values.is_a?(o, "Exception", env.program) do

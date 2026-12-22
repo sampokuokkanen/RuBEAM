@@ -26,9 +26,11 @@ defmodule Corundum.Mutation do
   """
 
   @sends ~w(send public_send __send__)
+  # (the last three: dup and clone run them on the copy, see Runtime.copied)
   @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace
                insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
-               transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
+               transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__
+               initialize_copy initialize_dup initialize_clone)
   # (of the above, the ones Object has: handled where they're called, not as data)
   @object_mutators ~w(instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)

@@ -7,7 +7,7 @@ class Time
 
   attr_reader :__ns, :__off
 
-  def initialize(*args)
+  def initialize(*args, **opts)
     if args.empty?
       @__ns = __native__(:Time, :now_ns)
       @__off = __native__(:Time, :local_offset, @__ns / 1_000_000_000)
@@ -17,7 +17,12 @@ class Time
       @__off = args[1].nil? ? 0 : args[1]
       @__utc = args[1].nil?
     else
+      if args.size == 1 && args[0].is_a?(String)
+        args = Time.__string_args(args[0], opts[:precision] || 9)
+      end
       y, mo, d, h, mi, s, zone = args
+      raise ArgumentError, "timezone argument given as positional and keyword arguments" if args.size == 7 && zone && opts[:in] && !args[7]
+      zone ||= opts[:in]
       mo = Time.__month(mo || 1)
       off = zone.nil? ? nil : Time.__zone_offset(zone)
       s, frac = Time.__split_sec(s || 0)
@@ -27,8 +32,33 @@ class Time
       end
       @__ns = __native__(:Time, :from_civil, y, mo, d || 1, h || 0, mi || 0, s, off) + frac
       @__off = off
-      @__utc = false
+      @__utc = zone == "UTC" || zone == "Z" || zone == "-00:00"
     end
+  end
+
+  # what Time.new reads from a string: "2024-01-02 03:04:05.678 +09:00"
+  def self.__string_args(str, precision)
+    return [str.to_i] if str.match?(/\A\d{4,}\z/)
+    if (y = str.match(/\A(\d{1,3})(?!\d)/))
+      raise ArgumentError, "year must be 4 or more digits: #{y[1]}"
+    end
+    m = str.match(/\A(\d{4,})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(?: ?(\S+))?\z/)
+    if m.nil?
+      raise ArgumentError, "no time information" if str.match?(/\A\d{4,}-\d\d(-\d\d)?\z/)
+      if (t = str.match(/\A\d{4,}-\d\d-\d\d[ T](\d\d:\d\d)\z/))
+        raise ArgumentError, "missing sec part: #{t[1]}"
+      end
+      raise ArgumentError, "can't parse: #{str.inspect}"
+    end
+    mo, d, h, mi, s = m[2].to_i, m[3].to_i, m[4].to_i, m[5].to_i, m[6].to_i
+    raise ArgumentError, "mon out of range" if mo < 1 || mo > 12
+    raise ArgumentError, "mday out of range" if d < 1 || d > 31
+    raise ArgumentError, "hour out of range" if h > 24 || (h == 24 && (mi > 0 || s > 0))
+    raise ArgumentError, "min out of range" if mi > 59
+    raise ArgumentError, "sec out of range" if s > 60
+    s += Rational(m[7][0, precision].to_i, 10**[m[7].size, precision].min) if m[7]
+    # (a zone in the string wins over `in:`)
+    [m[1].to_i, mo, d, h, mi, s, m[8], true]
   end
 
   def self.__raw(ns, off) = new(ns, off, :__raw)

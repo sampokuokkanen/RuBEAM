@@ -1,0 +1,24 @@
+[]
+[:copy]
+[:copy]
+[1]
+[1, 2]
+"dup of [1]"
+[:copy]
+"clone"
+[:copy]
+nil
+true
+false
+false
+true
+:copy
+:copy
+true
+[1, "s", nil]
+1
+2
+{a: 1}
+{a: 1, b: 2}
+1
+nil

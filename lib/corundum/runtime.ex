@@ -767,6 +767,32 @@ defmodule Corundum.Runtime do
 
   def mutating_dyn(_env, recv, {:fn, mod, fun, false}, args, kw, blk), do: {apply(mod, fun, [recv, args, kw, blk]), recv, :called}
 
+  @doc """
+  `dup` / `clone`: the copy (objects are values: the same one, or a holder's with
+  its own state) after the class's initialize_dup or initialize_clone, or its
+  initialize_copy, ran on it.
+  """
+  def copied(%{program: %{main: _}} = env, copy, orig, hook) do
+    case run_hook(env, copy, hook, [orig]) do
+      nil -> run_hook(env, copy, "initialize_copy", [orig]) || copy
+      new -> new
+    end
+  end
+
+  def copied(_env, copy, _orig, _hook), do: copy
+
+  def copy_super(_env, self, "initialize_copy", _args), do: self
+  def copy_super(env, self, _hook, args), do: run_hook(env, self, "initialize_copy", Enum.take(args, 1)) || self
+
+  # (private ones too; compiled ones use the mutating convention, see Mutation)
+  defp run_hook(env, %Obj{mod: m} = o, name, args) do
+    case I.user_method(o, name, env.program, true) do
+      nil -> nil
+      {:dynamic, e} -> env |> mutating_dyn(o, e, args, nil, nil) |> elem(1)
+      _ -> m |> apply(String.to_atom("rb_" <> name), [o, args, nil, nil]) |> elem(1)
+    end
+  end
+
   def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, wk(args, kw), blk, env)
 
   @doc """
