@@ -788,12 +788,63 @@ defmodule Corundum.Compiler do
   # Call `fun` on `mod` — positionally if the target is simple, args are a plain
   # list of the right length and no keywords are passed.
   defp target_call(mod, fun, d, [recv, aq, kw, bq]) do
-    if is_list(aq) and kw == nil and positional_arity?(d, length(aq)) do
-      dyn_call(mod, pos(fun), [recv | aq] ++ [bq])
-    else
-      dyn_call(mod, fun, [recv, aq, kw, bq])
+    cond do
+      is_list(aq) and kw == nil and positional_arity?(d, length(aq)) ->
+        dyn_call(mod, pos(fun), [recv | aq] ++ [bq])
+
+      vals = is_list(aq) && kw_entry_args(d, length(aq), kw) ->
+        dyn_call(mod, kfun(fun), [recv | aq] ++ vals ++ [bq])
+
+      true ->
+        dyn_call(mod, fun, [recv, aq, kw, bq])
     end
   end
+
+  # The keyword entry's arguments for a call with these literal keywords, in
+  # the parameters' order (:__corundum_nokw__ for an optional one not given),
+  # or nil. Only values already named (once) or constant: the entry takes them
+  # in the parameters' order, not the call's.
+  defp kw_entry_args(%{"parameters" => _} = d, npos, kw) do
+    with [_ | _] = given <- literal_kw(kw),
+         true <- Enum.all?(given, fn {_, q} -> const_q?(q) or var_q?(q) end),
+         true <- kw_entry?(d),
+         ps = Corundum.Interpreter.params(d["parameters"]),
+         true <- npos == length(ps.req),
+         names = Enum.map(ps.kw, &elem(&1, 0)),
+         keys = Enum.map(given, &elem(&1, 0)),
+         true <- keys == Enum.uniq(keys) and Enum.all?(keys, &(&1 in names)),
+         true <- Enum.all?(ps.kw, fn {k, default} -> default != :required or k in keys end) do
+      Enum.map(ps.kw, fn {k, _} ->
+        case List.keyfind(given, k, 0) do
+          {_, q} -> q
+          nil -> :__corundum_nokw__
+        end
+      end)
+    else
+      _ -> nil
+    end
+  end
+
+  defp kw_entry_args(_, _, _), do: nil
+
+  # A def with a keyword entry (krb_x): required positional parameters and
+  # keywords, nothing else that binds from the argument lists, and no zsuper
+  # (which passes the lists on as they came)
+  defp kw_entry?(%{"parameters" => _} = d) do
+    ps = Corundum.Interpreter.params(d["parameters"])
+
+    ps.kw != [] and ps.opt == [] and ps.rest == nil and ps.kwrest == nil and d["signature"] == nil and
+      not zsuper?(d["body"])
+  end
+
+  defp kw_entry?(_), do: false
+
+  defp zsuper?(%{"type" => "forwarding_super_node"}), do: true
+  defp zsuper?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
+  defp zsuper?(%{} = node), do: node |> Types.children() |> Enum.any?(&zsuper?/1)
+  defp zsuper?(_), do: false
+
+  defp kfun(fun), do: String.to_atom("k" <> Atom.to_string(fun))
 
   # Does the def have a positional entry point taking n arguments? Simple defs have
   # one for exactly their arity; unsigned defs with optional params (optional_def)
@@ -834,6 +885,27 @@ defmodule Corundum.Compiler do
   # override it later), so a read can be inlined as an ivar fetch.
   defp attr_classes(ctx, name) do
     for {c, _} <- ctx.classes, match?({:attr, _}, find_method(ctx, c, name)), do: c
+  end
+
+  # Classes where the writer `name` ("y=") resolves to an attr_accessor's (the
+  # writers compiled for each class, which a method defined at run time can't
+  # replace: check_override!)
+  defp accessor_classes(ctx, name) do
+    if String.ends_with?(name, "=") and name not in ["[]=", "==", "!=", "===", "<=", ">="] do
+      a = String.trim_trailing(name, "=")
+
+      for {c, _} <- ctx.classes,
+          Enum.find_value(chain(ctx, c), fn info ->
+            cond do
+              Map.has_key?(info.methods, name) -> :method
+              List.keymember?(info.attrs, a, 0) -> if(List.keyfind(info.attrs, a, 0) == {a, :accessor}, do: :accessor, else: :other)
+              true -> nil
+            end
+          end) == :accessor,
+          do: c
+    else
+      []
+    end
   end
 
   # Closed world: every class that responds to `name`, with the module that owns
@@ -1519,9 +1591,16 @@ defmodule Corundum.Compiler do
 
       [pos_clause] ++ pos_type_clause ++ [main_clause, kw_clause, arity_clause]
     else
-      if ps.rest == nil and (ps.kw == [] and ps.kwrest == nil) and sig == nil,
-        do: optional_def(d, fun, ps, mctx, prelude, body),
-        else: general_def(d, fun, ps, sig, mctx, prelude, body, subs)
+      cond do
+        ps.rest == nil and (ps.kw == [] and ps.kwrest == nil) and sig == nil ->
+          optional_def(d, fun, ps, mctx, prelude, body)
+
+        kw_entry?(d) ->
+          general_def(d, fun, ps, sig, mctx, prelude, body, subs) ++ [kw_def(fun, ps, mctx, prelude, body)]
+
+        true ->
+          general_def(d, fun, ps, sig, mctx, prelude, body, subs)
+      end
     end
   end
 
@@ -1627,6 +1706,33 @@ defmodule Corundum.Compiler do
       end
 
     [core] ++ arity_clauses ++ [kw_clause, arity_clause]
+  end
+
+  # The keyword entry: krb_x(self, required…, keywords in the parameters'
+  # order…, blk), which a call site with literal keywords calls (target_call)
+  # instead of building a keyword list for RT.bind to take apart (~130 ns)
+  defp kw_def(fun, ps, mctx, prelude, body) do
+    req = Enum.map(ps.req, &v/1)
+    ins = Enum.map(ps.kw, fn _ -> tmp() end)
+
+    kws =
+      Enum.zip_with(ps.kw, ins, fn {k, default}, t ->
+        missing =
+          if default == :required,
+            do: quote(do: RT.missing_kw(unquote(k))),
+            else: elem(c(default, mctx), 0)
+
+        quote do
+          unquote(v(k)) =
+            case unquote(t) do
+              :__corundum_nokw__ -> unquote(missing)
+              x -> x
+            end
+        end
+      end)
+
+    mk_def(kfun(fun), [self_var()] ++ req ++ ins ++ [blk_var()], nil,
+      block(prelude ++ [quote(do: rb_kw = nil), quote(do: rb_args = unquote(req)), quote(do: _ = {rb_args, rb_kw})] ++ kws ++ [body]))
   end
 
   defp general_def(d, fun, ps, sig, mctx, prelude, body, subs) do
@@ -6337,6 +6443,38 @@ defmodule Corundum.Compiler do
   # Plain variables are named too when anything else is: in `f(x, x = 5)` the
   # first argument is the old x.
   defp once(aq, kw, bq) do
+    case literal_kw(kw) do
+      [_ | _] = pairs when is_list(aq) ->
+        # (literal keywords stay a list of pairs, each value named in order, so
+        # target_call can still see the keys)
+        {pre, aq2, vals, bq2} = once(aq ++ Enum.map(pairs, &elem(&1, 1)), nil, bq)
+        _ = vals
+        {args, vals} = Enum.split(aq2, length(aq))
+        {pre, args, Enum.zip_with(pairs, vals, fn {k, _}, v -> {{:sym, k}, v} end), bq2}
+
+      _ ->
+        once_items(aq, kw, bq)
+    end
+  end
+
+  # `f(a: 1, b: x)` as c_args builds it (`[] ++ [{{:sym, "a"}, 1}] ++ …`), or as
+  # once leaves it: [{"a", value q}, …]; nil for anything else (a `**splat`)
+  defp literal_kw({:++, _, [acc, [{{:sym, k}, vq}]]}) when is_binary(k) do
+    case literal_kw(acc) do
+      nil -> nil
+      l -> l ++ [{k, vq}]
+    end
+  end
+
+  defp literal_kw([]), do: []
+
+  defp literal_kw(l) when is_list(l) do
+    if Enum.all?(l, &match?({{:sym, k}, _} when is_binary(k), &1)), do: Enum.map(l, fn {{:sym, k}, v} -> {k, v} end)
+  end
+
+  defp literal_kw(_), do: nil
+
+  defp once_items(aq, kw, bq) do
     items = if(is_list(aq), do: aq, else: [aq]) ++ [kw, bq]
 
     if Enum.all?(items, &(const_q?(&1) or var_q?(&1))) do
@@ -6557,7 +6695,30 @@ defmodule Corundum.Compiler do
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
     {pre, aq, kw, bq} = args_first(n, aq, kw, bq)
-    mut = with_break(quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq))), tag)
+
+    mut =
+      case {aq, kw, bq, accessor_classes(ctx, n["name"])} do
+        # `o.y = v` where `y=` is an attr_accessor's: the ivar written here,
+        # as RT.mutating does once it has looked the method up (~150 ns)
+        {[vq], nil, nil, [_ | _] = cs} ->
+          {o, val} = {tmp(), tmp()}
+          iv = n["name"] |> String.trim_trailing("=") |> then(&String.to_atom("@" <> &1))
+
+          quote do
+            case unquote(rq) do
+              %Corundum.Obj{class: c} = unquote(o) when c in unquote(cs) ->
+                unquote(val) = unquote(vq)
+                {unquote(val), Corundum.Holder.put(unquote(o), unquote(iv), unquote(val)), :mutated}
+
+              unquote(o) ->
+                RT.mutating(env(), unquote(o), unquote(n["name"]), unquote(aq), nil, nil)
+            end
+          end
+
+        _ ->
+          with_break(quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq))), tag)
+      end
+
     ret = tmp()
     {upd, ctx} = rebind_receiver(n["receiver"], n["name"], mut, n, ctx, ret)
     {block(pre ++ [upd, ret]), ctx}

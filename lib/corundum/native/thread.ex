@@ -129,6 +129,10 @@ defmodule Corundum.Native.Thread do
         "orb_" <> r -> {:i, r}
         "prs_" <> r -> {:s, r}
         "rs_" <> r -> {:s, r}
+        # (a keyword method's direct entry: Compiler.kw_def)
+        "krb_" <> r -> {:i, r}
+        "korb_" <> r -> {:i, r}
+        "krs_" <> r -> {:s, r}
         _ -> {nil, nil}
       end
 

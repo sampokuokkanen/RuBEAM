@@ -737,6 +737,18 @@ been done so far:
   (`Compiler.core_answers`) and picks by the value's shape. They hold until a method is defined
   in, or a module included into, a core class (or Object, Kernel…) at run time; Rails' boot does
   neither. `Response#body=` asks its String body three times: 0.38 → 0.08 µs a call (CRuby: 0.06).
+- **Literal keywords go straight to the method.** A method whose parameters are required ones and
+  keywords only (no optional positionals, splats, `**rest`, signature or zsuper) also gets a keyword
+  entry, `krb_x(self, a, …, kw values in the parameters' order…, blk)`
+  (`Compiler.kw_def`); a call site that names the class's method and passes literal keys
+  (`area(scale: 2)`) calls it with each value, or `:__corundum_nokw__` for an optional keyword it
+  doesn't pass, whose default the entry evaluates. Otherwise the keywords are a list that
+  `RT.bind`, `check_kw` and `kwget` take apart: 136 → 17 ns a call (CRuby: about 1). Unknown or
+  missing keywords, and `**opts`, take the list path, which raises as Ruby does.
+- **attr_accessor writes at the call site.** `o.y = v`, where the classes whose `y=` is an
+  `attr_accessor`'s are known, writes the ivar (`Holder.put`) in a clause per those classes instead
+  of `RT.mutating` looking the method up: 177 → 71 ns in a loop that also writes `o` back.
+  Together: `/posts` 52,491 → 52,050 reductions, `/posts/3` 37,255 → 36,941.
 - **Strict mode: core classes close when the app serves.** From the server's start until it stops,
   defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
   module into one raises, saying to do it at boot, so what the compiler decided about core
