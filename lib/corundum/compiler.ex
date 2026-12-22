@@ -4759,9 +4759,17 @@ defmodule Corundum.Compiler do
 
           # (`@state != expected`: a Symbol, nil, true or false on the left is
           # equal only to itself, sealed; a String isn't: one equals a SafeBuffer)
+          # Two Strings compare bytewise (String#== is sealed, no encoding tags)
           slow =
             if op in ["==", "!="],
-              do: quote(do: if(unquote(eq_identity(a)), do: unquote(erl(@cmp_ops[op], a, b)), else: unquote(slow))),
+              do:
+                quote(
+                  do:
+                    if(unquote(eq_identity(a)) or (is_binary(unquote(a)) and is_binary(unquote(b))),
+                      do: unquote(erl(@cmp_ops[op], a, b)),
+                      else: unquote(slow)
+                    )
+                ),
               else: slow
 
           quote do
@@ -5594,7 +5602,7 @@ defmodule Corundum.Compiler do
       end)
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
-    done = (core_read(call, name, slow) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
+    done = (core_read(call, name, slow, orig) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
     done = if args_pre == [], do: done, else: block(args_pre ++ [done])
 
     case orig do
@@ -5866,7 +5874,7 @@ defmodule Corundum.Compiler do
   @core_reads %{"[]" => 1, "size" => 0, "length" => 0, "empty?" => 0, "key?" => 1, "has_key?" => 1, "member?" => 1, "include?" => 1, "fetch" => 2}
 
   # (arguments: receiver, fun, name as an atom, name, args, kw, block, …)
-  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, aq, nil, nil | _]}, name, slow)
+  defp core_read({{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]}, _, [rq, _, _, _, aq, nil, nil | _]}, name, slow, orig)
        when is_map_key(@core_reads, name) and is_list(aq) do
     # (a receiver or argument read as a literal nil may be a variable not bound
     # yet, `coder = Coder.new { coder.dump(x) }`, which the slow path binds and
@@ -5891,12 +5899,23 @@ defmodule Corundum.Compiler do
       clauses =
         case {name, args} do
           {"[]", [k]} ->
+            look =
+              case const_source(rq, orig) do
+                # (a constant: a large one is indexed)
+                {{:., _, [{:__aliases__, _, [:RT]}, :const_get]}, _, [mq, nq]} when is_binary(nq) ->
+                  quote(do: RT.const_aref(unquote(mq), unquote(nq), unquote(p), unquote(k)))
+
+                _ ->
+                  quote do
+                    case List.keyfind(unquote(p), unquote(k), 0) do
+                      {_, v} -> v
+                      nil -> nil
+                    end
+                  end
+              end
+
             quote do
-              {:hash, unquote(p)} ->
-                {case List.keyfind(unquote(p), unquote(k), 0) do
-                   {_, v} -> v
-                   nil -> nil
-                 end, unquote_splicing(kept)}
+              {:hash, unquote(p)} -> {unquote(look), unquote_splicing(kept)}
 
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_at(unquote(l), unquote(k)), unquote_splicing(kept)}
             end
@@ -5942,7 +5961,11 @@ defmodule Corundum.Compiler do
     end
   end
 
-  defp core_read(_, _, _), do: nil
+  defp core_read(_, _, _, _), do: nil
+
+  # what a receiver held in a temp was read from (orig: {temp, receiver})
+  defp const_source(rq, {rq, q}), do: q
+  defp const_source(rq, _), do: rq
 
   # An object calls its class module's function where the call is, not through
   # RT.obj_value_mcall's apply (~70 ns a call). Done last, on the finished code:
@@ -6622,8 +6645,15 @@ defmodule Corundum.Compiler do
             static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
             # (the clauses are every compiled class with a method of this name,
             # attr_readers included, but not attr_writers)
-            rest = if String.ends_with?(name, "="), do: :call, else: :static_rest
-            other = quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
+            # (the name's atom and whether a core class has an extension of it are
+            # known here: a String receiver skips both lookups)
+            other =
+              if String.ends_with?(name, "=") do
+                quote(do: (_ -> RT.call(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
+              else
+                rest = if MapSet.member?(ctx.ext_names, name), do: :static_rest, else: :static_rest_plain
+                quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
+              end
             block(pre ++ [{:case, [], [r, [do: inline ++ static ++ other]]}])
 
           inline != [] ->

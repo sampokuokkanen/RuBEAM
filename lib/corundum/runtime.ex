@@ -656,6 +656,12 @@ defmodule Corundum.Runtime do
 
   def static_rest(env, r, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 
+  @doc "static_rest/6 given the name's atom; _plain: no core class has an extension of the name"
+  def static_rest(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: static_rest(env, r, name, args, kw, blk)
+  def static_rest(env, r, ma, name, args, kw, blk), do: call(env, r, ma, name, args, kw, blk)
+  def static_rest_plain(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: static_rest(env, r, name, args, kw, blk)
+  def static_rest_plain(env, r, ma, name, args, kw, blk), do: call_plain(env, r, ma, name, args, kw, blk)
+
   @doc "undef_method / remove_method of a method defined at run time; false when it isn't one"
   def drop_dyn(main, c, name) do
     key = {:corundum_dm, main, c}
@@ -1198,7 +1204,7 @@ defmodule Corundum.Runtime do
     )
   end
 
-  def const_write_back(main, name, new), do: :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(new))
+  def const_write_back(main, name, new), do: put_const(main, name, new)
 
   # a constant whose name isn't known where it's changed
   def const_changed_error(name),
@@ -1446,8 +1452,43 @@ defmodule Corundum.Runtime do
     if :persistent_term.get(key, @undef) != @undef,
       do: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
 
-    :persistent_term.put(key, Corundum.Native.SharedMap.share(v))
+    put_const(main, name, v)
     v
+  end
+
+  # A constant Hash of many pairs keeps a map of them beside it, for
+  # `CONST[key]` (const_aref): Rack::Headers::KNOWN_HEADERS, 150 pairs, is read
+  # eight times a request, and a scan of it costs ~400 ns
+  @hidx_min 16
+  # (only here are constants written, so the index is the constant's: it is
+  # dropped first, and a read between the two writes scans the pairs)
+  defp put_const(main, name, v) do
+    v = Corundum.Native.SharedMap.share(v)
+    ikey = {main, :hidx, name}
+    if :persistent_term.get(ikey, nil), do: :persistent_term.erase(ikey)
+    :persistent_term.put({main, name}, v)
+
+    case v do
+      {:hash, pairs} when length(pairs) >= @hidx_min -> :persistent_term.put(ikey, :maps.from_list(pairs))
+      _ -> :ok
+    end
+  end
+
+  @doc "`CONST[key]` of a constant that is a Hash with no default (its pairs)"
+  def const_aref(main, name, pairs, k) do
+    case :persistent_term.get({main, :hidx, name}, nil) do
+      nil ->
+        case List.keyfind(pairs, k, 0) do
+          {_, v} -> v
+          nil -> nil
+        end
+
+      m ->
+        case m do
+          %{^k => v} -> v
+          _ -> nil
+        end
+    end
   end
 
   # Module-body constant building (see Namespaces): rebinding is allowed only
@@ -1456,7 +1497,7 @@ defmodule Corundum.Runtime do
     old = const_get(main, name)
     {ret, new, _} = mutating(env, old, op, args, nil, nil)
     # (a call that left it as it was writes nothing: a put makes the VM scan every process)
-    if new !== old, do: :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(new))
+    if new !== old, do: put_const(main, name, new)
     ret
   end
 
@@ -1498,7 +1539,7 @@ defmodule Corundum.Runtime do
                 PD.delete({:corundum_forcing, name})
               end
 
-            :persistent_term.put({main, name}, Corundum.Native.SharedMap.share(v))
+            put_const(main, name, v)
             v
         end
 

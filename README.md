@@ -516,6 +516,14 @@ been done so far:
   payload as the block left it: subscribers never saw `payload[:status]` or the exception the
   block raised (`test/rails/notifications.rb`). Most of what's left is the EventReporter's filters
   and `consumes?` checks (3.2 µs a `notify` against 0.6).
+- **Constant hashes, Strings.** A constant Hash of 16 pairs or more keeps a map of them beside
+  it, written where constants are written, and `CONST[key]` reads that
+  (`Rack::Headers::KNOWN_HEADERS`, 150 pairs, read 8 times a request: 0.46 -> 0.11 µs, CRuby
+  0.07). Two Strings compare inline where the left operand's type isn't known (`String#==` is
+  sealed). A core method the compiler couldn't resolve statically is called by its atom, without
+  the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
+  at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217
+  (load average 11, best of three alternating).
 - **Controller config inherits live.** A controller class's config is an InheritableOptions over
   its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
   so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached

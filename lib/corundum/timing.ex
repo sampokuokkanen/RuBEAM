@@ -145,7 +145,8 @@ defmodule Corundum.Timing do
                  {Corundum.Runtime, :call_plain, 7, 2, 4}, {Corundum.Runtime, :core_call, 5, 1, 2}, {Corundum.Runtime, :core_call, 6, 1, 3},
                  {Corundum.Runtime, :mcall, 7, 2, 3}, {Corundum.Runtime, :mcall_core, 7, 2, 3}, {Corundum.Runtime, :mutating, 6, 2, 3},
                  {Corundum.Runtime, :obj_call, 7, 1, 3}, {Corundum.Runtime, :obj_value_call, 7, 1, 3}, {Corundum.Runtime, :obj_core_call, 7, 1, 3},
-                 {Corundum.Runtime, :static_rest, 6, 2, 3}, {Corundum.Runtime, :send_inout, 5, 2, 3}]
+                 {Corundum.Runtime, :static_rest, 6, 2, 3}, {Corundum.Runtime, :static_rest, 7, 2, 4},
+                 {Corundum.Runtime, :static_rest_plain, 7, 2, 4}, {Corundum.Runtime, :send_inout, 5, 2, 3}]
 
   defp count_sites do
     tracer = spawn(fn -> sites(%{}) end)

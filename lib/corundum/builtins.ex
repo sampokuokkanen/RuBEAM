@@ -669,6 +669,12 @@ defmodule Corundum.Builtins do
   defp dhash_default(_h, {:value, v}, _k, _env), do: v
   defp dhash_default(h, {:block, blk}, k, env), do: I.call_block(blk, [h, k], env)
 
+  # (eight bytes at a time: String#blank? asks it of every string it's given)
+  defp ascii_only?(<<w::64, rest::binary>>) when Bitwise.band(w, 0x8080808080808080) == 0, do: ascii_only?(rest)
+  defp ascii_only?(<<c, rest::binary>>) when c < 128, do: ascii_only?(rest)
+  defp ascii_only?(<<>>), do: true
+  defp ascii_only?(_), do: false
+
   defp list_at([h | _], 0), do: h
   defp list_at([_ | t], i), do: list_at(t, i - 1)
   defp list_at([], _), do: nil
@@ -1678,7 +1684,7 @@ defmodule Corundum.Builtins do
   defp string(s, :b, _, [], _, _), do: s
   defp string(s, :bytesize, _, [], _, _), do: byte_size(s)
   defp string(s, :valid_encoding?, _, [], _, _), do: String.valid?(s)
-  defp string(s, :ascii_only?, _, [], _, _), do: :binary.bin_to_list(s) |> Enum.all?(&(&1 < 128))
+  defp string(s, :ascii_only?, _, [], _, _), do: ascii_only?(s)
   defp string(s, :scrub, _, [], _, _), do: String.replace_invalid(s, "\uFFFD")
   defp string(s, :scrub, _, [rep], _, _) when is_binary(rep), do: String.replace_invalid(s, rep)
   defp string(s, :unicode_normalize, _, [], _, _), do: :unicode.characters_to_nfc_binary(s)
