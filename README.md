@@ -33,6 +33,17 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
 Compiled programs are cached in `~/.cache/corundum` (by entry file, load path and Corundum build; a changed source file is noticed); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
 
+After an edit, only the classes whose generated code changed are compiled again. The whole program is
+parsed, analysed and its code generated as before, then a class whose code hashes to what it was at the
+last compile takes its modules from the old cache entry, so no dependencies are tracked. This needs
+generated names (temporaries, throw tags, hidden methods) to be the same at each compile:
+`Corundum.Fresh` makes them from the source line or the class they're in, never from a VM-wide
+counter. For `test/rails/views_basic.rb` (1,113 modules; load average 5-11, so not an idle machine):
+52 s from scratch, 21 s after an edit to `ActionDispatch::Response` (1 module compiled), 31 s after
+one to a helper that `ActionView::Base` includes (9 modules, one of them the biggest). A change to
+Corundum itself still compiles everything. An edit that makes a method name mutating changes the code
+of every class calling that name. `CORUNDUM_TIME=1` says how many modules were as they were.
+
 The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
 Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
 The parser accepts Ruby constructs Corundum rejects (globals, `@@vars`, `module`, …) so the
@@ -992,6 +1003,7 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - `lib/corundum/native/files.ex`: `File`/`Dir` class methods; `lib/corundum/method_tables.ex`: builtin `respond_to?`
 - `lib/corundum/views.ex`, `lib/corundum/native/view.ex`: ERB templates compiled with the program, iodata output
 - `lib/corundum/holder.ex`: objects with identity (state in the process dictionary)
+- `lib/corundum/cache.ex`, `lib/corundum/fresh.ex`: compiled programs on disk, and the stable names that let unchanged classes be reused
 - `lib/corundum/method_cache.ex`: dynamic dispatch's lookups; `lib/corundum/sealed.ex`: core methods that can't be redefined
 - `lib/corundum/timing.ex`: `CORUNDUM_TIME`, `CORUNDUM_PROFILE`, `CORUNDUM_PROFILE_CALLS`
 - `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark

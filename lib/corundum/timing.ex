@@ -11,6 +11,9 @@ defmodule Corundum.Timing do
     end
   end
 
+  @doc "A line on stderr when CORUNDUM_TIME is set"
+  def note(fun), do: if(System.get_env("CORUNDUM_TIME"), do: IO.puts(:stderr, "[time] " <> fun.()))
+
   @doc "The VM's memory by kind, on stderr, when CORUNDUM_TIME is set."
   def memory(at) do
     if System.get_env("CORUNDUM_TIME") do

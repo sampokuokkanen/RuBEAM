@@ -231,7 +231,7 @@ defmodule Corundum.Desugar do
           if pure?(a) do
             {nil, a}
           else
-            t = "__key_#{System.unique_integer([:positive])}"
+            t = "__key_#{Corundum.Fresh.id(l)}"
             {%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => l}, %{"type" => "local_variable_read_node", "name" => t, "line" => l}}
           end
         end)
@@ -353,7 +353,7 @@ defmodule Corundum.Desugar do
   def run(%{"type" => "def_node", "parameters" => %{"posts" => [_ | _] = posts} = ps} = d) do
     l = d["line"]
     rest = ps["rest"]
-    rname = (rest && rest["name"]) || "__rest_#{System.unique_integer([:positive])}"
+    rname = (rest && rest["name"]) || "__rest_#{Corundum.Fresh.id(l)}"
     rd = %{"type" => "local_variable_read_node", "name" => rname, "line" => l}
 
     pops =
@@ -415,7 +415,7 @@ defmodule Corundum.Desugar do
             "block" => %{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => m}}} = c)
       when recv != nil and is_binary(m) do
     l = c["line"]
-    t = "__tap_#{System.unique_integer([:positive])}"
+    t = "__tap_#{Corundum.Fresh.id(l)}"
     read = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
     call = %{"type" => "call_node", "name" => m, "receiver" => read, "arguments" => nil, "block" => nil, "line" => l}
     params = %{"type" => "block_parameters_node", "line" => l,
@@ -541,7 +541,7 @@ defmodule Corundum.Desugar do
   def run(%{"type" => "local_variable_write_node", "name" => x, "value" => v} = w) do
     v = with %{} = blk <- lambda_block(v), true <- reads?(blk["body"], x), false <- changed_local?(blk["body"], x) do
       l = w["line"]
-      u = System.unique_integer([:positive])
+      u = Corundum.Fresh.id(l)
       {mk, mk2, me} = {"__mk#{u}", "__mkk#{u}", "__me#{u}"}
       rd = &%{"type" => "local_variable_read_node", "name" => &1, "line" => l}
       wr = &%{"type" => "local_variable_write_node", "name" => &1, "value" => &2, "line" => l}
@@ -585,7 +585,7 @@ defmodule Corundum.Desugar do
       if pure?(arg) do
         %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [c, arg]}}
       else
-        t = "__set_#{System.unique_integer([:positive])}"
+        t = "__set_#{Corundum.Fresh.id(l)}"
         read = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
         assign = %{"type" => "local_variable_write_node", "name" => t, "value" => arg, "line" => l, "__set" => true}
         call = %{c | "arguments" => %{args | "arguments" => [read]}}

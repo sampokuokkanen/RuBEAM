@@ -179,7 +179,9 @@ defmodule Corundum.Compiler do
   methods belong to, or nil (an anonymous module: self calls dispatch at run
   time). Returns the quoted module.
   """
-  def compile_fragment(ctx, owner, mod, defs) do
+  def compile_fragment(ctx, owner, mod, defs), do: Corundum.Fresh.scoped(mod, fn -> fragment(ctx, owner, mod, defs) end)
+
+  defp fragment(ctx, owner, mod, defs) do
     holder_mode(ctx)
     info = owner && ctx.classes[owner]
     ctx = %{ctx | class: info && info.name, module: mod, lex: (info && info.lex) || [], kind: :instance}
@@ -233,8 +235,12 @@ defmodule Corundum.Compiler do
       module_definition: :interpreted)
 
     dump = System.get_env("CORUNDUM_DUMP_QUOTED")
+    # the last compile's classes, by their code's hash (nil: not cached)
+    last = Process.delete(:corundum_last_units)
+    # (a compile that failed may have left some)
+    Process.delete(:corundum_units)
     key = {:corundum_codegen, ctx.main}
-    :persistent_term.put(key, %{stmts: stmts, ctx: ctx, env: env, dict: Process.get()})
+    :persistent_term.put(key, %{stmts: stmts, ctx: ctx, env: env, last: last, dict: Process.get()})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
@@ -260,10 +266,10 @@ defmodule Corundum.Compiler do
                   {gen, m} = :timer.tc(fn -> generate(item, p) end)
                   # not loaded yet, which happens one module at a time
                   :erlang.put(:elixir_compiler_dest, {"", false})
-                  {us, beams} = :timer.tc(fn -> compile_one(m, file) end)
+                  {us, {unit, beams}} = :timer.tc(fn -> compile_unit(m, file, p.last) end)
                   if System.get_env("CORUNDUM_TIME_MODS") && gen + us > 500_000,
                     do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
-                  {:beams, beams, if(keep? or dump != nil, do: m)}
+                  {:beams, unit, beams, if(keep? or dump != nil, do: m)}
                 rescue
                   e -> {:error, e, __STACKTRACE__}
                 end
@@ -278,7 +284,8 @@ defmodule Corundum.Compiler do
         )
         |> Enum.map(fn
           # kept for Corundum.Cache
-          {:ok, {{:beams, beams, m}, _}} ->
+          {:ok, {{:beams, unit, beams, m}, _}} ->
+            if unit, do: Process.put(:corundum_units, [{unit, Enum.map(beams, &elem(&1, 0))} | Process.get(:corundum_units, [])])
             Process.put(:corundum_beams, beams ++ Process.get(:corundum_beams, []))
             m
 
@@ -286,6 +293,9 @@ defmodule Corundum.Compiler do
             for d <- diags, d.severity == :error, do: IO.puts(:stderr, "  line #{inspect(d.position)}: #{d.message}")
             reraise e, st
         end)
+
+      if last,
+        do: Corundum.Timing.note(fn -> "#{Enum.count(Process.get(:corundum_units, []), fn {u, _} -> is_map_key(last, u) end)} of #{length(items)} modules as they were" end)
 
       [_env | beams] = Enum.reverse(Process.get(:corundum_beams))
       Corundum.Timing.phase("load compiled", fn -> Corundum.Cache.load_beams(beams) end)
@@ -309,13 +319,26 @@ defmodule Corundum.Compiler do
   defp compile_heap(i, _) when i < 100, do: 4_000_000
   defp compile_heap(_, _), do: 2_000_000
 
+  # Compiles a module, unless the program's last compile had one of the very same
+  # code: most of an edited program is as it was. The code is all a module
+  # depends on (and Corundum's build, in the cache's key), so there's nothing
+  # else to keep track of. -> {its code's hash, beams}
+  defp compile_unit(m, file, nil), do: {nil, compile_one(m, file)}
+
+  defp compile_unit(m, file, last) do
+    unit = :crypto.hash(:sha256, :erlang.term_to_binary({file, m}, [:deterministic]))
+    {unit, last[unit] || compile_one(m, file)}
+  end
+
   @doc false
   # Code.compile_quoted without Elixir's type checker around it: that looks up
   # every module a module calls, on disk when it isn't compiled yet, one at a
   # time through the code server, to warn about code nobody wrote
   def compile_one(m, file), do: :elixir_compiler.quoted(m, file, fn _, _ -> :ok end)
 
-  defp generate(item, %{stmts: stmts, ctx: ctx, env: env}) do
+  defp generate(item, p), do: Corundum.Fresh.scoped(item, fn -> generate_module(item, p) end)
+
+  defp generate_module(item, %{stmts: stmts, ctx: ctx, env: env}) do
     quoted =
       if item == :main do
         # it holds top-level code that runs once: the Erlang type optimizer is
@@ -1428,7 +1451,7 @@ defmodule Corundum.Compiler do
     types = Types.infer(body_stmts, param_types, ctx.rets)
     all_params = ps.req ++ Enum.map(ps.opt, &elem(&1, 0)) ++ List.wrap(ps.rest) ++ Enum.map(ps.kw, &elem(&1, 0)) ++ List.wrap(ps.kwrest) ++ List.wrap(ps.block)
 
-    tag = :"ret_#{System.unique_integer([:positive])}"
+    tag = :"ret_#{Corundum.Fresh.id()}"
     minfo = if ctx.init?, do: nil, else: Map.get(ctx.mut, name)
 
     # mutating convention: return {value, self, [inout params]}
@@ -1847,7 +1870,8 @@ defmodule Corundum.Compiler do
   defp v(name), do: Macro.var(String.to_atom("r_" <> name), nil)
   defp self_var, do: Macro.var(:rb_self, nil)
   defp blk_var, do: Macro.var(:rb_blk, nil)
-  defp tmp, do: Macro.var(:"t#{System.unique_integer([:positive])}", nil)
+  # (Macro.unique_var numbers its variables from the VM, differently each time)
+  defp tmp, do: Macro.var(:"t#{Corundum.Fresh.id()}", nil)
 
   defp tup([a, b]), do: {a, b}
   defp tup(list), do: {:{}, [], list}
@@ -2634,7 +2658,7 @@ defmodule Corundum.Compiler do
       if o["type"] in @inert and not uses_any?(o, later) do
         {sets, n}
       else
-        t = "__op#{System.unique_integer([:positive])}"
+        t = "__op#{Corundum.Fresh.id()}"
         {sets ++ [%{"type" => "local_variable_write_node", "name" => t, "value" => o, "line" => l}],
          put_in(n, path, %{"type" => "local_variable_read_node", "name" => t, "line" => l})}
       end
@@ -2795,7 +2819,7 @@ defmodule Corundum.Compiler do
     # `@a, @b = *args`: destructure into hidden locals, then assign the ivars
     hide = fn
       %{"type" => "instance_variable_target_node", "name" => iv} = t, acc ->
-        h = "__mw#{System.unique_integer([:positive])}"
+        h = "__mw#{Corundum.Fresh.id()}"
         {%{t | "type" => "local_variable_target_node", "name" => h}, acc ++ [{iv, h}]}
 
       t, acc ->
@@ -3043,7 +3067,7 @@ defmodule Corundum.Compiler do
 
     if MapSet.size(assigned(conds)) > 0 and Enum.all?(conds, &(&1["type"] != "splat_node")) do
       l = n["line"]
-      subj = "__case_#{System.unique_integer([:positive])}"
+      subj = "__case_#{Corundum.Fresh.id()}"
 
       test = fn c ->
         if n["predicate"],
@@ -3075,7 +3099,7 @@ defmodule Corundum.Compiler do
   defp node(t, n, ctx) when t in ["and_node", "or_node"] and is_map_key(n, "right") and not is_map_key(n, "__plain") do
     if MapSet.size(assigned(n["right"])) > 0 do
       line = n["line"]
-      tmpv = "__#{t}_#{System.unique_integer([:positive])}"
+      tmpv = "__#{t}_#{Corundum.Fresh.id()}"
       read = %{"type" => "local_variable_read_node", "name" => tmpv, "line" => line}
       stmts = fn x -> %{"type" => "statements_node", "body" => [x], "line" => line} end
       pred = %{"type" => "local_variable_write_node", "name" => tmpv, "value" => n["left"], "line" => line}
@@ -3295,7 +3319,7 @@ defmodule Corundum.Compiler do
       {writes, reads} =
         args
         |> Enum.map(fn a ->
-          t = "__arg#{System.unique_integer([:positive])}"
+          t = "__arg#{Corundum.Fresh.id()}"
           # (the read keeps the argument it stands for: a changed argument goes
           # back to it too, `build_joins(arel.join_sources, aliases)`)
           {%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => a["line"]},
@@ -3341,7 +3365,7 @@ defmodule Corundum.Compiler do
             ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr) and
                own_attr_setter?(ctx, rr, attr))) do
       l = n["line"]
-      u = System.unique_integer([:positive])
+      u = Corundum.Fresh.id()
       {t, res} = {"__at#{u}", "__ar#{u}"}
       w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
       rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
@@ -3426,7 +3450,7 @@ defmodule Corundum.Compiler do
   defp node("call_node", %{"name" => name, "safe_navigation" => true, "receiver" => r} = n, ctx)
        when is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__recv") do
     l = n["line"]
-    t = "__sn#{System.unique_integer([:positive])}"
+    t = "__sn#{Corundum.Fresh.id()}"
     rd = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
     stmts = fn b -> %{"type" => "statements_node", "body" => b, "line" => l} end
 
@@ -3555,7 +3579,7 @@ defmodule Corundum.Compiler do
 
     if plain and assignable != [] do
       l = n["line"]
-      id = System.unique_integer([:positive])
+      id = Corundum.Fresh.id()
       res = "__ybr#{id}"
 
       writes =
@@ -4221,7 +4245,7 @@ defmodule Corundum.Compiler do
   defp c_while(n, ctx, negate, early \\ nil) do
     names = threadable(MapSet.union(assigned(n["predicate"]), assigned(n["statements"])), ctx)
     {pre, ctx} = prebind(names, ctx)
-    tag = :"loop_#{System.unique_integer([:positive])}"
+    tag = :"loop_#{Corundum.Fresh.id()}"
     # Append-only accumulators (`a << x` and nothing else touches `a` in the loop)
     # are built by prepending and reversed once on exit: O(1) per append.
     rev = Enum.filter(names, &(MapSet.member?(ctx.vars, &1) and not MapSet.member?(ctx.vecs, &1) and append_only?(n, &1)))
@@ -4446,7 +4470,7 @@ defmodule Corundum.Compiler do
     names = written |> MapSet.union(assigned(ens)) |> threadable(ctx)
     {pre, ctx} = prebind(names, ctx)
     saved = written |> threadable(ctx)
-    slot = if saved != [], do: Macro.var(:"eslot_#{System.unique_integer([:positive])}", nil)
+    slot = if saved != [], do: Macro.var(:"eslot_#{Corundum.Fresh.id()}", nil)
     bctx = if slot, do: %{ctx | rbox: [{slot, saved, false} | ctx.rbox]}, else: ctx
     {body, _} = c_begin(main, bctx)
 
@@ -4529,7 +4553,7 @@ defmodule Corundum.Compiler do
       # are what the rescue clause sees, as in Ruby: saved at each write
       body_names = MapSet.intersection(assigned(n["statements"]), MapSet.new(names)) |> MapSet.to_list() |> Enum.sort()
       self? = (ctx.mut? or ctx.init?) and ctx.kind == :instance and MapSet.member?(assigned(n["statements"]), "__self__")
-      slot = if clauses != [] and (body_names != [] or self?), do: Macro.var(:"rslot_#{System.unique_integer([:positive])}", nil)
+      slot = if clauses != [] and (body_names != [] or self?), do: Macro.var(:"rslot_#{Corundum.Fresh.id()}", nil)
       bctx0 = if slot, do: %{ctx | rbox: [{slot, body_names, self?} | ctx.rbox]}, else: ctx
 
       {body, bctx} = c_seq(n["statements"], bctx0, false)
@@ -4848,11 +4872,11 @@ defmodule Corundum.Compiler do
   defp c_block_arg(nil, ctx), do: {nil, nil, ctx}
 
   defp c_block_arg(%{"type" => "block_node"} = b, ctx) do
-    tag = :"blk_#{System.unique_integer([:positive])}"
+    tag = :"blk_#{Corundum.Fresh.id()}"
 
     # outer variables (and self) the block rebinds: boxed for the call (see with_break)
     names = boxed_names(b, ctx)
-    box = if names != [], do: {Macro.var(:"box_#{System.unique_integer([:positive])}", nil), names}
+    box = if names != [], do: {Macro.var(:"box_#{Corundum.Fresh.id()}", nil), names}
 
     if box, do: Process.put({:corundum_box, tag}, box)
     if box != nil and b["__self_call"] == true and "__self__" in names, do: Process.put({:corundum_box_self, tag}, true)
@@ -5053,7 +5077,7 @@ defmodule Corundum.Compiler do
     body = b["body"] |> to_self_calls(names) |> mark_shared({nil, nil, false}, bctx)
 
     sctx = %{bctx | kind: :instance, mut?: true, in_block: false, self_block: true, mconv: nil, loop: nil, class: nil,
-                    block_tag: :"sblk_#{System.unique_integer([:positive])}"}
+                    block_tag: :"sblk_#{Corundum.Fresh.id()}"}
 
     {sq, _} =
       case body do
@@ -5181,7 +5205,7 @@ defmodule Corundum.Compiler do
     names = ps.req ++ List.wrap(ps.rest)
     # |(a, _), b|: the destructured names are parameters too (they shadow outer ones)
     own = names ++ destructured_names(b["parameters"])
-    tag = ctx.block_tag || :"blk_#{System.unique_integer([:positive])}"
+    tag = ctx.block_tag || :"blk_#{Corundum.Fresh.id()}"
     stmts = body_list(b["body"])
     btypes = Types.infer(stmts, Map.merge(Map.take(ctx.types, MapSet.to_list(ctx.vars)), Map.new(names, &{&1, :any})), ctx.rets)
 
@@ -5612,7 +5636,7 @@ defmodule Corundum.Compiler do
     if rq != nil and blank_lowerable?(ctx) do
       rt = tmp()
       res = tmp()
-      x = Macro.unique_var(:x, __MODULE__)
+      x = tmp()
       kept = rebound(slow)
 
       # the slow block reads the receiver again: through the temp
@@ -5745,7 +5769,7 @@ defmodule Corundum.Compiler do
     # the builtin, which changes nothing) is called as the builtin, as
     # RT.obj_value_mcall would
     resolve = ivar_resolver(ctx.classes)
-    x = Macro.unique_var(:x, __MODULE__)
+    x = tmp()
     cargs = if kw == nil, do: aq, else: quote(do: Corundum.Interpreter.with_kw(unquote(aq), unquote(kw)))
 
     core =
@@ -5861,7 +5885,7 @@ defmodule Corundum.Compiler do
       end)
 
       kept = rebound(slow)
-      {p, l} = {Macro.unique_var(:p, __MODULE__), Macro.unique_var(:l, __MODULE__)}
+      {p, l} = {tmp(), tmp()}
       res = tmp()
 
       clauses =
@@ -5936,7 +5960,7 @@ defmodule Corundum.Compiler do
             end)
             |> then(fn {items, binds} -> {binds, items} end)
 
-          mod = Macro.unique_var(:mod, __MODULE__)
+          mod = tmp()
           direct = {{:., [], [mod, fun]}, [], [r, aq, kw, bq]}
           fallback = {f, [corundum_direct: true] ++ meta, [r, fun, ma, nm, aq, kw, bq | rest]}
 
@@ -6263,7 +6287,7 @@ defmodule Corundum.Compiler do
     {aq, _, ctx} = c_args(n["arguments"], ctx)
     r = tmp()
     lim = tmp()
-    tag = :"loop_#{System.unique_integer([:positive])}"
+    tag = :"loop_#{Corundum.Fresh.id()}"
 
     counter? = name in ["times", "upto", "downto"]
     ptypes = Map.new(pnames, &{&1, :any}) |> then(&if(counter? and ps.req != [], do: Map.put(&1, hd(ps.req), :int), else: &1))

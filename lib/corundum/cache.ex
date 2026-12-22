@@ -13,6 +13,12 @@ defmodule Corundum.Cache do
   of source text, see Corundum.Eval) are kept in the entry too, keyed by
   owner and source, so a later boot loads them instead of compiling.
 
+  When a file has changed, the program is parsed and its code generated again,
+  but a module whose code comes out the same is taken from the old entry
+  (`units`: the hash of a class's code => its modules, see
+  Compiler.compile_unit). Names in generated code are made for that
+  (Corundum.Fresh).
+
   The key covers the entry file, the load path, GEM_PATH and the Corundum build
   (every Corundum module's md5), so a changed compiler never reuses an entry.
   Entries live in $CORUNDUM_CACHE_DIR, else ~/.cache/corundum; the 40 most
@@ -20,7 +26,7 @@ defmodule Corundum.Cache do
   CORUNDUM_NO_CACHE=1 turns the cache off.
   """
 
-  @version 1
+  @version 2
 
   def enabled?, do: System.get_env("CORUNDUM_NO_CACHE") in [nil, "", "0"]
 
@@ -62,12 +68,16 @@ defmodule Corundum.Cache do
 
   @doc """
   Loads a cached program when every source file still matches.
-  Returns {:ok, main} or :miss.
+  Returns {:ok, main} or :miss, which leaves what can be used again of an entry
+  whose files changed for the compiler (:corundum_last_units).
   """
   def load(key) do
+    Process.put(:corundum_last_units, %{})
+
     with {:ok, bin} <- File.read(path(key)),
          %{version: @version} = e <- safe_term(bin),
-         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end) do
+         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end) || {:changed, e} do
+      Process.delete(:corundum_last_units)
       load_beams(e.beams ++ Enum.flat_map(Map.values(e.evals), & &1.beams))
 
       :persistent_term.put(:corundum_files, e.file_table)
@@ -83,7 +93,13 @@ defmodule Corundum.Cache do
       :erlang.garbage_collect()
       {:ok, main}
     else
-      _ -> :miss
+      {:changed, e} ->
+        beams = Map.new(e.beams)
+        Process.put(:corundum_last_units, Map.new(e.units, fn {unit, mods} -> {unit, Enum.map(mods, &{&1, Map.fetch!(beams, &1)})} end))
+        :miss
+
+      _ ->
+        :miss
     end
   end
 
@@ -117,6 +133,7 @@ defmodule Corundum.Cache do
       version: @version,
       main: main,
       beams: Process.get(:corundum_beams, []),
+      units: Process.get(:corundum_units, []),
       file_table: files,
       files: for(p <- sources, File.regular?(p), into: %{}, do: {p, file_hash(p)}),
       ctx: :persistent_term.get({:corundum_ctx, main}),
@@ -125,6 +142,7 @@ defmodule Corundum.Cache do
     }
 
     Process.delete(:corundum_beams)
+    Process.delete(:corundum_units)
     :persistent_term.put({:corundum_eval_cache, main}, %{})
     Process.put({__MODULE__, :entry}, key)
     write(key, e)

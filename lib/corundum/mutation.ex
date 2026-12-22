@@ -591,7 +591,7 @@ defmodule Corundum.Mutation do
 
     if (mutator?(name) or (m != nil and m.self)) and root(r) != nil and plain_args?(r) do
       l = n["line"]
-      u = System.unique_integer([:positive])
+      u = Corundum.Fresh.id(l)
       idx = Enum.with_index(r["arguments"]["arguments"], fn a, j -> {"__ix#{u}_#{j}", a} end)
       {t, res} = {"__it#{u}", "__ir#{u}"}
       w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
