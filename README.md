@@ -1,5 +1,7 @@
 # Corundum
 
+[![CI](https://github.com/sampokuokkanen/corundum/actions/workflows/ci.yml/badge.svg)](https://github.com/sampokuokkanen/corundum/actions/workflows/ci.yml)
+
 Ruby syntax, immutable semantics, compiled to the BEAM.
 (Ruby is a variety of corundum: same crystal, different character.)
 
@@ -30,6 +32,9 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
   script in `test/rails/` and compares its output with CRuby's, recorded in the `.out` files.
 - **For comparisons:** Ruby 4.0.10 with the Rails gems' own dependencies (`concurrent-ruby`, `i18n`,
   `rack`, `sqlite3`, …), `falcon` for the HTTP benchmark, `wrk`, `hyperfine`.
+
+- **CI** (`.github/workflows/ci.yml`) runs both suites on Linux, with Elixir and Rails at the commits
+  above and the gems in `test/Gemfile`. `SHARD=2/4 zsh test/rails/run.sh` runs a part of the scripts.
 
 Compiled programs are cached in `~/.cache/corundum` (by entry file, load path and Corundum build; a changed source file is noticed); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
@@ -1180,3 +1185,8 @@ and `Nokogiri::HTML5` (gumbo's spec parser).
 
 `author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
 (`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).
+
+## License
+
+MIT (`LICENSE`). Some shims are adapted from Rails and other gems, under their own licenses:
+`THIRD_PARTY_LICENSES.md`.

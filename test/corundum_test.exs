@@ -225,12 +225,21 @@ defmodule CorundumTest do
   # core_ext: reopened String/Hash/Integer/Enumerable/Comparable, prepend, method_missing;
   # stdlib_shims: json, date, digest, openssl, delegate, singleton, securerandom, pack;
   # writeback: changes through readers / send / inout self reach the owner
-  for fixture <- ~w(is_a_own args_once own_each_loops recursive_lambda process_pid concurrent_map_shared method_cache delegated_writeback stored_block_self element_order singleton_define proc_locals class_respond_to lambda_parameters unrolled_symbols last_match define_method_value kernel_method method_arity module_function_names prepended_initialize reader_of_holder struct_super collections2 syntax_more mixins core_ext stdlib_shims yaml_pack lowering writeback block_writeback holder reraise module_supers grep runtime_methods super_inout raise_forms readers core_methods super_chain method_missing_super ensure_vars overridden_reader shared_self missing_writes ivar_set scan_last_match yield_back_nested missing_enumerable threads gem_version when_assigns reader_or_write respond_to_private self_nested syntax_boot call_or_write env_globals class_forms method_missing_writes caller_locations uri_pathname setter_value hash_subclass_default yield_self_modules alias_included_super masgn_alias keyword_entry dispatch_cache yield_ivar value_self_builtin eval_visibility splat_to_a openssl_cipher inherited_once merge_to_hash extend_self_includes) do
-    test "fixture #{fixture}.rb matches CRuby's recorded output on both backends" do
-      expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
+  # Every test/fixtures/<name>.rb with a <name>.out, compiled, against CRuby's
+  # recorded output: a new fixture is its two files, no list to add it to. The
+  # few the interpreter runs too, and those a test of their own runs (with a
+  # load path), are named here; both lists only shrink.
+  @both_backends ~w(args_once collections2 element_order is_a_own own_each_loops recursive_lambda syntax_more)
+  @own_test ~w(regexp encoding encoding_zruby loofah_sanitize rack_app active_support_core)
 
-      # modules are compiler-only for now
-      modes = if unquote(fixture) in ["process_pid", "concurrent_map_shared", "method_cache", "delegated_writeback", "stored_block_self", "singleton_define", "proc_locals", "class_respond_to", "lambda_parameters", "unrolled_symbols", "last_match", "define_method_value", "kernel_method", "method_arity", "module_function_names", "prepended_initialize", "reader_of_holder", "struct_super", "mixins", "core_ext", "stdlib_shims", "yaml_pack", "lowering", "writeback", "block_writeback", "holder", "reraise", "module_supers", "runtime_methods", "grep", "super_inout", "raise_forms", "readers", "core_methods", "super_chain", "method_missing_super", "ensure_vars", "overridden_reader", "shared_self", "missing_writes", "ivar_set", "scan_last_match", "yield_back_nested", "missing_enumerable", "threads", "gem_version", "when_assigns", "reader_or_write", "respond_to_private", "self_nested", "syntax_boot", "call_or_write", "env_globals", "class_forms", "method_missing_writes", "caller_locations", "uri_pathname", "setter_value", "hash_subclass_default", "yield_self_modules", "alias_included_super", "masgn_alias", "keyword_entry", "dispatch_cache", "yield_ivar", "value_self_builtin", "eval_visibility", "splat_to_a", "openssl_cipher", "inherited_once", "merge_to_hash", "extend_self_includes"], do: [:compile], else: [:interp, :compile]
+  for path <- Path.wildcard("test/fixtures/*.rb") |> Enum.sort(),
+      fixture = Path.basename(path, ".rb"),
+      File.exists?("test/fixtures/#{fixture}.out"),
+      fixture not in @own_test do
+    @external_resource path
+    test "fixture #{fixture}.rb matches CRuby's recorded output" do
+      expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
+      modes = if unquote(fixture) in @both_backends, do: [:interp, :compile], else: [:compile]
 
       for mode <- modes do
         out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)

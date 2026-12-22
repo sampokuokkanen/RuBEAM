@@ -1,0 +1,41 @@
+name: Set up Corundum
+description: OTP, Elixir master at the pinned commit, Ruby and the test gems, and the built escript
+runs:
+  using: composite
+  steps:
+    - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+      with:
+        otp-version: ${{ env.OTP_VERSION }}
+        version-type: strict
+
+    # (the code uses compiler APIs newer than any Elixir release)
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: elixir
+      with:
+        path: ~/elixir
+        key: elixir-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ env.ELIXIR_COMMIT }}
+    - if: steps.elixir.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        git init -q ~/elixir && cd ~/elixir
+        git fetch -q --depth 1 https://github.com/elixir-lang/elixir "$ELIXIR_COMMIT"
+        git checkout -q FETCH_HEAD
+        make compile
+    - shell: bash
+      run: |
+        echo "$HOME/elixir/bin" >> "$GITHUB_PATH"
+        echo "ERL_CRASH_DUMP=/tmp/erl_crash.dump" >> "$GITHUB_ENV"
+
+    - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+      with:
+        ruby-version: ${{ env.RUBY_VERSION }}
+        bundler-cache: true
+    # where Corundum looks for gems, and `ruby` outside bundler too
+    - shell: bash
+      run: echo "GEM_PATH=$(bundle exec ruby -e 'print Gem.dir')" >> "$GITHUB_ENV"
+
+    - shell: bash
+      run: |
+        mix local.hex --force
+        mix deps.get --check-locked
+        mix escript.build
