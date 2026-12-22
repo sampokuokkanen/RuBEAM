@@ -26,7 +26,7 @@ run_one() {
   local f=$1 I
   case $f in
     am_*|i18n*|arel*|concern*|class_attr|ar_*) I=$AR ;;
-    rails_json) I="-I $V/activerecord/lib $AP" ;;
+    rails_json|event_silencing) I="-I $V/activerecord/lib $AP" ;;
     railtie_*) I="$AP -I $V/railties/lib" ;;
     *) I=$AP ;;
   esac
