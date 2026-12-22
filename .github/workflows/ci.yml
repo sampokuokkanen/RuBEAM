@@ -16,7 +16,7 @@ concurrency:
 # is this repository's: move them here and there together.
 env:
   OTP_VERSION: "29.2.1"
-  ELIXIR_COMMIT: de7e28da8a063369acf9ad9eb507df4188d4e1ef
+  ELIXIR_COMMIT: f44e5f76f6222bedcbc1dd8c84d1d948f037b04e
   RUBY_VERSION: "4.0.10"
   RAILS_COMMIT: fa4220e52bb9183b3f8936da3090d90d5cf5b8c5
   BUNDLE_GEMFILE: ${{ github.workspace }}/test/Gemfile
