@@ -266,8 +266,14 @@ defmodule CompilerTest do
     assert err("require 'nope/missing'") =~ "cannot load such file -- nope/missing"
   end
 
-  @text_gem Path.expand("~/.rbenv/versions/4.0.10/lib/ruby/gems/4.0.0/gems/text-1.3.1/lib")
-  if File.dir?(@text_gem) do
+  @text_gem (try do
+               {out, 0} = System.cmd("ruby", ["-e", "print Gem::Specification.find_by_name('text', '1.3.1').full_gem_path + '/lib'"], stderr_to_stdout: true)
+               out
+             rescue
+               _ -> nil
+             end)
+
+  if @text_gem do
     test "the unmodified text gem (all algorithms) matches CRuby" do
       out =
         capture_io(fn ->
@@ -278,8 +284,14 @@ defmodule CompilerTest do
     end
   end
 
-  @diff_lcs Path.expand("~/.rbenv/versions/4.0.10/lib/ruby/gems/4.0.0/gems/diff-lcs-1.6.2/lib")
-  if File.dir?(@diff_lcs) do
+  @diff_lcs (try do
+               {out, 0} = System.cmd("ruby", ["-e", "print Gem::Specification.find_by_name('diff-lcs', '1.6.2').full_gem_path + '/lib'"], stderr_to_stdout: true)
+               out
+             rescue
+               _ -> nil
+             end)
+
+  if @diff_lcs do
     test "the unmodified diff-lcs gem (mutable callback objects) matches CRuby" do
       out =
         capture_io(fn ->
