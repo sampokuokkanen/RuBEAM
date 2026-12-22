@@ -1,0 +1,11 @@
+{a: 9, b: 2}
+{a: 10, b: 2}
+{a: 1}
+{a: 9, b: 2}
+{z: 0, a: 9, b: 2, c: 3}
+no implicit conversion of Other into Hash
+66
+"aBc"
+67
+"aBC"
+index 3 out of string

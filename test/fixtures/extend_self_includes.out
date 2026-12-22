@@ -1,0 +1,23 @@
+"json:A"
+"loader json"
+:deep
+[:deep, "Json"]
+"late:b"
+"own, loader late"
+true
+true
+true
+"json_too:<C>"
+"loader json_too"
+"reader:D"
+"loader reader"
+3
+3
+"only"
+true
+true
+false
+false
+"plain:1"
+false
+false

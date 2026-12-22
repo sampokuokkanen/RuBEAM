@@ -136,7 +136,9 @@ BEAM variable and every method call target is known at compile time.
   Elixir module. The file is parsed once and its definitions spliced in. `-I dir` adds to the
   search path. A missing file is a compile-time error.
 - `module` is a static namespace. `extend self` / `module_function` / `def self.x` /
-  `class << Mod` give module functions (`Text::Levenshtein.distance`). Classes and constants nest.
+  `class << Mod` give module functions (`Text::Levenshtein.distance`). Under `extend self` the methods
+  a module includes are its functions too, `super` reaches them, and a class can still include the
+  module (`test/fixtures/extend_self_includes.rb`). Classes and constants nest.
   Constants resolve lexically, then through the class's ancestors, as in Ruby.
 - `include M` copies M's instance methods into the class at compile time (the class's own methods
   win). Modules nobody includes keep only their module functions. Copied methods resolve
@@ -385,8 +387,8 @@ Stdlib pieces that are C in CRuby are shims: `date` (a Julian Day Number; civil 
 `:calendar`, `Date`/`DateTime` parse/strftime/arithmetic/`>>`, `Date` ranges), `yaml`/`psych`
 (a YAML 1.1 subset in Ruby: block and flow collections, Psych's scalar resolution, block scalars,
 anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's emitter layout),
-`json`, `digest`, `openssl` (digests/HMAC/PBKDF2 on `:crypto`), `securerandom`, `socket` (constants
-only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `concurrent-ruby`'s `Map`/atomics.
+`json`, `digest`, `openssl` (digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`), `securerandom`,
+`socket` (constants only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `concurrent-ruby`'s `Map`/atomics.
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
 `class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks
@@ -481,8 +483,18 @@ The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`
 controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
 from `class_eval`'d text keep the visibility the text gives them (`private def x`), as far as
 visibility goes here: private methods aren't listed, answered for, or actions, but calling one
-doesn't raise. Not yet: sessions in cookies. With `ActionDispatch::Session::CookieStore` no session
-cookie is sent, so nothing in the session, a notice included, reaches the next request.
+doesn't raise.
+
+Sessions are kept in cookies, encrypted (`ActionDispatch::Session::CookieStore`), and CRuby and
+Corundum read each other's: `test/rails/sessions_cookies.rb` has a session CRuby wrote. `env` is a
+value, so what an action puts in it isn't seen by the middleware around it. The session, its options
+and the cookie jar are holders, and `ActionDispatch::Cookies` makes the jar before it calls the app
+(`shims/patches/action_dispatch/`). A controller stores its CSRF token itself, as the middleware
+can't find the controller in its `env`. Signed, encrypted and permanent cookies and CSRF tokens work
+as in Rails. A decrypted cookie comes out in one piece, once its tag is checked: `Cipher#update`
+returns an empty string and `final` all the data. Untested: sessions in a cache or a database.
+A request that doesn't touch the session takes 204 µs, one that reads it (and the flash) 549 µs and
+one that changes it 439 µs. CRuby with YJIT takes 78, 158 and 134 µs (load average 11).
 
 `test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template

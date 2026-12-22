@@ -80,7 +80,7 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load gem)
-  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
+  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(gem __corundum_undef __corundum_undef? __corundum_ca puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
@@ -648,7 +648,7 @@ defmodule Corundum.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], publics: n["__public_methods"]}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"]}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
@@ -771,7 +771,8 @@ defmodule Corundum.Compiler do
           # (a module's methods live in its includers: the names its body defines)
           own: Map.get(c, :publics) || for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),
           # a reopened builtin keeps its core includes (String: Comparable)
-          includes: Enum.uniq(((acc[name] && acc[name].includes) || []) ++ c.includes)
+          includes: Enum.uniq(((acc[name] && acc[name].includes) || []) ++ c.includes),
+          extends: c.extends
         })
       end)
 
@@ -3507,9 +3508,15 @@ defmodule Corundum.Compiler do
       "instance_variable_read_node" ->
         key = String.to_atom(v["name"])
 
-        if ctx.kind == :instance,
-          do: {quote(do: if(Corundum.Holder.key?(:erlang.map_get(:ivars, rb_self), unquote(key)), do: "instance-variable")), ctx},
-          else: {quote(do: if(RT.civar(unquote(ctx.main), rb_self, unquote(key)) != nil, do: "instance-variable")), ctx}
+        obj = quote(do: if(Corundum.Holder.key?(:erlang.map_get(:ivars, rb_self), unquote(key)), do: "instance-variable"))
+        class = quote(do: if(RT.civar(unquote(ctx.main), rb_self, unquote(key)) != nil, do: "instance-variable"))
+
+        cond do
+          ctx.kind != :instance -> {class, ctx}
+          # (a self-block may run with a class as self, see instance_variable_read_node)
+          ctx.self_block == true -> {quote(do: case(rb_self, do: ({:class, _} -> unquote(class); _ -> unquote(obj)))), ctx}
+          true -> {obj, ctx}
+        end
 
       "local_variable_read_node" ->
         {if(MapSet.member?(ctx.vars, v["name"]), do: "local-variable"), ctx}

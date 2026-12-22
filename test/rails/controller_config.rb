@@ -22,3 +22,12 @@ p LaterController.config.keys.include?(:my_setting)
 ActionController::Base.logger = :changed
 p LaterController.logger, LaterController.new.logger
 p EarlyController.new.config[:my_setting]
+
+# the defaults Rails' own modules set when they're included, and a class
+# that's opened again keeps what it had
+class LaterController
+  config.reopened = true
+end
+class EarlyController < ActionController::Base; end
+p ActionController::Base.perform_caching, ActionController::Base.default_static_extension, EarlyController.config.my_setting
+p ActionController::Base.allow_forgery_protection, LaterController.config.reopened

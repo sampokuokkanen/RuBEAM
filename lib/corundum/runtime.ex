@@ -572,15 +572,18 @@ defmodule Corundum.Runtime do
   @doc "defined?(recv.name) / defined?(name): does the method exist"
   @doc """
   A class definition runs: Sub is among Super's subclasses, and
-  `Super.inherited(Sub)` runs when Super (or what it extends) defines the hook
+  `Super.inherited(Sub)` runs when Super (or what it extends) defines the hook.
+  The first time only: `class Sub` again reopens it.
   """
-  def class_defined(_env, nil, name), do: PD.put({:corundum_class_defined, name}, true)
-
   def class_defined(env, sup, name) do
-    PD.put({:corundum_class_defined, name}, true)
+    key = {:corundum_class_defined, env.program[:main], name}
 
-    if I.user_method({:class, sup}, "inherited", env.program, false) != nil,
-      do: call(env, {:class, sup}, "inherited", [{:class, name}], nil, nil)
+    if PD.get(key) != true do
+      PD.put(key, true)
+
+      if sup != nil and I.user_method({:class, sup}, "inherited", env.program, false) != nil,
+        do: call(env, {:class, sup}, "inherited", [{:class, name}], nil, nil)
+    end
   end
 
   def respond_to?(env, r, name, _private?) do

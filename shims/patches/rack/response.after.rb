@@ -43,3 +43,20 @@ module Rack
     end
   end
 end
+
+# (the array of values read from the headers is a copy: `header << value` on it,
+# for the third cookie of a response, was lost)
+module Rack
+  class Response
+    module Helpers
+      def add_header(key, value)
+        raise ArgumentError unless key.is_a?(String)
+        return get_header(key) if value.nil?
+
+        value = value.to_s
+        header = get_header(key)
+        set_header(key, header ? [*header, value] : value)
+      end
+    end
+  end
+end

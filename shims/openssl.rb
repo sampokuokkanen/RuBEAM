@@ -69,7 +69,30 @@ module OpenSSL
     end
   end
 
-  module HMAC
+  class HMAC
+    def initialize(key, digest)
+      @key = key.to_s
+      @algo = OpenSSL::HMAC.__algo(digest)
+      @buf = ""
+    end
+
+    def update(data)
+      @buf += data
+      self
+    end
+
+    def <<(data) = update(data)
+
+    def reset
+      @buf = ""
+      self
+    end
+
+    def digest = __native__(:Digest, :hmac, @algo, @key, @buf)
+    def hexdigest = __native__(:Digest, :hex, digest)
+    def base64digest = __native__(:Digest, :base64, digest)
+    def to_s = hexdigest
+
     def self.digest(digest, key, data) = __native__(:Digest, :hmac, __algo(digest), key.to_s, data.to_s)
     def self.hexdigest(digest, key, data) = __native__(:Digest, :hex, digest(digest, key, data))
     def self.base64digest(digest, key, data) = __native__(:Digest, :base64, digest(digest, key, data))
@@ -81,13 +104,96 @@ module OpenSSL
     def self.pbkdf2_hmac_sha1(pass, salt, iter, len) = pbkdf2_hmac(pass, salt, iter, len, "sha1")
   end
 
-  # (only its error class for now: ActiveRecord::Encryption names it at load)
+  # AES in GCM and CBC mode. The data is collected and `final` returns all of
+  # it, where OpenSSL's `update` returns what it has so far: `update(x) << final`
+  # is the same, and nothing decrypted is handed out before its tag is checked.
   class Cipher
     class CipherError < OpenSSLError; end
+    class AuthTagError < CipherError; end
 
-    def self.ciphers = []
+    NAMES = %w[aes-128-cbc aes-128-gcm aes-192-cbc aes-192-gcm aes-256-cbc aes-256-gcm].freeze
+
+    def self.ciphers = NAMES
+
+    attr_reader :key_len
+
     def initialize(name)
-      raise NotImplementedError, "OpenSSL::Cipher (#{name}) isn't supported yet"
+      @cipher = name.to_s.downcase
+      unless NAMES.include?(@cipher)
+        raise NotImplementedError, "OpenSSL::Cipher: #{name} isn't supported, only #{NAMES.join(", ")}"
+      end
+
+      @key_len = @cipher[4, 3].to_i / 8
+      @data = ""
+      @auth_data = ""
+    end
+
+    def name = @cipher.upcase
+    def authenticated? = @cipher.end_with?("gcm")
+    def iv_len = authenticated? ? 12 : 16
+    def block_size = authenticated? ? 1 : 16
+
+    def encrypt
+      @mode = :encrypt
+      self
+    end
+
+    def decrypt
+      @mode = :decrypt
+      self
+    end
+
+    def key=(key)
+      raise ArgumentError, "key must be #{key_len} bytes" if key.bytesize != key_len
+      @key = key
+    end
+
+    def iv=(iv)
+      raise ArgumentError, "iv must be #{iv_len} bytes" if iv.bytesize != iv_len
+      @iv = iv
+    end
+
+    def random_key = self.key = __native__(:Web, :random_bytes, key_len)
+    def random_iv = self.iv = __native__(:Web, :random_bytes, iv_len)
+
+    def auth_data=(data)
+      raise CipherError, "AEAD not supported by this cipher" unless authenticated?
+      @auth_data = data
+    end
+
+    # (a shorter tag is easier to forge: OpenSSL takes one, this doesn't)
+    def auth_tag=(tag)
+      raise CipherError, "authentication tag not supported by this cipher" unless authenticated?
+      raise ArgumentError, "auth_tag must be 16 bytes" if tag.bytesize != 16
+      @auth_tag = tag
+    end
+
+    def auth_tag(length = 16)
+      raise CipherError, "retrieving the authentication tag failed" if @mode != :encrypt || @auth_tag.nil?
+      @auth_tag[0, length]
+    end
+
+    def update(data)
+      raise CipherError, "call encrypt or decrypt first" unless @mode
+      @data += data
+      ""
+    end
+
+    def final
+      raise CipherError, "call encrypt or decrypt first" unless @mode
+      raise CipherError, "no key set" unless @key
+      raise CipherError, "no iv set" unless @iv
+
+      data = @data
+      @data = ""
+      if @mode == :encrypt
+        out, @auth_tag = __native__(:Digest, :encrypt, @cipher, @key, @iv, data, @auth_data)
+        out
+      else
+        raise AuthTagError, "no auth_tag set" if authenticated? && @auth_tag.nil?
+        __native__(:Digest, :decrypt, @cipher, @key, @iv, data, @auth_data, @auth_tag) ||
+          raise(authenticated? ? AuthTagError.new("AEAD authentication tag verification failed") : CipherError.new("bad decrypt"))
+      end
     end
   end
 

@@ -1,0 +1,10 @@
+inherited Mid
+body
+again
+inherited Leaf
+inherited Space::Leaf
+{from: "Mid", a: 1, b: 2}
+{from: "Leaf", c: 3}
+{from: "Space::Leaf"}
+[Mid]
+2
