@@ -33,7 +33,26 @@ module ActiveSupport
         @__global = notifier.equal?(ActiveSupport::Notifications.notifier)
       end
 
+      # (the global notifier's built-in groups: Fanout#__corundum_start)
       def instrument(name, payload = {})
+        notifier = __corundum_notifier
+        started = notifier.__corundum_start(name, @id, payload) if notifier.is_a?(Fanout)
+        if started
+          begin
+            yield payload if block_given?
+          rescue Exception => e
+            payload[:exception] = [e.class.name, e.message]
+            payload[:exception_object] = e
+            raise e
+          ensure
+            notifier.__corundum_finish(started, name, @id, payload)
+          end
+        else
+          __corundum_instrument_handle(name, payload) { |pl| yield pl if block_given? }
+        end
+      end
+
+      def __corundum_instrument_handle(name, payload)
         handle = build_handle(name, payload)
         handle.start
         begin

@@ -1,0 +1,25 @@
+evented start a.test 1
+object a.test {n: 1, status: 200} true
+timed a.test 200 true Time
+monotonic a.test true Float
+evented finish a.test {n: 1, status: 200}
+:result
+evented start a.test 2
+object a.test {n: 2, exception: ["ArgumentError", "boom"], exception_object: #<ArgumentError: boom>} true
+timed a.test  true Time
+monotonic a.test true Float
+evented finish a.test {n: 2}
+[ArgumentError, "boom"]
+["b.test", ["RuntimeError", "inner"]]
+"inner"
+c ran
+[RuntimeError, "subscriber failed"]
+d ran
+[ActiveSupport::Notifications::InstrumentationSubscriberError, "Exception(s) occurred within instrumentation subscribers: RuntimeError, RuntimeError"]
+5
+evented start a.test 
+object a.test {} true
+timed a.test  true Time
+monotonic a.test true Float
+evented finish a.test {}
+nil

@@ -495,6 +495,16 @@ been done so far:
   switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.
 - **Storing back only what changed**, which also fixed `Notifications.instrument` rebuilding its
   subscription snapshot on every call (6.8 → 1.3 µs).
+- **Notifications without a Handle.** An action fires three events (`start_processing`,
+  `process_action`, `render_template`), each to a `StructuredEventSubscriber` that re-emits it
+  through the EventReporter: 13, 13 and 21 µs here against CRuby's 2.5, 2.5 and 4.5, about a
+  fifth of an empty action. `Instrumenter#instrument` now starts and finishes Rails' four
+  built-in group kinds itself, keeping what each needs between the two (an Event, a start time)
+  in locals instead of a Handle and an object per group: about 1,000 → 625 calls an event, the
+  empty action 221 → 213 µs (`bench/rails/callbacks.rb`, load average 7-10). Finish now gets the
+  payload as the block left it: subscribers never saw `payload[:status]` or the exception the
+  block raised (`test/rails/notifications.rb`). Most of what's left is the EventReporter's filters
+  and `consumes?` checks (3.2 µs a `notify` against 0.6).
 - **Method lookup.** A method defined at run time (`define_method`, `class_eval`: Rails' attribute
   readers) is kept by the process that looked it up: 400 → 170 ns a call. Each request is a new
   process, so that copy started empty every time (about 360 lookups a request copied a row out of

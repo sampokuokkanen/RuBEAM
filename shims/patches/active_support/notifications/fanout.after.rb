@@ -68,3 +68,81 @@ module ActiveSupport
     end
   end
 end
+
+# Corundum: Instrumenter#instrument's block form without a Handle and an
+# object per group (and their guarded iterations, nested): what a built-in
+# group keeps between start and finish (an Event, a start time) is handed
+# back to the instrumenter, and finish gets the payload as the block left it
+# (a Handle kept a copy from before it: `payload[:status] = …` in the block
+# was lost). Groups of any other class go through a Handle as before.
+module ActiveSupport
+  module Notifications
+    class Fanout
+      CORUNDUM_PLAIN_GROUPS = [EventObjectGroup, EventedGroup, MonotonicTimedGroup, TimedGroup].freeze
+
+      # [[group class, listeners, its state]], or nil for a Handle
+      def __corundum_start(name, id, payload)
+        groups = groups_for(name)
+        return nil unless groups.each_key.all? { |k| CORUNDUM_PLAIN_GROUPS.include?(k) }
+
+        exceptions = nil
+        started = groups.map do |klass, listeners|
+          [klass, listeners, __corundum_group_start(klass, listeners, name, id, payload)]
+        rescue Exception => e
+          (exceptions ||= []) << e
+          [klass, listeners, nil]
+        end
+        __corundum_raise_all(exceptions) if exceptions
+        started
+      end
+
+      def __corundum_finish(started, name, id, payload)
+        iterate_guarding_exceptions(started) do |entry|
+          klass, listeners, state = entry
+          __corundum_group_finish(klass, listeners, state, name, id, payload)
+        end
+      end
+
+      private
+        def __corundum_group_start(klass, listeners, name, id, payload)
+          if klass == EventObjectGroup
+            event = ActiveSupport::Notifications::Event.new(name, nil, nil, id, nil)
+            event.start!
+            event
+          elsif klass == EventedGroup
+            iterate_guarding_exceptions(listeners) { |s| s.start(name, id, payload) }
+            nil
+          elsif klass == MonotonicTimedGroup
+            Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          else
+            Time.now
+          end
+        end
+
+        def __corundum_group_finish(klass, listeners, state, name, id, payload)
+          if klass == EventObjectGroup
+            event = state
+            event.payload = payload
+            event.finish!
+            iterate_guarding_exceptions(listeners) { |s| s.call(event) }
+          elsif klass == EventedGroup
+            iterate_guarding_exceptions(listeners) { |s| s.finish(name, id, payload) }
+          else
+            stop = klass == MonotonicTimedGroup ? Process.clock_gettime(Process::CLOCK_MONOTONIC) : Time.now
+            iterate_guarding_exceptions(listeners) { |s| s.call(name, state, stop, id, payload) }
+          end
+        end
+
+        def __corundum_raise_all(exceptions)
+          exceptions = exceptions.flat_map do |exception|
+            exception.is_a?(InstrumentationSubscriberError) ? exception.exceptions : [exception]
+          end
+          if exceptions.size == 1
+            raise exceptions.first
+          else
+            raise InstrumentationSubscriberError.new(exceptions), cause: exceptions.first
+          end
+        end
+    end
+  end
+end
