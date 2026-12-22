@@ -112,6 +112,7 @@ defmodule Corundum.Compiler do
     {mut, effects} = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze_typed(stmts, typing) end)
     Corundum.Mutation.put(mut)
     if System.get_env("CORUNDUM_DEBUG_MUT"), do: IO.inspect(Map.take(mut, String.split(System.get_env("CORUNDUM_DEBUG_MUT"), ",")), label: "mut")
+    if f = System.get_env("CORUNDUM_DUMP_MUT"), do: File.write!(f, :erlang.term_to_binary(mut))
     check_sealed(classes)
 
     rets =
@@ -3554,7 +3555,7 @@ defmodule Corundum.Compiler do
           case a["type"] do
             "self_node" -> %{"type" => "__self_write", "value" => pick, "line" => l}
             "local_variable_read_node" -> %{"type" => "local_variable_write_node", "name" => a["name"], "value" => pick, "line" => l}
-            _ -> %{"type" => "instance_variable_write_node", "name" => a["name"], "value" => pick, "line" => l}
+            _ -> %{"type" => "__yb_ivar", "name" => a["name"], "value" => pick, "cur" => a, "line" => l}
           end
         end
 
@@ -3588,6 +3589,18 @@ defmodule Corundum.Compiler do
 
        rb_yres
      end, ctx}
+  end
+
+  # an ivar the block handed back: stored only when the block changed it. A
+  # method that may not change self (`yield @name, 0` in a reader) passes an
+  # ivar to a block that, by name, might change its parameter, and didn't
+  defp node("__yb_ivar", %{"name" => iv, "value" => pick, "cur" => cur, "line" => l}, ctx) do
+    {pq, ctx} = c(pick, ctx)
+    {cq, ctx} = c(cur, ctx)
+    t = tmp()
+    {wq, ctx} = c(%{"type" => "instance_variable_write_node", "name" => iv, "value" => %{"type" => "__q__", "q" => t}, "line" => l}, ctx)
+    # (the write rebinds rb_self, which an `if` wouldn't let out)
+    {quote(do: (unquote(t) = unquote(pq); rb_self = if(unquote(t) !== unquote(cq), do: (unquote(wq); rb_self), else: rb_self); unquote(t))), ctx}
   end
 
   # self as the block left it (see yield_node)
@@ -5201,12 +5214,15 @@ defmodule Corundum.Compiler do
 
         {ref, names} ->
           vars = tup(Enum.map(names, &v/1))
-          r = tmp()
+          {r, got} = {tmp(), tmp()}
 
+          # (written back only when a variable changed: most runs of a block
+          # change none, where the call that might, `xs.any?`, didn't)
           block([
-            quote(do: unquote(vars) = Process.get(unquote(ref)) || unquote(vars)),
+            quote(do: unquote(got) = Process.get(unquote(ref))),
+            quote(do: unquote(vars) = unquote(got) || unquote(vars)),
             quote(do: unquote(r) = unquote(body)),
-            quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars)))),
+            quote(do: if(unquote(got) !== unquote(vars) and Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars)))),
             r
           ])
       end
@@ -6920,6 +6936,15 @@ defmodule Corundum.Compiler do
   defp return_ivar?(%{} = n, iv), do: Enum.any?(Map.values(n), &return_ivar?(&1, iv))
   defp return_ivar?(l, iv) when is_list(l), do: Enum.any?(l, &return_ivar?(&1, iv))
   defp return_ivar?(_, _), do: false
+
+  @doc """
+  Can a changed value go back through the reader def `d` named `m`
+  (RT.write_through)? Not when it's computed: no ivar of its name in it, not
+  memoized, no hidden writer (`back?`: the class has `__back_m=`). Then
+  `to_a.any?` in a Set's method doesn't change the Set, whatever `any?` does.
+  """
+  def reader_writes_back?(m, %{"body" => body}, back?),
+    do: back? or memo_body(body) != nil or mentions_ivar?(body, "@" <> m)
 
   defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
   defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)

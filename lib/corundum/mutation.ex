@@ -115,6 +115,7 @@ defmodule Corundum.Mutation do
 
   @typing :corundum_mut_typing
   @owner :corundum_mut_owner
+  @inst_owner :corundum_mut_inst_owner
   @def :corundum_mut_def
 
   @doc """
@@ -136,6 +137,7 @@ defmodule Corundum.Mutation do
     after
       Process.delete(@typing)
       Process.delete(@owner)
+      Process.delete(@inst_owner)
       Process.delete(@def)
     end
   end
@@ -159,9 +161,23 @@ defmodule Corundum.Mutation do
   def def_key(d, owner), do: {owner, d["line"], d["name"]}
 
   # defs, each with the class whose code it is (as `collect/2`)
-  defp owned_defs(%{"type" => "class_node", "name" => c} = n, _, acc), do: n |> children() |> owned_defs(c, acc)
-  defp owned_defs(%{"type" => "def_node", "name" => "initialize"} = d, o, acc), do: d |> children() |> owned_defs(o, acc)
-  defp owned_defs(%{"type" => "def_node"} = d, o, acc), do: d |> children() |> owned_defs(o, [Map.put(d, "__owner", o) | acc])
+  # (each def's owner: the class around it. "__inst_owner" too when self in the
+  # def is surely an instance of that class or of a subclass: a def without a
+  # receiver right in the class's body, not in a module, `class << self`, a
+  # block (`included do`, `class_eval do`) or another def)
+  defp owned_defs(n, o, acc) when is_binary(o), do: owned_defs(n, {o, nil}, acc)
+  defp owned_defs(%{"type" => "class_node", "name" => c} = n, _, acc), do: n |> children() |> owned_defs({c, c}, acc)
+  defp owned_defs(%{"type" => "def_node", "name" => "initialize"} = d, {o, _}, acc), do: d |> children() |> owned_defs({o, nil}, acc)
+
+  defp owned_defs(%{"type" => "def_node"} = d, {o, inst}, acc) do
+    d2 = Map.put(d, "__owner", o)
+    d2 = if inst != nil and d["receiver"] == nil, do: Map.put(d2, "__inst_owner", inst), else: d2
+    d |> children() |> owned_defs({o, nil}, [d2 | acc])
+  end
+
+  defp owned_defs(%{"type" => t} = n, {o, _}, acc) when t in ~w(module_node singleton_class_node block_node lambda_node),
+    do: n |> children() |> owned_defs({o, nil}, acc)
+
   defp owned_defs(%{"type" => _} = n, o, acc), do: n |> children() |> owned_defs(o, acc)
   defp owned_defs(list, o, acc) when is_list(list), do: Enum.reduce(list, acc, &owned_defs(&1, o, &2))
   defp owned_defs(_, _, acc), do: acc
@@ -209,11 +225,17 @@ defmodule Corundum.Mutation do
   # A name no class of the program defines must be the core class's own: a bare
   # `format(…)` is Kernel's, which isn't typed
   defp recv_type(r, name, typing, owner, _) when r == nil or :erlang.map_get("type", r) == "self_node" do
-    with %MapSet{} = t <- Corundum.Compiler.IvarTypes.self_type(typing.ivars, owner),
-         true <- typing.resolve.(owner, name) != :builtin or Corundum.MethodTables.responds?(owner, name) == true do
-      t
-    else
-      _ -> nil
+    case Corundum.Compiler.IvarTypes.self_type(typing.ivars, owner) do
+      %MapSet{} = t ->
+        if typing.resolve.(owner, name) != :builtin or Corundum.MethodTables.responds?(owner, name) == true, do: t
+
+      # (self in an instance method of one of the program's classes, during
+      # the analysis: the class and its subclasses. `tag` in
+      # I18n::Locale::Tag::Simple is its attr_reader, not whatever some other
+      # class's `tag` does, and its `to_sym` (`= tag`) changes nothing)
+      nil ->
+        if owner != nil and Map.get(typing, :inst_owner) == owner,
+          do: Corundum.Compiler.IvarTypes.class_self_type(typing.ivars, owner)
     end
   end
 
@@ -224,7 +246,7 @@ defmodule Corundum.Mutation do
 
   defp typed_effect(c) do
     case Process.get(@typing) do
-      {typing, effects} -> typed_effect(c, typing, effects, Process.get(@owner), Process.get(@def))
+      {typing, effects} -> typed_effect(c, Map.put(typing, :inst_owner, Process.get(@inst_owner)), effects, Process.get(@owner), Process.get(@def))
       nil -> nil
     end
   end
@@ -332,7 +354,7 @@ defmodule Corundum.Mutation do
         {self?, inout} = scan(d, info)
 
         if (dbg = System.get_env("CORUNDUM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
-          do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(Corundum.Loader.decode_line(d["line"]))} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
+          do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(Corundum.Loader.decode_line(d["line"]))} in #{d["__owner"]} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
 
         acc =
           if self? or inout != [] do
@@ -363,7 +385,7 @@ defmodule Corundum.Mutation do
 
   # {mutates self?, inout positions} for one def
   defp scan(d, info) do
-    if Map.has_key?(d, "__owner"), do: (Process.put(@owner, d["__owner"]); Process.put(@def, {d["line"], d["name"]}))
+    if Map.has_key?(d, "__owner"), do: (Process.put(@owner, d["__owner"]); Process.put(@def, {d["line"], d["name"]}); Process.put(@inst_owner, d["__inst_owner"]))
     req = req_params(d)
     body = d["body"]
     # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
@@ -428,8 +450,27 @@ defmodule Corundum.Mutation do
       (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1))) or
       # `errors.add(x)`, `@a.list << x`: written back through the reader
       ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
-         reader_root(r) in [:self] ++ [:ivar] and not fresh_value?(r))
+         reader_root(r) in [:self] ++ [:ivar] and not fresh_value?(r) and not computed_reader?(r))
   end
+
+  # `to_a` in `to_a.any?`, called on self where self's classes are known
+  # (analyze_typed), and in each of them a def nothing goes back through
+  defp computed_reader?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => nil, "block" => nil})
+       when r == nil or :erlang.map_get("type", r) == "self_node" do
+    with {typing, _} <- Process.get(@typing),
+         %MapSet{} = classes <- recv_type(nil, n, Map.put(typing, :inst_owner, Process.get(@inst_owner)), Process.get(@owner), nil) do
+      Enum.all?(classes, fn k ->
+        case typing.resolve.(k, n) do
+          {:def, d, _} -> not Corundum.Compiler.reader_writes_back?(n, d, match?({:def, _, _}, typing.resolve.(k, "__back_" <> n <> "=")))
+          _ -> false
+        end
+      end)
+    else
+      _ -> false
+    end
+  end
+
+  defp computed_reader?(_), do: false
 
   defp mutates_local?(node, p, info), do: any?(node, &local_mut_node?(&1, p, info))
 

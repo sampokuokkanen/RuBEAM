@@ -166,6 +166,22 @@ defmodule Corundum.Compiler.IvarTypes do
   def self_type(%{desc: desc}, k) when k in @value_classes, do: MapSet.new([k | Map.get(desc, k, [])])
   def self_type(_, _), do: nil
 
+  # (each resolved for every call on self: a class with many subclasses, as
+  # Object reopened is, stays untyped)
+  @max_self_classes 40
+
+  @doc """
+  What self is in an instance method of the program's class `k` (not a
+  module's: any class may include one): `k` and its subclasses, or nil when
+  there are too many of them. Mutation's analysis only.
+  """
+  def class_self_type(%{desc: desc}, k) do
+    subs = Map.get(desc, k, [])
+    if length(subs) < @max_self_classes, do: MapSet.new([k | subs])
+  end
+
+  def class_self_type(_, _), do: nil
+
   @doc """
   What parameter `p` of the def `{line, name}` in class `k` holds, by the def's
   RBS comment (a MapSet of class names, nil added), or nil. Only a parameter the

@@ -756,6 +756,18 @@ been done so far:
   `respond_to?` on one, now keep the answer in the process dictionary under the class's module
   and the name's atom, with the cache's version: 196 → 93 ns a call (`class_eval`), 166 → 67 ns
   (`define_method`), `respond_to?` 91 → 61 ns (CRuby: about 1 each). `/posts` makes 60 such calls.
+- **Fewer names mutate; core values skip the mutating path.** Whether a call may change its
+  receiver goes by the method's name, across every class, so one memoizing `each` makes every
+  `xs.each` a mutating call. The analysis now knows self's class in an instance method (the class
+  and its subclasses), so `tag` in `def to_sym = tag` is that class's reader and not every `tag`;
+  and a call on what a computed reader returns (`to_a.any?` in Set) doesn't change self, as
+  nothing can be written back through it. 6,821 → 6,376 names of the Rails app mutate (`class`,
+  `all?`, `flat_map`, `group_by` no longer do). Most hot names still do: `Relation#each`/`any?`/
+  `length` load records, `Parameters#fetch`, `Session#empty?` and 50 classes' `call` change
+  state. So a mutating-by-name call on an Array, String or Hash that it doesn't mutate goes to
+  the core class's own dispatch, as a plain call does: `xs.any?` 94 → 46-60 ns, `xs.each`
+  55 → 31-42, `h.fetch` 107 → 68-85 (plain call: 22, 22, 41; machine at load 8-10). A block
+  writes its captured variables back only when one changed.
 - **Strict mode: core classes close when the app serves.** From the server's start until it stops,
   defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
   module into one raises, saying to do it at boot, so what the compiler decided about core

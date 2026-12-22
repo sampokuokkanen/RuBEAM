@@ -255,6 +255,14 @@ defmodule Corundum.Runtime do
   # (a core value: a method a core class got at run time, `Array.define_method(:none?)`,
   # comes first, as on the other call paths; it's called as a read)
   # (the check inline, not core_dyn_call: this runs a few hundred times a request)
+  # (a name some class's method mutates by, called on an Array, String or
+  # Hash it doesn't mutate: the core class's own dispatch, as a plain call
+  # takes. Builtins.call finds the class first: `xs.any?` 94 -> 22 ns)
+  def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, false, env)
+      when (is_list(r) or is_binary(r) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :hash)) and
+             ma not in [:send, :public_send, :__send__],
+      do: {core_call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
+
   def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, mut?, env) do
     case Corundum.CoreChanged.Mains.changed?(env.program.main) and core_dyn_send(env, r, name, args) do
       {e, dargs} -> {call_dyn(env, r, e, dargs, kw, blk), r, outs(pos, args)}
