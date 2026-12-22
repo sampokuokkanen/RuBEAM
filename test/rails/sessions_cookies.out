@@ -1,0 +1,60 @@
+-- a session
+GET / -> 200  user=nil visits=nil notice=nil
+GET /untouched -> 204  
+GET /login?id=7 -> 302 http://example.org/ 
+  _app=(long) path=/; httponly; samesite=lax
+GET / -> 200  user={"id" => 7, "roles" => ["admin", "käyttäjä"]} visits=1 notice="welcome"
+  _app=(long) path=/; httponly; samesite=lax
+GET / -> 200  user={"id" => 7, "roles" => ["admin", "käyttäjä"]} visits=1 notice=nil
+  _app=(long) path=/; httponly; samesite=lax
+GET /visit -> 204  
+  _app=(long) path=/; httponly; samesite=lax
+GET /visit -> 204  
+  _app=(long) path=/; httponly; samesite=lax
+GET /skip -> 204  
+GET / -> 200  user={"id" => 7, "roles" => ["admin", "käyttäjä"]} visits=3 notice=nil
+  _app=(long) path=/; httponly; samesite=lax
+GET /forget -> 204  
+  _app=(long) path=/; httponly; samesite=lax
+GET / -> 200  user={"id" => 7, "roles" => ["admin", "käyttäjä"]} visits=nil notice=nil
+  _app=(long) path=/; httponly; samesite=lax
+GET /logout -> 302 http://example.org/ 
+  _app=(long) path=/; httponly; samesite=lax
+GET / -> 200  user=nil visits=nil notice="bye"
+  _app=(long) path=/; httponly; samesite=lax
+GET / -> 200  user=nil visits=nil notice=nil
+  _app=(long) path=/; httponly; samesite=lax
+-- changed by the client
+GET / -> 200  user=nil visits=nil notice=nil
+GET / -> 200  user=nil visits=nil notice=nil
+GET / -> 200  user=nil visits=nil notice=nil
+GET / -> 200  user=nil visits=nil notice=nil
+GET / -> 200  user=nil visits=nil notice=nil
+GET / -> 200  user={"id" => 7, "roles" => ["admin", "käyttäjä"]} visits=nil notice=nil
+  _app=(long) path=/; httponly; samesite=lax
+-- cookies
+GET /cookies/set -> 204  
+  plain=a+b path=/; samesite=lax
+  path=x path=/admin; httponly; samesite=strict
+  signed=(long) path=/; samesite=lax
+  secret=(long) path=/; samesite=lax
+  long=y path=/; expires=(later); samesite=lax
+GET /cookies/get -> 200  ["a b", [1, "two"], {"n" => 3}, "y"]
+GET /cookies/get -> 200  ["a b", nil, {"n" => 3}, "y"]
+GET /cookies/get -> 200  ["a b", [1, "two"], nil, "y"]
+GET /cookies/remove -> 204  
+  plain= path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; samesite=lax
+GET /cookies/get -> 200  [nil, [1, "two"], {"n" => 3}, "y"]
+-- CSRF
+GET /token -> 200  
+  _app=(long) path=/; httponly; samesite=lax
+POST /create -> 200  created
+  _app=(long) path=/; httponly; samesite=lax
+POST /create: ActionController::InvalidCrossOriginRequest
+POST /create: ActionController::InvalidCrossOriginRequest
+POST /create: ActionController::InvalidCrossOriginRequest
+GET /tokens -> 200  [100, 0] 100
+  _app=(long) path=/; httponly; samesite=lax
+-- a session CRuby wrote
+GET / -> 200  user={"id" => 7, "roles" => ["admin", "käyttäjä"]} visits=nil notice=nil
+  _app=(long) path=/; httponly; samesite=lax

@@ -675,10 +675,26 @@ defmodule Corundum.Compiler.Namespaces do
               d <- Map.get(table, full, []), d["type"] == "def_node", not MapSet.member?(own_s, d["name"]),
               do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
 
+        # `extend self`: its own methods come before those of the modules it extends
+        selves =
+          if c["__extend_self"],
+            do: for(%{"type" => "def_node", "name" => n} = d <- Map.get(table, c["name"], []), do: {n, %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}}),
+            else: []
+
+        selves = for {n, d} <- selves, not MapSet.member?(own_s, n), do: d
+        self_names = MapSet.new(selves, & &1["name"])
+        added = Enum.reject(added, &MapSet.member?(self_names, &1["name"])) ++ selves
+
         # (and the modules it includes, for its ancestors: its methods have them
         # copied in already)
         mod_includes = Map.get(minc, c["name"], []) |> Enum.reverse() |> Enum.flat_map(&trans.(trans, &1, [c["name"]])) |> Enum.uniq()
-        Map.put(%{c | "body" => %{b | "body" => body ++ added}}, "__includes", mod_includes)
+
+        # (what the module itself is_a?)
+        extends =
+          if(c["__extend_self"], do: [c["name"] | mod_includes], else: []) ++
+            for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table), x <- trans.(trans, full, []), do: x
+
+        Map.merge(%{c | "body" => %{b | "body" => body ++ added}}, %{"__includes" => mod_includes, "__extends" => Enum.uniq(extends)})
 
       %{"type" => "class_node", "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
         own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
@@ -789,7 +805,8 @@ defmodule Corundum.Compiler.Namespaces do
           Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend"}, &1)) ++ class_methods
 
         all_included = included |> Enum.reverse() |> Enum.flat_map(&trans.(trans, &1, [])) |> Enum.uniq()
-        Map.merge(c, %{"body" => %{b | "body" => body}, "__includes" => all_included})
+        extends = extended |> Enum.flat_map(&trans.(trans, &1, [])) |> Enum.uniq()
+        Map.merge(c, %{"body" => %{b | "body" => body}, "__includes" => all_included, "__extends" => extends})
 
       other ->
         other
@@ -1013,10 +1030,13 @@ defmodule Corundum.Compiler.Namespaces do
     lex = [full | lex]
     stmts = m["body"] |> body_list() |> static_branches() |> locals_to_consts()
 
+    # `extend self`: its instance methods, which mixins/1 also makes its singleton
+    # methods once what it includes (and `super` into that) is resolved
+    extends_self? = MapSet.member?(Process.get({__MODULE__, :function_modules}, MapSet.new()), full)
+
     module_wide? =
-      MapSet.member?(Process.get({__MODULE__, :function_modules}, MapSet.new()), full) or
+      not extends_self? and
         Enum.any?(stmts, fn
-          %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "self_node"}]}} -> true
           %{"type" => "call_node", "receiver" => nil, "name" => "module_function", "arguments" => nil} -> true
           _ -> false
         end)
@@ -1068,7 +1088,24 @@ defmodule Corundum.Compiler.Namespaces do
           %{"type" => "call_node", "receiver" => nil, "name" => n} = vis
           when n in ~w(extend module_function private public private_constant deprecate_constant protected private_class_method public_class_method ruby2_keywords) ->
             args = (vis["arguments"] && vis["arguments"]["arguments"]) || []
-            {Enum.reverse(for(%{"type" => "def_node"} = d <- args, do: d)) ++ defs, hoisted}
+
+            # (`private def x`: as a def of its own)
+            added =
+              Enum.flat_map(args, fn
+                %{"type" => "def_node", "receiver" => nil} = d ->
+                  fun = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+
+                  cond do
+                    module_wide? -> [fun]
+                    n == "module_function" -> [fun, Map.put(d, "__mixin", true)]
+                    true -> [Map.put(d, "__mixin", true)]
+                  end
+
+                %{"type" => "def_node"} = d -> [d]
+                _ -> []
+              end)
+
+            {Enum.reverse(added) ++ defs, hoisted}
 
           # (an instance method's alias goes with the mixin's methods: resolved
           # once the module's reopenings are merged, final_aliases)
@@ -1165,6 +1202,7 @@ defmodule Corundum.Compiler.Namespaces do
       "line" => m["line"],
       "superclass" => nil,
       "__module" => true,
+      "__extend_self" => extends_self?,
       "__lex" => lex,
       "__mixin" => Enum.map(mixin, &Map.delete(&1, "__mixin")),
       "__public_methods" =>

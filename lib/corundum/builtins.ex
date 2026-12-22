@@ -8,6 +8,20 @@ defmodule Corundum.Builtins do
   alias Corundum.Interpreter, as: I
   alias Corundum.{Obj, Proc, RubyError, Values}
 
+  # an object merged into a Hash gives its to_hash, as Ruby's implicit conversion
+  defp as_hash(%Obj{} = o, env) do
+    case env != nil and I.user_method(o, "to_hash", env.program, true) != nil and I.call(o, "to_hash", [], nil, nil, env) do
+      {:hash, _} = h -> h
+      {:dhash, q, _} -> {:hash, q}
+      %Obj{ivars: %{__value__: {:hash, _} = h}} -> h
+      %Obj{ivars: %{__value__: {:dhash, q, _}}} -> {:hash, q}
+      _ -> no_hash(o)
+    end
+  end
+
+  defp as_hash(other, _env), do: no_hash(other)
+  defp no_hash(o), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into Hash")
+
   defp err(c, m), do: RubyError.raise!(c, m)
   defp t?(v), do: Values.truthy(v)
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
@@ -55,7 +69,22 @@ defmodule Corundum.Builtins do
   defp k("__corundum_undef?", [x], _, _), do: {:ok, x === :__corundum_undef__}
   defp k("puts", [], _, _), do: (IO.puts(""); {:ok, nil})
   defp k("puts", args, _, env), do: (Enum.each(args, &puts_one(&1, env)); {:ok, nil})
-  defp k("warn", args, _, env), do: (Enum.each(args, &IO.puts(:stderr, str(&1, env))); {:ok, nil})
+  # (`uplevel:` and `category:` are options, not something to print)
+  defp k("warn", args, _, env) do
+    {msgs, prefix} =
+      case List.last(args) do
+        {:hash, [_ | _] = o} ->
+          if Enum.all?(o, fn {k, _} -> k in [{:sym, "uplevel"}, {:sym, "category"}] end),
+            do: {Enum.drop(args, -1), if(List.keymember?(o, {:sym, "uplevel"}, 0), do: "warning: ", else: "")},
+            else: {args, ""}
+
+        _ ->
+          {args, ""}
+      end
+
+    Enum.each(msgs, &IO.puts(:stderr, prefix <> str(&1, env)))
+    {:ok, nil}
+  end
   defp k("print", args, _, env), do: (Enum.each(args, &IO.write(str(&1, env))); {:ok, nil})
 
   defp k(p, args, _, env) when p in ["p", "pp"] do
@@ -512,6 +541,14 @@ defmodule Corundum.Builtins do
   end
 
   # String#insert(index, other): a negative index counts from the end, inserting after it
+  def mutate(s, :setbyte, _, [i, b], _, _) when is_binary(s) and is_integer(i) and is_integer(b) do
+    size = byte_size(s)
+    at = if i < 0, do: i + size, else: i
+    if at < 0 or at >= size, do: err("IndexError", "index #{i} out of string")
+    <<before::binary-size(^at), _, rest::binary>> = s
+    {b, <<before::binary, b, rest::binary>>}
+  end
+
   def mutate(s, :insert, _, [i, x], _, _) when is_binary(s) and is_integer(i) and is_binary(x) do
     len = String.length(s)
     at = if i < 0, do: len + i + 1, else: i
@@ -1343,7 +1380,7 @@ defmodule Corundum.Builtins do
   defp klass(c, :subclasses, _, [], _, env) do
     booting? = PD.get(:corundum_booting) == true
 
-    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or PD.get({:corundum_class_defined, n}) == true, do: {:class, n})
+    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or PD.get({:corundum_class_defined, env.program[:main], n}) == true, do: {:class, n})
     |> Enum.sort()
   end
 
@@ -2520,7 +2557,7 @@ defmodule Corundum.Builtins do
             %Obj{ivars: %{__value__: {:dhash, q, _}}} -> {:hash, q}
             {:hash, _} -> other
             {:dhash, q, _} -> {:hash, q}
-            _ -> err("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
+            _ -> as_hash(other, env)
           end
 
         Enum.reduce(q, acc, fn {k, v}, acc ->

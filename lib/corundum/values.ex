@@ -10,9 +10,10 @@ end
 
 defmodule Corundum.Klass do
   # includes: mixin modules (their methods are copied in; kept for is_a?/===)
+  # extends: modules the class itself extends (`extend M`, `extend self`)
   # own: names of the instance methods the class body itself defines (not
   # copied from a module), for instance_methods(false)
-  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], own: nil, privates: nil, params: %{}, sparams: %{}, module?: false]
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], extends: [], own: nil, privates: nil, params: %{}, sparams: %{}, module?: false]
 end
 
 defmodule Corundum.Method do
@@ -287,10 +288,21 @@ defmodule Corundum.Values do
 
   def is_a?({:class, _}, c, _program) when c in ["Module", "Object", "Kernel", "BasicObject"], do: true
   def is_a?({:class, k}, "Class", program), do: not module?(k, program)
+  # (`extend M`, on it or a superclass)
+  def is_a?({:class, k}, c, program), do: extends?(k, c, program)
 
   def is_a?(v, cname, program) do
     c = class_of(v)
     c == cname or descends?(c, cname, program)
+  end
+
+  defp extends?(nil, _c, _program), do: false
+
+  defp extends?(k, c, program) do
+    case program.classes do
+      %{^k => %Klass{extends: ext, superclass: sup}} -> c in ext or extends?(sup, c, program)
+      _ -> false
+    end
   end
 
   defp descends?(c, cname, %{main: _} = program),
