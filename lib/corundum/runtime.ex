@@ -1025,6 +1025,10 @@ defmodule Corundum.Runtime do
   defp value_method?(%Obj{ivars: %{__value__: v}}, name) do
     cls = case v do
       {:hash, _} -> "Hash"
+      # (a Hash with a default proc: InheritableOptions over a parent, every
+      # controller's config, whose `config.x = v` went to method_missing as a
+      # read and was lost)
+      {:dhash, _, _} -> "Hash"
       l when is_list(l) -> "Array"
       s when is_binary(s) -> "String"
       _ -> nil

@@ -516,6 +516,15 @@ been done so far:
   payload as the block left it: subscribers never saw `payload[:status]` or the exception the
   block raised (`test/rails/notifications.rb`). Most of what's left is the EventReporter's filters
   and `consumes?` checks (3.2 µs a `notify` against 0.6).
+- **Controller config inherits live.** A controller class's config is an InheritableOptions over
+  its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
+  so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached
+  controllers already loaded. The options now keep the parent's class and read its config as it
+  is (`shims/patches/abstract_controller/base.after.rb`, `active_support/ordered_options.after.rb`).
+  And `config.x = v` was lost on any InheritableOptions with a parent: its Hash has a default
+  proc, which the runtime didn't count as a Hash, so `x=` went to `method_missing` as a read
+  (`test/rails/controller_config.rb`). A config read costs 1.8 µs against CRuby's 0.16 (each
+  level a Hash miss and a block); an action makes two.
 - **Extension lookup by name.** A call on a core value that isn't compiled inline asks whether
   the program added a method of that name to the value's class (`class String; def squish`):
   about 150 times an empty action. The table was by class, each class's holding every name its
