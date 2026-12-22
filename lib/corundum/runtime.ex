@@ -657,9 +657,19 @@ defmodule Corundum.Runtime do
   def static_rest(env, r, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 
   @doc "static_rest/6 given the name's atom; _plain: no core class has an extension of the name"
-  def static_rest(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: static_rest(env, r, name, args, kw, blk)
+  def static_rest(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil do
+    if is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), name),
+      do: call(env, r, name, args, kw, blk),
+      else: no_user_builtin(env, r, ma, name, args, kw, blk)
+  end
   def static_rest(env, r, ma, name, args, kw, blk), do: call(env, r, ma, name, args, kw, blk)
-  def static_rest_plain(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: static_rest(env, r, name, args, kw, blk)
+  def static_rest_plain(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil, do: static_rest(env, r, ma, name, args, kw, blk)
+
+  # I.no_user_method of an object: its class's builtin, by the name's atom
+  defp no_user_builtin(env, r, ma, name, args, kw, blk) when is_atom(ma) and ma != nil,
+    do: Builtins.call(r, ma, name, wk(args, kw), blk, env)
+
+  defp no_user_builtin(env, r, _ma, name, args, kw, blk), do: I.no_user_method(r, name, args, kw, blk, env)
   def static_rest_plain(env, r, ma, name, args, kw, blk), do: call_plain(env, r, ma, name, args, kw, blk)
 
   @doc "undef_method / remove_method of a method defined at run time; false when it isn't one"

@@ -6112,6 +6112,12 @@ defmodule Corundum.Compiler do
             name in @kernel ->
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
 
+            # a builtin of the value self wraps (`default_proc` in a Hash
+            # subclass) that no class self may be defines: the builtin, unless a
+            # method of the name was defined at run time (static_rest)
+            value_self_builtin?(ctx, name) ->
+              quote(do: RT.static_rest(env(), rb_self, unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+
             true ->
               quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
           end
@@ -7134,6 +7140,17 @@ defmodule Corundum.Compiler do
   end
 
   # "Hash"/"Array"/"String" when the class extends one of them
+  defp value_self_builtin?(ctx, name) do
+    with true <- ctx.kind == :instance and ctx.class != nil and Map.get(ctx, :self_block) != true,
+         false <- Corundum.Builtins.mutator?(name),
+         base when base != nil <- value_base(ctx, ctx.class),
+         true <- Corundum.MethodTables.responds?(base, name) do
+      Enum.all?(subclasses(ctx, ctx.class), &(find_method(ctx, &1, name) == nil and find_method(ctx, &1, "method_missing") == nil))
+    else
+      _ -> false
+    end
+  end
+
   defp value_base(ctx, name) do
     Enum.find_value(Stream.iterate(name, &(ctx.classes[&1] && ctx.classes[&1].sup)) |> Enum.take(50), fn
       c when c in ["Hash", "Array", "String"] -> c

@@ -524,6 +524,12 @@ been done so far:
   the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
   at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217
   (load average 11, best of three alternating).
+- **Builtins of a value self.** In a Hash, Array or String subclass, a call without a receiver
+  to a builtin of the base (`default_proc`, `key?`) that no class self may be defines, and with
+  no `method_missing` among them, calls the builtin. It doesn't look the name up first, but
+  still checks for methods defined at run time (`RT.static_rest/7`;
+  `test/fixtures/value_self_builtin.rb`). `HashWithIndifferentAccess#dup` 4.4 -> 3.9 µs, CRuby
+  0.31.
 - **Controller config inherits live.** A controller class's config is an InheritableOptions over
   its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
   so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached
