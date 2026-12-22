@@ -21,6 +21,7 @@ write, read only: [ActiveRecord::ReadOnlyError, "Write query attempted while in 
 returning: [[500]]
 there: 1
 cache: [["Item Load", 1, nil], ["Item Load", 1, true], ["Item Load", 1, nil], ["Item Load", 1, true]]
+unprepared: [2, [5]]
 inside: 77
 rolled back: 0
 new column: [8, ["id", "name", "n", "data", "f", "extra"], 8]
