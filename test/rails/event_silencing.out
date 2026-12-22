@@ -1,0 +1,26 @@
+no logger: [200, "a"]
+[true, true, true]
+level 0: [200, "a"] "no"
+Processing by PagesController#show as HTML
+  Parameters: {"q" => "1"}
+  Post Load (Tms)  SELECT "posts".* FROM "posts" WHERE "posts"."id" = ? LIMIT ?  [["id", 1], ["LIMIT", 1]]
+Completed 200 OK in Tms (Views: Tms | GC: Tms)
+Processing by PagesController#boom as HTML
+  Parameters: {"q" => "1"}
+Completed 500 Internal Server Error in Tms (GC: Tms)
+level 1: [200, "a"] "no"
+Processing by PagesController#show as HTML
+  Parameters: {"q" => "1"}
+Completed 200 OK in Tms (Views: Tms | GC: Tms)
+Processing by PagesController#boom as HTML
+  Parameters: {"q" => "1"}
+Completed 500 Internal Server Error in Tms (GC: Tms)
+level 2: [200, "a"] "no"
+
+["action_controller.request_started", [:controller, :action, :format, :params]]
+["active_record.sql", [:async, :name, :sql, :cached, :lock_wait, :binds, :duration_ms]]
+["action_view.render_start", [:is_layout, :identifier, :layout]]
+["action_view.render_template", [:identifier, :layout, :duration_ms, :gc_ms]]
+["action_controller.request_completed", [:controller, :action, :status, :view_runtime, :duration_ms, :gc_time_ms]]
+[:some, "action_controller.request_completed"]
+["process_action.action_controller", 200, "show"]

@@ -567,6 +567,8 @@ defmodule Corundum.Builtins do
 
   def mutate({:dhash, p, d}, op__m, op, args, blk, env) do
     case mutate({:hash, p}, op__m, op, args, blk, env) do
+      # (a method returning its receiver, `Hash.new(0).merge!(h)`: with its default too)
+      {{:hash, p2}, {:hash, p2}} when op__m not in [:"[]=", :store, :delete, :shift] -> {{:dhash, p2, d}, {:dhash, p2, d}}
       {r, {:hash, p2}} -> {r, {:dhash, p2, d}}
       other -> other
     end

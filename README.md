@@ -547,12 +547,13 @@ Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
 
 | | Corundum | CRuby 4.0 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 1.4 ms | 0.20 ms |
-| `/posts/3`, one request | 0.8 ms | 0.15–0.19 ms |
-| `/posts`, 8 cores, 32 connections | 2,400 requests/s | 10,000 requests/s (8 processes) |
-| `/posts/3`, 8 cores, 32 connections | 3,700 requests/s | 13,000 requests/s |
+| `/posts`, one request | 0.55 ms | 0.18 ms |
+| `/posts/3`, one request | 0.46 ms | 0.14 ms |
+| `/posts`, 8 cores, 32 connections | 7,500 requests/s | 11,400 requests/s (8 processes) |
+| `/posts/3`, 8 cores, 32 connections | 8,900 requests/s | 15,900 requests/s |
 
-Rails is about 5–7× slower here than on YJIT (the requests/s rows are older). Little of that is one place: a request makes about
+A request takes about 3× as long here as on YJIT, and a loaded server answers 1.5–1.8× fewer
+(load average 6-17). Little of that is one place: when first counted, a request made about
 2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
 from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
@@ -919,6 +920,14 @@ been done so far:
   to `Corundum.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
   two calls for a SELECT (which can't change rows here: a connection can't call Ruby functions).
   Batches, and binds it doesn't take (a `SQLite3::Blob`, named binds), run Rails' code.
+- **Events nobody would hear aren't built.** Each action, template and query makes a notification,
+  which Rails' structured subscribers turn into an event for the event reporter; whether any
+  reporter subscriber takes that one (a logger, at its level) was asked once it was built.
+  `Fanout#groups_for` now asks first (`shims/patches/active_support/structured_event_subscriber.after.rb`).
+  `listening?`, other subscribers and what is logged are as in Rails
+  (`test/rails/event_silencing.rb`). `/posts` 603-610 -> 542-552 µs, `/posts/3` 509-514 -> 457-467
+  (four alternating rounds, load average 10-24). With a logger at info, the two events of the
+  action are still built.
 - **Reads go straight to SQLite.** Rails makes a `QueryIntent` for each query, with a log handle, a
   retry budget and checks for async and reconnecting. A SELECT on an open connection now skips it
   (`__direct_select`, `shims/patches/active_record/connection_adapters/`), below the query cache;
@@ -1222,6 +1231,10 @@ x`, then `response.pop`) still aren't one array.
   lost for a plain object (a holder keeps them).
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
+- `Logger.new(path)` and `Logger.new(STDOUT)` raise (`File#autoclose=` is missing, and the log device
+  makes a String of the stream). A logger on an object with `write` and `close` works.
+- Each controller class gets its own copy of ActionController::Base's functions, and the names fill
+  the VM's atom table (1,048,576 by default): a test program with 15 controllers ran out.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what

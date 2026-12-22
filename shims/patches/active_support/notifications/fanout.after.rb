@@ -146,3 +146,28 @@ module ActiveSupport
     end
   end
 end
+
+# Corundum: groups_for leaves out a subscriber whose event nobody would hear
+# (active_support/structured_event_subscriber.after.rb).
+module ActiveSupport
+  module Notifications
+    class Fanout
+      def groups_for(name) # :nodoc:
+        silenceable_groups, groups = @groups_for.compute_if_absent(name) do
+          listeners = all_listeners_for(name)
+          listeners.partition(&:silenceable).map { |l| group_listeners(l) }
+        end
+
+        silenceable_groups.each do |group_class, subscriptions|
+          active = subscriptions.reject { |s| s.silenced?(name) || (s.respond_to?(:__unheard?) && s.__unheard?(name)) }
+          next if active.empty?
+
+          base = groups[group_class]
+          groups = groups.merge(group_class => base ? base + active : active)
+        end
+
+        groups
+      end
+    end
+  end
+end
