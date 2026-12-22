@@ -29,7 +29,7 @@ defmodule Corundum.Compiler.Structs do
         line = cw["line"]
         own = run(body_list(block_body))
         %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => nil,
-          "body" => %{"type" => "statements_node", "line" => line, "body" => generated(cw["name"], fields, kw?, own, line) ++ own}}
+          "body" => %{"type" => "statements_node", "line" => line, "body" => members(cw["name"], fields, kw?, own, line)}}
     end
   end
 

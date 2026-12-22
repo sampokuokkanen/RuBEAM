@@ -135,6 +135,14 @@ defmodule Corundum.Parser do
   defp push_scope(st, kind), do: %{st | scopes: [scope(kind) | st.scopes]}
   defp pop_scope(%{scopes: [s | rest]} = st), do: {s, %{st | scopes: rest}}
   defp update_scope(%{scopes: [s | rest]} = st, f), do: %{st | scopes: [f.(s) | rest]}
+
+  # `|_, _, payload|`: an underscore name may repeat, and reads as the first one
+  defp unused_name("_" <> _ = n, acc) do
+    taken = for %{"name" => m} <- acc.req ++ acc.post, do: m
+    if n in taken, do: "__unused_#{length(taken)}", else: n
+  end
+
+  defp unused_name(n, _acc), do: n
   defp declare(st, name), do: update_scope(st, &%{&1 | vars: MapSet.put(&1.vars, name)})
   defp local?(st, name), do: lookup(st.scopes, name)
 
@@ -1481,7 +1489,16 @@ defmodule Corundum.Parser do
     else
       {acc, st} = param(st, closer, acc)
       {more, st} = accept(st, :op, ",")
-      if more, do: params_loop(st, closer, acc), else: {acc, st}
+
+      cond do
+        # `|a, |` is `|a, *|`: the first of the values
+        more and closer == "|" and params_done?(st, closer) and acc.rest == nil ->
+          {name, st} = anon_name(st, "__anon_rest")
+          {%{acc | rest: node("rest_parameter_node", line(st), %{"name" => name})}, st}
+
+        more -> params_loop(st, closer, acc)
+        true -> {acc, st}
+      end
     end
   end
 
@@ -1499,10 +1516,10 @@ defmodule Corundum.Parser do
             {%{acc | opt: [node("optional_parameter_node", l, %{"name" => n, "value" => v}) | acc.opt]}, st}
 
           acc.rest != nil ->
-            {%{acc | post: [node("required_parameter_node", l, %{"name" => n}) | acc.post]}, st}
+            {%{acc | post: [node("required_parameter_node", l, %{"name" => unused_name(n, acc)}) | acc.post]}, st}
 
           true ->
-            {%{acc | req: [node("required_parameter_node", l, %{"name" => n}) | acc.req]}, st}
+            {%{acc | req: [node("required_parameter_node", l, %{"name" => unused_name(n, acc)}) | acc.req]}, st}
         end
 
       # anonymous `*` / `**` get hidden names that a bare `*` / `**` argument reads
