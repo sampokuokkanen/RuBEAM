@@ -15,7 +15,7 @@ concurrency:
 # The versions the README names. Rails and Elixir are pinned so that a failure
 # is this repository's: move them here and there together.
 env:
-  OTP_VERSION: "28.3"
+  OTP_VERSION: "29.2.1"
   ELIXIR_COMMIT: de7e28da8a063369acf9ad9eb507df4188d4e1ef
   RUBY_VERSION: "4.0.10"
   RAILS_COMMIT: fa4220e52bb9183b3f8936da3090d90d5cf5b8c5
@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        shard: [1/8, 2/8, 3/8, 4/8, 5/8, 6/8, 7/8, 8/8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

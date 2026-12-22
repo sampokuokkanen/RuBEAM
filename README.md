@@ -19,8 +19,9 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
 
 ## Setting up
 
-- **Elixir master** (built from source; the code uses recent compiler APIs) on **OTP 28**.
-  Development so far: Elixir `de7e28da8a06` (2026-12-15), OTP 28.3.
+- **Elixir master** (built from source; the code uses recent compiler APIs) on **OTP 29**, native
+  (arm64 on Apple silicon: an x86 Erlang under Rosetta segfaults). Development so far: Elixir
+  `f44e5f76f`, OTP 29.2.1; until 2026-12-22, OTP 28.
 - `mix deps.get && mix escript.build`. exqlite compiles its NIF and the SQLite amalgamation, so a
   C compiler is needed (Xcode command line tools on macOS).
 - `mix test`: the compiler, interpreter and parser tests. The parser oracle test uses `ruby` (Prism)
@@ -667,6 +668,20 @@ been done so far:
   Only SQL without bound values is kept (`Post.find` has them, and Rails' own statement cache), and
   nothing with identity (a holder, a function) is stored. `Post.order(:id).to_a` 284 -> 246 us,
   `/posts` about 3.5% faster.
+
+- **Queries kept by how they're written.** In `Post.where(id: x).order(:id).to_a` only `x` changes
+  from run to run. The compiler (`Corundum.KeptQueries`) passes the values and, in a block, the chain
+  to `__kept_query` (`shims/patches/active_record/querying.after.rb`), which keeps the statement in
+  the model's own statement cache, as `Post.find` does: later runs bind the values and build no
+  relation or Arel tree. It takes the application's chains on a constant that end in `to_a`, of
+  `where(column: value)`, `order` by literal symbols and `limit` with a literal number. The chain
+  runs as written when the SQL depends on more than the values: a default scope or `scoping`, a value
+  that isn't a number, string, symbol or boolean (nil, an array, a range, a record), a key that isn't
+  a column, encrypted attributes, or a model with its own `where`, `order`, `limit` or `all`. A gem
+  that changes those methods on `ActiveRecord::Relation` isn't seen. Not yet: a relation loaded later
+  (`@posts = Post.order(:id)`). `Post.where(id: 3).to_a` 213 → 155 µs, `Post.order(:id).to_a` 220 →
+  176 µs, `/posts` 770 → 700 µs, each in a fresh process (load average 4-10).
+  `test/rails/ar_kept.rb` compares the queries sent with CRuby's.
 
 - **SQL built natively from an Arel tree.** `to_sql_and_binds` (patch) hands the tree to
   `Corundum::Native::Arel` when statements are prepared and the visitor is SQLite's own: it walks

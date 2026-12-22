@@ -26,6 +26,7 @@ PIECES = {
   "empty thread" => -> {},
   "Post.order(:id).to_a" => -> { Post.order(:id).to_a },
   "Post.find(3)" => -> { Post.find(3) },
+  "Post.where(id: 3).to_a" => -> { Post.where(id: 3).to_a },
   "10 posts' titles (loaded)" => -> { Post.order(:id).to_a.each { |p| p.title } },
   "render index, no layout (posts loaded)" => -> { ps = Post.order(:id).to_a; PostsController.render(:index, assigns: { posts: ps, title: "All posts" }, layout: false) },
   "render index (posts loaded)" => -> { ps = Post.order(:id).to_a; PostsController.render(:index, assigns: { posts: ps, title: "All posts" }) },
