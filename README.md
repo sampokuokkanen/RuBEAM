@@ -682,6 +682,13 @@ been done so far:
   (`@posts = Post.order(:id)`). `Post.where(id: 3).to_a` 213 → 155 µs, `Post.order(:id).to_a` 220 →
   176 µs, `/posts` 770 → 700 µs, each in a fresh process (load average 4-10).
   `test/rails/ar_kept.rb` compares the queries sent with CRuby's.
+- **The query cache**, which Rails' executor turns on for every request, answers a query asked again
+  with the same values until something is written: a save, `update_all`, SQL given to `execute`, a
+  rollback (`test/rails/ar_query_cache.rb`). Rails writes the methods that clear it in a hook,
+  `QueryCache.included`, that isn't run here; they are written out in
+  `shims/patches/active_record/connection_adapters/abstract/query_cache.after.rb`.
+  `Post.where(id: 3).load.to_a` 180 µs, 102 µs from the cache (CRuby with YJIT: 21 and 19 µs; load
+  average 8-10).
 
 - **SQL built natively from an Arel tree.** `to_sql_and_binds` (patch) hands the tree to
   `Corundum::Native::Arel` when statements are prepared and the visitor is SQLite's own: it walks

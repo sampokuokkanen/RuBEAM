@@ -1368,6 +1368,10 @@ defmodule Corundum.Runtime do
   def mlhs(v, n) when is_list(v), do: pad(v, n)
   def mlhs(v, n), do: pad([v], n)
 
+  @doc "`{ |a, *rest| }`: a lone array is taken apart, as for `|a, b|` (not for `|*rest|`)"
+  def block_rest([l], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
+  def block_rest(args, n), do: mlhs_rest(args, n)
+
   def mlhs_rest(v, n) do
     l = if is_list(v), do: v, else: [v]
     {heads, rest} = Enum.split(l, n)

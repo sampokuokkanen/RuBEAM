@@ -5147,20 +5147,25 @@ defmodule Corundum.Compiler do
     ps = Corundum.Interpreter.params(b["parameters"])
 
     if ps.opt != [] or (ps.kw != [] or ps.kwrest != nil) or ps.block != nil,
-      do: c_block(rest_block(b, ps), ctx, lambda?),
+      do: c_block(rest_block(b, ps, lambda?), ctx, lambda?),
       else: c_block2(b, ps, ctx, lambda?)
   end
 
   # `|a, b = 1, *r, k: 2, **kw, &blk|` -> `|*__bargs|` and a prologue: keywords
   # come from a trailing Hash (as with_kw passes them), defaults fill the rest
-  defp rest_block(b, ps) do
+  defp rest_block(b, ps, lambda?) do
     l = b["line"]
     nreq = length(ps.req)
     kw? = ps.kw != [] or ps.kwrest != nil
     named = Enum.map(ps.kw, fn {k, _} -> ":#{k}" end)
+    # a lone array is taken apart for several parameters (not by a lambda, and
+    # not for `|a = 1, *rest|`, as in CRuby)
+    npos = nreq + length(ps.opt)
+    apart? = not lambda? and (npos > 1 or (nreq == 1 and ps.rest != nil))
 
     lines =
       (if kw?, do: ["__bkw = __bargs.last.is_a?(Hash) ? __bargs.pop : {}"], else: []) ++
+        (if apart?, do: ["__bargs = __bargs[0] if __bargs.size == 1 && __bargs[0].is_a?(Array)"], else: []) ++
         Enum.with_index(ps.req, fn n, i -> "#{n} = __bargs[#{i}]" end) ++
         Enum.with_index(ps.opt, fn {n, _}, i -> "#{n} = __bargs.size > #{nreq + i} ? __bargs[#{nreq + i}] : BDEF__#{i}" end) ++
         (if ps.rest && ps.rest != "*", do: ["#{ps.rest} = __bargs[#{nreq + length(ps.opt)}..] || []"], else: []) ++
@@ -5306,7 +5311,9 @@ defmodule Corundum.Compiler do
       cond do
         ps.rest != nil ->
           nreq = length(ps.req)
-          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.mlhs_rest(unquote(args), unquote(nreq)))]
+          # (a lambda doesn't take an array apart)
+          bind = if lambda?, do: :mlhs_rest, else: :block_rest
+          [quote(do: unquote(Enum.map(ps.req, &v/1) ++ [v(ps.rest)]) = RT.unquote(bind)(unquote(args), unquote(nreq)))]
 
         names == [] ->
           [quote(do: _ = unquote(args))]
@@ -6346,7 +6353,7 @@ defmodule Corundum.Compiler do
     bind = fn args_q ->
       cond do
         pnames == [] -> []
-        ps.rest != nil -> [quote(do: unquote(Enum.map(pnames, &v/1)) = RT.mlhs_rest(unquote(args_q), unquote(length(ps.req))))]
+        ps.rest != nil -> [quote(do: unquote(Enum.map(pnames, &v/1)) = RT.block_rest(unquote(args_q), unquote(length(ps.req))))]
         length(ps.req) == 1 -> [quote(do: unquote(v(hd(ps.req))) = hd(unquote(args_q)))]
         true -> [quote(do: unquote(Enum.map(ps.req, &v/1)) = RT.block_args(unquote(args_q), unquote(length(ps.req))))]
       end
