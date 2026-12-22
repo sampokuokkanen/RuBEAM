@@ -95,6 +95,7 @@ defmodule Corundum.CLI do
     mode = Map.get(opts, :mode, :auto)
     # $0: the script being run
     :persistent_term.put(:corundum_program_name, label)
+    Corundum.Fresh.reset()
 
     try do
       cached = opts[:cache_key] && Corundum.Timing.phase("load cached", fn -> Corundum.Cache.load(opts[:cache_key]) end)

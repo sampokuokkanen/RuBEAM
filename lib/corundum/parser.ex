@@ -295,13 +295,13 @@ defmodule Corundum.Parser do
       case st.toks do
         # `a, *, b = xs`: the unnamed rest goes to a hidden local
         [{:op, "*", l, _}, {:op, o, _, _} | _] when o in [",", "="] ->
-          tmp = "__mlhs_#{System.unique_integer([:positive])}"
+          tmp = "__mlhs_#{Corundum.Fresh.id(l)}"
           t = node("local_variable_target_node", l, %{"name" => tmp})
           {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets, declare(skip1(st), tmp)}
 
         # `MAJOR, *OTHER = …` (rake/version.rb): a hidden local, then the constant
         [{:op, "*", l, _}, {:const, name, _, _}, {:op, o, _, _} | _] when o in [",", "="] ->
-          tmp = "__mlhs_#{System.unique_integer([:positive])}"
+          tmp = "__mlhs_#{Corundum.Fresh.id(l)}"
           set = node("constant_write_node", l, %{"name" => name, "value" => lvar(tmp, l)})
           t = node("local_variable_target_node", l, %{"name" => tmp})
           {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets ++ [set], declare(skip1(skip1(st)), tmp)}
@@ -311,7 +311,7 @@ defmodule Corundum.Parser do
           {acc, {node("splat_node", l, %{"expression" => t}), length(acc)}, sets, st}
 
         [{:const, name, l, _}, {:op, o, _, _} | _] when o in [",", "="] ->
-          tmp = "__mlhs_#{System.unique_integer([:positive])}"
+          tmp = "__mlhs_#{Corundum.Fresh.id(l)}"
           set = node("constant_write_node", l, %{"name" => name, "value" => lvar(tmp, l)})
           st = declare(skip1(st), tmp)
           {[node("local_variable_target_node", l, %{"name" => tmp}) | acc], rest, sets ++ [set], st}
@@ -354,7 +354,7 @@ defmodule Corundum.Parser do
         fail(st, "can't assign to this in a multiple assignment")
 
       f ->
-        tmp = "__mlhs_#{System.unique_integer([:positive])}"
+        tmp = "__mlhs_#{Corundum.Fresh.id(l)}"
         {node("local_variable_target_node", l, %{"name" => tmp}), f.(lvar(tmp, l)), declare(st, tmp)}
     end
   end
@@ -1553,7 +1553,7 @@ defmodule Corundum.Parser do
 
   # `(a, *b, (c, d))` at the current "(" -> {hidden name, [multi_write], st}
   defp destructure_param(st, l) do
-    tmp = "__destructure_#{System.unique_integer([:positive])}"
+    tmp = "__destructure_#{Corundum.Fresh.id(l)}"
     st = declare(skip1(st), tmp)
     {lefts, rest, nested, st} = destructure_targets(skip_nl(st), [], nil, [])
     st = expect(skip_nl(st), :op, ")")

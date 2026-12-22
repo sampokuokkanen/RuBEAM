@@ -603,7 +603,7 @@ defmodule Corundum.Lower do
   # a define_method block as the hidden method __dm_N (captured locals first),
   # and the call registering it under the computed name on `recv`
   defp dm_register(reg_name, recv, name_node, b, l, owner) do
-    target = "__dm_#{System.unique_integer([:positive])}"
+    target = "__dm_#{Corundum.Fresh.id(l)}"
     bparams = b["parameters"] && b["parameters"]["parameters"]
     caps = free_locals(b)
     cap_params = Enum.map(caps, &%{"type" => "required_parameter_node", "name" => &1, "line" => l})
@@ -657,7 +657,7 @@ defmodule Corundum.Lower do
     case cvar_root(n) do
       {:ok, cv} ->
         l = n["line"]
-        u = System.unique_integer([:positive])
+        u = Corundum.Fresh.id(l)
         {tmp, res} = {"__cv#{u}", "__cvr#{u}"}
         rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
         wr = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
@@ -700,7 +700,7 @@ defmodule Corundum.Lower do
 
     if has_retry?(b["rescue_clause"]) and retry_tail?(b["rescue_clause"]) do
       l = b["line"]
-      id = System.unique_integer([:positive])
+      id = Corundum.Fresh.id(l)
       flag = "__retry_#{id}"
       res = "__res_#{id}"
       lw = fn name, v -> %{"type" => "local_variable_write_node", "name" => name, "value" => v, "line" => l} end
@@ -1313,7 +1313,7 @@ defmodule Corundum.Lower do
 
     if length(consts) == length(sets) and length(consts) == length(w["lefts"]) do
       l = p["line"]
-      hidden = "MLHS__#{System.unique_integer([:positive])}"
+      hidden = "MLHS__#{Corundum.Fresh.id(l)}"
       read = %{"type" => "constant_read_node", "name" => hidden, "line" => l}
 
       writes =

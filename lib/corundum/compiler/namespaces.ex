@@ -291,7 +291,7 @@ defmodule Corundum.Compiler.Namespaces do
               {[d | out], Map.put(cur, n, d), links, Map.put(seen, method_id(d), n)}
 
             true ->
-              hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
+              hidden = "__super_#{n}_#{Corundum.Fresh.id(d["line"])}"
 
               case link_super(d, hidden, pool, seen) do
                 {d2, link} ->
@@ -311,7 +311,7 @@ defmodule Corundum.Compiler.Namespaces do
   end
 
   # which method in the source it is, whatever it's been renamed to
-  defp method_id(d), do: {Regex.replace(~r/^__super_(.+)_\d+$/, d["name"], "\\1"), d["line"], d["__lex"]}
+  defp method_id(d), do: {Regex.replace(~r/^__super_(.+)_\d+x\d+$/, d["name"], "\\1"), d["line"], d["__lex"]}
 
   # included versions that were hidden behind a newer one, by name
   defp hidden_versions(defs), do: for(%{"type" => "def_node", "receiver" => nil, "name" => "__super_" <> _ = n} = d <- defs, into: %{}, do: {n, d})
@@ -393,7 +393,7 @@ defmodule Corundum.Compiler.Namespaces do
       |> Enum.uniq_by(&method_id/1)
       |> Enum.reduce({[], %{}, %{}}, fn
         %{"name" => n} = d, {[prev | rest], links, seen} ->
-          hidden = "__super_#{n}_#{System.unique_integer([:positive])}"
+          hidden = "__super_#{n}_#{Corundum.Fresh.id(d["line"])}"
 
           seen2 = seen_with(seen, d, n, pool)
 
@@ -596,7 +596,7 @@ defmodule Corundum.Compiler.Namespaces do
       inc_names = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- out, not Enum.member?(defs, d), do: n)
       supering = MapSet.new(for %{"type" => "def_node", "name" => n} = d <- mine, calls_super?(d["body"]), MapSet.member?(inc_names, n), do: n)
 
-      targets = Map.new(supering, &{&1, "__super_#{&1}_#{System.unique_integer([:positive])}"})
+      targets = for %{"type" => "def_node", "name" => n} = d <- mine, MapSet.member?(supering, n), into: %{}, do: {n, "__super_#{n}_#{Corundum.Fresh.id(d["line"])}"}
       versions = Enum.group_by(for(%{"type" => "def_node"} = d <- incl, do: d), & &1["name"])
 
       pool = hidden_versions(incl)
@@ -1306,7 +1306,7 @@ defmodule Corundum.Compiler.Namespaces do
       end
 
     if rest_name != :other and lefts != [] and Enum.all?(lefts, &match?(%{"type" => "local_variable_target_node"}, &1)) do
-      u = System.unique_integer([:positive])
+      u = Corundum.Fresh.id(mw["line"])
       {v0, all} = {"__mlhs_v#{u}", "__mlhs_a#{u}"}
       names = Enum.map(lefts, & &1["name"])
 
@@ -1581,7 +1581,7 @@ defmodule Corundum.Compiler.Namespaces do
             case cur[key.(d)] do
               %{"__mixin_cm" => true} = prev when d != prev ->
                 if calls_super?(d["body"]) do
-                  hidden = "__super_#{d["name"]}_#{System.unique_integer([:positive])}"
+                  hidden = "__super_#{d["name"]}_#{Corundum.Fresh.id(d["line"])}"
                   prev2 = %{prev | "name" => hidden, "body" => pin_super(prev["body"], prev["name"])}
                   d2 = %{d | "body" => rewrite_super(d["body"], hidden, forwarded_args(d["parameters"]))}
                   out = Enum.map(out, &if(&1 === prev, do: prev2, else: &1))
