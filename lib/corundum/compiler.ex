@@ -107,6 +107,8 @@ defmodule Corundum.Compiler do
     stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
     {classes, top} = collect(stmts, main)
     Corundum.Mutation.put_defined(defined_names(classes, top))
+    stmts = self_bangs(stmts)
+    {classes, top} = collect(stmts, main)
     ivars = Corundum.Timing.phase("ivar types", fn -> Corundum.Compiler.IvarTypes.infer(stmts, classes, file) end)
     typing = %{ivars: ivars, resolve: ivar_resolver(classes)}
     {mut, effects} = Corundum.Timing.phase("mutation analysis", fn -> Corundum.Mutation.analyze_typed(stmts, typing) end)
@@ -515,6 +517,28 @@ defmodule Corundum.Compiler do
         st
     end)
   end
+
+  # A bare `title_will_change!` no source defines (ActiveModel makes it at run
+  # time) may change self: written `self.title_will_change!`, whose call stores
+  # self back. Not in a block, which may run with another self.
+  defp self_bangs(list) when is_list(list), do: Enum.map(list, &self_bangs/1)
+  defp self_bangs(%{"type" => "class_node", "body" => %{"body" => b} = body} = n), do: %{n | "body" => %{body | "body" => self_bangs(b)}}
+  defp self_bangs(%{"type" => "def_node", "receiver" => nil} = d), do: %{d | "body" => bangs(d["body"])}
+  defp self_bangs(n), do: n
+
+  defp bangs(%{"type" => t} = n) when t in ["block_node", "lambda_node", "def_node", "class_node", "module_node", "singleton_class_node"], do: n
+
+  defp bangs(%{"type" => "call_node", "receiver" => nil, "name" => m} = n) do
+    n = Map.new(n, fn {k, v} -> {k, bangs(v)} end)
+
+    if m != "exit!" and Corundum.Mutation.undefined_bang?(m),
+      do: Map.put(n, "receiver", %{"type" => "self_node", "line" => n["line"]}),
+      else: n
+  end
+
+  defp bangs(%{} = n), do: Map.new(n, fn {k, v} -> {k, bangs(v)} end)
+  defp bangs(l) when is_list(l), do: Enum.map(l, &bangs/1)
+  defp bangs(x), do: x
 
   defp def_names(n), do: for(%{"type" => "def_node", "receiver" => nil, "name" => m} <- body_list(n["body"]), into: MapSet.new(), do: m)
 
@@ -7257,6 +7281,11 @@ defmodule Corundum.Compiler do
             {block([quote(do: {unquote(r), unquote(s2), unquote(outs)} = unquote(call)), upd, quote(do: _ = unquote(outs))] ++ super_outs(n, name, outs, ctx) ++ [r]), ctx}
 
           {_, owner} -> {dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq]), ctx}
+
+          # the end of a copying method's chain: Object's initialize_dup runs initialize_copy
+          nil when ctx.mconv != nil and name in ["initialize_copy", "initialize_dup", "initialize_clone"] ->
+            upd = if ctx.mut?, do: quote(do: rb_self = RT.copy_super(env(), rb_self, unquote(name), unquote(aq))), else: quote(do: _ = unquote(aq))
+            {block([upd, quote(do: rb_self)]), ctx}
 
           # into the builtin class of `class X < Hash`: may mutate the value
           nil when ctx.mconv != nil ->
