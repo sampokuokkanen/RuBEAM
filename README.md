@@ -721,7 +721,10 @@ been done so far:
   that changes those methods on `ActiveRecord::Relation` isn't seen. Not yet: a relation loaded later
   (`@posts = Post.order(:id)`). `Post.where(id: 3).to_a` 213 → 155 µs, `Post.order(:id).to_a` 220 →
   176 µs, `/posts` 770 → 700 µs, each in a fresh process (load average 4-10).
-  `test/rails/ar_kept.rb` compares the queries sent with CRuby's.
+  `test/rails/ar_kept.rb` compares the queries sent with CRuby's. Without prepared statements
+  (`disable_prepared_statements`, which query log tags turn on in a Rails app) the statement is built
+  from parts by `StatementCache::PartialQueryCollector`, a holder for the same reason as Arel's
+  collectors: Arel's visitors append to it through chained `<<`s (`test/rails/ar_unprepared.rb`).
 - **The query cache**, which Rails' executor turns on for every request, answers a query asked again
   with the same values until something is written: a save, `update_all`, SQL given to `execute`, a
   rollback (`test/rails/ar_query_cache.rb`). Rails writes the methods that clear it in a hook,
