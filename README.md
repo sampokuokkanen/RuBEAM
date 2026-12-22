@@ -432,7 +432,13 @@ thread aren't seen.
 everyone who holds them. `include Corundum::Holder` keeps such an object's state in the process
 instead of in the value; `publish` makes it readable from every process. A run of ivar writes of plain
 values (an `initialize` setting 32 of them, as `QueryIntent`'s does) stores the state once, not once
-per write: 1% fewer reductions per request. A mutating call on a holder hands back the same handle, so the
+per write: 1% fewer reductions per request. So does a value that calls a method of the object that
+can't see its state (`@time = now` in `Notifications::Event#start!`: no ivar, self, block or `yield`
+in any definition of `now` in the class or a subclass): 388 -> 324 holder writes in a `/posts`
+request, too few to time. Keeping each ivar under its own process-dictionary key, instead of one map
+a holder, was tried: reads and writes in a loop got 3-20x faster, but `/posts/3` got slower (564-569
+-> 581-584 µs, load average 5-11), as most writes in a request are a new object's first, and every
+dictionary entry is scanned at each collection. A mutating call on a holder hands back the same handle, so the
 caller doesn't store its receiver back (0.5%).
 
 Active Record models are holders too (`shims/patches/active_record/base.after.rb`): a record's

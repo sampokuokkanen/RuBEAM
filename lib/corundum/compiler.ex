@@ -1115,6 +1115,45 @@ defmodule Corundum.Compiler do
   defp touches_self?(%{"type" => t}) when t in ~w(block_node lambda_node), do: true
   defp touches_self?(%{} = node), do: Enum.any?(Types.children(node), &touches_self?/1)
 
+  # Can a value see this object's state: does it read or write an ivar, use
+  # self, a block or yield, here or in a method of the object it calls without a
+  # receiver (every definition of it in the class and its subclasses; an
+  # attr_reader or a name with none counts as seeing it). `@t = now` in
+  # Event#start! can't. Calls on other receivers are taken as they are in
+  # touches_self?.
+  defp sees_self?(ctx, node), do: sees_self?(ctx, node, MapSet.new())
+
+  defp sees_self?(_ctx, %{"type" => t}, _seen) when t in @self_touching, do: true
+  defp sees_self?(_ctx, %{"type" => t}, _seen) when t in ~w(block_node lambda_node block_argument_node forwarding_arguments_node), do: true
+
+  defp sees_self?(ctx, %{"type" => "call_node", "receiver" => nil, "name" => n} = node, seen) do
+    (n not in @kernel and self_method_sees_self?(ctx, n, seen)) or Enum.any?(Types.children(node), &sees_self?(ctx, &1, seen))
+  end
+
+  defp sees_self?(ctx, %{} = node, seen), do: Enum.any?(Types.children(node), &sees_self?(ctx, &1, seen))
+  defp sees_self?(_ctx, _node, _seen), do: false
+
+  defp self_method_sees_self?(ctx, n, seen) do
+    cond do
+      MapSet.member?(seen, n) -> false
+      ctx.class == nil -> true
+      true ->
+        seen = MapSet.put(seen, n)
+
+        [ctx.class | subclasses(ctx, ctx.class)]
+        |> Enum.map(&find_method(ctx, &1, n))
+        |> Enum.uniq()
+        |> Enum.any?(fn
+          {:method, info} ->
+            d = info.methods[n]
+            sees_self?(ctx, d["parameters"], seen) or sees_self?(ctx, d["body"], seen)
+
+          _ ->
+            true
+        end)
+    end
+  end
+
   defp class_module(info, ctx, _env) do
     ctx = %{ctx | class: info.name, module: info.mod, lex: info.lex}
     own = info.methods
@@ -1924,8 +1963,9 @@ defmodule Corundum.Compiler do
   # A run of ivar writes of plain values (`@a = a; @b = nil; @c = []`, as an
   # initialize has) writes the object's state once instead of once each: a
   # holder's state is read and stored back in the process dictionary per write.
-  # Only values that can't see the writes (literals, variables other than
-  # self) are gathered, so deferring them changes nothing.
+  # Only values that can't see the writes are gathered (literals, variables
+  # other than self, and values sees_self? clears, as `@t = now`), so
+  # deferring them changes nothing.
   defp merge_ivar_puts(q) do
     Macro.prewalk(q, fn
       {:__block__, m, stmts} -> {:__block__, m, merge_puts(stmts)}
@@ -1964,7 +2004,7 @@ defmodule Corundum.Compiler do
           ]}
        )
        when is_atom(t) and is_atom(c) and is_atom(key) do
-    if plain_value?(val), do: {tv, val, key}
+    if plain_value?(val) or Process.get({:corundum_blind, t}), do: {tv, val, key}
   end
 
   defp ivar_put_stmt(_), do: nil
@@ -2898,7 +2938,16 @@ defmodule Corundum.Compiler do
 
   defp node("instance_variable_write_node", n, ctx) do
     {q, ctx} = c(n["value"], ctx)
-    set_ivar(n["name"], q, ctx)
+    {w, ctx} = set_ivar(n["name"], q, ctx)
+
+    # a value that can't see the object's state lets the write wait for the
+    # ones after it (merge_puts)
+    with {:__block__, _, [{:=, _, [{t, _, _}, _]}, {:=, _, [{:rb_self, _, _}, {{:., _, [_, :put]}, _, _}]} | _]} <- w,
+         true <- ctx.kind == :instance and not sees_self?(ctx, n["value"]) do
+      Process.put({:corundum_blind, t}, true)
+    end
+
+    {w, ctx}
   end
 
   defp node("instance_variable_operator_write_node", n, ctx) do
