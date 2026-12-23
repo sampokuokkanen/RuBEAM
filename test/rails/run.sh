@@ -15,15 +15,28 @@ names=($@)
 if [ $#names -eq 0 ]; then
   for p in test/rails/*.rb(N); do [ -f ${p:r}.out ] && names+=(${p:t:r}); done
 fi
-# SHARD=2/4: the second of four parts, every fourth script (CI runs them side by side)
+# SHARD=2/4: the second of four parts (CI runs them side by side). The longest
+# script first, each goes to the part with the least to do so far, by the seconds
+# each took to compile and run in CI (seconds.txt; a script not in it counts as
+# 150). Old times only make the parts less even. To take them anew from a CI run:
+#   gh run view <id> --log | sed -nE 's/.*Z ([a-z0-9_]+) same ([0-9]+) s$/\1 \2/p' |
+#     sort -k1,1 -k2,2nr | sort -u -k1,1 | sort -k2,2nr -k1,1 > test/rails/seconds.txt
 if [ -n "$SHARD" ]; then
-  n=${SHARD%/*} of=${SHARD#*/} part=()
-  for i in {1..$#names}; do (( (i - 1) % of == n - 1 )) && part+=($names[i]); done
+  n=${SHARD%/*} of=${SHARD#*/} part=() load=()
+  typeset -A took
+  while read -r f s; do took[$f]=$s; done < test/rails/seconds.txt
+  for i in {1..$of}; do load+=(0); done
+  for l in ${(f)"$(for f in $names; do echo "${took[$f]:-150} $f"; done | LC_ALL=C sort -k1,1nr -k2,2)"}; do
+    least=1
+    for i in {1..$of}; do (( load[i] < load[least] )) && least=$i; done
+    (( load[least] += ${l% *} ))
+    (( least == n )) && part+=(${l#* })
+  done
   names=($part)
 fi
 
 run_one() {
-  local f=$1 I
+  local f=$1 I from=$SECONDS
   case $f in
     am_*|i18n*|arel*|concern*|class_attr|ar_*) I=$AR ;;
     rails_json|event_silencing) I="-I $V/activerecord/lib $AP" ;;
@@ -35,12 +48,13 @@ run_one() {
   esac
   ./corundum --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
   if [ -f test/rails/$f.out ] && grep -v "^$" test/rails/$f.out | diff -q - $OUT/$f.out >/dev/null; then
-    echo "$f same"
+    echo "$f same $((SECONDS - from)) s"
   else
     echo "$f DIFFERENT (output and errors in $OUT)"; tail -3 $OUT/$f.err | cut -c1-300; touch $OUT/$f.failed
   fi
 }
 
+[ -n "$LIST" ] && { print -l $names; exit; }   # LIST=1: only says what would run
 for f in $names; do
   while (( ${#jobstates} >= ${JOBS:-4} )); do sleep 0.2; done
   run_one $f &
