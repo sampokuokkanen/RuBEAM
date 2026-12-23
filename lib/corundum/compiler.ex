@@ -40,7 +40,7 @@ defmodule Corundum.Compiler do
               kind: :main,
               init?: false,
               method: nil,
-              ret_tag: nil, ret_self: false,
+              ret_tag: nil, ret_self: false, ret_init: false,
               # a method that never asks for the last match (`$~`, `$1`…)
               quiet: false,
               vars: MapSet.new(),
@@ -353,9 +353,10 @@ defmodule Corundum.Compiler do
         # it holds top-level code that runs once: the Erlang type optimizer is
         # most of its compile time and buys nothing there, nor does moving
         # reads nearer their use, which takes a minute over a big function
-        # (ruby/spec's files, all blocks at the top level)
+        # (ruby/spec's files, all blocks at the top level), nor alias analysis, which
+        # took over 5 minutes on ActiveStorage's
         {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx)
-        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile([:no_type_opt, :no_ssa_opt_sink])), body]}]]}
+        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile([:no_type_opt, :no_ssa_opt_sink, :no_ssa_opt_alias])), body]}]]}
       else
         class_module(Map.fetch!(ctx.classes, item), ctx, env)
       end
@@ -705,7 +706,7 @@ defmodule Corundum.Compiler do
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)
-       when m in ["private", "public", "protected", "private_class_method", "public_class_method"] do
+       when m in ["private", "public", "protected", "private_class_method", "public_class_method", "ruby2_keywords"] do
     Enum.reduce((args && args["arguments"]) || [], info, &class_stmt/2)
   end
 
@@ -717,7 +718,7 @@ defmodule Corundum.Compiler do
   defp class_stmt(%{"type" => t}, info) when t in ["symbol_node", "string_node"], do: info
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m}, info)
-       when m in ~w(private_constant private_class_method public_class_method module_function ruby2_keywords),
+       when m in ~w(private_constant private_class_method public_class_method module_function),
        do: info
 
   defp class_stmt(n, info), do: unsupported(n, "class body statement #{n["type"]} #{n["name"]} in #{info.name}")
@@ -1583,6 +1584,7 @@ defmodule Corundum.Compiler do
         mconv: mconv,
         ret_tag: tag,
         ret_self: false,
+        ret_init: ctx.init?,
         quiet: not reads_match?(d["body"]),
         vars: MapSet.new(all_params),
         captured: MapSet.new(),
@@ -1614,7 +1616,9 @@ defmodule Corundum.Compiler do
     vec_params = Enum.filter(all_params, &MapSet.member?(entry, &1))
     body = block(in_binds ++ Enum.map(vec_params, &quote(do: unquote(v(&1)) = RT.to_vec(unquote(v(&1))))) ++ [body])
 
-    body = if ctx.init?, do: block([body, self_var()]), else: body
+    # (statements end with self already, in each branch an early return makes:
+    # self as it was before the branches would lose what they set)
+    body = if ctx.init? and not match?(%{"type" => "statements_node"}, d["body"]), do: block([body, self_var()]), else: body
     body = if shares?, do: block([quote(do: unquote(sbox()) = RT.take_sbox(rb_self)), body]), else: body
 
     # $~ / $1 are frame-local in Ruby: a method that can match restores its
@@ -2774,6 +2778,11 @@ defmodule Corundum.Compiler do
   end
 
   # Tail position: no var threading needed; return/next become plain values.
+  defp c_tail(%{"type" => "return_node", "arguments" => a}, %{ret_init: true} = ctx, :method) when not ctx.in_block do
+    {q, ctx} = c_args_value(a, ctx)
+    {quote(do: (_ = unquote(q); rb_self)), ctx}
+  end
+
   defp c_tail(%{"type" => "return_node", "arguments" => a}, ctx, :method) when not ctx.in_block and ctx.mconv == nil,
     do: c_args_value(a, ctx)
   defp c_tail(%{"type" => "return_node", "arguments" => a}, ctx, :mut) when not ctx.in_block do
@@ -2977,14 +2986,23 @@ defmodule Corundum.Compiler do
     {if(t == "interpolated_symbol_node", do: {:sym, s}, else: s), ctx}
   end
 
+  @array_part 100
   defp node("array_node", n, ctx) do
     {elems, ctx} = Enum.map_reduce(n["elements"], ctx, &c_elem/2)
 
-    if Enum.any?(elems, &match?({:splat, _}, &1)) do
-      chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.splat(env(), unquote(q))); q -> [q] end)
-      {quote(do: Enum.concat(unquote(chunks))), ctx}
-    else
-      {elems, ctx}
+    cond do
+      Enum.any?(elems, &match?({:splat, _}, &1)) ->
+        chunks = Enum.map(elems, fn {:splat, q} -> quote(do: RT.splat(env(), unquote(q))); q -> [q] end)
+        {quote(do: Enum.concat(unquote(chunks))), ctx}
+
+      # a table with calls in it (marcel's 500 magic numbers): in parts, each a
+      # function of its own. A BEAM function has at most 1024 values at a time
+      length(elems) > @array_part and MapSet.size(assigned(n["elements"])) == 0 and literal(n) == :error ->
+        parts = elems |> Enum.chunk_every(@array_part) |> Enum.map(&quote(do: (fn -> unquote(&1) end).()))
+        {quote(do: Enum.concat(unquote(parts))), ctx}
+
+      true ->
+        {elems, ctx}
     end
   end
 
@@ -3370,8 +3388,15 @@ defmodule Corundum.Compiler do
     {q, ctx} = c_args_value(n["arguments"], ctx)
     flag(ctx.ret_tag)
     q = if ctx.mconv, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self, unquote(ctx.mconv)})), else: q
-    # (a lambda run on another self hands that back too)
-    q = if ctx.ret_self, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self})), else: q
+    q =
+      cond do
+        # (a lambda run on another self hands that back too)
+        ctx.ret_self -> quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self}))
+        # initialize's value is the object, as `return set(x)` leaves it
+        ctx.ret_init -> quote(do: (_ = unquote(q); rb_self))
+        true -> q
+      end
+
     {quote(do: throw({:rb_ret, unquote(ctx.ret_tag), unquote(q)})), ctx}
   end
 
@@ -4763,6 +4788,36 @@ defmodule Corundum.Compiler do
           end
       end
 
+    # a `return` in the body of a method that changes self or its arguments
+    # carries them: they're what the ensure clause sees, and what goes on (what
+    # `return change(io)` did to `io` was lost)
+    left =
+      cond do
+        ctx.in_block or MapSet.size(assigned(ens)) == 0 ->
+          []
+
+        ctx.init? ->
+          [quote(do: rb_self = (case unquote(res) do {:throw, {:rb_ret, unquote(ctx.ret_tag), s__}, _} -> s__; _ -> rb_self end))]
+
+        is_list(ctx.mconv) ->
+          back = [quote(do: rb_self) | ctx.mconv]
+          # (an argument that went into *rest isn't a variable: it stays)
+          into = Enum.map(back, fn {n, _, c} = var when is_atom(n) and is_atom(c) -> var; _ -> quote(do: _) end)
+
+          [
+            quote do
+              unquote(into) =
+                case unquote(res) do
+                  {:throw, {:rb_ret, unquote(ctx.ret_tag), {_, s__, o__}}, _} -> [s__ | o__]
+                  _ -> unquote(back)
+                end
+            end
+          ]
+
+        true ->
+          []
+      end
+
     {ens_q, ectx} = c_seq(ens, ctx, :discard)
 
     go_on =
@@ -4775,7 +4830,7 @@ defmodule Corundum.Compiler do
 
     slot_in = if slot, do: [quote(do: unquote(slot) = make_ref())], else: []
     slot_out = if slot, do: [quote(do: Process.delete(unquote(slot)))], else: []
-    {block(pre ++ slot_in ++ [try_q] ++ slot_out ++ [ens_q, go_on]), %{ectx | rbox: ctx.rbox}}
+    {block(pre ++ slot_in ++ [try_q] ++ slot_out ++ left ++ [ens_q, go_on]), %{ectx | rbox: ctx.rbox}}
   end
 
   defp rescue_parts(r), do: Enum.flat_map(rescue_chain(r), &[&1["reference"], &1["statements"]])
@@ -4787,9 +4842,12 @@ defmodule Corundum.Compiler do
       r
     else
       ret =
-        if ctx.mconv && not ctx.in_block,
-          do: quote(do: ({:rb_ret, unquote(ctx.ret_tag), {v, _, _}} -> {:rb_ret, unquote(ctx.ret_tag), {v, rb_self, unquote(ctx.mconv)}})),
-          else: []
+        cond do
+          ctx.in_block -> []
+          ctx.init? -> quote(do: ({:rb_ret, unquote(ctx.ret_tag), _} -> {:rb_ret, unquote(ctx.ret_tag), rb_self}))
+          ctx.mconv -> quote(do: ({:rb_ret, unquote(ctx.ret_tag), {v, _, _}} -> {:rb_ret, unquote(ctx.ret_tag), {v, rb_self, unquote(ctx.mconv)}}))
+          true -> []
+        end
 
       loop =
         if ctx.loop do
@@ -5544,7 +5602,7 @@ defmodule Corundum.Compiler do
     }
 
     # `return` in a lambda ends the lambda, not the method it's written in
-    bctx = if lambda?, do: %{bctx | ret_tag: Corundum.Fresh.tag("lret"), ret_self: false, mconv: nil}, else: bctx
+    bctx = if lambda?, do: %{bctx | ret_tag: Corundum.Fresh.tag("lret"), ret_self: false, ret_init: false, mconv: nil}, else: bctx
 
     # variables handed back after the body (the box, mutated parameters) must see
     # writes in a trailing `if`'s branches, which tail position drops
@@ -5707,7 +5765,9 @@ defmodule Corundum.Compiler do
       if tag != nil and flag?({:break, tag}) and is_list(aq) and
            Enum.all?(m.inout, &(&1 >= -length(aq) and &1 < length(aq))) do
         rt = tmp()
-        {pre, aq, kw, bq} = once(aq, kw, bq)
+        # (not the block, which a break doesn't need: it may refer to the slot
+        # of the variables it changes, made right before the call)
+        {pre, aq, kw, _} = once(aq, kw, nil)
         {[quote(do: unquote(rt) = unquote(rq)) | pre], rt, aq, kw, bq, {rt, Enum.map(m.inout, &Enum.at(aq, &1))}}
       else
         {[], rq, aq, kw, bq, nil}

@@ -24,7 +24,7 @@ defmodule Corundum.Loader do
   @patch_suffix " (corundum patch)"
   @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
-              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "to_set" => "set",
+              "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "copy_stream" => "io/copy_stream", "lazy" => "lazy", "to_set" => "set",
               "ObjectSpace" => "corundum/object_space", "Marshal" => "corundum/marshal",
               "caller_locations" => "corundum/backtrace", "caller" => "corundum/backtrace"}
 
@@ -294,7 +294,7 @@ defmodule Corundum.Loader do
     if decls == [] do
       {stmts, seen}
     else
-      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, {%{}, %{}}), statement_uses(stmts, 0))
+      autoload_fix(stmts, decls, %{}, file, load_path, seen, mentioned_consts(stmts, {%{}, %{}}), main_uses(stmts))
     end
   end
 
@@ -465,6 +465,38 @@ defmodule Corundum.Loader do
   defp statement_uses(stmts, at) do
     for {st, j} <- Enum.with_index(stmts, at), uses = load_time_uses([st]), uses != %{}, do: {:uses, uses, j}
   end
+
+  # The program's own statements: the first that names a library (`ActiveJob`)
+  # needs what the later ones name of it too. A method it calls may use that
+  # already, which can't be seen from here: `AddJob.perform_later` reads
+  # ActiveJob::Arguments, which a line further down names.
+  defp main_uses(stmts) do
+    own = for {:uses, uses, j} <- statement_uses(stmts, 0), do: {uses, j, own_statement?(Enum.at(stmts, j))}
+
+    {all, _} =
+      Enum.map_reduce(own, MapSet.new(), fn
+        {uses, j, false}, seen ->
+          {{:uses, uses, j}, seen}
+
+        {uses, j, true}, seen ->
+          new = MapSet.difference(roots(uses), seen)
+          later = for {u, k, true} <- own, k > j, do: of_roots(u, new)
+          {{:uses, Enum.reduce(later, uses, &Map.merge(&1, &2, fn _, a, b -> MapSet.union(a, b) end)), j}, MapSet.union(seen, new)}
+      end)
+
+    all
+  end
+
+  defp own_statement?(st), do: is_integer(st["line"]) and st["line"] < @line_unit
+
+  defp roots(uses), do: for({c, ms} <- uses, {prefix, _} <- ms, into: MapSet.new(), do: use_root(c, prefix))
+
+  defp of_roots(uses, roots) do
+    for {c, ms} <- uses, ms = MapSet.filter(ms, fn {prefix, _} -> MapSet.member?(roots, use_root(c, prefix)) end), MapSet.size(ms) > 0, into: %{}, do: {c, ms}
+  end
+
+  defp use_root(c, nil), do: c
+  defp use_root(_, prefix), do: prefix |> String.split("::", trim: true) |> hd()
 
   # A::B::C -> A, A::B, A::B::C
   defp const_prefixes("::" <> name), do: const_prefixes(name)
@@ -1058,6 +1090,12 @@ defmodule Corundum.Loader do
   defp mentioned_names(%{"type" => "call_node", "receiver" => nil, "name" => n} = node, acc) when n in ["caller", "caller_locations"],
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, n))
 
+  defp mentioned_names(%{"type" => "call_node", "receiver" => %{"name" => "IO"}, "name" => "copy_stream"} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "copy_stream"))
+
+  defp mentioned_names(%{"type" => "call_node", "receiver" => %{}, "name" => "lazy", "arguments" => nil} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "lazy"))
+
   # `Thread.each_caller_location { |loc| }` (ActionDispatch's route source locations)
   defp mentioned_names(%{"type" => "call_node", "name" => "each_caller_location"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "caller_locations"))
@@ -1284,7 +1322,8 @@ defmodule Corundum.Loader do
 
   defp gem_version(path) do
     # (…/lib/ruby/gems/4.0.0/gems/rack-3.2.4/lib/rack.rb: the last "gems")
-    dir = path |> String.split("/gems/") |> List.last() |> String.split("/") |> hd()
+    # (a match, not a split: GEM_PATH=/x/gems gives /x/gems/gems/rack-3.2.4)
+    dir = case Regex.run(~r{^.*/gems/([^/]+)/}, path) do [_, d] -> d; nil -> "" end
 
     case Regex.run(~r/-(\d+(?:\.\d+)*)(?:-[^-]+)?$/, dir) do
       [_, v] -> v |> String.split(".") |> Enum.map(&String.to_integer/1)

@@ -1,0 +1,10 @@
+"hello"
+true
+"ell"
+"/ab/cd/abcdef"
+ActiveStorage::IntegrityError
+false
+false
+ActiveStorage::FileNotFoundError
+"image/png"
+"image/gif"

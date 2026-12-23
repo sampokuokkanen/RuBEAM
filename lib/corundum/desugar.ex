@@ -46,6 +46,14 @@ defmodule Corundum.Desugar do
     run(%{"type" => if(t == "call_or_write_node", do: "or_node", else: "and_node"), "left" => read, "right" => setter_value(write), "line" => l})
   end
 
+  # `yield source = self.source.dup` -> `source = …; yield source`: the variable
+  # is there after the call, with what the block changed of it
+  def run(%{"type" => "yield_node", "arguments" => %{"arguments" => [%{"type" => "local_variable_write_node", "name" => v} = w | rest]} = a} = n) do
+    l = n["line"]
+    y = %{n | "arguments" => %{a | "arguments" => [%{"type" => "local_variable_read_node", "name" => v, "line" => l} | rest]}}
+    run(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [w, y]}})
+  end
+
   # `self.select_values |= fields` -> `self.select_values = select_values | fields`,
   # for the same receivers: the setter's write then reaches self (the general
   # path stored the value back into a temporary)

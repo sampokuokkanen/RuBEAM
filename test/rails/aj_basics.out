@@ -1,0 +1,27 @@
+before [1, 2]
+sum 3
+after
+before [1, 2, {times: 3}]
+sum 9
+after
+before [3, 4]
+sum 7
+after
+hello 7 Person Date 2026-12-23
+discarded: bad [:bad] true
+discard of FlakyJob, ArgumentError, 1
+rescued: key
+fine
+"low"
+[1, {"_aj_serialized" => "ActiveJob::Serializers::SymbolSerializer", "value" => "x"}, {"k" => [1.5], "_aj_ruby2_keywords" => []}]
+"AddJob"
+true
+[{a: [1, nil]}, 2.5]
+ActiveJob::SerializationError
+1
+"high"
+5
+[5, 6]
+"gid://corundum/Person/9"
+9
+URI::GID

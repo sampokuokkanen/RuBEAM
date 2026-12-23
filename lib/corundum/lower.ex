@@ -1331,6 +1331,11 @@ defmodule Corundum.Lower do
     end
   end
 
+  # `ruby2_keywords def x(*args)`: the def (it was dropped with the hint)
+  defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]}}, owner)
+       when m in ~w(silence_redefinition_of_method ruby2_keywords),
+       do: body_stmt(d, owner)
+
   # CRuby warning suppression around redefinitions: redefinition is ordered
   # at compile time here (see Namespaces.aliases), nothing to silence
   defp body_stmt2(%{"type" => "call_node", "receiver" => nil, "name" => m}, _owner)

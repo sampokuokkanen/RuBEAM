@@ -815,6 +815,11 @@ defmodule Corundum.Compiler.Namespaces do
     |> Enum.map(&Map.delete(&1, "__mixin"))
   end
 
+  defp defines?(%{"type" => t}) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: true
+  defp defines?(%{} = n), do: n |> Map.values() |> Enum.any?(&defines?/1)
+  defp defines?(l) when is_list(l), do: Enum.any?(l, &defines?/1)
+  defp defines?(_), do: false
+
   # core modules: nothing to copy (the class defines the methods), but is_a? sees them
   defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
 
@@ -1178,6 +1183,13 @@ defmodule Corundum.Compiler.Namespaces do
           # (resolved with the mixin table, see expand_includes)
           %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} ->
             {[%{"type" => "__module_include", "mods" => mods, "__lex" => lex, "__mixin" => true} | defs], hoisted}
+
+          # `begin … rescue … end` around state (ActiveStorage tries a digest): run
+          # when the body runs; with definitions inside it's refused below
+          %{"type" => "begin_node"} = st ->
+            if defines?(st),
+              do: raise(Unsupported, message: "a definition in begin … end in a module body (line #{st["line"]}): move it out", line: st["line"]),
+              else: {defs, hoisted ++ [module_stmt(st, lex)]}
 
           # module-level state, set when the body runs: `@x = …`, `@@x = …`
           %{"type" => t} = st
