@@ -1566,6 +1566,37 @@ defmodule Corundum.Runtime do
     end
   end
 
+  @doc """
+  A sealed read of a Hash that came from constant `name` (`MIME_TYPES.fetch(ext,
+  nil)`): through the constant's map when it has one and `r` is still its value,
+  else as any core call. Rack::Mime.mime_type scanned 650 pairs: 5.2 µs.
+  """
+  def const_hash(main, name, r, ma, nm, args, env) do
+    with {:hash, pairs} <- r,
+         {:ok, v} <- const_hash_read(const_hash_index(main, name, r) || pairs, ma, args) do
+      v
+    else
+      _ -> core_call(r, ma, nm, args, nil, env)
+    end
+  end
+
+  defp const_hash_index(main, name, r) do
+    case :persistent_term.get({main, :hidx, name}, nil) do
+      nil -> nil
+      m -> if :persistent_term.get({main, name}, nil) === r, do: m
+    end
+  end
+
+  defp const_hash_read(m, :"[]", [k]) when is_map(m), do: {:ok, Map.get(m, k)}
+  defp const_hash_read(m, :fetch, [k]) when is_map(m), do: (case m do %{^k => v} -> {:ok, v}; _ -> :raise end)
+  defp const_hash_read(m, :fetch, [k, d]) when is_map(m), do: {:ok, Map.get(m, k, d)}
+  defp const_hash_read(m, q, [k]) when is_map(m) and q in [:key?, :has_key?, :include?, :member?], do: {:ok, is_map_key(m, k)}
+  defp const_hash_read(p, :"[]", [k]), do: {:ok, (case List.keyfind(p, k, 0) do {_, v} -> v; nil -> nil end)}
+  defp const_hash_read(p, :fetch, [k]), do: (case List.keyfind(p, k, 0) do {_, v} -> {:ok, v}; nil -> :raise end)
+  defp const_hash_read(p, :fetch, [k, d]), do: {:ok, (case List.keyfind(p, k, 0) do {_, v} -> v; nil -> d end)}
+  defp const_hash_read(p, q, [k]) when q in [:key?, :has_key?, :include?, :member?], do: {:ok, List.keymember?(p, k, 0)}
+  defp const_hash_read(_, _, _), do: :other
+
   @doc "`CONST[key]` of a constant that is a Hash with no default (its pairs)"
   def const_aref(main, name, pairs, k) do
     case :persistent_term.get({main, :hidx, name}, nil) do
