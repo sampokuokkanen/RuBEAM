@@ -3,6 +3,7 @@
 Times against CRuby with YJIT, and what was done to get there. How to measure is in [AGENTS.md](../AGENTS.md).
 
 - [The numbers](#the-numbers)
+- [Against Puma and Falcon](#against-puma-and-falcon)
 - [Queries and records](#queries-and-records)
 - [Views and tags](#views-and-tags)
 - [Requests, events and logging](#requests-events-and-logging)
@@ -32,6 +33,35 @@ from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
 (controller, view, output buffer) read and write their state in the process dictionary. What's
 been done so far is below, by subject. Each entry gives the times of its own day, so older ones start higher.
+
+## Against Puma and Falcon
+
+`zsh bench/rails/servers.sh` serves the same app from Corundum's server, Puma 6.5 and Falcon 0.57
+(CRuby 4.0.10 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
+Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
+of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own included:
+
+| | Corundum | Puma | Falcon |
+|---|---:|---:|---:|
+| `/posts`, 1 connection | 1,415 | 3,337 | 3,022 |
+| `/posts`, 32 connections | 8,816 (7 ms) | 12,492 (24 ms) | 13,298 (7 ms) |
+| `/posts`, 256 connections | 6,645 (107 ms) | 12,459 (86 ms) | 13,786 (52 ms) |
+| `/posts/3`, 32 connections | 10,512 (6 ms) | 14,697 (21 ms) | 16,134 (5 ms) |
+| 50 ms of waiting, 256 connections | 4,750 (53 ms) | 393 (1.9 s) | 4,701 (56 ms) |
+| `/posts`, 32, while 2 others compute | 7,098 (10 ms) | 9,600 (84 ms) | 10,142 (8 ms) |
+| `/posts`, 32, while 8 others compute | 4,921 (17 ms) | 1,701 (124 ms) | 127 (535 ms) |
+| memory after the load | 649 MB | 775 MB | 850 MB |
+
+- **Plain pages:** Puma and Falcon answer 1.4-1.5 times as many requests with 32 connections, and
+  about twice as many with 1 or 256. Why Corundum drops from 32 connections to 256 isn't known yet.
+- **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
+- **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
+  so 8 computing requests can hold all 8 of its processes; with 2 it does well. The computing is
+  200 ms by the clock, so Corundum's requests compute less in that time than the others' do.
+- **Database connections** (`pool:`): Corundum is one process, so Rails' default of 5 is for all its
+  cores, where Puma and Falcon have 5 in each process. With 16, `/posts` went from 5,270-7,249 to
+  8,304-8,584 requests/s, `/posts/3` from 6,092-7,741 to 9,771-9,815 (two rounds). Set it to about twice
+  the number of cores. The table has 16.
 
 ## Queries and records
 
