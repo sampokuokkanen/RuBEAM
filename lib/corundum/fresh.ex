@@ -41,6 +41,19 @@ defmodule Corundum.Fresh do
     "#{scope}_#{n}"
   end
 
+  @doc """
+  An id for a local variable of the code being generated: just the number, so
+  that classes share the names. A name is an atom, which the VM keeps for good,
+  a million at most: with the class in them, the temporaries were nine tenths of
+  the 912,000 that compiling ActiveRecord and Action Pack took.
+  """
+  def local do
+    {scope, n} = Process.get(@scope, {"0", 0})
+    Process.put(@scope, {scope, n + 1})
+    # (made outside any class: it may end up inside one, next to its own)
+    if scope == "0", do: "0_#{n}", else: n
+  end
+
   @doc "Runs `fun`, which generates the code of `unit` (a class, an eval'd module)"
   def scoped(unit, fun) do
     # (not the name itself: an atom has 255 characters at most)

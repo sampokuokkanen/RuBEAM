@@ -1939,7 +1939,7 @@ defmodule Corundum.Compiler do
   defp self_var, do: Macro.var(:rb_self, nil)
   defp blk_var, do: Macro.var(:rb_blk, nil)
   # (Macro.unique_var numbers its variables from the VM, differently each time)
-  defp tmp, do: Macro.var(:"t#{Corundum.Fresh.id()}", nil)
+  defp tmp, do: Macro.var(:"t#{Corundum.Fresh.local()}", nil)
 
   defp tup([a, b]), do: {a, b}
   defp tup(list), do: {:{}, [], list}
@@ -4554,7 +4554,7 @@ defmodule Corundum.Compiler do
     names = written |> MapSet.union(assigned(ens)) |> threadable(ctx)
     {pre, ctx} = prebind(names, ctx)
     saved = written |> threadable(ctx)
-    slot = if saved != [], do: Macro.var(:"eslot_#{Corundum.Fresh.id()}", nil)
+    slot = if saved != [], do: Macro.var(:"eslot_#{Corundum.Fresh.local()}", nil)
     bctx = if slot, do: %{ctx | rbox: [{slot, saved, false} | ctx.rbox]}, else: ctx
     {body, _} = c_begin(main, bctx)
 
@@ -4637,7 +4637,7 @@ defmodule Corundum.Compiler do
       # are what the rescue clause sees, as in Ruby: saved at each write
       body_names = MapSet.intersection(assigned(n["statements"]), MapSet.new(names)) |> MapSet.to_list() |> Enum.sort()
       self? = (ctx.mut? or ctx.init?) and ctx.kind == :instance and MapSet.member?(assigned(n["statements"]), "__self__")
-      slot = if clauses != [] and (body_names != [] or self?), do: Macro.var(:"rslot_#{Corundum.Fresh.id()}", nil)
+      slot = if clauses != [] and (body_names != [] or self?), do: Macro.var(:"rslot_#{Corundum.Fresh.local()}", nil)
       bctx0 = if slot, do: %{ctx | rbox: [{slot, body_names, self?} | ctx.rbox]}, else: ctx
 
       {body, bctx} = c_seq(n["statements"], bctx0, false)
@@ -4968,7 +4968,7 @@ defmodule Corundum.Compiler do
 
     # outer variables (and self) the block rebinds: boxed for the call (see with_break)
     names = boxed_names(b, ctx)
-    box = if names != [], do: {Macro.var(:"box_#{Corundum.Fresh.id()}", nil), names}
+    box = if names != [], do: {Macro.var(:"box_#{Corundum.Fresh.local()}", nil), names}
 
     if box, do: Process.put({:corundum_box, tag}, box)
     if box != nil and b["__self_call"] == true and "__self__" in names, do: Process.put({:corundum_box_self, tag}, true)
