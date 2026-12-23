@@ -1,0 +1,63 @@
+belongs_to
+  SQL SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+  SQL SELECT "users".* FROM "users" WHERE "users"."id" IN (?, ?)
+["ann", "bob", "bob"]
+has_many
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?, ?, ?)
+[["ann0"], ["bob0", "bob1"], []]
+nested
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?, ?, ?)
+  SQL SELECT "comments".* FROM "comments" WHERE "comments"."post_id" IN (?, ?, ?)
+  SQL SELECT "users".* FROM "users" WHERE "users"."id" IN (?, ?, ?)
+[[["ann", "bob", "cy"]], [["ann", "bob", "cy"], ["ann", "bob", "cy"]], []]
+has_one as
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC
+  SQL SELECT "notes".* FROM "notes" WHERE "notes"."record_type" = ? AND "notes"."record_id" IN (?, ?, ?)
+["n ann", "n bob", "n cy"]
+polymorphic
+  SQL SELECT "notes".* FROM "notes" ORDER BY "notes"."id" ASC
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."id" IN (?, ?, ?)
+  SQL SELECT "users".* FROM "users" WHERE "users"."id" IN (?, ?, ?)
+["Post", "Post", "Post", "User", "User", "User"]
+through
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?, ?, ?)
+  SQL SELECT "comments".* FROM "comments" WHERE "comments"."post_id" IN (?, ?, ?)
+[3, 6, 0]
+  SQL SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+  SQL SELECT "comments".* FROM "comments" WHERE "comments"."post_id" IN (?, ?, ?)
+  SQL SELECT "users".* FROM "users" WHERE "users"."id" IN (?, ?, ?)
+[["ann", "bob", "cy"], ["ann", "bob", "cy"], ["ann", "bob", "cy"]]
+two
+  SQL SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+  SQL SELECT "users".* FROM "users" WHERE "users"."id" IN (?, ?)
+  SQL SELECT "notes".* FROM "notes" WHERE "notes"."record_type" = ? AND "notes"."record_id" IN (?, ?, ?)
+[["ann", ["note ann0"]], ["bob", ["note bob0"]], ["bob", ["note bob1"]]]
+preload on records
+  SQL SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
+  SQL SELECT "users".* FROM "users" WHERE "users"."id" IN (?, ?)
+["ann", "bob", "bob"]
+missing
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" IN (?, ?, ?) ORDER BY "posts"."id" DESC
+["ann0", "bob1", nil]
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" DESC LIMIT ?
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" = ? ORDER BY "posts"."id" DESC
+nil
+false
+true
+  SQL SELECT "notes".* FROM "notes" WHERE "notes"."record_type" = ? ORDER BY "notes"."id" ASC LIMIT ?
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC
+  SQL SELECT "notes".* FROM "notes" WHERE "notes"."record_type" = ? AND "notes"."record_id" IN (?, ?, ?)
+[[false, true], [true, false], [true, false]]
+scopes
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC LIMIT ?
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" = ? ORDER BY "posts"."id" DESC LIMIT ?
+  SQL SELECT "users".* FROM "users" ORDER BY "users"."id" ASC LIMIT ? OFFSET ?
+  SQL SELECT "posts".* FROM "posts" WHERE "posts"."user_id" = ? ORDER BY "posts"."id" DESC LIMIT ?
+"ann0"
+"bob1"
+"SELECT \"users\".* FROM \"users\" WHERE \"users\".\"n\" = 'bob'"
+"SELECT \"users\".* FROM \"users\" ORDER BY \"users\".\"id\" DESC"

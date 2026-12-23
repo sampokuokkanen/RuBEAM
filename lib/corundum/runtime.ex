@@ -227,6 +227,8 @@ defmodule Corundum.Runtime do
   def obj_value_mcall(%Obj{mod: m} = r, fun, _ma, _name, args, kw, blk, _pos, _mut?, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
 
   # (Hash#[] and Array#[] can't be redefined: Corundum.Sealed)
+  def obj_value_mcall({:io, _} = r, _fun, :read, name, [_, _] = args, kw, blk, pos, _mut?, env), do: mcall(env, r, name, args, kw, blk, pos)
+
   def obj_value_mcall({:hash, p} = r, _fun, :"[]", _, [k] = args, nil, nil, pos, _mut?, _env) do
     v =
       case List.keyfind(p, k, 0) do
@@ -514,6 +516,17 @@ defmodule Corundum.Runtime do
       {:plain, mod, f} -> {apply(mod, f, [r, args, kw, blk]), r, outs(pos, args)}
       :none -> {I.no_user_method(r, name, args, kw, blk, env), r, outs(pos, args)}
       _ -> {call(env, r, name, args, kw, blk), r, outs(pos, args)}
+    end
+  end
+
+  # `file.read(n, buffer)` fills the buffer. (The position is in the table when
+  # StringIO is loaded, whose `read` does; Builtins raises otherwise)
+  def mcall(env, {:io, _} = r, "read", [n, buf], _kw, _blk, pos) when buf != nil do
+    if 1 in pos do
+      out = call(env, r, "read", [n], nil, nil)
+      {out, r, outs(pos, [n, out || ""])}
+    else
+      {call(env, r, "read", [n, buf], nil, nil), r, outs(pos, [n, buf])}
     end
   end
 

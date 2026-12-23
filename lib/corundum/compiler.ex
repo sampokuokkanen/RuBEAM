@@ -2832,6 +2832,8 @@ defmodule Corundum.Compiler do
   # ===================================================================
 
   defp c(nil, ctx), do: {nil, ctx}
+  # evaluated already (see hold_receiver)
+  defp c(%{"__held" => t}, ctx), do: {t, ctx}
 
   # (a yield passing variables is wrapped further in, see __yb_yield)
   defp c(%{"__sync" => %{} = sync} = n, ctx)
@@ -3970,7 +3972,9 @@ defmodule Corundum.Compiler do
     inout? = (ctx.mut[ctx.method] || %{inout: []}).inout != [] and not ctx.init?
     own = ctx.kind in [:instance, :class] && own_def(ctx)
     ps = own && own["parameters"]
-    ps = if ps && (inout? or (all_named?(ps) and rebinds_params?(own, ps))), do: ps, else: nil
+    # (nor would the arguments as they came have the defaults of those not given)
+    defaults? = ps != nil and ((ps["optionals"] || []) != [] or Enum.any?(ps["keywords"] || [], &(&1["type"] == "optional_keyword_parameter_node")))
+    ps = if ps && (inout? or (all_named?(ps) and (defaults? or rebinds_params?(own, ps)))), do: ps, else: nil
 
     case ps && Namespaces.forwarded_args(ps) do
       {args, _} when is_list(args) and args != [] ->
@@ -4015,56 +4019,13 @@ defmodule Corundum.Compiler do
 
   defp node("index_or_write_node", n, ctx), do: c_index_write(n, ctx, :or)
 
-  defp node("call_operator_write_node", n, ctx) do
-    {r, ctx} = c(n["receiver"], ctx)
-    {rhs, ctx} = c(n["value"], ctx)
-    cur = tmp()
-    val = tmp()
-
-    {upd, ctx} =
-      rebind_receiver(n["receiver"], n["write_name"], quote(do: RT.mutating(env(), unquote(r), unquote(n["write_name"]), [unquote(val)], nil, nil)), n, ctx)
-
-    {block([
-       quote(do: unquote(cur) = RT.call(env(), unquote(r), unquote(n["read_name"]), [], nil, nil)),
-       quote(do: unquote(val) = RT.op(env(), unquote(n["binary_operator"]), unquote(cur), unquote(rhs))),
-       upd,
-       val
-     ]), ctx}
-  end
+  defp node("call_operator_write_node", n, ctx), do: hold_receiver(n, ctx, true, &c_call_op_write/2)
 
   # `app.config.action_controller.assets_dir ||= x` (`&&=`): the reader, then
   # the writer only when the value is (isn't) nil or false. The receiver is
   # evaluated once, as in Ruby.
-  defp node(t, n, ctx) when t in ["call_or_write_node", "call_and_write_node"] do
-    {r, ctx} = c(n["receiver"], ctx)
-    {rhs, ctx} = c(n["value"], ctx)
-    rv = tmp()
-    cur = tmp()
-    ret = tmp()
-
-    # the branch gives {value, receiver, kind}, bound outside it: the
-    # receiver's write-back can't rebind a variable inside a case
-    write =
-      quote do
-        val = unquote(rhs)
-        {_, new, kind} = RT.mutating(env(), unquote(rv), unquote(n["write_name"]), [val], nil, nil)
-        {val, new, kind}
-      end
-
-    keep = quote(do: {unquote(cur), unquote(rv), :same})
-    mut = if t == "call_or_write_node",
-      do: quote(do: if(unquote(cur), do: unquote(keep), else: unquote(write))),
-      else: quote(do: if(unquote(cur), do: unquote(write), else: unquote(keep)))
-
-    {upd, ctx} = rebind_receiver(n["receiver"], n["write_name"], mut, n, ctx, ret)
-
-    {block([
-       quote(do: unquote(rv) = unquote(r)),
-       quote(do: unquote(cur) = RT.call(env(), unquote(rv), unquote(n["read_name"]), [], nil, nil)),
-       upd,
-       ret
-     ]), ctx}
-  end
+  defp node(t, n, ctx) when t in ["call_or_write_node", "call_and_write_node"],
+    do: hold_receiver(n, ctx, false, &c_call_or_write/2)
 
   defp node(t, n, _ctx), do: unsupported(n, "#{t}")
 
@@ -5386,6 +5347,12 @@ defmodule Corundum.Compiler do
   defp self_block?(body, ctx),
     do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body))) and not calls_super?(body)
 
+  # a lambda made in a class method is kept, and may run on another self that has
+  # the class's methods too: has_one_attached's `-> { where(name: name) }` runs on
+  # a relation. As one in a class body, it's compiled for both
+  defp made_to_keep(%{kind: :class} = ctx, true), do: %{ctx | method: nil}
+  defp made_to_keep(ctx, _), do: ctx
+
   # (a nested block's self is ours: `draw { 3.times { |i| resources … } }`)
   defp unresolved_within?(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: false
   defp unresolved_within?(%{"type" => "call_node", "receiver" => nil, "name" => name} = n, ctx),
@@ -5404,6 +5371,8 @@ defmodule Corundum.Compiler do
   defp self_state?(%{"type" => t}) when t in ~w(def_node class_node module_node singleton_class_node), do: false
   defp self_state?(%{"type" => t}) when t in ~w(instance_variable_read_node instance_variable_write_node instance_variable_or_write_node
                                                  instance_variable_operator_write_node instance_variable_and_write_node self_node), do: true
+  # (`proc { instance_exec(&scope) }`: on whatever self the proc is run with)
+  defp self_state?(%{"type" => "call_node", "receiver" => nil, "name" => n}) when n in ["instance_exec", "instance_eval"], do: true
   defp self_state?(%{} = n), do: n |> Types.children() |> Enum.any?(&self_state?/1)
   defp self_state?(list) when is_list(list), do: Enum.any?(list, &self_state?/1)
   defp self_state?(_), do: false
@@ -5714,8 +5683,8 @@ defmodule Corundum.Compiler do
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter
-      self_block?(b["body"], ctx) ->
-        sf = self_block_fun(b, bind, args, bctx, lambda?)
+      self_block?(b["body"], made_to_keep(ctx, lambda?)) ->
+        sf = self_block_fun(b, bind, args, made_to_keep(bctx, lambda?), lambda?)
         {quote(do: %Corundum.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(sf)}}), ctx}
 
       lambda? ->
@@ -5727,9 +5696,120 @@ defmodule Corundum.Compiler do
   end
 
   # --- sends ---------------------------------------------------------------
+  defp c_call_op_write(n, ctx) do
+    {r, ctx} = c(n["receiver"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    cur = tmp()
+    val = tmp()
+
+    {upd, ctx} =
+      rebind_receiver(n["receiver"], n["write_name"], quote(do: RT.mutating(env(), unquote(r), unquote(n["write_name"]), [unquote(val)], nil, nil)), n, ctx)
+
+    {block([
+       quote(do: unquote(cur) = RT.call(env(), unquote(r), unquote(n["read_name"]), [], nil, nil)),
+       quote(do: unquote(val) = RT.op(env(), unquote(n["binary_operator"]), unquote(cur), unquote(rhs))),
+       upd,
+       val
+     ]), ctx}
+  end
+
+  defp c_call_or_write(%{"type" => t} = n, ctx) do
+    {r, ctx} = c(n["receiver"], ctx)
+    {rhs, ctx} = c(n["value"], ctx)
+    rv = tmp()
+    cur = tmp()
+    ret = tmp()
+
+    # the branch gives {value, receiver, kind}, bound outside it: the
+    # receiver's write-back can't rebind a variable inside a case
+    write =
+      quote do
+        val = unquote(rhs)
+        {_, new, kind} = RT.mutating(env(), unquote(rv), unquote(n["write_name"]), [val], nil, nil)
+        {val, new, kind}
+      end
+
+    keep = quote(do: {unquote(cur), unquote(rv), :same})
+    mut = if t == "call_or_write_node",
+      do: quote(do: if(unquote(cur), do: unquote(keep), else: unquote(write))),
+      else: quote(do: if(unquote(cur), do: unquote(write), else: unquote(keep)))
+
+    {upd, ctx} = rebind_receiver(n["receiver"], n["write_name"], mut, n, ctx, ret)
+
+    {block([
+       quote(do: unquote(rv) = unquote(r)),
+       quote(do: unquote(cur) = RT.call(env(), unquote(rv), unquote(n["read_name"]), [], nil, nil)),
+       upd,
+       ret
+     ]), ctx}
+  end
+
   # Call of a mutating method (Swift-style): the callee returns
   # {value, new_receiver, [inout args]}; rebind the receiver and argument variables.
   defp c_mut_call(n, ctx) do
+    if n["__recv"] == nil and (ctx.mut[n["name"]].self or String.ends_with?(n["name"], "=")),
+      do: hold_receiver(n, ctx, false, &c_mut_call_held/2),
+      else: c_mut_call_held(n, ctx)
+  end
+
+  # `User.first.post.touch`: the changed post goes back through `User.first`,
+  # which must not run again (it's a query; `queue.shift.name.size` would shift
+  # twice). What the chain starts with is evaluated once, into temporaries that
+  # the write-back uses too. `own?`: the receiver itself as well, for the forms
+  # that use it twice (`x.first.n += 1`)
+  defp hold_receiver(n, ctx, own?, fun) do
+    r = n["receiver"]
+
+    {pre, r2, ctx} =
+      cond do
+        not match?(%{"type" => "call_node"}, r) or changes_root?(n, r) -> {[], r, ctx}
+        own? -> hold(r, ctx)
+        true -> hold_inner(r, ctx)
+      end
+
+    {q, ctx} = fun.(if(pre == [], do: n, else: Map.put(n, "receiver", r2)), ctx)
+    {if(pre == [], do: q, else: block(pre ++ [q])), ctx}
+  end
+
+  defp hold(%{"type" => "call_node"} = r, ctx) do
+    {pre, r, ctx} = hold_inner(r, ctx)
+    {q, ctx} = c(r, ctx)
+    t = tmp()
+    {pre ++ [quote(do: unquote(t) = unquote(q))], Map.put(r, "__held", t), ctx}
+  end
+
+  defp hold_inner(%{"receiver" => %{"type" => "call_node"} = inner} = r, ctx) do
+    if (through_reader?(r) or index_through_reader?(r)) and not Corundum.Mutation.fresh_value?(r) do
+      {pre, inner, ctx} = hold(inner, ctx)
+      {pre, Map.put(r, "receiver", inner), ctx}
+    else
+      {[], r, ctx}
+    end
+  end
+
+  defp hold_inner(r, ctx), do: {[], r, ctx}
+
+  # `u.post.tags.each { u.post.name << "x" }`: the block or an argument changes
+  # what the chain starts from, so it's read again for the write-back
+  defp changes_root?(n, r) do
+    rest = [n["arguments"], n["block"], n["value"]]
+
+    case chain_root(r) do
+      %{"type" => "local_variable_read_node", "name" => l} -> Enum.any?(rest, &(&1 != nil and MapSet.member?(assigned(&1), l)))
+      %{"type" => "instance_variable_read_node", "name" => iv} -> mentions_name?(rest, iv)
+      _ -> false
+    end
+  end
+
+  defp chain_root(%{"type" => "call_node", "receiver" => r}), do: chain_root(r)
+  defp chain_root(r), do: r
+
+  defp mentions_name?(%{"name" => iv}, iv), do: true
+  defp mentions_name?(%{} = n, iv), do: Enum.any?(n, fn {_, x} -> (is_map(x) or is_list(x)) and mentions_name?(x, iv) end)
+  defp mentions_name?(l, iv) when is_list(l), do: Enum.any?(l, &mentions_name?(&1, iv))
+  defp mentions_name?(_, _), do: false
+
+  defp c_mut_call_held(n, ctx) do
     name = n["name"]
     m = ctx.mut[name]
     {aq, kw, ctx} = c_args(if(n["receiver"] == nil, do: pass_vecs(n, ctx), else: n["arguments"]), ctx)
@@ -7141,7 +7221,9 @@ defmodule Corundum.Compiler do
      end, ctx}
   end
 
-  defp c_mutating_cow(%{"name" => s} = n, ctx) when s in ["send", "public_send", "__send__"] do
+  defp c_mutating_cow(n, ctx), do: hold_receiver(n, ctx, false, &c_mutating_cow_held/2)
+
+  defp c_mutating_cow_held(%{"name" => s} = n, ctx) when s in ["send", "public_send", "__send__"] do
     args = (n["arguments"] || %{})["arguments"] || []
     # arguments the target method may update, rebound after the call
     rebound =
@@ -7173,7 +7255,7 @@ defmodule Corundum.Compiler do
     end
   end
 
-  defp c_mutating_cow(n, ctx), do: c_mutating_cow_plain(n, ctx)
+  defp c_mutating_cow_held(n, ctx), do: c_mutating_cow_plain(n, ctx)
 
   defp c_mutating_cow_plain(n, ctx) do
     {rq, ctx} = c(n["receiver"], ctx)
@@ -7513,7 +7595,9 @@ defmodule Corundum.Compiler do
 
   defp c_index_write_cow(n, ctx, op), do: c_index_write_cow2(n, ctx, op)
 
-  defp c_index_write_cow2(n, ctx, op) do
+  defp c_index_write_cow2(n, ctx, op), do: hold_receiver(n, ctx, true, &c_index_write_cow3(&1, &2, op))
+
+  defp c_index_write_cow3(n, ctx, op) do
     {r, ctx} = c(n["receiver"], ctx)
     {aq, _, ctx} = c_args(n["arguments"], ctx)
     {rhs, ctx} = c(n["value"], ctx)

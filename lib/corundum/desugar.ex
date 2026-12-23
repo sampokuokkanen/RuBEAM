@@ -71,17 +71,33 @@ defmodule Corundum.Desugar do
 
   # `(h[k] ||= []) << x` -> `h[k] ||= []; h[k] << x`: the element is read again
   # through the variable, so the change goes back into h (the value `||=`
-  # returned is a copy). For a variable or Thread.current, and a plain key.
+  # returned is a copy). For a variable or Thread.current.
   def run(%{"type" => "call_node", "line" => l,
             "receiver" => %{"type" => "parentheses_node",
                             "body" => %{"body" => [%{"type" => "index_or_write_node", "receiver" => r, "arguments" => %{"arguments" => [k]} = args} = orw]}}} = n)
       when is_map(r) and is_map(k) do
-    if index_root?(r) and Corundum.Mutation.plain_key?(k) do
-      elem = %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => l}
-      run(%{"type" => "parentheses_node", "line" => l,
-            "body" => %{"type" => "statements_node", "line" => l, "body" => [orw, Map.put(n, "receiver", elem)]}})
-    else
-      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    elem = fn args -> %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => l} end
+
+    cond do
+      not index_root?(r) ->
+        Map.new(n, fn {k, v} -> {k, run(v)} end)
+
+      Corundum.Mutation.plain_key?(k) ->
+        run(%{"type" => "parentheses_node", "line" => l,
+              "body" => %{"type" => "statements_node", "line" => l, "body" => [orw, Map.put(n, "receiver", elem.(args))]}})
+
+      # `(h[key_of(x)] ||= []) << x`: the key is computed once
+      k["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"] ->
+        var = "__index_key_#{l}"
+        args = %{args | "arguments" => [%{"type" => "local_variable_read_node", "name" => var, "depth" => 0, "line" => l}]}
+
+        run(%{"type" => "parentheses_node", "line" => l,
+              "body" => %{"type" => "statements_node", "line" => l,
+                          "body" => [%{"type" => "local_variable_write_node", "name" => var, "depth" => 0, "value" => k, "line" => l},
+                                     %{orw | "arguments" => args}, Map.put(n, "receiver", elem.(args))]}})
+
+      true ->
+        Map.new(n, fn {k, v} -> {k, run(v)} end)
     end
   end
 

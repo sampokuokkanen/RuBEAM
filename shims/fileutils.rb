@@ -27,9 +27,14 @@ module FileUtils
     end
   end
 
+  def self.remove_entry(path, force = false)
+    raise Errno::ENOENT, path.to_s unless force || File.exist?(path.to_s) || File.symlink?(path.to_s)
+    rm_rf(path)
+  end
+
   def self.mv(from, to, **_options) = File.rename(from.to_s, File.directory?(to.to_s) ? File.join(to.to_s, File.basename(from.to_s)) : to.to_s)
 
-  def self.copy_file(*args) = raise(NotImplementedError, "FileUtils has only mkdir_p, rm_rf and mv in Corundum so far")
+  def self.copy_file(*args) = raise(NotImplementedError, "FileUtils has only mkdir_p, rm_rf, remove_entry and mv in Corundum so far")
   def self.cp(*args) = copy_file
   def self.touch(*args) = copy_file
 end

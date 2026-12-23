@@ -466,26 +466,28 @@ defmodule Corundum.Loader do
     for {st, j} <- Enum.with_index(stmts, at), uses = load_time_uses([st]), uses != %{}, do: {:uses, uses, j}
   end
 
-  # The program's own statements: the first that names a library (`ActiveJob`)
-  # needs what the later ones name of it too. A method it calls may use that
-  # already, which can't be seen from here: `AddJob.perform_later` reads
-  # ActiveJob::Arguments, which a line further down names.
+  # The program's own statements: one that names a library (`ActiveJob`) needs
+  # what the later ones name of it too. A method it calls may use that already,
+  # which can't be seen from here: `AddJob.perform_later` reads
+  # ActiveJob::Arguments, which a line further down names. (Every one, not only
+  # the first, which may come before the autoloads are declared: load_deps takes
+  # those declared above the statement, and not loaded yet)
   defp main_uses(stmts) do
-    own = for {:uses, uses, j} <- statement_uses(stmts, 0), do: {uses, j, own_statement?(Enum.at(stmts, j))}
+    uses = for {:uses, u, j} <- statement_uses(stmts, 0), do: {u, j, own_statement?(Enum.at(stmts, j))}
 
+    # (from the end: what the statements after this one name)
     {all, _} =
-      Enum.map_reduce(own, MapSet.new(), fn
-        {uses, j, false}, seen ->
-          {{:uses, uses, j}, seen}
-
-        {uses, j, true}, seen ->
-          new = MapSet.difference(roots(uses), seen)
-          later = for {u, k, true} <- own, k > j, do: of_roots(u, new)
-          {{:uses, Enum.reduce(later, uses, &Map.merge(&1, &2, fn _, a, b -> MapSet.union(a, b) end)), j}, MapSet.union(seen, new)}
+      uses
+      |> Enum.reverse()
+      |> Enum.map_reduce(%{}, fn
+        {u, j, false}, later -> {{:uses, u, j}, later}
+        {u, j, true}, later -> {{:uses, merge_uses(u, of_roots(later, roots(u))), j}, merge_uses(u, later)}
       end)
 
-    all
+    Enum.reverse(all)
   end
+
+  defp merge_uses(a, b), do: Map.merge(a, b, fn _, x, y -> MapSet.union(x, y) end)
 
   defp own_statement?(st), do: is_integer(st["line"]) and st["line"] < @line_unit
 

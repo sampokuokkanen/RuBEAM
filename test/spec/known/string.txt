@@ -184,7 +184,6 @@ fails	string/center	String#center with length, padding returns self if it's long
 fails	string/center	String#center with length, padding with width returns a String in the same encoding as the original
 fails	string/center	String#center with length, padding with width, pattern raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/center	String#center with length, padding with width, pattern returns a String in the compatible encoding
-fails	string/chars	String#chars (:chars) is unicode aware
 fails	string/chars	String#chars (:chars) passes each char in self to the given block
 fails	string/chars	String#chars (:chars) returns a different character if the String is transcoded
 fails	string/chars	String#chars (:chars) returns characters in the same encoding as self
@@ -285,7 +284,6 @@ fails	string/dup	*
 fails	string/each_byte	String#each_byte keeps iterating from the old position (to new string end) when self changes
 design	string/each_byte	String#each_byte returns self
 fails	string/each_byte	String#each_byte when no block is given returns an enumerator
-fails	string/each_char	String#each_char (:each_char) is unicode aware
 fails	string/each_char	String#each_char (:each_char) returns a different character if the String is transcoded
 fails	string/each_char	String#each_char (:each_char) returns characters in the same encoding as self
 fails	string/each_char	String#each_char (:each_char) returns individual chars for dummy encodings
@@ -397,7 +395,6 @@ fails	string/force_encoding	String#force_encoding sets the encoding even if the 
 fails	string/force_encoding	String#force_encoding with a special encoding name accepts valid special encoding names
 fails	string/force_encoding	String#force_encoding with a special encoding name defaults to BINARY if special encoding name is not set
 design	string/freeze	String#freeze doesn't produce the same object for different instances of literals in the source
-fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) is unicode aware
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) passes each char in self to the given block
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) passes each grapheme cluster in self to the given block
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) returns a different character if the String is transcoded
@@ -696,7 +693,6 @@ fails	string/to_f	String#to_f allows for underscores, even in the decimal side
 fails	string/to_f	String#to_f raises Encoding::CompatibilityError if String is in not ASCII-compatible encoding
 fails	string/to_f	String#to_f takes an optional sign
 fails	string/to_f	String#to_f treats leading characters of self as a floating point number
-fails	string/to_f	String#to_f treats non-printable ASCII characters as terminals
 fails	string/to_i	*
 fails	string/to_str	String#to_str is an alias of String#to_s
 fails	string/to_sym	String#to_sym ignores existing symbols with different encoding

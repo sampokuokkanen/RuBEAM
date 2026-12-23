@@ -37,6 +37,7 @@ defmodule Corundum.Regexp do
       nil ->
         rx = do_compile(src, flags)
         entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags) || prog(src, flags)}
+        if utf8_only?(src, flags), do: :persistent_term.put({:corundum_re_utf8, rx.re_pattern}, true)
         :persistent_term.put(key, entry)
         entry
 
@@ -44,6 +45,10 @@ defmodule Corundum.Regexp do
         re
     end
   end
+
+  # `/x/u`, `/\u00e9/`, `/é/`: UTF-8 whatever it's matched against, so CRuby
+  # raises on bytes that aren't
+  defp utf8_only?(src, flags), do: String.contains?(flags, "u") or String.contains?(src, "\\u") or String.match?(src, ~r/[^\x00-\x7f]/)
 
   defp do_compile(src, flags) do
     # UTF-8, but not PCRE's UCP: in Ruby \w, \d, \s and \b are ASCII-only
@@ -119,9 +124,41 @@ defmodule Corundum.Regexp do
   end
 
   defp re_first(pat, str, offset) do
-    case :re.run(str, pat, [{:offset, offset}, {:capture, :all, :index}]) do
+    case re_run(str, pat, [{:offset, offset}, {:capture, :all, :index}]) do
       :nomatch -> :nomatch
       {:match, idxs} -> idxs
+    end
+  end
+
+  defp re_run(str, pat, opts) do
+    :re.run(str, pat, opts)
+  rescue
+    e in ArgumentError ->
+      cond do
+        String.valid?(str) -> reraise(e, __STACKTRACE__)
+        :persistent_term.get({:corundum_re_utf8, pat}, false) -> RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
+        true -> binary_run(str, pat, opts)
+      end
+  end
+
+  # Bytes that aren't UTF-8: each is a character, as `\x89` in a pattern means
+  # (marcel looks for PNG's first bytes). Matched as the characters U+0000 to
+  # U+00FF, and the places found counted in bytes again
+  defp binary_run(str, pat, opts) do
+    chars = fn bytes -> :unicode.characters_to_binary(bytes, :latin1, :utf8) end
+    text = chars.(str)
+    opts = Enum.map(opts, fn {:offset, n} -> {:offset, byte_size(chars.(binary_part(str, 0, n)))}; o -> o end)
+    back = fn n -> length(:unicode.characters_to_list(binary_part(text, 0, n), :utf8)) end
+
+    place = fn
+      {-1, 0} -> {-1, 0}
+      {at, len} -> (from = back.(at); {from, back.(at + len) - from})
+    end
+
+    case :re.run(text, pat, opts) do
+      {:match, [[_ | _] | _] = all} -> {:match, Enum.map(all, &Enum.map(&1, place))}
+      {:match, one} -> {:match, Enum.map(one, place)}
+      other -> other
     end
   end
 
@@ -224,7 +261,7 @@ defmodule Corundum.Regexp do
     case cached(re) do
       {_, _, _, {lit, false, false}} -> :binary.match(str, lit) != :nomatch
       {_, _, _, {:prog, _}} = entry -> first(entry, str, 0) != :nomatch
-      {pat, _, _, _} -> :re.run(str, pat, [{:capture, :none}]) == :match
+      {pat, _, _, _} -> re_run(str, pat, [{:capture, :none}]) == :match
     end
   end
 
@@ -262,7 +299,7 @@ defmodule Corundum.Regexp do
   defp named(_pat, [], _str, _offset), do: []
 
   defp named(pat, names, str, offset) do
-    case :re.run(str, pat, [{:offset, offset}, {:capture, names, :index}]) do
+    case re_run(str, pat, [{:offset, offset}, {:capture, names, :index}]) do
       {:match, idxs} -> Enum.zip(names, idxs)
       :nomatch -> []
     end
@@ -289,10 +326,10 @@ defmodule Corundum.Regexp do
       [_] = m when elem(entry, 3) != nil ->
         if :binary.match(str, "\n") == :nomatch,
           do: [m],
-          else: elem(:re.run(str, pat, [:global, {:capture, :all, :index}]), 1)
+          else: elem(re_run(str, pat, [:global, {:capture, :all, :index}]), 1)
 
       _ ->
-        {:match, all} = :re.run(str, pat, [:global, {:capture, :all, :index}])
+        {:match, all} = re_run(str, pat, [:global, {:capture, :all, :index}])
         all
     end
   end
@@ -425,8 +462,21 @@ defmodule Corundum.Regexp do
     end
   end
 
-  def str(s, "split", [re | rest], _, _) do
-    limit = List.first(rest) || 0
+  def str(s, "split", [{:regex, src, flags} = re | rest], blk, env) do
+    if String.valid?(s) do
+      split(s, re, List.first(rest) || 0)
+    else
+      # (bytes that aren't UTF-8, as characters: see binary_run)
+      if utf8_only?(src, flags), do: RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
+
+      s
+      |> :unicode.characters_to_binary(:latin1, :utf8)
+      |> str("split", [re | rest], blk, env)
+      |> Enum.map(&:unicode.characters_to_binary(&1, :utf8, :latin1))
+    end
+  end
+
+  defp split(s, re, limit) do
     {_, _, rx, _} = entry = cached(re)
 
     parts =
