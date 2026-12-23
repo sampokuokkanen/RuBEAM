@@ -19,7 +19,9 @@ HERE = __dir__
 SPEC_DIR = File.expand_path(ENV["SPEC"] || "~/corundum-vendor/ruby-spec")
 BIN = ENV["BIN"] || File.expand_path("../../corundum", HERE)
 CLASSES = %w[string array hash integer]
-LIMIT = 40
+# (seconds a file may take: for what never ends. The largest compiles in 10 on a
+# laptop, and took over 40 on a CI machine)
+LIMIT = 150
 
 # `x.should.equal?(y)`: `equal?` can't be defined in Corundum, and a predicate
 # every object has (`frozen?`) would be asked of the matcher itself
@@ -130,7 +132,7 @@ names.map { |n| n.split("/").first }.uniq.each do |cls|
   dead = results.keys.to_h { |f| [f, now.key?([f, "*"])] }
   broken = mine.keys - was.keys
   fixed = (was.keys - mine.keys).reject { |file, title| title != "*" && dead[file] }
-  broken.each { |file, title| puts "BROKEN #{file}: #{title}" }
+  broken.each { |file, title| puts "BROKEN #{file}: #{title}#{" (#{results[file][1].lines.first&.strip})" if title == "*"}" }
   fixed.each { |file, title| puts "PASSES NOW #{file}: #{title}" }
   clean &&= broken.empty? && fixed.empty?
 end
