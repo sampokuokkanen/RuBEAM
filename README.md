@@ -79,14 +79,16 @@ unmodified. Gems with C extensions, such as Nokogiri, are [replaced by shims](do
 ## Speed
 
 A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple M1 Pro in December
-2026, at a load average of 6-17:
+2026. Puma and Falcon run CRuby 4.0 with YJIT in 8 processes:
 
-| | Corundum | CRuby 4.0 with YJIT |
-|---|---:|---:|
-| a list of 10 posts, one request | 0.55 ms | 0.18 ms |
-| one post, one request | 0.46 ms | 0.14 ms |
-| the list, 32 connections | 7,500 requests/s | 11,400 requests/s |
-| one post, 32 connections | 8,900 requests/s | 15,900 requests/s |
+| requests/s | Corundum | Puma | Falcon |
+|---|---:|---:|---:|
+| a list of 10 posts, 32 connections | 8,800 | 12,500 | 13,300 |
+| one post, 32 connections | 10,500 | 14,700 | 16,100 |
+| the list, while 2 other requests compute | 7,100 | 9,600 | 10,100 |
+| the list, while 8 other requests compute | 4,900 | 1,700 | 130 |
+
+One request takes about three times as long as on YJIT: 0.55 ms for the list, against 0.18.
 
 In small benchmarks, plain calls and integer loops run about as fast as on YJIT. Objects take about
 twice as long, collections and strings 2-2.5 times. [Performance](docs/performance.md) has the benchmarks and

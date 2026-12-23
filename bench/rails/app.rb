@@ -7,7 +7,7 @@ module Rails
   class Railtie; end
 end
 
-ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ENV["APP_DB"] || ":memory:")
+ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ENV["APP_DB"] || ":memory:", pool: (ENV["POOL"] || 5).to_i)
 ActiveRecord::Schema.verbose = false
 SEED = ENV["SEED"] != "0"
 if SEED

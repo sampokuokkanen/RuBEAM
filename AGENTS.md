@@ -86,7 +86,7 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   benchmark that loops in one process measures something else: its process dictionary grows (the
   boot leaves 40 MB there) and every collection copies it. `zsh bench/rails/request.sh` does it
   right; `BIN=ruby` gives CRuby's numbers. `zsh bench/rails/load.sh` serves the app and loads it with
-  wrk.
+  wrk. `zsh bench/rails/servers.sh` compares it with Puma and Falcon. Let it finish: it stops its servers.
 - **`bench/rails/phases.rb`** times the pieces of a request alone (a query, routing and the
   controller, the full pages), against CRuby on the same file; `PIECE=<substring>` runs one, to
   profile it.
