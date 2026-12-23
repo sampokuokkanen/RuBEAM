@@ -2,7 +2,7 @@
 # Corundum's server against Puma and Falcon (CRuby with YJIT), on the same app.
 #   zsh bench/rails/servers.sh [corundum puma falcon]     (SECS=3 a measurement)
 # Puma and Falcon run N=8 processes, Puma with THREADS=3 each; Corundum is one
-# process. Database connections: 5 a process for Puma and Falcon, 5 a core for
+# process. Database connections: 5 a process for Puma and Falcon, 16 a core for
 # Corundum, which are Rails' default and Corundum's (POOL=n sets another).
 # For each server:
 #   /posts, /posts/3   with 1, 32 and 256 connections

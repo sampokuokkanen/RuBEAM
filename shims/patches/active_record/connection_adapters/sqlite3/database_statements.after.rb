@@ -12,8 +12,12 @@ module ActiveRecord
 
           def perform_query(raw_connection, intent)
             ran = nil
-            unless intent.batch
-              sql = intent.processed_sql
+            sql = intent.processed_sql
+            if !intent.batch && !intent.prepare && !intent.has_binds? && __native__(:SQLite, :command, raw_connection.__handle, sql)
+              affected_rows = 0
+              result = ActiveRecord::Result.empty(affected_rows: 0)
+              ran = true
+            elsif !intent.batch
               stmt = if intent.prepare
                 @statements[sql] ||= raw_connection.prepare(sql)
               else

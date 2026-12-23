@@ -61,14 +61,37 @@ of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own incl
 - **Database connections:** the table is from before the change below, with a pool of 16.
 
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
-requests/s to 6,000-6,600. A page without a query didn't (12,400 at both), nor did one with a pool so
-large that nobody waited. Corundum is one process, so Rails' default of 5 database connections, meant
-for a process that runs Ruby on one core, was for all of them: it's now 5 a core
-(`ConnectionPool#configured_connections`), unless the app sets `pool` or `max_connections`. And those
-waiting asked the pool again after 1, 2, 4… ms, hundreds of calls that kept it from giving out what was
-free: they now wait to be told, and look for themselves every 50 ms. `/posts` with 32 connections
-7,056-7,350 -> 8,688-8,793 requests/s, with 256 5,993-6,079 -> 7,457-7,541 (three alternating rounds,
-load average 5-7). With a pool of 300 it's 8,906 at 256, so some waiting is left.
+requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
+because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
+runs Ruby on one core; Corundum is one process on all of them. With 256 connections, by size of the
+pool (load average 10-13):
+
+| database connections | requests/s | CPU a request |
+|---:|---:|---:|
+| 5 | 6,981 | 947 µs |
+| 40 | 7,696 | 866 µs |
+| 128 | 9,135 | 739 µs |
+| 256 | 9,483 | 714 µs |
+
+So the default is now 16 a core (`ConnectionPool#configured_connections`). They're opened as they're
+needed, and 128 took no more memory than 40 did (about 720 MB, the server's own included). An app that sets
+`pool` or `max_connections` gets what it asks for, and the `database.yml` Rails generates does: it says
+`ENV.fetch("RAILS_MAX_THREADS") { 5 }`. **Set `RAILS_MAX_THREADS` to 16 times the cores there.** Requests that do
+wait are told when a connection is free; before, each asked again after 1, 2, 4… ms.
+
+**Writing.** SQLite lets one connection write at a time. The others waited inside SQLite, each on one of
+the VM's ten I/O threads, and with ten waiting the writer had none to commit on: with 40 connections, a
+server that writes stopped until the timeouts. Writers now queue as processes (`SQLite.as_writer`), as
+long as the connection's `timeout` (2 s if it has none), and get the same `database is locked` at its end. `BEGIN` and
+`COMMIT` are one call each rather than prepared every time. An action that inserts a row, requests/s:
+
+| clients | before, pool of 5 | now, 5 | now, 128 | Puma, 1 process of 5 threads |
+|---:|---:|---:|---:|---:|
+| 1 | 896 | 958 | 963 | 5,129 |
+| 32 | 1,155 | 2,025 | 2,003 | 5,164 |
+
+So a write is still far slower than on CRuby (`create!` 487 µs against 84, in one process), which isn't
+explained yet.
 
 ## Queries and records
 

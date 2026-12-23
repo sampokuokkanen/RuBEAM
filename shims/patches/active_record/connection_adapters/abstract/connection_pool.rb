@@ -107,11 +107,13 @@ module ActiveRecord
       end
 
       # Rails' default of 5 is for a process that runs Ruby on one core. This one
-      # runs it on all of them, so there it's 5 for each.
+      # runs it on all of them, for hundreds of requests at a time. A SQLite
+      # connection is a file handle, opened when it's first needed; waiting for
+      # one costs a request a fifth more CPU.
       def configured_connections # :nodoc:
         set = @db_config.configuration_hash
         return @db_config.max_connections || 5 if set.key?(:max_connections) || set.key?(:pool)
-        5 * __native__(:Server, :schedulers)
+        16 * __native__(:Server, :schedulers)
       end
 
       def key = @pool_config.key
@@ -240,6 +242,11 @@ module ActiveRecord
           remove(conn)
         end
         __native__(:Pool, :stop, key)
+        # its query cache went with the connection: the next write mustn't clear it
+        [:active_record_used_pools, :active_record_query_caches].each do |name|
+          all = ActiveSupport::IsolatedExecutionState[name]
+          ActiveSupport::IsolatedExecutionState[name] = all.except(key) if all
+        end
         nil
       end
       alias_method :disconnect!, :disconnect

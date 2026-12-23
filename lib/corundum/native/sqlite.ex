@@ -103,8 +103,95 @@ defmodule Corundum.Native.SQLite do
     nif!()
 
     case NIF.open(path, Bitwise.bor(flags, @fullmutex)) do
-      {:ok, db} -> db
+      {:ok, db} -> (put_state(db, :file, file(path)); db)
       {:error, reason} -> raise_error(reason, "CantOpenException")
+    end
+  end
+
+  # the file writers queue for; nil: a database only this connection sees
+  defp file(path) do
+    [name | params] = path |> String.replace_prefix("file:", "") |> String.split("?")
+    if name in ["", ":memory:"] or Enum.any?(params, &(&1 =~ "mode=memory")), do: nil, else: {:sqlite_writer, Path.expand(name)}
+  end
+
+  # --- one writer at a time ---------------------------------------------
+  # SQLite lets one connection write; the others wait in its busy handler, each
+  # on one of the VM's few I/O threads. With as many waiting as there are
+  # threads, the writer has none left to commit on, and all stand still until
+  # their timeouts. So writers wait here instead, as processes, which takes no
+  # thread; the busy handler is left for other programs' writes. The wait is
+  # as long as the connection's busy timeout, and ends in the same error.
+
+  # The files this process may write, by connection: from BEGIN IMMEDIATE, or the
+  # first write, to the transaction's end.
+  @writing {__MODULE__, :writing}
+
+  # what exqlite waits unless told otherwise. (SQLite's own default is not to wait.
+  # CRuby's threads rarely notice, as they run Ruby one at a time; these don't.)
+  @busy_timeout 2000
+
+  defp as_writer(db, sql, fun) do
+    held = PD.get(@writing) || %{}
+    file = if not is_map_key(held, db) and writes?(sql), do: get_state(db, :file, nil)
+
+    cond do
+      is_map_key(held, db) ->
+        try do
+          fun.()
+        rescue
+          # (some errors roll the transaction back)
+          e -> (wrote(db); reraise(e, __STACKTRACE__))
+        else
+          v -> (if ends?(sql), do: wrote(db); v)
+        end
+
+      file != nil ->
+        if not Corundum.Native.Lock.acquire(file, get_state(db, :busy_timeout, @busy_timeout)),
+          do: RubyError.raise!("SQLite3::BusyException", "database is locked")
+
+        PD.put(@writing, Map.put(held, db, file))
+        try(do: fun.(), after: wrote(db))
+
+      true ->
+        fun.()
+    end
+  end
+
+  # the next writer's turn, unless this one's transaction goes on
+  defp wrote(db), do: if(closed(db) or not transaction_active(db), do: let_go(db))
+
+  defp let_go(db) do
+    with %{^db => file} = held <- PD.get(@writing) do
+      PD.put(@writing, Map.delete(held, db))
+      Corundum.Native.Lock.release(file)
+    end
+
+    nil
+  end
+
+  @doc "For a connection given up as it is, maybe in a transaction."
+  def let_go_all, do: Enum.each(PD.get(@writing) || %{}, fn {db, _} -> let_go(db) end)
+
+  defp ends?(sql), do: word(sql) in ["COMMIT", "END", "ROLLBACK"]
+
+  defp writes?(sql) do
+    case word(sql) do
+      w when w in ["SELECT", "PRAGMA", "EXPLAIN", "SAVEPOINT", "RELEASE", "COMMIT", "END", "ROLLBACK", "ATTACH", "DETACH", "VALUES", ""] -> false
+      "BEGIN" -> sql =~ ~r/\A\W*begin\s+(immediate|exclusive)/i
+      "WITH" -> sql =~ ~r/\b(insert|update|delete|replace)\b/i
+      _ -> true
+    end
+  end
+
+  # the statement's first word
+  defp word(<<c, rest::binary>>) when c in [?\s, ?\t, ?\n, ?\r, ?(, ?;], do: word(rest)
+  defp word("/*" <> rest), do: rest |> String.split("*/", parts: 2) |> Enum.at(1, "") |> word()
+  defp word("--" <> rest), do: rest |> String.split("\n", parts: 2) |> Enum.at(1, "") |> word()
+  defp word(sql), do: word(sql, 0)
+  defp word(sql, n) do
+    case sql do
+      <<_::binary-size(^n), c, _::binary>> when c in ?a..?z or c in ?A..?Z -> word(sql, n + 1)
+      _ -> sql |> binary_part(0, n) |> String.upcase()
     end
   end
 
@@ -114,6 +201,7 @@ defmodule Corundum.Native.SQLite do
       :ets.delete(table(), {db, :total_changes})
       ok!(NIF.close(db))
       put_state(db, :closed, true)
+      let_go(db)
     end
 
     nil
@@ -121,7 +209,7 @@ defmodule Corundum.Native.SQLite do
 
   def closed(db), do: get_state(db, :closed, false)
 
-  def execute(db, sql), do: ok!(NIF.execute(db, sql))
+  def execute(db, sql), do: as_writer(db, sql, fn -> ok!(NIF.execute(db, sql)) end)
 
   def changes(db), do: value!(NIF.changes(db))
 
@@ -148,7 +236,7 @@ defmodule Corundum.Native.SQLite do
     end
   end
 
-  def busy_timeout(db, ms), do: ok!(NIF.set_busy_timeout(db, ms))
+  def busy_timeout(db, ms), do: (put_state(db, :busy_timeout, ms); ok!(NIF.set_busy_timeout(db, ms)))
 
   def interrupt(db), do: ok!(NIF.interrupt(db))
 
@@ -252,6 +340,8 @@ defmodule Corundum.Native.SQLite do
       {[], true} ->
         PD.delete({__MODULE__, :rows, stmt})
         put_state(stmt, :done, true)
+        # (a COMMIT may come this way too)
+        if is_map_key(PD.get(@writing) || %{}, db), do: wrote(db)
         nil
 
       _ ->
@@ -269,6 +359,20 @@ defmodule Corundum.Native.SQLite do
   defp drop_rows(stmt), do: PD.delete({__MODULE__, :rows, stmt})
 
   @doc """
+  BEGIN, COMMIT and the like in one call: prepared, stepped and finalized one by
+  one, they were a third of what an insert took. Whether `sql` was one.
+  """
+  def command(db, sql) do
+    if word(sql) in ["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"] do
+      if closed(db), do: RubyError.raise!("SQLite3::Exception", "cannot use a closed database")
+      execute(db, sql)
+      true
+    else
+      false
+    end
+  end
+
+  @doc """
   A whole query on a statement, for the Active Record adapter's perform_query:
   reset, bind, every row, and the rows it changed, as [columns, rows,
   affected]. Done in Ruby, it was about eight NIF calls on dirty schedulers
@@ -277,9 +381,15 @@ defmodule Corundum.Native.SQLite do
   (a SQLite3::Blob, a Hash of named ones) answer nil: Ruby runs them.
   """
   def run(db, stmt, binds, sql) do
+    if select?(sql), do: run(db, stmt, binds, sql, true), else: as_writer(db, sql, fn -> run(db, stmt, binds, sql, false) end)
+  end
+
+  defp run(db, stmt, binds, sql, readonly) do
     if Enum.all?(binds, &plain_bind?/1) do
-      readonly = select?(sql)
-      before = if readonly, do: 0, else: total_changes(db)
+      # (an INSERT, UPDATE or DELETE always sets SQLite's count of changed rows;
+      # after anything else that count is an earlier statement's)
+      counted = not readonly and word(sql) in ["INSERT", "UPDATE", "DELETE", "REPLACE"]
+      before = if readonly or counted, do: 0, else: total_changes(db)
       drop_rows(stmt)
       # A statement that ran to its end is reset already (exqlite's multi_step
       # does it), so only one left partway needs the call. It's worth asking:
@@ -294,6 +404,7 @@ defmodule Corundum.Native.SQLite do
       affected =
         cond do
           readonly -> 0
+          counted -> value!(NIF.changes(db))
           total_changes(db) > before -> value!(NIF.changes(db))
           true -> 0
         end

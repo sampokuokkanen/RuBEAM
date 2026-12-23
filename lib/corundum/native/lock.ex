@@ -19,14 +19,14 @@ defmodule Corundum.Native.Lock do
     end
   end
 
-  def acquire(key) do
-    case Process.get({__MODULE__, key}, 0) do
-      0 -> call({:acquire, key})
-      _ -> :ok
-    end
+  def acquire(key), do: (true = acquire(key, :infinity); nil)
 
-    Process.put({__MODULE__, key}, Process.get({__MODULE__, key}, 0) + 1)
-    nil
+  @doc "Whether it got the lock within that many milliseconds."
+  def acquire(key, timeout) do
+    held = Process.get({__MODULE__, key}, 0)
+    got = held > 0 or call({:acquire, key, timeout}) == :ok
+    if got, do: Process.put({__MODULE__, key}, held + 1)
+    got
   end
 
   def release(key) do
@@ -49,9 +49,15 @@ defmodule Corundum.Native.Lock do
   def init(_), do: {:ok, %{}}
 
   @impl true
-  def handle_call({:acquire, key}, {pid, _} = from, s) do
+  def handle_call({:acquire, key, timeout}, {pid, _} = from, s) do
     case s do
-      %{^key => {holder, mon, waiting}} -> {:noreply, %{s | key => {holder, mon, :queue.in({pid, from}, waiting)}}}
+      %{^key => _} when timeout == 0 ->
+        {:reply, :timeout, s}
+
+      %{^key => {holder, mon, waiting}} ->
+        if timeout != :infinity, do: Process.send_after(self(), {:timeout, key, from}, timeout)
+        {:noreply, %{s | key => {holder, mon, :queue.in({pid, from}, waiting)}}}
+
       _ -> {:reply, :ok, Map.put(s, key, {pid, Process.monitor(pid), :queue.new()})}
     end
   end
@@ -67,6 +73,16 @@ defmodule Corundum.Native.Lock do
   @impl true
   def handle_info({:DOWN, mon, :process, _, _}, s) do
     {:noreply, Enum.reduce(s, s, fn {key, held}, s -> if elem(held, 1) == mon, do: next(s, key, elem(held, 2)), else: s end)}
+  end
+
+  # (one that has had the lock meanwhile isn't in the queue)
+  def handle_info({:timeout, key, {pid, _} = from}, s) do
+    with %{^key => {holder, mon, waiting}} <- s, true <- :queue.member({pid, from}, waiting) do
+      GenServer.reply(from, :timeout)
+      {:noreply, %{s | key => {holder, mon, :queue.delete({pid, from}, waiting)}}}
+    else
+      _ -> {:noreply, s}
+    end
   end
 
   def handle_info(_, s), do: {:noreply, s}

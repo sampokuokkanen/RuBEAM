@@ -135,6 +135,7 @@ defmodule Corundum.Native.Pool do
   def discard(key, adapter) do
     if ref = Process.delete({:corundum_pool_ref, key}) do
       if adapter, do: Holder.drop_held(adapter)
+      Corundum.Native.SQLite.let_go_all()
       DBConnection.Holder.disconnect(ref, ConnectionError.exception(message: "removed from the pool", severity: :debug))
       notify(key)
     end
