@@ -233,11 +233,45 @@ defmodule Corundum.Cache do
 
   @doc "A module_eval compiled at an earlier boot: {mod, entries} or nil"
   def eval_hit(main, ekey) do
-    :persistent_term.get({:corundum_eval_cache, main}, %{})[ekey]
+    :persistent_term.get({:corundum_eval_cache, main}, %{})[ekey] || ran(main, ekey)
   end
 
-  @doc "Records a module_eval compiled now (when the program is cached)"
+  # Compiled earlier in this run: its module is loaded, in every process. (A
+  # template compiled as a request rendered it was compiled again by every
+  # request, 80 ms each: the cache above is what an earlier boot compiled.)
+  defp ran(main, ekey) do
+    case :ets.lookup(run_table(), {main, ekey}) do
+      [{_, entries}] -> %{entries: entries}
+      [] -> nil
+    end
+  end
+
+  # (a table, not a persistent_term: Rails boots by eval'ing thousands of
+  # strings, and each put of a persistent_term makes the VM scan every process)
+  defp run_table do
+    case :persistent_term.get(:corundum_eval_run, nil) do
+      nil -> :global.trans({:corundum_eval_run, self()}, fn -> :persistent_term.get(:corundum_eval_run, nil) || start_run_table() end)
+      t -> t
+    end
+  end
+
+  defp start_run_table do
+    me = self()
+
+    spawn(fn ->
+      send(me, {:corundum_eval_run, :ets.new(:corundum_eval_run, [:set, :public, read_concurrency: true])})
+      receive do: (:never -> :ok)
+    end)
+
+    t = receive do: ({:corundum_eval_run, t} -> t)
+    :persistent_term.put(:corundum_eval_run, t)
+    t
+  end
+
+  @doc "Records a module_eval compiled now: for the rest of the run, and for later runs when the program is cached"
   def eval_compiled(main, ekey, beams, entries, unit \\ nil) do
+    :ets.insert(run_table(), {{main, ekey}, entries})
+
     if :persistent_term.get({:corundum_eval_cache, main}, nil) != nil do
       key = {:corundum_eval_new, main}
       :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), ekey, if(unit, do: %{beams: beams, entries: entries, unit: unit}, else: %{beams: beams, entries: entries})))

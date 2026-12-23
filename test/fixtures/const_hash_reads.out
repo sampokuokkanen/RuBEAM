@@ -1,0 +1,13 @@
+"type/7"
+"none"
+nil
+"type/40"
+nil
+[true, true, true, true]
+[false, false, false, false]
+"key not found: \".missing\""
+["type/1", "type/1"]
+["mine", "mine"]
+"type/new"
+"type/one"
+[true, true, true, true]

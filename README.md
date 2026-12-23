@@ -556,7 +556,9 @@ one that changes it 439 µs. CRuby with YJIT takes 78, 158 and 134 µs (load ave
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
 error line numbers, and templates added while the server runs. A template outside those
 directories, or `render inline:`, is compiled at run time as Rails does (Erubi, then
-`module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`). An inline template's method
+`module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`), once a run: the module is
+every process's, and the source's hash finds it (`Corundum.Cache`; before, each request compiled its
+templates again, `/posts` 873 ms -> 3.4 ms in an app whose views weren't next to it). An inline template's method
 is never removed: Rails removes it with a finalizer when the template is collected, and a value
 has no identity to be collected on its own (`shims/patches/action_view/template/inline.after.rb`).
 
@@ -604,7 +606,10 @@ been done so far:
 - **Constant hashes, Strings.** A constant Hash of 16 pairs or more keeps a map of them beside
   it, written where constants are written, and `CONST[key]` reads that
   (`Rack::Headers::KNOWN_HEADERS`, 150 pairs, read 8 times a request: 0.46 -> 0.11 µs, CRuby
-  0.07). Two Strings compare inline where the left operand's type isn't known (`String#==` is
+  0.07). So do `fetch`, `key?` and the like, and reads where the receiver's type is known
+  (`RT.const_hash`, which checks that the value is still the constant's): `Rack::Mime.mime_type`,
+  a `MIME_TYPES.fetch` over 650 pairs called twice a request by `ActionDispatch::Static`, 5.2 ->
+  0.26 µs, and `FileHandler#attempt` 36 -> 27 µs (CRuby 10). Two Strings compare inline where the left operand's type isn't known (`String#==` is
   sealed). A core method the compiler couldn't resolve statically is called by its atom, without
   the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
   at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217
