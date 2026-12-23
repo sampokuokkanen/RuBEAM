@@ -1,5 +1,6 @@
-# An app that boots with the logger Rails makes itself: log/development.log, tagged and
+# An app that boots with the logger Rails makes itself: log/test.log, tagged and
 # broadcast, its directory made on the way.
+ENV["RAILS_ENV"] = "test"
 require "rails"
 require "action_controller/railtie"
 require "fileutils"
@@ -17,10 +18,10 @@ class App < Rails::Application
 end
 App.initialize!
 
-p Rails.logger.class, Rails.logger.level
+p Rails.env, Rails.logger.class, Rails.logger.level
 Rails.logger.info("booted é")
 Rails.logger.debug("not at this level")
 Rails.logger.tagged("req-1") { Rails.logger.info("tagged") }
 Thread.new { Rails.logger.tagged("req-2") { Rails.logger.warn("in a request's thread") } }.join
-puts File.read(File.join(ROOT, "log/development.log"))
+puts File.read(File.join(ROOT, "log/test.log"))
 FileUtils.rm_rf(ROOT)

@@ -1254,7 +1254,8 @@ x`, then `response.pop`) still aren't one array.
   lost for a plain object (a holder keeps them).
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
-- `ENV["X"] = "y"` at the top of a program raises ("can't call '[]=' on this constant").
+- `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
+  (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf` and `mv`.

@@ -1,0 +1,22 @@
+"a"
+"a"
+true
+"a"
+"b"
+"b"
+nil
+nil
+false
+nil
+["c", "d", "e", "é"]
+"default"
+"envtest_no"
+key not found: "ENVTEST_NO"
+no implicit conversion of Integer into String
+"quiet"
+"g"
+"c"
+[["ENVTEST_C", "c"], ["ENVTEST_D", "d"], ["ENVTEST_E", "e"], ["ENVTEST_F", "é"], ["ENVTEST_G", "g"], ["ENVTEST_H", "H"], ["ENVTEST_I", "I"]]
+from a thread
+from a thread
+1
