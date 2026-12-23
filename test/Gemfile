@@ -1,5 +1,5 @@
 # The gems the tests compile, at the versions their recorded output is from.
-# Rails itself is a checkout (see README): activesupport here is for one test
+# Rails itself is a checkout (see docs/setup.md): activesupport here is for one test
 # of the released gem.
 source "https://rubygems.org"
 

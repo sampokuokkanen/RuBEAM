@@ -8,7 +8,7 @@
 # another one stops passing, or when one of them passes (take it off the list:
 # UPDATE=1 writes the lists anew). Each says which kind it is:
 #   design  can't pass under value semantics (one object seen from two places,
-#           methods of a single object, global variables): see README
+#           methods of a single object, global variables): see docs/semantics.md
 #   runner  mspec.rb's doing: it doesn't pass in CRuby either (RUNNER_GAPS=1 BIN=ruby writes runner.txt)
 #   chance  passes now and then (a shuffle that gives the same order): neither is an
 #           error. Written by hand; UPDATE=1 keeps it

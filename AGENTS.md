@@ -1,8 +1,8 @@
 # Working on Corundum
 
 Corundum compiles Ruby, with value semantics, to the BEAM. It is written in Elixir. Read the README
-first: it is the specification of what Ruby means here (the rules table) and the record of how each
-part works. The current goal is running Rails master, unmodified, as fast as possible.
+first, then `docs/`: `semantics.md` is the specification of what Ruby means here (the rules table),
+and the other pages record how each part works. The current goal is running Rails master, unmodified, as fast as possible.
 
 ## Standing decisions
 
@@ -93,7 +93,7 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   best of each. The machine needn't be idle, but don't time while your own builds or tests run, and
   give the load average (`uptime`) with the numbers. A difference counts when the two builds' ranges
   don't overlap; if they do, run longer (`N=1000 ROUNDS=8` for `phases.rb`: rounds of 0.1 s on a busy
-  machine have shown a faster build as slower). Absolute numbers, like the README's table against
+  machine have shown a faster build as slower). Absolute numbers, like the tables against
   CRuby, need a quiet machine.
 - **The sampler is biased.** `CORUNDUM_PROFILE` reads stacks with `Process.info`, which sees a
   process where it was descheduled: NIF calls and receives show up more than they cost. A method
@@ -137,7 +137,10 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 
 - **Commit messages:** the subject says what changed and the measured effect ("…: 7-10% more
   requests/s"). The body is a short list of the changes. Commit milestones on `main`.
-- **README:** keep it current. Each feature's section says how it works, what it costs, and what
-  isn't supported yet, with measured numbers and the load average they were measured at.
+- **README:** short, for someone new: what Corundum is, the main rules, what runs, headline numbers.
+  Details go in `docs/`.
+- **`docs/`:** keep it current. Each feature's section says how it works, what it costs, and what
+  isn't supported yet, with measured numbers and the load average they were measured at. What an
+  optimization gained goes in `performance.md`, what's missing or differs in `limits.md`.
 - **Code comments** say why, not what. Don't reformat files you didn't change (`mix format` on a
   whole file rewrites unrelated lines).

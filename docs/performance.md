@@ -1,0 +1,566 @@
+# Performance
+
+Times against CRuby with YJIT, and what was done to get there. How to measure is in [AGENTS.md](../AGENTS.md).
+
+- [The numbers](#the-numbers)
+- [Queries and records](#queries-and-records)
+- [Views and tags](#views-and-tags)
+- [Requests, events and logging](#requests-events-and-logging)
+- [Calls and method lookup](#calls-and-method-lookup)
+- [Next](#next)
+- [Small benchmarks against YJIT](#small-benchmarks-against-yjit)
+
+## The numbers
+
+`bench/rails/` is a small HTML app: a layout, a list of 10 posts with a partial per row, and one
+post, from routes through ActionController::Base and ERB to ActiveRecord on SQLite.
+`bench/rails/request.sh` times one request, each in a fresh process as the server runs them.
+`bench/rails/load.sh` serves it and loads it with `wrk` (`BIN=ruby` for CRuby with YJIT under
+Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
+
+| | Corundum | CRuby 4.0 YJIT |
+|---|---:|---:|
+| `/posts`, one request | 0.55 ms | 0.18 ms |
+| `/posts/3`, one request | 0.46 ms | 0.14 ms |
+| `/posts`, 8 cores, 32 connections | 7,500 requests/s | 11,400 requests/s (8 processes) |
+| `/posts/3`, 8 cores, 32 connections | 8,900 requests/s | 15,900 requests/s |
+
+A request takes about 3× as long here as on YJIT, and a loaded server answers 1.5–1.8× fewer
+(load average 6-17). Little of that is one place: when first counted, a request made about
+2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
+from value semantics: a call to a method whose name may mutate returns
+`{value, receiver, inout args}`, the receiver is stored back, and objects with identity
+(controller, view, output buffer) read and write their state in the process dictionary. What's
+been done so far is below, by subject. Each entry gives the times of its own day, so older ones start higher.
+
+## Queries and records
+
+- **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
+  switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.
+
+- **SQL kept by Arel tree.** An Arel tree is a value here, and the SQL compiled from it follows
+  from it, the adapter's class and whether statements are prepared. `QueryIntent#compile_arel!`
+  (patch) looks it up in `Corundum::Native::Memo`, an ETS table keyed by value, before compiling.
+  Only SQL without bound values is kept (`Post.find` has them, and Rails' own statement cache), and
+  nothing with identity (a holder, a function) is stored. `Post.order(:id).to_a` 284 -> 246 us,
+  `/posts` about 3.5% faster.
+
+- **Queries kept by how they're written.** In `Post.where(id: x).order(:id).to_a` only `x` changes
+  from run to run. The compiler (`Corundum.KeptQueries`) passes the values and, in a block, the chain
+  to `__kept_query` (`shims/patches/active_record/querying.after.rb`), which keeps the statement in
+  the model's own statement cache, as `Post.find` does: later runs bind the values and build no
+  relation or Arel tree. It takes the application's chains on a constant that end in `to_a`, of
+  `where(column: value)`, `order` by literal symbols and `limit` with a literal number. The chain
+  runs as written when the SQL depends on more than the values: a default scope or `scoping`, a value
+  that isn't a number, string, symbol or boolean (nil, an array, a range, a record), a key that isn't
+  a column, encrypted attributes, or a model with its own `where`, `order`, `limit` or `all`. A gem
+  that changes those methods on `ActiveRecord::Relation` isn't seen. Not yet: a relation loaded later
+  (`@posts = Post.order(:id)`). `Post.where(id: 3).to_a` 213 → 155 µs, `Post.order(:id).to_a` 220 →
+  176 µs, `/posts` 770 → 700 µs, each in a fresh process (load average 4-10).
+  `test/rails/ar_kept.rb` compares the queries sent with CRuby's. Without prepared statements
+  (`disable_prepared_statements`, which query log tags turn on in a Rails app) the statement is built
+  from parts by `StatementCache::PartialQueryCollector`, a holder for the same reason as Arel's
+  collectors: Arel's visitors append to it through chained `<<`s (`test/rails/ar_unprepared.rb`).
+
+- **The query cache**, which Rails' executor turns on for every request, answers a query asked again
+  with the same values until something is written: a save, `update_all`, SQL given to `execute`, a
+  rollback (`test/rails/ar_query_cache.rb`). Rails writes the methods that clear it in a hook,
+  `QueryCache.included`, that isn't run here; they are written out in
+  `shims/patches/active_record/connection_adapters/abstract/query_cache.after.rb`.
+  `Post.where(id: 3).load.to_a` 180 µs, 102 µs from the cache (CRuby with YJIT: 21 and 19 µs; load
+  average 8-10).
+
+- **SQL built natively from an Arel tree.** `to_sql_and_binds` (patch) hands the tree to
+  `Corundum::Native::Arel` when statements are prepared and the visitor is SQLite's own: it walks
+  the tree as a term and writes the SQL, `?` for each bind, and the binds, as Rails' visitor does
+  with the adapter's collector. It knows the nodes of common reads (select, joins, where with
+  comparisons, `AND`/`OR`, order, group, having, limit, offset, distinct, aggregates) by exact
+  class, and answers `:fallback` for any other, and for anything whose SQL depends on Ruby code
+  (quoting values, type casts): Rails' visitor then does the work. A bind that is nil or out of its
+  type's range (where Rails writes `IS NULL` or `1=0`) sends it there too. The native mirrors
+  `arel/visitors/to_sql.rb` and `sqlite.rb`: a change there to one of its nodes must be made in it,
+  and a program that redefines a visitor method of SQLite's visitor isn't seen. `test/rails/ar_sql.rb`
+  compares the SQL and binds of common queries with CRuby's. `Post.where(id: 3).to_a` 288 → 248 µs,
+  `Post.where(title: t).order(:id).to_a` 339 → 280 µs; the bench pages don't change (`/posts` hits
+  the SQL kept by tree, `/posts/3` Rails' statement cache).
+
+- **Records built from a template.** A record a query loads differs from the others of its class
+  only in `@attributes`: everything `init_with_attributes` sets besides comes from the class.
+  `instantiate_instance_of` (patch) builds the first one as Rails does, keeps its state as the
+  class's template (`Corundum::Native::Record`, in `persistent_term`), and builds the rest as the
+  template with their own attributes: one map write instead of eleven `init_internals` levels and
+  two callback runs (4 µs a record). The template's key is what that state depends on (the primary
+  key, strict loading); a model with `after_find` or `after_initialize` callbacks, or a block, goes
+  Rails' way. A model whose own `init_internals` reads its attributes isn't seen. Loading 10 rows
+  53 → 27 µs, one row 13.4 → 8.6 µs.
+
+- **Attributes read natively.** A generated reader (`def title = _read_attribute_at!(1)`) reads
+  its slot through `Corundum.Native.Record.value_at` (patch in
+  `active_record/attribute_methods/read.after.rb`). Rails casts the row's value on the first read
+  and caches it in the attribute set. Under value semantics, that cache write changes the set,
+  which then went back into the record. For integer, string, float and boolean columns (types
+  matched by exact class, whose cast from the database the native copies), the value is cast
+  each time and nothing changes. Any other type, a set with attributes already built (after a
+  write), or a slot the row lacks goes through Rails. A first read 1.7 → 0.8 µs.
+
+- **A query in one native call.** Rails' SQLite adapter ran a statement in about eight NIF calls,
+  each on a dirty scheduler: `total_changes` before and after (two each), `reset!`, a step per
+  chunk, and Ruby around each. `perform_query` (patch) hands the prepared statement and its binds
+  to `Corundum.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
+  two calls for a SELECT (which can't change rows here: a connection can't call Ruby functions).
+  Batches, and binds it doesn't take (a `SQLite3::Blob`, named binds), run Rails' code.
+
+- **Reads go straight to SQLite.** Rails makes a `QueryIntent` for each query, with a log handle, a
+  retry budget and checks for async and reconnecting. A SELECT on an open connection now skips it
+  (`__direct_select`, `shims/patches/active_record/connection_adapters/`), below the query cache;
+  what it doesn't take (no prepared statements, query log tags) goes through Rails' code. Events, their payloads and errors are Rails'
+  (`test/rails/ar_direct_reads.rb`). exqlite's calls run on dirty schedulers, which sleep between
+  queries: a call takes about 2 µs while they're awake and 5-15 after a pause. The `reset` before each
+  run was one such call, and exqlite has reset a finished statement already, so only one left partway
+  is reset. The columns' types are kept with the statement. `Post.find` 175 -> 130 µs,
+  `Post.order(:id).to_a` 195 -> 142, `/posts/3` 598 -> 544, `/posts` 719 -> 647 (best of four
+  alternating rounds, load average 12-20).
+
+- **Prepared statements kept.** `StatementPool` keeps a Hash per `Process.pid`, and its `[]=`
+  wrote into the Hash that `cache` returned: a copy here, so no statement was kept and every query
+  prepared its own. The patch keeps one Hash (a Corundum program can't fork). With the native
+  call, `Post.find(3)` 144 → 115 µs and `select_all` 104 → 78 µs in fresh threads (CRuby: 51 and
+  35). The pool hands out its five connections in turn, so each prepares its own statements once.
+
+## Views and tags
+
+- **I18n's translations loaded once.** `I18n.backend` lives in a class variable, and
+  `init_translations` stored the loaded translations on a copy of it, so every lookup parsed the
+  locale YAML files again: 5.9 ms an `I18n.t`. The backend is now a holder, published to every
+  process once loaded, and again when translations are stored after that (stored at boot, as
+  initializers do; each publish makes the VM scan every process). `I18n.t` 5.9 ms → 8 µs.
+  `test/rails/i18n_basics.rb` looks translations up from threads as CRuby does.
+
+- **HTML escaping natively.** `CGI.escapeHTML` (shims/cgi/escape.rb) was a `gsub` with a Hash,
+  2.8 µs a call; it is `Corundum.Native.View.escape_html` for a string or a `SafeBuffer`.
+  `ERB::Util.xml_name_escape` returns a plain ASCII name (letters, digits, `@ : _ - .`) after a
+  native check instead of its Unicode regexp. `:sym == x` compiles to plain equality
+  (`Symbol#==` is sealed), not a dispatch. `/posts` 969 → 943 µs (best of three alternating
+  rounds).
+
+- **Tag attributes natively.** The escape is one pass over the binary that returns the string
+  itself when nothing needs escaping (1.4 → 0.18 µs). `TagBuilder#tag_options`
+  (shims/patches/action_view/helpers/tag_helper.after.rb) writes a tag's attributes in one
+  native call (`Corundum.Native.View.tag_options`) when the keys are symbols or strings and the
+  values are strings, `SafeBuffer`s, symbols, integers, booleans or nil. Each attribute had taken
+  a dozen method calls and two escapes. Nested `data:`/`aria:` hashes, class arrays and anything
+  else go back to Rails' method. `link_to` 7.9 → 4.3 µs, `content_tag` 10 → 6 µs (CRuby: 1 µs).
+  `/posts` 942 → 856 µs (best of three alternating rounds); `/posts/3` has no links and doesn't
+  change. `test/rails/tag_helpers.rb` compares the attributes with CRuby's.
+  It found three bugs, now fixed:
+  - `**options` put symbol keys ahead of string keys.
+  - `split` ignored its block.
+  - A constant changed in its module body by a method without `!` lost the change
+    (`BOOLEAN_ATTRIBUTES.merge(…)` on a Set).
+
+- **Whole tags natively.** `TagBuilder#content_tag_string` writes the tag
+  (`<a href="…">text</a>`) in one native call for a name and content of the common kinds
+  (strings, SafeBuffers, symbols, integers, nil); a textarea or other content goes to Rails.
+  The real cost had been `TAG_TYPES`: a 106-pair list, scanned for every attribute (most aren't
+  in it); it's a map in persistent_term, loaded once. `Regexp#match?` and `String#match?` with
+  a literal are sealed and run without building match data (0.44 → 0.36 µs). `link_to` 4.0 →
+  2.6 µs (CRuby: 2.2), `/posts` 794 → 781 µs (best of three alternating rounds).
+
+- **Partial collections set up once.** For every item of `render partial:, collection:`,
+  `Template#render` and `Base#_run` checked for `!render_template` listeners, ran `compile!`,
+  checked strict locals, passed keyword arguments, and saved and restored three of the view's
+  ivars. When the template was compiled with the program and there's no block or spacer,
+  `shims/patches/action_view/renderer/collection_renderer.after.rb` does that once and, per
+  item, only sets the locals and calls the template's method. An empty partial costs 5.5 → 2.65
+  µs a row (CRuby: 1.5), the bench app's row 13.8 → 10.3 µs. `/posts` 858 → 828 µs (best of
+  three alternating rounds). `test/rails/views_basic.rb` checks the counter and iteration
+  locals, a spacer and an error in an item against CRuby. For a `SameCollectionIterator` (every
+  item has the same locals) the local names are read once and the items are rendered by a
+  native (`View.run_collection`) that sets the locals and calls the template's compiled
+  function directly: an empty partial 2.4 → 1.66 µs a row (CRuby: 1.5).
+
+- **A view's setup.** `I18n.fallbacks[locale]` stores what it computes in the Fallbacks hash,
+  a value read from a class variable, so the store was lost and every lookup context computed
+  the fallbacks again; they're kept in the shared memo table
+  (shims/patches/i18n/locale/fallbacks.after.rb). `Array#-` compared every pair through
+  closures (`instance_variables - _protected_ivars` in `view_assigns`); it uses the VM's member
+  scan. A template's locals are looked up once, at the top of its method. `view_context` 20.5 →
+  14.1 µs (CRuby: 5.3), `/posts/3` 598 → 582 µs.
+  `I18n::Locale::Fallbacks` is now native (shims/patches/i18n/locale/fallbacks.rb,
+  `Corundum.Native.I18nFallbacks`): an object holds an id, and its mappings, defaults and
+  computed chains live in persistent_term, so `I18n.fallbacks.map(…)` is seen through every
+  copy and process, as in Ruby, and a chain once computed is kept, as the gem keeps it.
+
+- **A render's formats, kept.** Every render prepends its format to the lookup context's
+  formats, which hold every registered MIME type (35), and `formats=` deduplicates and
+  validates the list: 55 µs per render (CRuby: 3.4). Three causes: `Array#uniq` built a small
+  Elixir map, whose insert compares the new key with each key in it, slow for `{:sym, "html"}`
+  tuples (35 symbols: 19 µs; now keyed by `phash2`, 3.3 µs, which also serves `|`, `&` and
+  `union`); `Mime::Mimes#valid_symbols?` called `Set#include?` per format (now one native pass);
+  and Rails' `formats=` appends to its copy of the list, which made it a persistent vector and
+  back. shims/patches/action_view/lookup_context.after.rb and renderer/abstract_renderer.after.rb
+  keep a validated list and a union natively (`Memo`, keyed by the lists), as the lists repeat
+  from render to render: `prepend_formats` 55 → 3.5 µs, `render plain:` 106 → 54 µs (CRuby: 33),
+  `/posts` 791 → 736 µs, `/posts/3` 582 → 554 µs.
+
+## Requests, events and logging
+
+- **Notifications without a Handle.** An action fires three events (`start_processing`,
+  `process_action`, `render_template`), each to a `StructuredEventSubscriber` that re-emits it
+  through the EventReporter: 13, 13 and 21 µs here against CRuby's 2.5, 2.5 and 4.5, about a
+  fifth of an empty action. `Instrumenter#instrument` now starts and finishes Rails' four
+  built-in group kinds itself, keeping what each needs between the two (an Event, a start time)
+  in locals instead of a Handle and an object per group: about 1,000 → 625 calls an event, the
+  empty action 221 → 213 µs (`bench/rails/callbacks.rb`, load average 7-10). Finish now gets the
+  payload as the block left it: subscribers never saw `payload[:status]` or the exception the
+  block raised (`test/rails/notifications.rb`). Most of what's left is the EventReporter's filters
+  and `consumes?` checks (3.2 µs a `notify` against 0.6).
+
+- **Controller config inherits live.** A controller class's config is an InheritableOptions over
+  its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
+  so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached
+  controllers already loaded. The options now keep the parent's class and read its config as it
+  is (`shims/patches/abstract_controller/base.after.rb`, `active_support/ordered_options.after.rb`).
+  And `config.x = v` was lost on any InheritableOptions with a parent: its Hash has a default
+  proc, which the runtime didn't count as a Hash, so `x=` went to `method_missing` as a read
+  (`test/rails/controller_config.rb`). A config read costs 1.8 µs against CRuby's 0.16 (each
+  level a Hash miss and a block); an action makes two.
+
+- **Where a request's time goes.** `bench/rails/phases.rb` times each piece alone, each in a fresh
+  process (µs, best of 3×300; CRuby with YJIT on the same file):
+
+  | | Corundum | CRuby |
+  |---|---:|---:|
+  | `Post.find(3)` | 252 | 75 |
+  | `Post.order(:id).to_a`, 10 rows | 497 | 119 |
+  | routing + controller, `render plain:` | 356 | 78 |
+  | `GET /posts/3` | 866 | 143 |
+  | `GET /posts` | 1,545 | 190 |
+
+  A loaded row costs about 27 µs here against 5 µs, and calls into core methods were part of why:
+  `Builtins` matched a method's name, a string, against one clause after another, so reaching
+  `size` on an Array cost about 180 ns (`each`, near the top, 15). The calls Rails makes most are
+  answered first (`first`, `any?`, `nil?`, `to_s`, `Hash#[]`/`key?`/`fetch`: 180 → 30 ns), and the
+  per-type functions (`arr`, `string`, `num`, `hsh`, `klass`, `generic`, …) select their clause
+  on the name as an atom, which the VM jumps on: any method 55–80 ns (`join` 580 → 300), the
+  conversion (`binary_to_existing_atom`, about 35 ns) included. Bodies still get the name as a
+  string. Compiled code passes the atom along where it names the method literally
+  (`obj_value_mcall`, inlined core reads), and `Builtins.call` hands it on to the per-type
+  functions, so those calls skip the conversion. Together, `/posts` 6–9% faster.
+
+- **`IsolatedExecutionState` is the process's own state.** Rails' per-thread state (the
+  connection's owner, the notifications registry, the handle stack) was one Hash in the process
+  dictionary: each write built a new Hash and stored it back. Each key is now an entry of its own
+  (`Corundum.Native.ExecutionState`, through `__native__`); `key?` answers nil before the first
+  write, as Ruby's does before it makes the Hash. Reductions: `select_all` 7,545 → 7,237,
+  `/posts/3` 36,741 → 36,405, `/posts` 53,086 → 52,544 (about 1%). `Fanout#start` pushed its handle
+  onto the stack there through a local, a change to a copy: `Instrumenter#finish` popped nil. It
+  stores the stack back (`test/rails/execution_state.rb`).
+
+- **No body, no body parsing.** A GET or HEAD with no body has no request parameters, but Rails
+  found that out by having Rack parse the empty form, building parameters from no pairs and
+  looking up the action's `param_encoding`. shims/patches/action_dispatch/http/request.after.rb
+  gives such a request the empty Hash directly (Rack's own `rack.request.form_*` keys aren't set
+  for it): `request_parameters` 12 → 2 µs. With the `respond_to?` change, `/posts` 737 → 709 µs
+  and `/posts/3` 545 → 527 µs.
+
+- **A log file belongs to a process of its own.** A file closes when the process that opened it ends,
+  and each request is a process, so `Logger.new(path)` keeps its file in one that lasts
+  (`Corundum.Native.LogFile`, `shims/patches/logger/log_device.rb`). Every copy of the logger writes
+  through it, so rotation (by size or period) and `reopen` in one request hold for all. A line takes
+  13 µs (CRuby 5; load average 6) and is with the system when the call returns
+  (`test/rails/logger_devices.rb`).
+
+- **A Rails app boots with the logger Rails makes** (`test/rails/railtie_logger.rb`): `log/<env>.log`,
+  tagged and broadcast. The tags are kept for each thread under a number of the logger's own
+  (`shims/patches/active_support/tagged_logging.after.rb`). A line takes 14 µs, in a `tagged` block
+  18 (CRuby 5 and 6; load average 10).
+
+- **Events nobody would hear aren't built.** Each action, template and query makes a notification,
+  which Rails' structured subscribers turn into an event for the event reporter; whether any
+  reporter subscriber takes that one (a logger, at its level) was asked once it was built.
+  `Fanout#groups_for` now asks first (`shims/patches/active_support/structured_event_subscriber.after.rb`).
+  `listening?`, other subscribers and what is logged are as in Rails
+  (`test/rails/event_silencing.rb`). `/posts` 603-610 -> 542-552 µs, `/posts/3` 509-514 -> 457-467
+  (four alternating rounds, load average 10-24). With a logger at info, the two events of the
+  action are still built.
+
+- **Rails' event subscribers run, as in CRuby.** `ActiveSupport.event_reporter.subscribe(s)` at
+  load time changed the reporter that the reader returned, and the change was lost: with no
+  reporter subscriber, every structured event subscriber counted as silenced, and SQL, controller
+  and view events had no listener. A mutating call through a reader chain that starts at a
+  constant now goes back through the class's writer, as one starting at a variable did. Two copies
+  then showed: `Fanout::Handle#start` kept a group's start state (its `Event`, its start time) in
+  a copy, and an event-object subscriber crashed on a nil event; and the adapter fills in its
+  copy of a query's payload (`row_count`, `affected_rows`) after the handle took its own. Both are
+  patched (`active_support/notifications/fanout.after.rb`, `finish_intent_log`), and so is a
+  third: an `Instrumenter` kept a copy of the notifier it was made with, so an adapter's never saw
+  a subscription made after the connection opened; one made for the global notifier now reads it
+  when it instruments. `test/rails/ar_events.rb` compares what subscribers see with CRuby. The subscribers
+  cost what they cost in CRuby: `start_processing` and `process_action` 11 → 42 µs together
+  (CRuby: 40), and requests went from `/posts` 700 and `/posts/3` 520 µs to 800 and 589.
+  ActiveRecord's `sql` subscriber now builds its debug event only when a reporter subscriber would
+  take it (`emitting?`, as ActionController's subscribers do): 10.5 → 4.8 µs a query.
+
+- **A controller's logging, cheaper.** An action of a railties app logs through four
+  `EventReporter::LogSubscriber`s, each asking its logger's level and the options of its class, and
+  formats its "Completed" line with `String#%`. Measured alone against CRuby (ns, CRuby in brackets):
+  `format("%.1f")` 5,500 → 830 (335): the format is scanned as bytes, not split by one regex and
+  matched by another, and `String#%` is sealed and compiled inline on a String; `Float#to_s`
+  824 → 162 (Erlang's shortest form where it is Ruby's); `super(k)` from a Hash subclass's `[]`
+  (`OrderedOptions#[]`) 463 → 120 (49), read in place and not through the mutating protocol;
+  `method_missing` 460 → 350 (134), the method found is called, not looked up again;
+  `Fiber.current` 320 → 47 (one object a process); `Ractors.store_if_absent` 635 → 104 (54), a
+  read without the Mutex (patch). `PingController.action(:index)` 340 → 296 µs (CRuby 44), load
+  average 4–8; the bench app's `/posts`, which has no log subscribers, is unchanged.
+
+## Calls and method lookup
+
+- **Reads of a Hash or Array where some `[]` may mutate.** About 40 of Rails' `[]` methods count
+  as mutating (several memoize, and the analysis goes by name), so every `h[k]` went through the
+  mutating protocol. Where the receiver is a plain Hash or Array, `[]`, `size`, `key?` and `empty?`
+  are now read inline.
+
+- **Storing back only what changed**, which also fixed `Notifications.instrument` rebuilding its
+  subscription snapshot on every call (6.8 → 1.3 µs).
+
+- **Constant hashes, Strings.** A constant Hash of 16 pairs or more keeps a map of them beside
+  it, written where constants are written, and `CONST[key]` reads that
+  (`Rack::Headers::KNOWN_HEADERS`, 150 pairs, read 8 times a request: 0.46 -> 0.11 µs, CRuby
+  0.07). So do `fetch`, `key?` and the like, and reads where the receiver's type is known
+  (`RT.const_hash`, which checks that the value is still the constant's): `Rack::Mime.mime_type`,
+  a `MIME_TYPES.fetch` over 650 pairs called twice a request by `ActionDispatch::Static`, 5.2 ->
+  0.26 µs, and `FileHandler#attempt` 36 -> 27 µs (CRuby 10). Two Strings compare inline where the left operand's type isn't known (`String#==` is
+  sealed). A core method the compiler couldn't resolve statically is called by its atom, without
+  the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
+  at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217
+  (load average 11, best of three alternating).
+
+- **Builtins of a value self.** In a Hash, Array or String subclass, a call without a receiver
+  to a builtin of the base (`default_proc`, `key?`) that no class self may be defines, and with
+  no `method_missing` among them, calls the builtin. It doesn't look the name up first, but
+  still checks for methods defined at run time (`RT.static_rest/7`;
+  `test/fixtures/value_self_builtin.rb`). `HashWithIndifferentAccess#dup` 4.4 -> 3.9 µs, CRuby
+  0.31.
+
+- **Extension lookup by name.** A call on a core value that isn't compiled inline asks whether
+  the program added a method of that name to the value's class (`class String; def squish`):
+  about 150 times an empty action. The table was by class, each class's holding every name its
+  ancestors added (Object's, which ActiveSupport fills, included), found among 25 by comparing
+  strings; it's now by name first, so a name nobody added is one lookup. Empty action 213 → 210 µs,
+  `/mixed` (before, after and around callbacks) 225 → 216 µs (load average 7-10).
+
+- **Method lookup.** A method defined at run time (`define_method`, `class_eval`: Rails' attribute
+  readers) is kept by the process that looked it up: 400 → 170 ns a call. Each request is a new
+  process, so that copy started empty every time (about 360 lookups a request copied a row out of
+  the shared table and stored it again); the table is now also published as one persistent term
+  once lookups stop adding rows, read without copying: `/posts` 8% faster. Calls on objects of
+  compiled classes are direct module calls (35 ns, YJIT's level).
+
+- **What a call is known to need, decided when compiling.** Counted exactly, an empty action
+  (`head :ok`) ran 1,236 compiled Ruby functions and 5,100 runtime functions: the runtime calls,
+  not the Ruby code, were the time. Several layers did at run time what the compiler knows:
+  - the name's atom is passed to `RT.call`/`RT.core_call` too (not only `obj_value_mcall`);
+  - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
+    (`RT.call_plain`; the look, `ext`, was about 110 ns);
+  - a call on an object of a class the compiler can't tell calls the class module's function
+    where it is, not through `obj_value_mcall`'s `apply` (about 70 ns a call). It's applied to the
+    finished code, as `core_read` and `core_blank` find the calls they rewrite by matching them;
+  - `Process.clock_gettime(…)` and other builtin class methods go to `Builtins` directly, and a
+    bare `super()` in a Hash or Array subclass's `initialize` (HashWithIndifferentAccess) returns
+    the object instead of building an empty one to merge;
+  - a patch's RBS comments are read: an appended patch is a file of its own (its lines were the
+    gem file's, so its comments were looked for there). `Response#__headers=` declares
+    `Rack::Headers`, so `@headers` is typed and `@headers[k]` calls `Rack::Headers#[]` directly.
+
+  Reductions per request: empty action 14,348 → 13,662, `/posts/3` 38,343 → 36,691, `/posts`
+  55,031 → 52,650 (about 4–5%). Not timed: the machine's load average stayed above 9.
+
+- **Dispatch sites, counted.** `CORUNDUM_PROFILE_SITES` counts the runtime's dispatches from
+  compiled code by site and receiver class. An empty action makes 303, at 154 sites; 287 only ever
+  see one class there, mostly a String, Hash or Array that came in as a parameter, an untyped ivar
+  or another method's result, so type inference of locals would reach a fifth of them. Sending
+  those core values straight to their builtin at each site (a clause per core class having the
+  name) was tried: dispatches fell to 276, but reductions didn't, as the clause has to check first
+  that no core class changed at run time, and that check costs what the dispatch did. Typing
+  `Rack::Request`'s `@env` as a Hash (an RBS comment in a patch) changed nothing either: the typed
+  path only takes calls that change nothing, and `@env[k] = v` changes `@env`. `RT.core_call` sends
+  a Hash straight to its builtin, as it did a String or Array.
+
+- **A method a core class gets at run time is found on every path.** `Array.define_method(:none?)`
+  wasn't, where some class's `none?` changes its receiver: the mutating protocol's call on a core
+  value (`RT.obj_value_mcall`) went to the builtin without looking. It looks now, as `RT.call` and
+  `RT.core_call` did; until a core class changes, that's one call answering a constant: about 200
+  reductions a request (empty action 13,662 → 13,863, `/posts` 52,594 → 53,086), a few ns each.
+
+- **A block knows its parameters; an `attr_accessor` writer is a function.** A compiled block is
+  a bare function, so `Proc#arity` was -1 and `#parameters` didn't exist: Rails, which picks a
+  notification subscriber's kind by them, gave `subscribe(name) { |event| … }` the event's name, not
+  the Event. The block's function now has a second clause: called with `:__corundum_params__`
+  (never an argument list) it answers its parameter list, and `arity`/`parameters` ask it for a
+  function compiled from Ruby. And a class module had its `attr_accessor`'s reader but no writer:
+  `event.payload = p` (each notification) went through `$handle_undefined_function` and
+  `RT.missing_method`. The writer is compiled now. `/posts` 52,544 → 52,107 reductions.
+
+- **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
+  superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's
+  `__ca_x_box` through the method cache, plus `==` and `superclass`. Records read several of these
+  as they are built (`strict_loading_by_default`, `inheritance_column`), so they took about 18% of
+  `Post.instantiate`. `RT.class_attr` reads each class's box from its `persistent_term` key:
+  `instantiate` 9.8 → 7.8 µs, `Post.new` 19 → 16 µs, `Post.order(:id)` 34 → 29 µs, and 5% fewer
+  reductions for `/posts` (measured at a load average of 7, so the times are rough).
+
+- **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
+  instance method that can't change its object, so the write was lost: every
+  `Ractors.store_if_absent(:k) { Concurrent::Map.new }` built its map (and the caches in it) again
+  on each request. It now stores the class-level state, once per key. Calls on a class named by a
+  constant also skip the method cache where the compiler knows the method: `Klass.new` under the
+  mutating protocol, `St[k] = v` and `St[k] ||= v` on a class with its own `[]`/`[]=`, and the
+  sentinels of hoisted defaults, which went to `method_missing` in Hash subclasses. Lookups per
+  `/posts/3` request: 455 → 318; `/posts` 1.58 → 1.38 ms, `/posts/3` 0.91 → 0.78 ms.
+
+- **A receiver read through a reader goes back only when it changed.** `klass._find_callbacks.empty?`:
+  some class's `empty?` changes its receiver (a `Relation` loads its records), so the call returns
+  the chain, and it was written back through `_find_callbacks=` every time, 2.5 µs. The receiver is
+  kept and compared first. With the templates: `/posts` 1097 → 1002 µs, `/posts/3` 664 → 618 µs
+  (best of three alternating rounds).
+
+- **Methods made at run time resolved once for every process.** A call on an object to a method
+  its class's module lacks (Rails' `*_values` accessors, attribute readers) goes through
+  `$handle_undefined_function`. What that finds was kept in each process's dictionary, and a
+  request's process found its 39 again (0.7 µs each). Each one is now kept in `persistent_term`
+  when first found. A key is never rewritten; one made stale by a method defined later goes back
+  to the per-process copy. With the native reads: `/posts` 1009 → 970 µs, `/posts/3` 618 → 606 µs
+  (best of three alternating rounds).
+
+- **`send` to a compiled method.** `obj.public_send(m, …)` looked `send` up as a method of
+  the program's, then as `method_missing`, then as a builtin, before looking up `m`, and
+  then built the function's name with `String.to_atom` and looked it up again. Now an
+  object's `send` goes to the named method, and a compiled method, once found, is kept per
+  process (it can't be replaced at run time). 430 → 115 ns (CRuby: 68–113); the bench app's
+  partial row 10.3 → 8.4 µs.
+
+- **`respond_to?` from the class table, kept.** `x.respond_to?(:name)` compiles to
+  `RT.respond_to`, which keeps, per class and name, in MethodCache (shared by every process,
+  dropped when a method is defined at run time), whether the class answers and whether it defines
+  `respond_to?` or `respond_to_missing?` itself (those are still called each time). A view asks
+  its controller twice as it's made: 1.2 → 0.55 µs a call in Rails (CRuby: 0.1), 0.39 → 0.12 µs
+  in a small program, `view_context` 7.1 → 5.8 µs (CRuby: 2.8). Requests: no change measurable.
+
+- **`respond_to?` on core values decided by the compiler.** For a String, Array, Hash, number,
+  Symbol, nil, true or false, what `x.respond_to?(:name)` answers follows from the core's method
+  tables and the program's own reopenings, so each call site carries those answers
+  (`Compiler.core_answers`) and picks by the value's shape. They hold until a method is defined
+  in, or a module included into, a core class (or Object, Kernel…) at run time; Rails' boot does
+  neither. `Response#body=` asks its String body three times: 0.38 → 0.08 µs a call (CRuby: 0.06).
+
+- **Literal keywords go straight to the method.** A method whose parameters are required ones and
+  keywords only (no optional positionals, splats, `**rest`, signature or zsuper) also gets a keyword
+  entry, `krb_x(self, a, …, kw values in the parameters' order…, blk)`
+  (`Compiler.kw_def`); a call site that names the class's method and passes literal keys
+  (`area(scale: 2)`) calls it with each value, or `:__corundum_nokw__` for an optional keyword it
+  doesn't pass, whose default the entry evaluates. Otherwise the keywords are a list that
+  `RT.bind`, `check_kw` and `kwget` take apart: 136 → 17 ns a call (CRuby: about 1). Unknown or
+  missing keywords, and `**opts`, take the list path, which raises as Ruby does.
+
+- **attr_accessor writes at the call site.** `o.y = v`, where the classes whose `y=` is an
+  `attr_accessor`'s are known, writes the ivar (`Holder.put`) in a clause per those classes instead
+  of `RT.mutating` looking the method up: 177 → 71 ns in a loop that also writes `o` back.
+  Together: `/posts` 52,491 → 52,050 reductions, `/posts/3` 37,255 → 36,941.
+
+- **Methods defined at run time, found once per process.** A call the compiler can't bind (an
+  ActiveRecord attribute's reader, a `class_eval`'d or `define_method`'d method: `post.votes` in a
+  view) asked the method cache each time, under a key holding the class's and the method's names
+  as strings, hashed at each lookup. `RT.core_call`/`RT.call` on an object of a compiled class, and
+  `respond_to?` on one, now keep the answer in the process dictionary under the class's module
+  and the name's atom, with the cache's version: 196 → 93 ns a call (`class_eval`), 166 → 67 ns
+  (`define_method`), `respond_to?` 91 → 61 ns (CRuby: about 1 each). `/posts` makes 60 such calls.
+
+- **Fewer names mutate; core values skip the mutating path.** Whether a call may change its
+  receiver goes by the method's name, across every class, so one memoizing `each` makes every
+  `xs.each` a mutating call. The analysis now knows self's class in an instance method (the class
+  and its subclasses), so `tag` in `def to_sym = tag` is that class's reader and not every `tag`;
+  and a call on what a computed reader returns (`to_a.any?` in Set) doesn't change self, as
+  nothing can be written back through it. 6,821 → 6,376 names of the Rails app mutate (`class`,
+  `all?`, `flat_map`, `group_by` no longer do). Most hot names still do: `Relation#each`/`any?`/
+  `length` load records, `Parameters#fetch`, `Session#empty?` and 50 classes' `call` change
+  state. So a mutating-by-name call on an Array, String or Hash that it doesn't mutate goes to
+  the core class's own dispatch, as a plain call does: `xs.any?` 94 → 46-60 ns, `xs.each`
+  55 → 31-42, `h.fetch` 107 → 68-85 (plain call: 22, 22, 41; machine at load 8-10). A block
+  writes its captured variables back only when one changed.
+
+- **Strict mode: core classes close when the app serves.** From the server's start until it stops,
+  defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
+  module into one raises, saying to do it at boot, so what the compiler decided about core
+  classes holds for every request. `CORUNDUM_STRICT=0` turns it off.
+
+- **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
+  `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
+  uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
+  has its `Process` calls rewritten the same way (`Compiler.pd_inline`). 10% fewer reductions per
+  request, and no measurable change in time: the wrappers were cheap calls.
+
+- **Core methods on objects skip the method cache.** A call whose compiled clauses (one per class
+  with a method of that name) don't match, or of a name no compiled method has, found the builtin
+  only after a method-cache lookup, for methods defined at run time. Every such definition passes
+  `RT.put_dyn`, which keeps the set of their names: a name not in it goes to the builtin directly
+  (`RT.static_rest`, `RT.core_call`). `x.nil?` 163 → 100 ns, `Process.clock_gettime` likewise;
+  0.5–0.7% fewer reductions per request. Class methods' and `attr_writer`s' names, which the
+  clauses don't cover, keep the lookup.
+
+- **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
+  name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
+  time for `/posts`.
+
+- **Instance variable types** ([how](compiler.md#instance-variable-types)): a call on an ivar that every
+  class it can hold reads compiles to a direct call. 2.6% fewer reductions for `/posts`; most of
+  Rails' ivars are set from parameters, which aren't typed yet.
+
+## Next
+
+Types for parameters and method results, so that more ivars type.
+
+## Small benchmarks against YJIT
+
+`bench/run.sh` (needs `hyperfine`). Apple M1 Pro, OTP 28 with JIT, Ruby 4.0.10. Every benchmark
+is valid Ruby, and its output is checked to be identical to CRuby's before timing.
+
+In-program time in seconds (median of 5; excludes VM boot and compilation):
+
+| benchmark       | ruby --yjit | ruby  | corundum | corundum --interp |
+|-----------------|------------:|------:|---------:|------------------:|
+| fib(32)         | 0.030       | 0.185 | **0.031** | 21.9 |
+| fib(32), typed  | 0.029       | 0.185 | **0.023** | 22.0 |
+| integer loop    | 0.428       | 1.084 | **0.275** | – |
+| value objects   | **0.188**   | 0.557 | 0.374    | 50.5 |
+| collections     | **0.299**   | 0.332 | 0.693    | – |
+| strings / tally | 0.215       | **0.190** | 0.418 | 2.3 |
+| `<<` in a loop  | **0.001**   | 0.001 | 0.795    | 1.0 |
+
+- **Compiled code is at YJIT's level or faster on calls and integer work.** A typed `fib`
+  beats YJIT, and so does the integer loop. Loop benchmarks put the hot loop in a method
+  called 100 times: YJIT has no on-stack replacement, so a single top-level loop would never
+  be JIT-compiled and the comparison would be unfair to it.
+- **Objects are ~2× slower.** Every `Vec.new` allocates a struct plus an ivars map.
+- **Collections and strings are 2–2.5× slower.** The core library still goes through the
+  interpreter's generic dispatch, which looks up method names as strings.
+- **Arrays in loops.** Arrays are immutable linked lists, which is good for pipelines and
+  bad for `a[i]` (O(n)) and `a << x` (O(n) copy). The compiler handles the two loop patterns
+  ported Ruby code uses:
+  - **append-only accumulators:** prepend in the loop, reverse once on exit.
+  - **locals indexed inside a loop (`a[i]`, `a[i] = v`, `a.pop`):** kept as an OTP `:array`
+    for that scope. This gives O(log n) get/set/push. Any other read converts back to a list,
+    so a vec never leaves its variable.
+
+  `bench/weakness_push.rb` (20k appends + 20k `a[i]`) went 0.80 s → 0.004 s (YJIT: 0.001 s).
+  The table above predates this. Parameters take part too, through a whole-program fixpoint.
+  A parameter indexed or forwarded *in a loop* is converted once on entry. One indexed or
+  forwarded elsewhere is "tolerant": it accepts a vec as-is and still works on lists. At
+  implicit-self call sites (top-level helpers, `self` methods), where every target is known
+  statically, vec locals are passed to accepting parameters without conversion. A loop calling
+  `step(a, i)` → `get(a, i) = a[i]` over 20k elements went 3.7 s → 0.9 ms (YJIT: 2.8 ms). Calls
+  on other receivers (`obj.m(a)`) still convert, since they may reach builtins.
+- **Startup.** `./corundum` takes ~290 ms for an empty program: ~190 ms of BEAM boot, the rest
+  mostly loading the Elixir compiler. Ruby takes ~110 ms. Wall-clock results are in
+  `bench/results/`. On short programs startup dominates, which matters for scripts and not
+  for servers.
