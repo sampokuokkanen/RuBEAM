@@ -596,7 +596,10 @@ been done so far:
 - **Constant hashes, Strings.** A constant Hash of 16 pairs or more keeps a map of them beside
   it, written where constants are written, and `CONST[key]` reads that
   (`Rack::Headers::KNOWN_HEADERS`, 150 pairs, read 8 times a request: 0.46 -> 0.11 µs, CRuby
-  0.07). Two Strings compare inline where the left operand's type isn't known (`String#==` is
+  0.07). So do `fetch`, `key?` and the like, and reads where the receiver's type is known
+  (`RT.const_hash`, which checks that the value is still the constant's): `Rack::Mime.mime_type`,
+  a `MIME_TYPES.fetch` over 650 pairs called twice a request by `ActionDispatch::Static`, 5.2 ->
+  0.26 µs, and `FileHandler#attempt` 36 -> 27 µs (CRuby 10). Two Strings compare inline where the left operand's type isn't known (`String#==` is
   sealed). A core method the compiler couldn't resolve statically is called by its atom, without
   the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
   at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217

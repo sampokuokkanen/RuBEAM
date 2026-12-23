@@ -1577,6 +1577,7 @@ defmodule Corundum.Compiler do
       end
 
     body = if Corundum.Holder.mode(), do: merge_ivar_puts(body), else: body
+    body = const_hash_reads(body)
 
     # Array parameters indexed in a loop: convert once on entry (one O(n) pass,
     # which the loop pays anyway) so every a[i] in the loop is O(log n).
@@ -1992,6 +1993,40 @@ defmodule Corundum.Compiler do
           before ++ binds ++ [quote(do: rb_self = Corundum.Holder.put_many(rb_self, unquote(kvs))), last] ++ merge_puts(rest)
         end
     end
+  end
+
+  # A sealed read of a Hash read from a constant (directly, or through a
+  # temporary: their names are the class's own) goes through RT.const_hash,
+  # which uses the constant's map: core_read covers `CONST[k]` only where the
+  # receiver's type isn't known.
+  @const_hash_reads [:"[]", :fetch, :key?, :has_key?, :include?, :member?]
+  defp const_hash_reads(q) do
+    {_, consts} =
+      Macro.prewalk(q, %{}, fn
+        {:=, _, [{t, _, c}, {{:., _, [{:__aliases__, _, [:RT]}, :const_get]}, _, [mq, nq]}]} = x, acc when is_atom(t) and is_atom(c) and is_binary(nq) ->
+          # (a temporary, `t5`: a Ruby local may be bound to something else later)
+          if Atom.to_string(t) =~ ~r/\At\d/, do: {x, Map.put(acc, t, {mq, nq})}, else: {x, acc}
+
+        x, acc ->
+          {x, acc}
+      end)
+
+    source = fn
+      {{:., _, [{:__aliases__, _, [:RT]}, :const_get]}, _, [mq, nq]} when is_binary(nq) -> {mq, nq}
+      {t, _, c} when is_atom(t) and is_atom(c) -> consts[t]
+      _ -> nil
+    end
+
+    Macro.prewalk(q, fn
+      {{:., m1, [{:__aliases__, _, [:RT]} = rt, :core_call]}, m2, [r, ma, nm, args, nil, envq]} = x when ma in @const_hash_reads and is_list(args) ->
+        case source.(r) do
+          {mq, nq} -> {{:., m1, [rt, :const_hash]}, m2, [mq, nq, r, ma, nm, args, envq]}
+          nil -> x
+        end
+
+      x ->
+        x
+    end)
   end
 
   # {t, value, key} for `(t = value; rb_self = Corundum.Holder.put(rb_self, key, t); t)`
@@ -5890,7 +5925,18 @@ defmodule Corundum.Compiler do
                          {"Float", quote(do: is_float(unquote(x)))}],
           MapSet.member?(types, c),
           resolve.(c, name) == :builtin and not Corundum.Builtins.mutator?(name) do
-        quote(do: (unquote(x) when unquote(guard) -> unquote(core_typed(c, name, x, aq, kw, cargs))))
+        read =
+          case rq do
+            # (a constant: its map, when it has one)
+            {{:., _, [{:__aliases__, _, [:RT]}, :const_get]}, _, [mq, nq]}
+            when c == "Hash" and is_binary(nq) and kw == nil and is_list(aq) and name in ~w([] fetch key? has_key? include? member?) ->
+              quote(do: RT.const_hash(unquote(mq), unquote(nq), unquote(x), unquote(String.to_atom(name)), unquote(name), unquote(aq), env()))
+
+            _ ->
+              core_typed(c, name, x, aq, kw, cargs)
+          end
+
+        quote(do: (unquote(x) when unquote(guard) -> unquote(read)))
       end
       |> Enum.flat_map(& &1)
 
