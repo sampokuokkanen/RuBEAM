@@ -19,6 +19,7 @@ env:
   ELIXIR_COMMIT: f44e5f76f6222bedcbc1dd8c84d1d948f037b04e
   RUBY_VERSION: "4.0.10"
   RAILS_COMMIT: fa4220e52bb9183b3f8936da3090d90d5cf5b8c5
+  SPEC_COMMIT: d276d062506272ebdc92080c200b5f18d6958c79
   BUNDLE_GEMFILE: ${{ github.workspace }}/test/Gemfile
 
 jobs:
@@ -32,6 +33,27 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: mix test </dev/null
+
+  spec:
+    name: ruby/spec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ruby/spec
+          ref: ${{ env.SPEC_COMMIT }}
+          path: vendor/spec
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Every example but the known failures passes, and none of those does
+        env:
+          SPEC: ${{ github.workspace }}/vendor/spec
+          JOBS: 2
+        run: ruby test/spec/run.rb
 
   rails:
     name: Rails scripts (${{ matrix.shard }})

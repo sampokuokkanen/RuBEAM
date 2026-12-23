@@ -1,0 +1,624 @@
+design	array/all	*
+fails	array/allocate	Array.allocate does not accept any arguments
+fails	array/allocate	Array.allocate returns a fully-formed instance of Array
+fails	array/append	Array#<< raises a FrozenError on a frozen array
+design	array/append	Array#<< returns self to allow chaining
+fails	array/append	Array#append is an alias of Array#push
+fails	array/assoc	Array#assoc calls == on first element of each array
+runner	array/assoc	Array#assoc calls to_ary on non-array elements
+fails	array/assoc	Array#assoc ignores any non-Array elements
+fails	array/assoc	Array#assoc returns the first array whose 1st item is == obj or nil
+fails	array/at	Array#at raises a TypeError when the passed argument can't be coerced to Integer
+fails	array/at	Array#at raises an ArgumentError when 2 or more arguments are passed
+fails	array/at	Array#at tries to convert the passed argument to an Integer using #to_int
+fails	array/bsearch	Array#bsearch (:bsearch) when no block is given returned Enumerator size returns nil
+fails	array/bsearch	Array#bsearch returns an Enumerator when not passed a block
+fails	array/bsearch	Array#bsearch with a block returning negative, zero, positive numbers accepts (+/-)Float::INFINITY from the block
+fails	array/bsearch	Array#bsearch with a block returning negative, zero, positive numbers returns an element at an index for which block returns 0.0
+fails	array/bsearch_index	Array#bsearch_index find any mode magnitude does not effect the result handles values from Integer#coerce
+fails	array/bsearch_index	Array#bsearch_index when not passed a block returns an Enumerator
+fails	array/bsearch_index	Array#bsearch_index when not passed a block returns an Enumerator with unknown size
+fails	array/bsearch_index	Array#bsearch_index when not passed a block returns index of element when block condition is satisfied
+fails	array/clear	Array#clear does not accept any arguments
+design	array/clear	Array#clear returns self
+fails	array/clone	Array#clone (:clone) creates a new array containing all elements or the original
+fails	array/clone	Array#clone (:clone) returns an Array or a subclass instance
+fails	array/clone	Array#clone copies frozen status from the original
+design	array/clone	Array#clone copies singleton methods
+fails	array/collect	Array#collect is an alias of Array#map
+fails	array/collect	Array#collect! is an alias of Array#map!
+fails	array/combination	Array#combination generates from a defensive copy, ignoring mutations
+fails	array/combination	Array#combination returns an enumerator when no block is provided
+fails	array/combination	Array#combination returns self when a block is given
+fails	array/combination	Array#combination when no block is given returned Enumerator size returns 0 when the number of combinations is < 0
+fails	array/combination	Array#combination when no block is given returned Enumerator size returns the binomial coefficient between the array size the number of combinations
+fails	array/combination	Array#combination yields [] when length is 0
+fails	array/combination	Array#combination yields a copy of self if the argument is the size of the receiver
+fails	array/combination	Array#combination yields a partition consisting of only singletons
+fails	array/combination	Array#combination yields nothing for out of bounds length and return self
+fails	array/combination	Array#combination yields nothing if the argument is out of bounds
+fails	array/combination	Array#combination yields the expected combinations
+design	array/compact	Array#compact does not return self
+fails	array/compact	Array#compact does not return subclass instance for Array subclasses
+fails	array/compact	Array#compact! raises a FrozenError on a frozen array
+fails	array/comparison	Array#<=> calls <=> left to right and return first non-0 result
+runner	array/comparison	Array#<=> does not call #to_ary on Array subclasses
+fails	array/comparison	Array#<=> properly handles recursive arrays
+fails	array/comparison	Array#<=> tries to convert the passed argument to an Array using #to_ary
+runner	array/concat	Array#concat does not call #to_ary on Array subclasses
+fails	array/concat	Array#concat raises a FrozenError when Array is frozen and no modification occurs
+fails	array/concat	Array#concat tries to convert the passed argument to an Array using #to_ary
+fails	array/constructor	Array.[] returns a new array populated with the given elements
+fails	array/constructor	Array[] is a synonym for .[]
+runner	array/count	Array#count ignores the block if there is an argument
+fails	array/count	Array#count when a block argument given (:count) tolerates increasing an array size during iteration
+fails	array/cycle	Array#cycle calls #to_int to convert count to an Integer
+fails	array/cycle	Array#cycle does not yield and returns nil when the array is empty and passed value is nil
+fails	array/cycle	Array#cycle iterates indefinitely when passed nil
+fails	array/cycle	Array#cycle iterates the array Integer(count) times when passed a Float count
+fails	array/cycle	Array#cycle raises a TypeError if #to_int does not return an Integer
+fails	array/cycle	Array#cycle raises a TypeError if passed a String
+fails	array/cycle	Array#cycle raises a TypeError if passed an Object
+fails	array/cycle	Array#cycle raises a TypeError if passed false
+fails	array/cycle	Array#cycle raises a TypeError if passed true
+fails	array/cycle	Array#cycle when no block is given returned Enumerator size should be Float::INFINITY when no argument is passed
+fails	array/cycle	Array#cycle when no block is given returned Enumerator size should be the result of multiplying the enumerable size by the argument passed
+fails	array/cycle	Array#cycle when no block is given returned Enumerator size should be zero for an empty object
+fails	array/cycle	Array#cycle when no block is given returned Enumerator size should be zero when the argument passed is 0 or less
+design	array/delete	Array#delete removes elements that are #== to object
+fails	array/delete_at	Array#delete_at tries to convert the passed argument to an Integer using #to_int
+fails	array/delete_if	Array#delete_if (:delete_if) returns an Enumerator if no block given
+fails	array/delete_if	Array#delete_if (:delete_if) updates the receiver after all blocks
+fails	array/delete_if	Array#delete_if (:delete_if) when no block is given returned Enumerator size returns the enumerable size
+fails	array/detect	Array#detect is an alias of Array#find
+fails	array/difference	Array#difference (:difference) does not call #hash for small arrays
+fails	array/difference	Array#difference (:difference) does not call to_ary on array subclasses
+fails	array/difference	Array#difference (:difference) does not return subclass instance for Array subclasses
+fails	array/difference	Array#difference (:difference) doesn't remove an item with the same hash but not #eql?
+fails	array/difference	Array#difference (:difference) raises a TypeError if the argument cannot be coerced to an Array by calling #to_ary
+fails	array/difference	Array#difference (:difference) removes an item identified as equivalent via #hash and #eql?
+fails	array/difference	Array#difference (:difference) tries to convert the passed arguments to Arrays using #to_ary
+fails	array/difference	Array#difference (:difference) uses #hash when both arrays exceed the small array limit
+fails	array/difference	Array#difference does not return subclass instances for Array subclasses
+design	array/difference	Array#difference returns a copy when called without any parameter
+runner	array/dig	Array#dig calls #dig on the result of #at with the remaining arguments
+fails	array/dig	Array#dig raises a TypeError for a non-numeric index
+fails	array/dig	Array#dig raises a TypeError if any intermediate step does not respond to #dig
+fails	array/dig	Array#dig raises an ArgumentError if no arguments provided
+fails	array/drop	Array#drop raises a TypeError when the passed argument can't be coerced to Integer
+fails	array/drop	Array#drop raises a TypeError when the passed argument isn't an integer and #to_int returns non-Integer
+fails	array/drop	Array#drop raises an ArgumentError if the number of elements specified is negative
+fails	array/drop	Array#drop returns a Array instance for Array subclasses
+fails	array/drop	Array#drop tries to convert the passed argument to an Integer using #to_int
+design	array/drop_while	*
+fails	array/dup	Array#dup (:dup) creates a new array containing all elements or the original
+fails	array/dup	Array#dup (:dup) returns an Array or a subclass instance
+fails	array/dup	Array#dup does not copy frozen status from the original
+design	array/dup	Array#dup does not copy singleton methods
+fails	array/each	Array#each (:each) returns an Enumerator if no block given
+fails	array/each	Array#each (:each) tolerates increasing an array size during iteration
+fails	array/each	Array#each does not yield elements deleted from the end of the array
+fails	array/each	Array#each yields each element to the block even if the array is changed during iteration
+fails	array/each	Array#each yields elements added to the end of the array by the block
+fails	array/each	Array#each yields elements based on an internal index
+fails	array/each	Array#each yields only elements that are still in the array
+fails	array/each	Array#each yields the same element multiple times if inserting while iterating
+fails	array/each_index	Array#each_index (:each_index) returns an Enumerator if no block given
+fails	array/each_index	Array#each_index is not confused by removing elements from the front
+fails	array/each_index	Array#each_index passes the index of each element to the block
+fails	array/each_index	Array#each_index returns self
+fails	array/each_index	Array#each_index tolerates increasing an array size during iteration
+fails	array/element_reference	Array#[] accepts Range instances having a negative m and both signs for n with [m..n] and [m...n]
+fails	array/element_reference	Array#[] can accept beginless ranges
+fails	array/element_reference	Array#[] can accept endless ranges
+fails	array/element_reference	Array#[] can accept nil...nil ranges
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has beginless range and positive steps
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has closed range and negative steps
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has closed range and positive steps
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has endless range and negative steps
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has endless range and positive steps
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has endless range with start outside of array's bounds
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has inverted closed range and positive steps
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has range with bounds outside of array
+fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence with infinite/inverted ranges and negative steps
+fails	array/element_reference	Array#[] does not expand array when the indices are outside of the array bounds
+design	array/element_reference	Array#[] raises TypeError if to_int returns non-integer
+fails	array/element_reference	Array#[] raises a RangeError if passed a range with a bound that is too large
+fails	array/element_reference	Array#[] raises a RangeError when the length is out of range of Fixnum
+fails	array/element_reference	Array#[] raises a RangeError when the start index is out of range of Fixnum
+fails	array/element_reference	Array#[] raises a type error if a range is passed with a length
+fails	array/element_reference	Array#[] returns an empty array with [0...0]
+fails	array/element_reference	Array#[] returns count elements starting at index from the end of array with [-index, count]
+fails	array/element_reference	Array#[] returns count elements starting from index with [index, count]
+fails	array/element_reference	Array#[] returns elements specified by Range indexes except the element at index n with [m...n]
+fails	array/element_reference	Array#[] returns nil if index > array.size with [index, length]
+fails	array/element_reference	Array#[] returns nil if length is negative with [index, length]
+fails	array/element_reference	Array#[] returns nil if length is zero but index is invalid with [index, length]
+fails	array/element_reference	Array#[] returns nil if no requested index is in the array with [m..n]
+fails	array/element_reference	Array#[] returns nil if range start is not in the array with [m..n]
+fails	array/element_reference	Array#[] returns the elements specified by Range indexes with [m..n]
+fails	array/element_reference	Array#[] returns the same elements as [m..n] and [m...n] with Range subclasses
+design	array/element_reference	Array#[] tries to convert Range elements to Integers using #to_int with [m..n] and [m...n]
+fails	array/element_reference	Array#[] tries to convert the passed argument to an Integer using #to_int
+fails	array/element_reference	Array#[] with a subclass of Array does not call #initialize on the subclass instance
+fails	array/element_reference	Array#[] with a subclass of Array returns [] if index == array.size with [index, length]
+fails	array/element_reference	Array#[] with a subclass of Array returns [] if the index is valid but length is zero with [index, length]
+fails	array/element_reference	Array#[] with a subclass of Array returns a Array instance with [-n, m]
+fails	array/element_reference	Array#[] with a subclass of Array returns a Array instance with [-n..-m]
+fails	array/element_reference	Array#[] with a subclass of Array returns a Array instance with [-n...-m]
+fails	array/element_reference	Array#[] with a subclass of Array returns a Array instance with [n, m]
+fails	array/element_reference	Array#[] with a subclass of Array returns a Array instance with [n...m]
+fails	array/element_reference	Array#[] with a subclass of Array returns a Array instance with [n..m]
+fails	array/element_reference	Array#[] with a subclass of Array returns an empty array when m == n with [m...n]
+fails	array/element_reference	Array#[] with a subclass of Array returns an empty array when m > n and m, n are negative with [m..n]
+fails	array/element_reference	Array#[] with a subclass of Array returns an empty array when m > n and m, n are positive with [m..n]
+fails	array/element_reference	Array#[] with a subclass of Array returns an empty array with [0...0]
+fails	array/element_reference	Array.[] with a subclass of Array does not call #initialize on the subclass instance
+fails	array/element_reference	Array.[] with a subclass of Array returns an instance of the subclass
+fails	array/element_set	*
+runner	array/eql	Array#eql? (:eql?) does not call #to_ary on Array subclasses
+fails	array/eql	Array#eql? (:eql?) handles well recursive arrays
+fails	array/eql	Array#eql? (:eql?) ignores array class differences
+runner	array/equal_value	Array#== (:==) does not call #to_ary on Array subclasses
+fails	array/equal_value	Array#== (:==) handles well recursive arrays
+fails	array/equal_value	Array#== (:==) ignores array class differences
+runner	array/equal_value	Array#== compares with an equivalent Array-like object using #to_ary
+fails	array/equal_value	Array#== returns false if any corresponding elements are not #==
+fails	array/equal_value	Array#== returns true for [NaN] == [NaN] because Array#== first checks with #equal? and NaN.equal?(NaN) is true
+fails	array/equal_value	Array#== returns true if corresponding elements are #==
+runner	array/fetch	Array#fetch gives precedence to the default block over the default argument
+design	array/fetch	Array#fetch passes the original index argument object to the block, not the converted Integer
+fails	array/fetch	Array#fetch raises a TypeError when the passed argument can't be coerced to Integer
+fails	array/fetch	Array#fetch raises an IndexError if there is no element at index
+fails	array/fetch	Array#fetch tries to convert the passed argument to an Integer using #to_int
+fails	array/fetch_values	Array#fetch_values does not support a Range object as argument
+fails	array/fetch_values	Array#fetch_values raises a TypeError when the passed argument can't be coerced to Integer
+fails	array/fetch_values	Array#fetch_values tries to convert the passed argument to an Integer using #to_int
+fails	array/fill	Array#fill does not replicate the filler
+fails	array/fill	Array#fill is destructive
+fails	array/fill	Array#fill only changes elements before error is raised, keeping the element which raised an error.
+fails	array/fill	Array#fill raises a FrozenError on a frozen array
+fails	array/fill	Array#fill raises a FrozenError on an empty frozen array
+fails	array/fill	Array#fill raises an ArgumentError if 3 or more arguments are passed when a block given
+fails	array/fill	Array#fill raises an ArgumentError if 4 or more arguments are passed when no block given
+fails	array/fill	Array#fill raises an ArgumentError if no argument passed and no block given
+fails	array/fill	Array#fill replaces all elements in the array with the filler if not given a index nor a length
+fails	array/fill	Array#fill replaces all elements with the value of block (index given to block)
+fails	array/fill	Array#fill returns self
+fails	array/fill	Array#fill tolerates increasing an array size during iteration
+runner	array/fill	Array#fill with (filler, index, length) does not raise an exception even if the given length is negative and its absolute value exceeds the index
+runner	array/fill	Array#fill with (filler, index, length) does not raise an exception if the given length is negative and its absolute value does not exceed the index
+fails	array/fill	Array#fill with (filler, index, length) increases the Array size when necessary
+runner	array/fill	Array#fill with (filler, index, length) makes no modifications if given an index greater than end and nil as a length
+runner	array/fill	Array#fill with (filler, index, length) makes no modifications if given an index greater than end and no length
+runner	array/fill	Array#fill with (filler, index, length) makes no modifications if the given length <= 0
+fails	array/fill	Array#fill with (filler, index, length) pads between the last element and the index with nil if given an index which is greater than size of the array
+fails	array/fill	Array#fill with (filler, index, length) raises a TypeError if the index is not numeric
+fails	array/fill	Array#fill with (filler, index, length) raises a TypeError when the length is not numeric
+fails	array/fill	Array#fill with (filler, index, length) raises an ArgumentError or RangeError for too-large sizes
+fails	array/fill	Array#fill with (filler, index, length) replaces all elements after the index if given an index and nil as a length
+fails	array/fill	Array#fill with (filler, index, length) replaces all elements after the index if given an index and no length
+runner	array/fill	Array#fill with (filler, index, length) replaces length elements beginning with start index if given an index >= 0 and a length >= 0
+fails	array/fill	Array#fill with (filler, index, length) replaces length elements beginning with the (-n)th if given an index n < 0 and a length > 0
+fails	array/fill	Array#fill with (filler, index, length) replaces length elements beginning with the index with the filler if given an index and a length
+fails	array/fill	Array#fill with (filler, index, length) replaces length elements beginning with the index with the value of block
+fails	array/fill	Array#fill with (filler, index, length) replaces the last (-n) elements if given an index n which is negative and nil as a length
+fails	array/fill	Array#fill with (filler, index, length) replaces the last (-n) elements if given an index n which is negative and no length
+fails	array/fill	Array#fill with (filler, index, length) starts at 0 if the negative index is before the start of the array
+fails	array/fill	Array#fill with (filler, index, length) tries to convert the second and third arguments to Integers using #to_int
+fails	array/fill	Array#fill with (filler, range) increases the Array size when necessary
+runner	array/fill	Array#fill with (filler, range) makes no modifications if given an range which implies a section of negative width
+runner	array/fill	Array#fill with (filler, range) makes no modifications if given an range which implies a section of zero width
+design	array/fill	Array#fill with (filler, range) raises a TypeError if the start or end of the passed range is not numeric
+fails	array/fill	Array#fill with (filler, range) raises a TypeError with range and length argument
+runner	array/fill	Array#fill with (filler, range) raises an exception if some of the given range lies before the first of the array
+fails	array/fill	Array#fill with (filler, range) replaces all elements in range with the value of block
+fails	array/fill	Array#fill with (filler, range) replaces elements between the (-m)th and (-n)th to the last if given an range m..n where m < 0 and n < 0
+fails	array/fill	Array#fill with (filler, range) replaces elements between the (-m)th to the last and the (n+1)th from the first if given an range m..n where m < 0 and n >= 0
+fails	array/fill	Array#fill with (filler, range) replaces elements between the (m+1)th from the first and (-n)th to the last if given an range m..n where m >= 0 and n < 0
+fails	array/fill	Array#fill with (filler, range) replaces elements in range with object
+design	array/fill	Array#fill with (filler, range) tries to convert the start and end of the passed range to Integers using #to_int
+fails	array/fill	Array#fill with (filler, range) works with beginless ranges
+fails	array/fill	Array#fill with (filler, range) works with endless ranges
+fails	array/filter	Array#filter is an alias of Array#select
+fails	array/filter	Array#filter! is an alias of Array#select!
+fails	array/find	Array#find (:find) when no block is given returned Enumerator size returns nil
+fails	array/find	Array#find calls the ifnone proc only once when the block is false
+fails	array/find	Array#find calls the ifnone proc when there are no elements
+fails	array/find	Array#find doesn't call the ifnone proc if an element is found
+fails	array/find	Array#find ignores the ifnone argument when nil
+fails	array/find	Array#find passes the ifnone proc to the enumerator
+fails	array/find	Array#find rechecks the array size during iteration
+fails	array/find	Array#find returns an enumerator when no block given
+fails	array/find	Array#find returns the value of the ifnone proc if the block is false
+fails	array/find_index	Array#find_index (:find_index) tolerates increasing an array size during iteration
+fails	array/find_index	Array#find_index given no argument and no block produces an Enumerator
+runner	array/find_index	Array#find_index ignores the block if there is an argument
+design	array/find_index	Array#find_index returns the index of the first element == to object
+fails	array/first	Array#first does not return subclass instance when passed count on Array subclasses
+design	array/first	Array#first properly handles recursive arrays
+fails	array/first	Array#first raises a RangeError when count is a Bignum
+fails	array/first	Array#first raises a TypeError if the passed argument is not numeric
+fails	array/first	Array#first raises an ArgumentError when count is negative
+fails	array/first	Array#first tries to convert the passed argument to an Integer using #to_int
+fails	array/flatten	*
+fails	array/frozen	Array#frozen? returns false for an array being sorted by #sort
+fails	array/frozen	Array#frozen? returns true if array is frozen
+design	array/hash	Array#hash calls to_int on result of calling hash on each element
+fails	array/hash	Array#hash ignores array class differences
+fails	array/hash	Array#hash returns same hash code for arrays with the same content
+fails	array/hash	Array#hash returns the same hash for equal recursive arrays
+fails	array/hash	Array#hash returns the same hash for equal recursive arrays through hashes
+fails	array/hash	Array#hash returns the same value if arrays are #eql?
+fails	array/include	Array#include? calls == on elements from left to right until success
+design	array/include	Array#include? determines presence by using element == obj
+fails	array/index	Array#index is an alias of Array#find_index
+fails	array/initialize	Array#initialize calls #to_ary to convert the value to an array, even if it's private
+fails	array/initialize	Array#initialize is private
+fails	array/initialize	Array#initialize preserves the object's identity even when changing its value
+fails	array/initialize	Array#initialize raises a FrozenError on frozen arrays
+fails	array/initialize	Array#initialize raises an ArgumentError if passed 3 or more arguments
+fails	array/initialize	Array#initialize with (array) calls #to_ary to convert the value to an array
+runner	array/initialize	Array#initialize with (array) does not call #to_ary on instances of Array or subclasses of Array
+fails	array/initialize	Array#initialize with (array) does not use the given block
+fails	array/initialize	Array#initialize with (array) raises a TypeError if an Array type argument and a default object
+fails	array/initialize	Array#initialize with (array) replaces self with the other array
+fails	array/initialize	Array#initialize with (size, object=nil) calls #to_int to convert the size argument to an Integer when object is given
+fails	array/initialize	Array#initialize with (size, object=nil) calls #to_int to convert the size argument to an Integer when object is not given
+fails	array/initialize	Array#initialize with (size, object=nil) raises a TypeError if the size argument is not an Integer type
+fails	array/initialize	Array#initialize with (size, object=nil) raises an ArgumentError if size is negative
+fails	array/initialize	Array#initialize with (size, object=nil) raises an ArgumentError or RangeError if size is too large
+fails	array/initialize	Array#initialize with (size, object=nil) returns the value passed to break
+fails	array/initialize	Array#initialize with (size, object=nil) sets the array to size and fills with nil when object is omitted
+fails	array/initialize	Array#initialize with (size, object=nil) sets the array to size and fills with the object
+fails	array/initialize	Array#initialize with (size, object=nil) sets the array to the values returned by the block before break is executed
+runner	array/initialize	Array#initialize with (size, object=nil) uses the block value instead of using the default value
+fails	array/initialize	Array#initialize with (size, object=nil) yields the index of the element and sets the element to the value of the block
+runner	array/initialize	Array#initialize with no arguments does not use the given block
+fails	array/initialize	Array#initialize with no arguments makes the array empty
+fails	array/insert	Array#insert does nothing of no object is passed
+fails	array/insert	Array#insert raises a FrozenError on frozen arrays when the array would not be modified
+fails	array/insert	Array#insert raises an ArgumentError if no argument passed
+fails	array/insert	Array#insert tries to convert the passed position argument to an Integer using #to_int
+runner	array/inspect	Array#inspect does not call #to_s on a String returned from #inspect
+fails	array/inspect	Array#inspect does not call #to_str on the object returned from #inspect when it is not a String
+fails	array/inspect	Array#inspect does not call #to_str on the object returned from #to_s when it is not a String
+fails	array/inspect	Array#inspect represents a recursive element with '[...]'
+fails	array/inspect	Array#inspect with encoding does not raise if inspected result is not default external encoding
+fails	array/inspect	Array#inspect with encoding use US-ASCII encoding if the default external encoding is not ascii compatible
+fails	array/intersect	Array#intersect? determines equivalence between elements in the sense of eql?
+fails	array/intersect	Array#intersect? does not call to_ary on array subclasses
+fails	array/intersect	Array#intersect? tries to convert the passed argument to an Array using #to_ary
+fails	array/intersection	Array#& (:&) determines equivalence between elements in the sense of eql?
+fails	array/intersection	Array#& (:&) does not call #hash for small arrays
+fails	array/intersection	Array#& (:&) does not call to_ary on array subclasses
+fails	array/intersection	Array#& (:&) does return subclass instances for Array subclasses
+fails	array/intersection	Array#& (:&) properly handles recursive arrays
+fails	array/intersection	Array#& (:&) tries to convert the passed argument to an Array using #to_ary
+fails	array/intersection	Array#& (:&) uses #hash unless both arrays are within the small array limit
+fails	array/intersection	Array#intersection (:intersection) determines equivalence between elements in the sense of eql?
+fails	array/intersection	Array#intersection (:intersection) does not call #hash for small arrays
+fails	array/intersection	Array#intersection (:intersection) does not call to_ary on array subclasses
+fails	array/intersection	Array#intersection (:intersection) does return subclass instances for Array subclasses
+fails	array/intersection	Array#intersection (:intersection) properly handles recursive arrays
+fails	array/intersection	Array#intersection (:intersection) tries to convert the passed argument to an Array using #to_ary
+fails	array/intersection	Array#intersection (:intersection) uses #hash unless both arrays are within the small array limit
+design	array/join	*
+fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects raises a FrozenError on a frozen array only during iteration if called without a block
+fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects returns an Enumerator if no block is given
+fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with falsy block raises a FrozenError
+fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with truthy block raises a FrozenError
+fails	array/keep_if	Array#keep_if (:keep_if) when no block is given returned Enumerator size returns the enumerable size
+fails	array/last	Array#last does not return subclass instance on Array subclasses
+design	array/last	Array#last properly handles recursive arrays
+fails	array/last	Array#last raises a TypeError if the passed argument is not numeric
+fails	array/last	Array#last raises an ArgumentError when count is negative
+fails	array/last	Array#last tries to convert the passed argument to an Integer using #to_int
+fails	array/length	Array#length is an alias of Array#size
+fails	array/map	Array#map (:map) tolerates increasing an array size during iteration
+fails	array/map	Array#map does not return subclass instance
+fails	array/map	Array#map raises an ArgumentError when no block and with arguments
+fails	array/map	Array#map returns an Enumerator when no block given
+fails	array/map	Array#map! (:map!) tolerates increasing an array size during iteration
+fails	array/map	Array#map! (:map!) when no block is given returned Enumerator size returns the enumerable size
+fails	array/map	Array#map! only changes elements before error is raised, keeping the element which raised an error.
+fails	array/map	Array#map! returns an Enumerator when no block given, and the enumerator can modify the original array
+fails	array/map	Array#map! returns the evaluated value of block but its contents is partially modified, if it broke in the block
+fails	array/map	Array#map! when frozen raises a FrozenError when calling #each on the returned Enumerator
+fails	array/map	Array#map! when frozen raises a FrozenError when calling #each on the returned Enumerator when empty
+fails	array/map	Array#map! when frozen raises a FrozenError when empty
+fails	array/max	Array#max given a block with one argument yields in turn the last length-1 values from the array
+fails	array/max	Array#max is defined on Array
+fails	array/max	Array#max raises an ArgumentError for incomparable elements
+fails	array/max	Array#max returns the maximum element (with block)
+fails	array/max	Array#max returns the minimum for enumerables that contain nils
+fails	array/min	Array#min given a block with one argument yields in turn the last length-1 values from the array
+fails	array/min	Array#min is defined on Array
+fails	array/min	Array#min raises an ArgumentError for incomparable elements
+fails	array/min	Array#min returns the minimum for enumerables that contain nils
+fails	array/min	Array#min returns the minimum when using a block rule
+fails	array/minmax	Array#minmax (:minmax) min should return the minimum element
+fails	array/minmax	Array#minmax (:minmax) raises a NoMethodError for elements without #<=>
+fails	array/minmax	Array#minmax (:minmax) raises an ArgumentError when elements are incompatible
+fails	array/minmax	Array#minmax (:minmax) returns [nil, nil] for an empty Enumerable
+fails	array/minmax	Array#minmax (:minmax) returns the minimum when using a block rule
+fails	array/minus	Array#- (:-) does not call #hash for small arrays
+fails	array/minus	Array#- (:-) does not call to_ary on array subclasses
+fails	array/minus	Array#- (:-) does not return subclass instance for Array subclasses
+fails	array/minus	Array#- (:-) doesn't remove an item with the same hash but not #eql?
+fails	array/minus	Array#- (:-) raises a TypeError if the argument cannot be coerced to an Array by calling #to_ary
+fails	array/minus	Array#- (:-) removes an item identified as equivalent via #hash and #eql?
+fails	array/minus	Array#- (:-) tries to convert the passed arguments to Arrays using #to_ary
+fails	array/minus	Array#- (:-) uses #hash when both arrays exceed the small array limit
+design	array/multiply	Array#* converts the passed argument to a String rather than an Integer
+fails	array/multiply	Array#* raises a TypeError if the argument can neither be converted to a string nor an integer
+fails	array/multiply	Array#* raises a TypeError is the passed argument is nil
+fails	array/multiply	Array#* raises an ArgumentError when passed 2 or more arguments
+fails	array/multiply	Array#* raises an ArgumentError when passed no arguments
+fails	array/multiply	Array#* tires to convert the passed argument to an Integer using #to_int
+fails	array/multiply	Array#* tries to convert the passed argument to a String using #to_str
+fails	array/multiply	Array#* with a string (:*) returns a string formed by concatenating each element.to_str separated by separator
+fails	array/multiply	Array#* with a string (:*) uses the same separator with nested arrays
+design	array/multiply	Array#* with an integer does not return self even if the passed integer is 1
+fails	array/multiply	Array#* with an integer properly handles recursive arrays
+fails	array/multiply	Array#* with an integer raises an ArgumentError when passed a negative integer
+fails	array/multiply	Array#* with an integer with a subclass of Array does not call #initialize on the subclass instance
+fails	array/multiply	Array#* with an integer with a subclass of Array returns an Array instance
+fails	array/new	Array.new raises an ArgumentError if passed 3 or more arguments
+fails	array/new	Array.new with (array) calls #to_ary to convert the value to an array
+runner	array/new	Array.new with (array) does not call #to_ary on instances of Array or subclasses of Array
+fails	array/new	Array.new with (array) does not use the given block
+fails	array/new	Array.new with (array) raises a TypeError if an Array type argument and a default object
+fails	array/new	Array.new with (array) returns an array initialized to the other array
+fails	array/new	Array.new with (size, object=nil) calls #to_int to convert the size argument to an Integer when object is given
+fails	array/new	Array.new with (size, object=nil) calls #to_int to convert the size argument to an Integer when object is not given
+fails	array/new	Array.new with (size, object=nil) raises a TypeError if the size argument is not an Integer type
+runner	array/new	Array.new with (size, object=nil) uses the block value instead of using the default value
+runner	array/new	Array.new with no arguments does not use the given block
+design	array/none	*
+design	array/one	*
+fails	array/partition	Array#partition does not return subclass instances on Array subclasses
+fails	array/partition	Array#partition properly handles recursive arrays
+fails	array/permutation	Array#permutation returns an Enumerator of all permutations when called without a block or arguments
+fails	array/permutation	Array#permutation returns an Enumerator of permutations of given length when called with an argument but no block
+fails	array/permutation	Array#permutation returns an Enumerator which works as expected even when the array was modified
+fails	array/permutation	Array#permutation truncates Float arguments
+fails	array/plus	Array#+ converts the passed argument to an Array using #to_ary raises a NoMethodError if the given argument raises a NoMethodError during type coercion to an Array
+fails	array/plus	Array#+ converts the passed argument to an Array using #to_ary raises a TypeError if the given argument can't be converted to an array
+fails	array/plus	Array#+ converts the passed argument to an Array using #to_ary successfully concatenates the resulting array from the #to_ary call
+fails	array/plus	Array#+ does not call to_ary on array subclasses
+fails	array/plus	Array#+ does return subclass instances with Array subclasses
+fails	array/plus	Array#+ properly handles recursive arrays
+fails	array/pop	Array#pop passed a number n as an argument does not return subclass instances with Array subclass
+fails	array/pop	Array#pop passed a number n as an argument raises a FrozenError on a frozen array
+fails	array/pop	Array#pop passed a number n as an argument raises a TypeError when the passed n cannot be coerced to Integer
+fails	array/pop	Array#pop passed a number n as an argument raises an ArgumentError if more arguments are passed
+design	array/pop	Array#pop passed a number n as an argument returns a new empty array if there are no more elements
+fails	array/pop	Array#pop passed a number n as an argument tries to convert n to an Integer using #to_int
+fails	array/pop	Array#pop properly handles recursive arrays
+fails	array/pop	Array#pop raises a FrozenError on an empty frozen array
+fails	array/prepend	Array#prepend is an alias of Array#unshift
+fails	array/product	Array#product returns converted arguments using :method_missing
+fails	array/product	Array#product returns converted arguments using :to_ary
+fails	array/push	Array#push properly handles recursive arrays
+fails	array/push	Array#push raises a FrozenError on a frozen array
+design	array/rassoc	Array#rassoc calls elem == obj on the second element of each contained array
+runner	array/rassoc	Array#rassoc calls to_ary on non-array elements
+design	array/rassoc	Array#rassoc does not check the last element in each contained but specifically the second
+fails	array/rassoc	Array#rassoc properly handles recursive arrays
+fails	array/rassoc	Array#rassoc returns the first contained array whose second element is == object
+fails	array/reject	Array#reject (:reject) returns an Enumerator if no block given
+fails	array/reject	Array#reject (:reject) tolerates increasing an array size during iteration
+fails	array/reject	Array#reject does not retain instance variables
+fails	array/reject	Array#reject does not return subclass instance on Array subclasses
+fails	array/reject	Array#reject properly handles recursive arrays
+design	array/reject	Array#reject returns a new array without elements for which block is true
+fails	array/reject	Array#reject! (:reject!) returns an Enumerator if no block given
+fails	array/reject	Array#reject! (:reject!) updates the receiver after all blocks
+fails	array/reject	Array#reject! (:reject!) when no block is given returned Enumerator size returns the enumerable size
+fails	array/reject	Array#reject! only removes elements for which the block returns true, keeping the element which raised an error.
+fails	array/reject	Array#reject! raises a FrozenError on a frozen array
+design	array/reject	Array#reject! raises a FrozenError on a frozen array only during iteration if called without a block
+fails	array/reject	Array#reject! raises a FrozenError on an empty frozen array
+design	array/reject	Array#reject! returns an Enumerator if no block given, and the array is frozen
+fails	array/repeated_combination	Array#repeated_combination accepts sizes larger than the original array
+fails	array/repeated_combination	Array#repeated_combination generates from a defensive copy, ignoring mutations
+fails	array/repeated_combination	Array#repeated_combination returns an enumerator when no block is provided
+fails	array/repeated_combination	Array#repeated_combination returns self when a block is given
+fails	array/repeated_combination	Array#repeated_combination when no block is given returned Enumerator size returns 0 when the combination_size is < 0
+fails	array/repeated_combination	Array#repeated_combination when no block is given returned Enumerator size returns 1 when the combination_size is 0
+fails	array/repeated_combination	Array#repeated_combination when no block is given returned Enumerator size returns the binomial coefficient between combination_size and array size + combination_size -1
+fails	array/repeated_combination	Array#repeated_combination yields [] when length is 0
+fails	array/repeated_combination	Array#repeated_combination yields a partition consisting of only singletons
+fails	array/repeated_combination	Array#repeated_combination yields nothing for negative length and return self
+fails	array/repeated_combination	Array#repeated_combination yields nothing when the array is empty and num is non zero
+fails	array/repeated_combination	Array#repeated_combination yields the expected repeated_combinations
+fails	array/repeated_permutation	Array#repeated_permutation allows permutations larger than the number of elements
+fails	array/repeated_permutation	Array#repeated_permutation does not yield when called on an empty Array with a nonzero argument
+fails	array/repeated_permutation	Array#repeated_permutation generates from a defensive copy, ignoring mutations
+fails	array/repeated_permutation	Array#repeated_permutation handles duplicate elements correctly
+fails	array/repeated_permutation	Array#repeated_permutation returns an Enumerator of all repeated permutations of given length when called without a block
+fails	array/repeated_permutation	Array#repeated_permutation returns an Enumerator which works as expected even when the array was modified
+fails	array/repeated_permutation	Array#repeated_permutation truncates Float arguments
+fails	array/repeated_permutation	Array#repeated_permutation when no block is given returned Enumerator size returns 0 when combination_size is < 0
+fails	array/repeated_permutation	Array#repeated_permutation when no block is given returned Enumerator size returns array size ** combination_size
+fails	array/repeated_permutation	Array#repeated_permutation yields all repeated_permutations to the block then returns self when called with block but no arguments
+fails	array/repeated_permutation	Array#repeated_permutation yields the empty repeated_permutation ([[]]) when the given length is 0
+runner	array/replace	Array#replace does not call #to_ary on Array subclasses
+fails	array/replace	Array#replace raises a FrozenError on a frozen array
+design	array/replace	Array#replace replaces the elements with elements from other array
+fails	array/replace	Array#replace tries to convert the passed argument to an Array using #to_ary
+fails	array/reverse	Array#reverse does not return subclass instance on Array subclasses
+fails	array/reverse	Array#reverse properly handles recursive arrays
+fails	array/reverse	Array#reverse! properly handles recursive arrays
+fails	array/reverse_each	Array#reverse_each (:reverse_each) returns an Enumerator if no block given
+fails	array/reverse_each	Array#reverse_each tolerates increasing an array size during iteration
+fails	array/reverse_each	Array#reverse_each yields only the top level element of a recursive array
+fails	array/reverse_each	Array#reverse_each yields only the top level element of an empty recursive arrays
+fails	array/rfind	Array#rfind (:rfind) when no block is given returned Enumerator size returns nil
+fails	array/rfind	Array#rfind calls the ifnone proc only once when the block is false
+fails	array/rfind	Array#rfind calls the ifnone proc when there are no elements
+fails	array/rfind	Array#rfind doesn't call the ifnone proc if an element is found
+fails	array/rfind	Array#rfind ignores the ifnone argument when nil
+fails	array/rfind	Array#rfind passes the ifnone proc to the enumerator
+fails	array/rfind	Array#rfind rechecks the array size during iteration
+fails	array/rfind	Array#rfind returns an enumerator when no block given
+fails	array/rfind	Array#rfind returns the value of the ifnone proc if the block is false
+fails	array/rindex	Array#rindex (:bsearch) when no block is given returned Enumerator size returns nil
+fails	array/rindex	Array#rindex given no argument and no block produces an Enumerator
+runner	array/rindex	Array#rindex ignores the block if there is an argument
+fails	array/rindex	Array#rindex properly handles empty recursive arrays
+fails	array/rindex	Array#rindex properly handles recursive arrays
+fails	array/rindex	Array#rindex rechecks the array size during iteration
+fails	array/rindex	Array#rindex returns the first index backwards from the end where element == to object
+fails	array/rindex	Array#rindex tolerates increasing an array size during iteration
+design	array/rotate	Array#rotate does not return self
+fails	array/rotate	Array#rotate does not return subclass instance for Array subclasses
+fails	array/rotate	Array#rotate with an argument n coerces the argument using to_int
+fails	array/rotate	Array#rotate with an argument n raises a TypeError if not passed an integer-like argument
+fails	array/rotate	Array#rotate! raises a FrozenError on a frozen array
+fails	array/rotate	Array#rotate! with an argument n coerces the argument using to_int
+fails	array/rotate	Array#rotate! with an argument n raises a TypeError if not passed an integer-like argument
+fails	array/sample	Array#sample calls #to_int to convert the count when passed an Object
+fails	array/sample	Array#sample does not return subclass instances with Array subclass
+fails	array/sample	Array#sample does not return the same value if the Array has unique values
+fails	array/sample	Array#sample may return the same value if the array is not unique
+fails	array/sample	Array#sample raises ArgumentError when passed a negative count
+fails	array/sample	Array#sample returns a single value when not passed a count and a Random class is given
+fails	array/sample	Array#sample returns a single value when not passed a count and a Random is given
+fails	array/sample	Array#sample returns an Array of elements when passed a count
+fails	array/sample	Array#sample returns an empty Array when passed zero
+fails	array/sample	Array#sample returns at most the number of elements in the Array
+fails	array/sample	Array#sample returns elements from the Array
+fails	array/sample	Array#sample returns nil for an empty array when called without n and a Random is given
+fails	array/sample	Array#sample samples evenly
+fails	array/sample	Array#sample when the object returned by #rand is not an Integer but responds to #to_int calls #to_int on the Object
+fails	array/sample	Array#sample when the object returned by #rand is not an Integer but responds to #to_int raises a RangeError if the value is equal to the Array size
+fails	array/sample	Array#sample when the object returned by #rand is not an Integer but responds to #to_int raises a RangeError if the value is less than zero
+fails	array/sample	Array#sample with options calls #rand on the Object passed by the :random key in the arguments Hash
+fails	array/sample	Array#sample with options raises a NoMethodError if an object passed for the RNG does not define #rand
+fails	array/sample	Array#sample with options when the object returned by #rand is an Integer raises a RangeError if the value is equal to the Array size
+fails	array/sample	Array#sample with options when the object returned by #rand is an Integer raises a RangeError if the value is greater than the Array size
+fails	array/sample	Array#sample with options when the object returned by #rand is an Integer raises a RangeError if the value is less than zero
+fails	array/sample	Array#sample with options when the object returned by #rand is an Integer uses the integer as index
+fails	array/select	Array#select (:select) returns an Enumerator if no block given
+fails	array/select	Array#select (:select) tolerates increasing an array size during iteration
+fails	array/select	Array#select does not return subclass instance on Array subclasses
+fails	array/select	Array#select properly handles recursive arrays
+fails	array/select	Array#select! (:select!) on frozen objects raises a FrozenError on a frozen array only during iteration if called without a block
+fails	array/select	Array#select! (:select!) on frozen objects returns an Enumerator if no block is given
+fails	array/select	Array#select! (:select!) on frozen objects with falsy block raises a FrozenError
+fails	array/select	Array#select! (:select!) on frozen objects with truthy block raises a FrozenError
+fails	array/select	Array#select! (:select!) when no block is given returned Enumerator size returns the enumerable size
+fails	array/shift	Array#shift passed a number n as an argument does not return subclass instances with Array subclass
+fails	array/shift	Array#shift passed a number n as an argument raises a TypeError when the passed n cannot be coerced to Integer
+fails	array/shift	Array#shift passed a number n as an argument raises an ArgumentError if more arguments are passed
+design	array/shift	Array#shift passed a number n as an argument returns a new empty array if there are no more elements
+fails	array/shift	Array#shift passed a number n as an argument tries to convert n to an Integer using #to_int
+fails	array/shift	Array#shift properly handles recursive arrays
+fails	array/shift	Array#shift raises a FrozenError on an empty frozen array
+fails	array/shuffle	Array#shuffle accepts a Float for the value returned by #rand
+fails	array/shuffle	Array#shuffle accepts a Random class for the value for random: argument
+fails	array/shuffle	Array#shuffle calls #rand on the Object passed by the :random key in the arguments Hash
+fails	array/shuffle	Array#shuffle calls #to_int on the Object returned by #rand
+fails	array/shuffle	Array#shuffle does not return subclass instances with Array subclass
+fails	array/shuffle	Array#shuffle raises a NoMethodError if an object passed for the RNG does not define #rand
+fails	array/shuffle	Array#shuffle raises a RangeError if the value is equal to the Array size
+fails	array/shuffle	Array#shuffle raises a RangeError if the value is greater than the Array size
+fails	array/shuffle	Array#shuffle raises a RangeError if the value is less than zero
+fails	array/shuffle	Array#shuffle! matches CRuby with random:
+fails	array/shuffle	Array#shuffle! matches CRuby with srand
+fails	array/shuffle	Array#shuffle! raises a FrozenError on a frozen array
+design	array/shuffle	Array#shuffle! returns the same values, in a usually different order
+fails	array/slice	Array#slice is an alias of Array#[]
+design	array/slice	Array#slice! calls to_int on range arguments
+design	array/slice	Array#slice! calls to_int on start and length arguments
+fails	array/slice	Array#slice! does not expand array with indices out of bounds
+fails	array/slice	Array#slice! does not expand array with negative indices out of bounds
+fails	array/slice	Array#slice! properly handles recursive arrays
+fails	array/slice	Array#slice! raises a FrozenError on a frozen array
+fails	array/slice	Array#slice! removes and return elements in range
+fails	array/slice	Array#slice! returns nil if length is negative
+fails	array/slice	Array#slice! with a subclass of Array returns a Array instance with [-n, m]
+fails	array/slice	Array#slice! with a subclass of Array returns a Array instance with [-n..-m]
+fails	array/slice	Array#slice! with a subclass of Array returns a Array instance with [-n...-m]
+fails	array/slice	Array#slice! with a subclass of Array returns a Array instance with [n, m]
+fails	array/slice	Array#slice! with a subclass of Array returns a Array instance with [n...m]
+fails	array/slice	Array#slice! with a subclass of Array returns a Array instance with [n..m]
+fails	array/slice	Array#slice! works with endless ranges
+fails	array/sort	Array#sort compares values returned by block with 0
+fails	array/sort	Array#sort does not freezes self during being sorted
+design	array/sort	Array#sort does not return self even if the array would be already sorted
+fails	array/sort	Array#sort does not return subclass instance on Array subclasses
+fails	array/sort	Array#sort properly handles recursive arrays
+fails	array/sort	Array#sort raises an error when a given block returns nil
+fails	array/sort	Array#sort uses #<=> of elements in order to sort
+runner	array/sort	Array#sort uses the sign of Integer block results as the sort result
+fails	array/sort	Array#sort! makes some modification even if finished sorting when it would break in the given block
+fails	array/sort	Array#sort! raises a FrozenError on a frozen array
+fails	array/sort	Array#sort! uses #<=> of elements in order to sort
+fails	array/sort_by	Array#sort_by! (:sort_by!) tolerates increasing an array size during iteration
+fails	array/sort_by	Array#sort_by! (:sort_by!) when no block is given returned Enumerator size returns the enumerable size
+fails	array/sort_by	Array#sort_by! makes some modification even if finished sorting when it would break in the given block
+fails	array/sort_by	Array#sort_by! raises a FrozenError on a frozen array
+design	array/sort_by	Array#sort_by! raises a FrozenError on a frozen array only during iteration if called without a block
+fails	array/sort_by	Array#sort_by! raises a FrozenError on an empty frozen array
+fails	array/sort_by	Array#sort_by! returns an Enumerator if not given a block
+fails	array/sort_by	Array#sort_by! returns the specified value when it would break in the given block
+fails	array/sum	Array#sum handles infinite values and NaN
+fails	array/sum	Array#sum raises TypeError if any element cannot be added to init value
+fails	array/sum	Array#sum uses Kahan's compensated summation algorithm for precise sum of float numbers
+fails	array/take	Array#take raises an ArgumentError when the argument is negative
+fails	array/take	Array#take returns a Array instance for Array subclasses
+fails	array/take_while	Array#take_while returns a Array instance for Array subclasses
+fails	array/to_a	Array#to_a does not return subclass instance on Array subclasses
+fails	array/to_ary	Array#to_ary returns self
+fails	array/to_h	Array#to_h calls #to_ary on contents
+fails	array/to_h	Array#to_h does not accept arguments
+fails	array/to_h	Array#to_h raises ArgumentError if an element is not a [key, value] pair
+fails	array/to_h	Array#to_h raises TypeError if an element is not an array
+fails	array/to_h	Array#to_h with block coerces returned pair to Array with #to_ary
+fails	array/to_h	Array#to_h with block does not coerce returned pair to Array with #to_a
+fails	array/to_h	Array#to_h with block raises ArgumentError if block returns longer or shorter array
+fails	array/to_h	Array#to_h with block raises TypeError if block returns something other than Array
+fails	array/to_s	Array#to_s is an alias of Array#inspect
+fails	array/transpose	Array#transpose does not call to_ary on array subclass elements
+fails	array/transpose	Array#transpose does not return subclass instance on Array subclasses
+fails	array/transpose	Array#transpose properly handles recursive arrays
+fails	array/transpose	Array#transpose raises a TypeError if the passed Argument does not respond to #to_ary
+fails	array/transpose	Array#transpose tries to convert the passed argument to an Array using #to_ary
+fails	array/try_convert	Array.try_convert does not rescue exceptions raised by #to_ary
+fails	array/try_convert	Array.try_convert returns nil when the argument does not respond to #to_ary
+fails	array/try_convert	Array.try_convert returns the argument if it's a kind of Array
+fails	array/try_convert	Array.try_convert returns the argument if it's an Array
+fails	array/try_convert	Array.try_convert sends #to_ary to the argument and raises TypeError if it's not a kind of Array
+fails	array/try_convert	Array.try_convert sends #to_ary to the argument and returns the result if it's a kind of Array
+fails	array/try_convert	Array.try_convert sends #to_ary to the argument and returns the result if it's an Array
+fails	array/try_convert	Array.try_convert sends #to_ary to the argument and returns the result if it's nil
+fails	array/union	Array#union (:union) acts as if using an intermediate hash to collect values
+fails	array/union	Array#union (:union) does not call #hash for small arrays
+fails	array/union	Array#union (:union) does not call to_ary on array subclasses
+fails	array/union	Array#union (:union) does not return subclass instances for Array subclasses
+fails	array/union	Array#union (:union) properly handles recursive arrays
+fails	array/union	Array#union (:union) tries to convert the passed argument to an Array using #to_ary
+fails	array/union	Array#union (:union) uses #hash when the combined size exceeds the small array limit
+fails	array/union	Array#union does not return subclass instances for Array subclasses
+fails	array/union	Array#| (:|) acts as if using an intermediate hash to collect values
+fails	array/union	Array#| (:|) does not call #hash for small arrays
+fails	array/union	Array#| (:|) does not call to_ary on array subclasses
+fails	array/union	Array#| (:|) does not return subclass instances for Array subclasses
+fails	array/union	Array#| (:|) properly handles recursive arrays
+fails	array/union	Array#| (:|) tries to convert the passed argument to an Array using #to_ary
+fails	array/union	Array#| (:|) uses #hash when the combined size exceeds the small array limit
+fails	array/uniq	*
+fails	array/unshift	*
+design	array/values_at	Array#values_at calls to_int on its indices
+fails	array/values_at	Array#values_at does not return subclass instance on Array subclasses
+fails	array/values_at	Array#values_at properly handles recursive arrays
+fails	array/values_at	Array#values_at when passed a range fills with nil if the index is out of the range
+fails	array/values_at	Array#values_at when passed a range on an empty array fills with nils if the index is out of the range
+design	array/values_at	Array#values_at when passed ranges calls to_int on arguments of ranges
+fails	array/values_at	Array#values_at when passed ranges returns an array of elements in the ranges
+fails	array/values_at	Array#values_at works when given beginless ranges
+fails	array/values_at	Array#values_at works when given endless ranges
+fails	array/zip	*

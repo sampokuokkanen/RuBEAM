@@ -351,9 +351,11 @@ defmodule Corundum.Compiler do
     quoted =
       if item == :main do
         # it holds top-level code that runs once: the Erlang type optimizer is
-        # most of its compile time and buys nothing there
+        # most of its compile time and buys nothing there, nor does moving
+        # reads nearer their use, which takes a minute over a big function
+        # (ruby/spec's files, all blocks at the top level)
         {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx)
-        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
+        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile([:no_type_opt, :no_ssa_opt_sink])), body]}]]}
       else
         class_module(Map.fetch!(ctx.classes, item), ctx, env)
       end
