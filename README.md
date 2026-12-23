@@ -1068,6 +1068,18 @@ been done so far:
   read without the Mutex (patch). `PingController.action(:index)` 340 → 296 µs (CRuby 44), load
   average 4–8; the bench app's `/posts`, which has no log subscribers, is unchanged.
 
+- **`self.class` and class methods that subclasses override, called directly.** A few classes
+  define `class` and `nil?` (`ActiveRecord::Promise`, the deprecation proxies), so every
+  `x.class` and `x.nil?` had clauses for them and sent any other receiver through the runtime;
+  any other object now gets Object's answer at the call site, unless a method of the name was
+  defined at run time (`RT.obj_class`). Classes below `BasicObject` only are still left to the
+  runtime, which doesn't send these names to their `method_missing` yet. `self.class` 232 → 111 ns
+  (CRuby 41). And `default_logger` called from `def self.logger`, which subclasses override,
+  went through `RT.call` and the method cache; it now switches on self over the class and its
+  subclasses, as `klass.primary_key` does, with `RT.call` left for classes made at run time.
+  `sub.info` (a log line from a `LogSubscriber`) 3,943 → 3,670 ns; `PingController.action(:index)`
+  303–310 → 296–303 µs, load average 4–6.
+
 Next: types for parameters and method results, so that more ivars type.
 
 ## Native shims: gems with C extensions
