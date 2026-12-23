@@ -591,9 +591,19 @@ defmodule Corundum.Parser do
             fail(st, "unexpected #{describe(t)} after '::'")
         end
 
+      # `defined?(X).inspect` is `(defined?(X)).inspect`: the parentheses are
+      # its own, and what follows applies to its answer
       {:kw, "defined?", l, _} ->
-        {e, st} = expr(skip1(st), 150)
-        {node("defined_node", l, %{"value" => e}), st}
+        case peek(skip1(st)) do
+          {:op, "(", _, false} ->
+            {e, st} = expr(skip_nl(skip1(skip1(st))), 0)
+            st = expect(skip_nl(st), :op, ")")
+            postfix(node("defined_node", l, %{"value" => e}), st)
+
+          _ ->
+            {e, st} = expr(skip1(st), 150)
+            {node("defined_node", l, %{"value" => e}), st}
+        end
 
       {:kw, "not", l, _} ->
         {e, st} = expr(skip1(st), 150)
