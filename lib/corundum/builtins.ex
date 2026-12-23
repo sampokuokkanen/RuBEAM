@@ -20,6 +20,14 @@ defmodule Corundum.Builtins do
   end
 
   defp as_hash(other, _env), do: no_hash(other)
+
+  # a Hash merge's argument as pairs: a Hash subclass instance
+  # (HashWithIndifferentAccess) or a hash with a default gives its entries
+  defp merge_src({:hash, q}, _), do: q
+  defp merge_src({:mhash, m, rev}, _), do: Values.mh_pairs(m, rev)
+  defp merge_src({:dhash, q, _}, _), do: q
+  defp merge_src(%Obj{ivars: %{__value__: v}} = o, env) when is_tuple(v) and elem(v, 0) in [:hash, :dhash, :mhash], do: (_ = o; merge_src(v, env))
+  defp merge_src(other, env), do: other |> as_hash(env) |> merge_src(env)
   defp no_hash(o), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into Hash")
 
   defp err(c, m), do: RubyError.raise!(c, m)
@@ -463,6 +471,11 @@ defmodule Corundum.Builtins do
   # (`h.replace(big)`, `h.merge!(big)`: the argument as pairs)
   def mutate({t, _} = h, op__m, op, [{:mhash, _, _} = o], blk, env) when t == :hash, do: mutate(h, op__m, op, [Values.hn(o)], blk, env)
 
+  def mutate({:mhash, _, _} = h, op__m, _op, others, nil, env) when op__m in [:merge!, :update] do
+    n = Enum.reduce(others, h, &Values.mh_merge(&2, merge_src(&1, env)))
+    {n, n}
+  end
+
   def mutate({:mhash, _, _} = h, op__m, op, args, blk, env) do
     h0 = Values.hn(h)
 
@@ -648,6 +661,20 @@ defmodule Corundum.Builtins do
       {:ok, v} -> {v, {:hash, Values.h_delete(p, k)}}
       :error -> {nil, {:hash, p}}
     end
+  end
+
+  # (without a block: in one pass, a large hash, Values.mh, when the result
+  # would be one; the Rack env's `env.merge!(env_config)` took 15 us as a write
+  # per key)
+  def mutate({:hash, p}, op__m, _op, others, nil, env) when op__m in [:merge!, :update] do
+    qs = Enum.map(others, &merge_src(&1, env))
+
+    n =
+      if length(p) + Enum.sum_by(qs, &length/1) > Values.big(),
+        do: Values.mh(Enum.reduce(qs, Values.mh_from(p), &Values.mh_merge(&2, &1))),
+        else: {:hash, Enum.reduce(qs, p, &Values.h_merge(&2, &1))}
+
+    {n, n}
   end
 
   def mutate({:hash, _} = h, op__m, _op, others, blk, env) when op__m in [:merge!, :update],
@@ -3043,19 +3070,12 @@ defmodule Corundum.Builtins do
   defp hsh({:hash, _}, :default, _, [_], _, _), do: nil
   defp hsh({:hash, _}, n__m, _n, [], _, _) when n__m in [:default, :default_proc], do: nil
 
+  defp hsh({:hash, p}, :merge, _, others, nil, env), do: {:hash, Enum.reduce(others, p, &Values.h_merge(&2, merge_src(&1, env)))}
+
   defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =
       Enum.reduce(others, p, fn other, acc ->
-        {:hash, q} =
-          case other do
-            # a Hash subclass instance (HashWithIndifferentAccess); a default
-            # isn't merged, only the entries
-            %Obj{ivars: %{__value__: {:hash, _} = v}} -> v
-            %Obj{ivars: %{__value__: {:dhash, q, _}}} -> {:hash, q}
-            {:hash, _} -> other
-            {:dhash, q, _} -> {:hash, q}
-            _ -> as_hash(other, env)
-          end
+        q = merge_src(other, env)
 
         Enum.reduce(q, acc, fn {k, v}, acc ->
           case {Values.h_get(acc, k), blk} do

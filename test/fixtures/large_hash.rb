@@ -1,9 +1,9 @@
-# Hashes grown past Values' @big keys by writes are kept as a map with their
+# Hashes grown past Values' @big (64) keys by writes are kept as a map with their
 # keys' order (Corundum's {:mhash, …}): order, equality and every method as for
 # a small one.
 h = {}
-40.times { |i| h["k#{i}"] = i }
-p h.size, h["k3"], h["k39"], h["nope"], h.key?("k20"), h.key?("x")
+100.times { |i| h["k#{i}"] = i }
+p h.size, h["k3"], h["k99"], h["nope"], h.key?("k20"), h.key?("x")
 p h.keys.first(3), h.keys.last(3)
 h["k5"] = :changed
 h.delete("k6")
@@ -21,7 +21,7 @@ end
 small = {}
 h.each { |k, v| small[k] = v }
 p small == h, h == small, h.eql?(small), h.hash == small.hash
-p h.select { |k, v| v.is_a?(Integer) && v > 35 }
+p h.select { |k, v| v.is_a?(Integer) && v > 95 }
 p h.map { |k, v| k }.take(4)
 p h.to_a.last(2)
 p h.count { |k, v| v.is_a?(Integer) && v.even? }
@@ -40,7 +40,7 @@ p h.to_h { |k, v| [v, k] }.size
 h.clear
 p h, h.empty?
 int = {}
-30.times { |i| int[i] = i * i }
+100.times { |i| int[i] = i * i }
 p int[1], int[1.0], int.key?(2.0)
 env = ENV.to_h
 env["CORUNDUM_X"] = "1"

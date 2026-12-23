@@ -69,19 +69,27 @@ again only when the call's own block or arguments change the variable it starts 
 
 ## Hashes: pairs, and a map once large
 
-A Hash is a list of `{key, value}` pairs in insertion order (`{:hash, pairs}`): small hashes are
-most of them, and a scan of a few pairs is as fast as a map lookup. A write that takes a hash past 24
-keys makes it `{:mhash, map, keys}`: an Erlang map, with its keys newest first for Ruby's
-insertion order (`Values.mh`). Reads and writes by key (`[]`, `[]=`, `fetch`, `key?`, `delete`,
-`size`), compiled inline or in `Builtins`, use the map; every other method takes the hash as pairs
-(`Values.hn`), and a write through one of them makes it a large hash again. Keys compare as
-`eql?`, so `1` and `1.0` are two keys (in a pair list they are still one).
+A Hash is a list of `{key, value}` pairs in insertion order (`{:hash, pairs}`). A scan stops at
+the first differing byte of a key, a few ns a pair, while an Erlang map hashes the whole key on
+every insert and lookup (~120 ns for a 29-byte string): for the hashes most programs have, pairs
+are faster. A write that takes a hash past 64 keys makes it `{:mhash, map, keys}`: an Erlang map,
+with its keys newest first for Ruby's insertion order (`Values.mh`). Reads and writes by key
+(`[]`, `[]=`, `fetch`, `key?`, `delete`, `size`, `merge!`), compiled inline or in `Builtins`, use
+the map; every other method takes the hash as pairs (`Values.hn`), and a write through one of
+them makes it a large hash again. Keys compare as `eql?`, so `1` and `1.0` are two keys (in a pair
+list they are still one).
 
 Building a 10,000-key hash by `h[k] = v` took 645 ms as pairs (each write copies the list) and
-takes 3.7 ms (CRuby 4.8); 10,000 reads of it, 507 ms → 1.7 ms; a tally of 20,000 integers into
-5,000 keys, 556 → 5.5 ms. A Rails request's env reaches 40 keys after `env.merge!(env_config)`
-and is a large hash from there, but `/posts` and `/posts/3` didn't get measurably faster (load
-average 4-6): most reads are of its first keys, which a scan finds at once.
+takes 3 ms (CRuby 4.8); 10,000 reads of it, 507 ms → 1.5 ms; a tally of 20,000 integers into
+5,000 keys, 556 → 5.3 ms.
+
+A literal whose keys are literals, each once (`{"REQUEST_METHOD" => "GET", …}`), is its pairs as
+written: 12 keys took 2.5 µs, deduplicated a write at a time, and take 0.6 (CRuby 0.7). `merge` and
+`merge!` without a block are one pass: where no key is in both, as in Rails' `env.merge!(env_config)`
+(28 keys into 12), the receiver's pairs then the argument's, shared, 16 → 3.8 µs (CRuby 2.2). The
+Rack env stays pairs (40-54 keys): made a map at 40 it cost ~5 µs a request in inserts, which its
+reads, mostly of its first keys, didn't win back. `/posts` and `/posts/3` gain ~5 µs from the merge
+and the literal, within what this machine can measure (load average 3-6).
 
 Not yet: a hash with a default (`Hash.new(0)`) and an instance of a Hash subclass
 (`HashWithIndifferentAccess`) stay pairs at any size. Native functions take a large hash where

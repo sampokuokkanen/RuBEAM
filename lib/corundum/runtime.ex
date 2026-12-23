@@ -1528,7 +1528,7 @@ defmodule Corundum.Runtime do
   def to_list(v), do: Values.to_list(v)
   def splat(env, v), do: I.splat(v, env)
 
-  def hash(pairs), do: {:hash, Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)}
+  def hash(pairs), do: {:hash, Values.h_dedup(pairs)}
 
   def hash_merge(pairs, {:hash, other}), do: Enum.reduce(other, pairs, fn {k, v}, acc -> Values.h_put(acc, k, v) end)
   # `**options` of a hash with a default, or of a Hash subclass's instance: its entries

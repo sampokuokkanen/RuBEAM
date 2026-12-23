@@ -3010,8 +3010,26 @@ defmodule Corundum.Compiler do
   end
 
   defp node(t, n, ctx) when t in ["hash_node", "keyword_hash_node"] do
-    {q, ctx} = c_pairs(n["elements"], ctx)
-    {quote(do: RT.hash(unquote(q))), ctx}
+    els = n["elements"]
+
+    # (keys that are literals, each once: the pairs as they are, with nothing
+    # to dedup at run time. `{"REQUEST_METHOD" => "GET", …}` of 12 keys took
+    # 2.4 us, a write per key)
+    keys = for %{"type" => "assoc_node", "key" => k} <- els, do: literal(k)
+
+    if length(keys) == length(els) and Enum.all?(keys, &match?({:ok, _}, &1)) and length(Enum.uniq(keys)) == length(keys) do
+      {pairs, ctx} =
+        Enum.map_reduce(els, ctx, fn %{"key" => k, "value" => val}, ctx ->
+          {kq, ctx} = c(k, ctx)
+          {vq, ctx} = c(val, ctx)
+          {quote(do: {unquote(kq), unquote(vq)}), ctx}
+        end)
+
+      {{:hash, pairs}, ctx}
+    else
+      {q, ctx} = c_pairs(els, ctx)
+      {quote(do: RT.hash(unquote(q))), ctx}
+    end
   end
 
   defp node("range_node", n, ctx) do

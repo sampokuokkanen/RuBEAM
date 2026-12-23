@@ -360,12 +360,15 @@ defmodule Corundum.Values do
 
   # --- large hashes ---
   # A pair list costs a scan per read and a copy per write: a Rack env of 60
-  # keys took ~300 ns a read and ~720 ns a write, an Erlang map 53 and 75. A
-  # hash that writes take past @big keys becomes {:mhash, map, keys newest
-  # first}; the keys keep Ruby's insertion order. Only reads and writes by key
+  # keys took ~300 ns a read and ~720 ns a write, an Erlang map 53 and 75. But
+  # a map hashes the whole key on every insert (~120 ns for a 29-byte string)
+  # and a scan stops at the first differing byte: making the 40-key env a map
+  # cost ~5 us a request and its reads didn't win it back (most are of its
+  # first keys). A hash that writes take past @big keys becomes {:mhash, map,
+  # keys newest first}; the keys keep Ruby's insertion order. Only reads and writes by key
   # are done on it (Builtins, compiled fast paths); everything else takes it
   # as pairs (hn/1). Keys compare as eql?, Ruby's: 1 and 1.0 are two.
-  @big 24
+  @big 64
   def big, do: @big
 
   @doc "a large hash as {:hash, pairs}: the form every Hash method takes"
@@ -381,17 +384,56 @@ defmodule Corundum.Values do
 
   def mh(h), do: h
 
-  def mh_from(p) do
-    {m, rev} =
-      List.foldl(p, {%{}, []}, fn {k, v}, {m, rev} ->
-        if is_map_key(m, k), do: {Map.put(m, k, v), rev}, else: {Map.put(m, k, v), [k | rev]}
-      end)
+  def mh_from(p), do: List.foldl(p, {:mhash, %{}, []}, fn {k, v}, acc -> mh_put(acc, k, v) end)
 
-    {:mhash, m, rev}
+  # (one hash of the key: a new one is told by the size)
+  def mh_put({:mhash, m, rev}, k, v) do
+    m2 = :maps.put(k, v, m)
+    if map_size(m2) == map_size(m), do: {:mhash, m2, rev}, else: {:mhash, m2, [k | rev]}
   end
 
-  def mh_put({:mhash, m, rev}, k, v) do
-    if is_map_key(m, k), do: {:mhash, Map.put(m, k, v), rev}, else: {:mhash, Map.put(m, k, v), [k | rev]}
+  @doc """
+  pairs with pairs merged in, a later value winning, in Ruby's order: O(n + m)
+  where a write per key (h_put: a scan and a copy each) is O(n * m). Both lists
+  have each key once, as a hash's pairs do.
+  """
+  def h_merge(p, []), do: p
+  def h_merge([], q), do: q
+  def h_merge(p, [{k, v}]), do: h_put(p, k, v)
+
+  def h_merge(p, q) do
+    # (no key in both, as `env.merge!(env_config)`: p's pairs, then q's, which
+    # are shared, not copied. A scan of p per key of q, ~3 ns a pair)
+    if length(p) * length(q) <= 4096 and not Enum.any?(q, fn {k, _} -> List.keymember?(p, k, 0) end),
+      do: p ++ q,
+      else: h_merge_maps(p, q)
+  end
+
+  defp h_merge_maps(p, q) do
+    qm = :maps.from_list(q)
+    pm = :maps.from_list(p)
+    kept = Enum.map(p, fn {k, _} = kv -> (case qm do %{^k => v} -> {k, v}; _ -> kv end) end)
+    kept ++ Enum.reject(q, fn {k, _} -> is_map_key(pm, k) end)
+  end
+
+  @doc "a large hash with pairs merged in"
+  def mh_merge(h, q), do: List.foldl(q, h, fn {k, v}, acc -> mh_put(acc, k, v) end)
+
+  @doc "pairs in order with each key once, the last value winning (a hash literal's)"
+  def h_dedup(pairs) when length(pairs) <= 8, do: Enum.reduce(pairs, [], fn {k, v}, acc -> h_put(acc, k, v) end)
+
+  def h_dedup(pairs) do
+    m = :maps.from_list(pairs)
+    if map_size(m) == length(pairs), do: pairs, else: dedup_slow(pairs, m)
+  end
+
+  defp dedup_slow(pairs, m) do
+    {out, _} =
+      List.foldl(pairs, {[], %{}}, fn {k, _}, {out, seen} ->
+        if is_map_key(seen, k), do: {out, seen}, else: {[{k, :erlang.map_get(k, m)} | out], Map.put(seen, k, true)}
+      end)
+
+    Enum.reverse(out)
   end
 
   def mh_delete({:mhash, m, rev} = h, k) do
