@@ -53,7 +53,7 @@ defmodule Corundum.Native.Pool do
     now = now_ms()
 
     case take(pid, key) do
-      nil -> wait(pid, key, {:wait, key, System.unique_integer([:monotonic])}, now + timeout_ms, 1)
+      nil -> wait(pid, key, {:wait, key, System.unique_integer([:monotonic])}, now + timeout_ms, 50)
       got -> got
     end
   end
@@ -70,7 +70,8 @@ defmodule Corundum.Native.Pool do
   end
 
   # pause: a look every now and then too, for a connection whose process died
-  # (nobody reports that one free) and while a new pool opens its slots
+  # (nobody reports that one free). Not sooner: each look is a call to the pool,
+  # and hundreds waiting kept it from giving out what was free
   defp wait(pid, key, slot, deadline, pause) do
     :ets.insert(@table, {slot, self()})
 
@@ -95,7 +96,7 @@ defmodule Corundum.Native.Pool do
         nil
 
       true ->
-        wait(pid, key, slot, deadline, min(pause * 2, 50))
+        wait(pid, key, slot, deadline, pause)
     end
   end
 
@@ -134,6 +135,7 @@ defmodule Corundum.Native.Pool do
   def discard(key, adapter) do
     if ref = Process.delete({:corundum_pool_ref, key}) do
       if adapter, do: Holder.drop_held(adapter)
+      Corundum.Native.SQLite.let_go_all()
       DBConnection.Holder.disconnect(ref, ConnectionError.exception(message: "removed from the pool", severity: :debug))
       notify(key)
     end
@@ -167,7 +169,8 @@ defmodule Corundum.Native.Pool do
 
   # --- the owner -------------------------------------------------------------
   defp ensure_started do
-    if Process.whereis(__MODULE__) == nil do
+    # (not whereis: the name is there before the table)
+    if :ets.whereis(@table) == :undefined do
       {:ok, _} = Application.ensure_all_started(:db_connection)
       # (a connection dropped on purpose isn't worth a line)
       Logger.put_module_level(DBConnection.Connection, :warning)
@@ -175,7 +178,7 @@ defmodule Corundum.Native.Pool do
       # (two processes may race here: one of them wins)
       case GenServer.start(__MODULE__, [], name: __MODULE__) do
         {:ok, _} -> :ok
-        {:error, {:already_started, _}} -> :ok
+        {:error, {:already_started, _}} -> GenServer.call(__MODULE__, :ready, :infinity)
       end
     end
   end
@@ -187,7 +190,19 @@ defmodule Corundum.Native.Pool do
     {:ok, nil}
   end
 
+  # (the slots open by themselves: a first caller finds one)
+  defp opened(_pid, 0), do: :ok
+
+  defp opened(pid, n) do
+    case ConnectionPool.get_connection_metrics(pid) do
+      [%{ready_conn_count: 0}] -> (Process.sleep(1); opened(pid, n - 1))
+      _ -> :ok
+    end
+  end
+
   @impl true
+  def handle_call(:ready, _from, s), do: {:reply, :ok, s}
+
   def handle_call({:start, key, size}, _from, s) do
     case :ets.lookup(@table, {:pool, key}) do
       [{_, pid}] ->
@@ -196,6 +211,7 @@ defmodule Corundum.Native.Pool do
       [] ->
         opts = [pool_size: size, backoff_min: 1, backoff_max: 100]
         {:ok, pid} = DBConnection.start_link(__MODULE__.Slot, opts)
+        opened(pid, 100)
         :ets.insert(@table, {{:pool, key}, pid})
         {:reply, pid, s}
     end

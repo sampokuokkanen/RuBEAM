@@ -3,9 +3,11 @@
 # Corundum: Rails master's activerecord/lib/active_record/attribute_methods.rb
 # with a model's generated attribute methods in a plain anonymous module
 # (Module.new, created at run time) instead of an instance of the
-# GeneratedAttributeMethods subclass of Module.
+# GeneratedAttributeMethods subclass of Module, and defined under a lock that
+# holds between processes.
 
 require "active_support/core_ext/enumerable"
+require "corundum/global_lock"
 
 module ActiveRecord
   # Active Record Attribute Methods
@@ -42,7 +44,8 @@ module ActiveRecord
     RESTRICTED_CLASS_METHODS = %w(private public protected allocate new name superclass).freeze
 
     class GeneratedAttributeMethods < Module # :nodoc:
-      LOCK = Monitor.new
+      # (a real lock: the methods are defined for every process)
+      LOCK = Corundum::GlobalLock.new("attribute methods")
     end
 
     class << self
