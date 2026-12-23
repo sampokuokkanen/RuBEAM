@@ -1,0 +1,48 @@
+40
+3
+39
+nil
+true
+false
+["k0", "k1", "k2"]
+["k37", "k38", "k39"]
+["k0", "k1", "k2", "k3", "k4", "k5", "k7"]
+"k6"
+1
+:default
+"block zz"
+2
+1
+"key not found: \"missing\""
+true
+true
+true
+true
+{"k36" => 36, "k37" => 37, "k38" => 38, "k39" => 39}
+["k0", "k1", "k2", "k3"]
+[["k39", 39], ["k6", :back]]
+19
+false
+true
+41
+40
+:merged
+"extra"
+{"extra" => 2}
+["k1", 1]
+[["extra", 2], ["k0", :merged]]
+531
+41
+40
+{}
+true
+1
+nil
+false
+"1"
+true
+30
+2
+0
+["cc", "dd"]
+60

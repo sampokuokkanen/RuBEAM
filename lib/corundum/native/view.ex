@@ -156,14 +156,23 @@ defmodule Corundum.Native.View do
   @fallback {:sym, "__corundum_fallback__"}
 
   @doc "TAG_TYPES as a map, read by tag_options from then on (once, when tag_helper.rb loads)"
+  # (a native takes a large Hash, Values.mh, as it is: TAG_TYPES is one, and
+  # its pairs would be made again on every call)
+  def load_tag_types({:mhash, m, _}), do: (:persistent_term.put({__MODULE__, :tag_types}, m); nil)
   def load_tag_types({:hash, pairs}), do: (:persistent_term.put({__MODULE__, :tag_types}, Map.new(pairs)); nil)
 
   @doc "the attributes string, nil when there are none, or :__corundum_fallback__"
+  def tag_options({:mhash, _, _} = h, escape, types), do: tag_options(Corundum.Values.hn(h), escape, types)
   def tag_options({:hash, []}, _escape, _types), do: nil
 
-  def tag_options({:hash, pairs}, escape, {:hash, types_list}) do
+  def tag_options({:hash, pairs}, escape, types_h) when elem(types_h, 0) in [:hash, :mhash] do
     # (the list is 106 pairs, and most attributes aren't in it: a scan per attribute)
-    types = :persistent_term.get({__MODULE__, :tag_types}, nil) || Map.new(types_list)
+    types =
+      :persistent_term.get({__MODULE__, :tag_types}, nil) ||
+        case types_h do
+          {:mhash, m, _} -> m
+          {:hash, l} -> Map.new(l)
+        end
 
     try do
       case Enum.reduce(pairs, [], fn {k, v}, acc -> tag_option(k, v, escape, types, acc) end) do

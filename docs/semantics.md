@@ -67,6 +67,28 @@ again only when the call's own block or arguments change the variable it starts 
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
 **without storing it**, because reads never mutate. `h[k] << x` does store.
 
+## Hashes: pairs, and a map once large
+
+A Hash is a list of `{key, value}` pairs in insertion order (`{:hash, pairs}`): small hashes are
+most of them, and a scan of a few pairs is as fast as a map lookup. A write that takes a hash past 24
+keys makes it `{:mhash, map, keys}`: an Erlang map, with its keys newest first for Ruby's
+insertion order (`Values.mh`). Reads and writes by key (`[]`, `[]=`, `fetch`, `key?`, `delete`,
+`size`), compiled inline or in `Builtins`, use the map; every other method takes the hash as pairs
+(`Values.hn`), and a write through one of them makes it a large hash again. Keys compare as
+`eql?`, so `1` and `1.0` are two keys (in a pair list they are still one).
+
+Building a 10,000-key hash by `h[k] = v` took 645 ms as pairs (each write copies the list) and
+takes 3.7 ms (CRuby 4.8); 10,000 reads of it, 507 ms → 1.7 ms; a tally of 20,000 integers into
+5,000 keys, 556 → 5.5 ms. A Rails request's env reaches 40 keys after `env.merge!(env_config)`
+and is a large hash from there, but `/posts` and `/posts/3` didn't get measurably faster (load
+average 4-6): most reads are of its first keys, which a scan finds at once.
+
+Not yet: a hash with a default (`Hash.new(0)`) and an instance of a Hash subclass
+(`HashWithIndifferentAccess`) stay pairs at any size. Native functions take a large hash where
+they take hashes at all (`load_tag_types`, `tag_options`, JSON, XML namespaces, the server's
+options); converting every argument at the boundary made pairs of `TAG_TYPES` (106 keys) for every
+tag and cost 55 µs a page.
+
 ## Core methods and their arguments
 
 Core methods given arguments they don't take raise CRuby's errors, after its conversions (`to_str`,

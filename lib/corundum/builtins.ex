@@ -449,6 +449,33 @@ defmodule Corundum.Builtins do
   # `obj.public_send(:name=, v)`: the method may update obj (a setter)
   def mutate(r, n, args, blk, env), do: mutate(r, ma(n), n, args, blk, env)
 
+  # a large hash (Values.mh): writes and deletes by key on the map, the rest
+  # on its pairs, which become a large hash again
+  def mutate({:mhash, _, _} = h, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, Values.mh_put(h, k, v)}
+
+  def mutate({:mhash, _, _} = h, :delete, _, [k], nil, _) do
+    case Values.mh_delete(h, k) do
+      {{:ok, v}, h2} -> {v, h2}
+      {:error, h} -> {nil, h}
+    end
+  end
+
+  # (`h.replace(big)`, `h.merge!(big)`: the argument as pairs)
+  def mutate({t, _} = h, op__m, op, [{:mhash, _, _} = o], blk, env) when t == :hash, do: mutate(h, op__m, op, [Values.hn(o)], blk, env)
+
+  def mutate({:mhash, _, _} = h, op__m, op, args, blk, env) do
+    h0 = Values.hn(h)
+
+    case mutate(h0, op__m, op, args, blk, env) do
+      {r, {:hash, _} = n} ->
+        n2 = Values.mh(n)
+        {if(r === n, do: n2, else: r), n2}
+
+      other ->
+        other
+    end
+  end
+
   def mutate(%Obj{} = o, n__m, _n, [m | rest], blk, env) when n__m in [:send, :public_send, :__send__] and (is_binary(m) or is_tuple(m)) do
     name = if is_binary(m), do: m, else: elem(m, 1)
 
@@ -594,8 +621,17 @@ defmodule Corundum.Builtins do
   def mutate({:hash, p}, :"default=", _, [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:value, v}}); {v, n})
   def mutate({:hash, p}, :"default_proc=", _, [v], _, _), do: (n = if(v == nil, do: {:hash, p}, else: {:dhash, p, {:block, v}}); {v, n})
 
+  # (a hash with a default stays pairs, written directly: through the plain
+  # hash's `[]=` it would become a large one, Values.mh, and pairs again, on
+  # every write)
+  def mutate({:dhash, p, d}, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, {:dhash, Values.h_put(p, k, v), d}}
+
   def mutate({:dhash, p, d}, op__m, op, args, blk, env) do
-    case mutate({:hash, p}, op__m, op, args, blk, env) do
+    # (a hash with a default stays pairs: Values.hn on what grew)
+    case (case mutate({:hash, p}, op__m, op, args, blk, env) do
+            {r, {:mhash, _, _} = n} -> {if(r === n, do: Values.hn(n), else: r), Values.hn(n)}
+            res -> res
+          end) do
       # (a method returning its receiver, `Hash.new(0).merge!(h)`: with its default too)
       {{:hash, p2}, {:hash, p2}} when op__m not in [:"[]=", :store, :delete, :shift] -> {{:dhash, p2, d}, {:dhash, p2, d}}
       {r, {:hash, p2}} -> {r, {:dhash, p2, d}}
@@ -603,7 +639,9 @@ defmodule Corundum.Builtins do
     end
   end
 
-  def mutate({:hash, p}, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, {:hash, Values.h_put(p, k, v)}}
+  def mutate({:hash, p}, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, Values.mh({:hash, Values.h_put(p, k, v)})}
+
+
 
   def mutate({:hash, p}, :delete, _, [k], _, _) do
     case Values.h_get(p, k) do
@@ -613,7 +651,7 @@ defmodule Corundum.Builtins do
   end
 
   def mutate({:hash, _} = h, op__m, _op, others, blk, env) when op__m in [:merge!, :update],
-    do: (n = call(h, :merge, "merge", others, blk, env); {n, n})
+    do: (n = Values.mh(call(h, :merge, "merge", others, blk, env)); {n, n})
 
   def mutate({:hash, _}, :clear, _, [], _, _), do: {{:hash, []}, {:hash, []}}
 
@@ -857,7 +895,7 @@ defmodule Corundum.Builtins do
   # (the name's atom given by the compiler, which knows it: no lookup per call)
   def str_call(s, ma, name, args, blk, env), do: checked(string(s, ma, name, args, blk, env))
   def arr_call(a, ma, name, args, blk, env), do: checked(arr(a, ma, name, args, blk, env))
-  def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, args, blk, env))
+  def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, mh_args(args), blk, env))
 
   # Object methods that act on the object itself, not on a value subclass's value
   @value_obj_methods ~w(class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
@@ -997,7 +1035,9 @@ defmodule Corundum.Builtins do
     out
   end
 
-  def put_value(%Obj{ivars: iv} = o, v), do: %{o | ivars: Map.put(iv, :__value__, v)}
+  # (an instance of a Hash subclass keeps pairs: the matches on its value,
+  # `%Obj{ivars: %{__value__: {:hash, p}}}`, don't take a large hash)
+  def put_value(%Obj{ivars: iv} = o, v), do: %{o | ivars: Map.put(iv, :__value__, Values.hn(v))}
 
   # a method returning its receiver (each, merge!, ...) returns the object. The
   # others return a plain Array, Hash or String, also when it's equal to what
@@ -1029,11 +1069,31 @@ defmodule Corundum.Builtins do
 
   def ma(n), do: n
 
+  # a Hash method's hash arguments (`h == other`, `h.merge(other)`) as pairs
+  defp mh_args([]), do: []
+  defp mh_args([a]) when not is_tuple(a) or tuple_size(a) != 3 or elem(a, 0) != :mhash, do: [a]
+  defp mh_args(args), do: Enum.map(args, &Values.hn/1)
+
+  def call(r, n, args, blk, env), do: call(r, ma(n), n, args, blk, env)
+
+  # a large hash (Values.mh): reads by key on the map, the rest on its pairs
+  def call({:mhash, m, _}, :"[]", _, [k], _, _), do: (case m do %{^k => v} -> v; _ -> nil end)
+  def call({:mhash, m, _}, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?], do: is_map_key(m, k)
+  def call({:mhash, m, _}, n__m, _n, [], nil, _) when n__m in [:size, :length, :count], do: map_size(m)
+  def call({:mhash, m, _}, :empty?, _, [], _, _), do: map_size(m) == 0
+
+  def call({:mhash, m, _} = h, :fetch, _, [k] = args, blk, env) do
+    case m do
+      %{^k => v} -> v
+      _ -> call(Values.hn(h), :fetch, "fetch", args, blk, env)
+    end
+  end
+
+  def call({:mhash, _, _} = h, name__m, name, args, blk, env), do: call(Values.hn(h), name__m, name, args, blk, env)
+
   # The calls a Rails request makes most, answered before the per-type clause
   # lists: those are matched one clause at a time on the method's name, so
   # reaching a method costs 100-300 ns. Each does what its clause below does.
-  def call(r, n, args, blk, env), do: call(r, ma(n), n, args, blk, env)
-
   def call(s, n__m, _n, [], _, _) when is_binary(s) and n__m in [:to_s, :to_str, :freeze, :"+@", :"-@", :dup], do: s
   def call(s, :empty?, _, [], _, _) when is_binary(s), do: s == ""
   def call(r, :nil?, _, [], _, _) when not is_struct(r, Obj), do: r == nil
@@ -1104,7 +1164,7 @@ defmodule Corundum.Builtins do
   def call({:sym, _} = r, name__m, name, args, blk, env), do: checked(sym(r, name__m, name, args, blk, env))
   def call({:encoding, _} = e, name__m, name, args, blk, env), do: encoding(e, name__m, name, args, blk, env)
   def call(r, name__m, name, args, blk, env) when is_list(r), do: checked(arr(r, name__m, name, args, blk, env))
-  def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, args, blk, env))
+  def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, mh_args(args), blk, env))
 
   def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and kind in ["each", "reverse_each", "map"],
     do: {:enum, a |> Enum.with_index(List.first(off) || 0) |> Enum.map(fn {x, i} -> [x, i] end), kind}

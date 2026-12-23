@@ -4368,7 +4368,7 @@ defmodule Corundum.Compiler do
   defp type_test(:is_sym, s), do: quote(do: is_tuple(unquote(s)) and tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :sym)
 
   defp type_test(:is_hash, s),
-    do: quote(do: is_tuple(unquote(s)) and ((tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :hash) or (tuple_size(unquote(s)) == 3 and elem(unquote(s), 0) == :dhash)))
+    do: quote(do: is_tuple(unquote(s)) and ((tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :hash) or (tuple_size(unquote(s)) == 3 and elem(unquote(s), 0) in [:dhash, :mhash])))
 
   defp type_test(f, s), do: {f, [], [s]}
 
@@ -6136,7 +6136,7 @@ defmodule Corundum.Compiler do
             case unquote(rt) do
               unquote(x) when not is_map(unquote(x)) and not is_function(unquote(x)) and
                                 (unquote(x) in [nil, true, false] or is_binary(unquote(x)) or is_list(unquote(x)) or is_number(unquote(x)) or
-                                   (is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :sym])) ->
+                                   (is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :mhash, :sym])) ->
                 {unquote(v), unquote_splicing(kept)}
 
               _ ->
@@ -6254,7 +6254,7 @@ defmodule Corundum.Compiler do
     cargs = if kw == nil, do: aq, else: quote(do: Corundum.Interpreter.with_kw(unquote(aq), unquote(kw)))
 
     core =
-      for {c, guard} <- [{"Hash", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash])},
+      for {c, guard} <- [{"Hash", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :mhash])},
                          {"Array", quote(do: is_list(unquote(x)))},
                          {"String", quote(do: is_binary(unquote(x)))},
                          {"Regexp", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) == :regex)},
@@ -6304,6 +6304,9 @@ defmodule Corundum.Compiler do
             nil -> nil
           end
 
+        {:mhash, m, _} ->
+          :maps.get(unquote(k), m, nil)
+
         _ ->
           Corundum.Builtins.call(unquote(x), :"[]", "[]", unquote(cargs), nil, env())
       end
@@ -6325,6 +6328,12 @@ defmodule Corundum.Compiler do
             nil -> unquote(d)
           end
 
+        {:mhash, m, _} ->
+          case :maps.find(unquote(k), m) do
+            {:ok, v} -> v
+            :error -> unquote(d)
+          end
+
         _ ->
           Corundum.Builtins.call(unquote(x), :fetch, "fetch", unquote(cargs), nil, env())
       end
@@ -6335,6 +6344,7 @@ defmodule Corundum.Compiler do
     quote do
       case unquote(x) do
         {:hash, p} -> List.keymember?(p, unquote(k), 0)
+        {:mhash, m, _} -> is_map_key(m, unquote(k))
         _ -> Corundum.Builtins.call(unquote(x), unquote(String.to_atom(n)), unquote(n), [unquote(k)], nil, env())
       end
     end
@@ -6379,6 +6389,8 @@ defmodule Corundum.Compiler do
       kept = rebound(slow)
       {p, l} = {tmp(), tmp()}
       res = tmp()
+      # (a large hash, Values.mh: the Rack env past its first writes)
+      mm = tmp()
 
       clauses =
         case {name, args} do
@@ -6400,6 +6412,7 @@ defmodule Corundum.Compiler do
 
             quote do
               {:hash, unquote(p)} -> {unquote(look), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {:maps.get(unquote(k), unquote(mm), nil), unquote_splicing(kept)}
 
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_at(unquote(l), unquote(k)), unquote_splicing(kept)}
             end
@@ -6407,6 +6420,7 @@ defmodule Corundum.Compiler do
           {n, []} when n in ["size", "length"] ->
             quote do
               {:hash, unquote(p)} -> {length(unquote(p)), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {map_size(unquote(mm)), unquote_splicing(kept)}
               unquote(l) when is_list(unquote(l)) -> {length(unquote(l)), unquote_splicing(kept)}
             end
 
@@ -6419,18 +6433,26 @@ defmodule Corundum.Compiler do
                    nil -> unquote(d)
                  end, unquote_splicing(kept)}
 
+              {:mhash, unquote(mm), _} ->
+                {case :maps.find(unquote(k), unquote(mm)) do
+                   {:ok, v} -> v
+                   :error -> unquote(d)
+                 end, unquote_splicing(kept)}
+
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_fetch(unquote(l), unquote(k), unquote(d)), unquote_splicing(kept)}
             end
 
           {"empty?", []} ->
             quote do
               {:hash, unquote(p)} -> {unquote(p) == [], unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {map_size(unquote(mm)) == 0, unquote_splicing(kept)}
               unquote(l) when is_list(unquote(l)) -> {unquote(l) == [], unquote_splicing(kept)}
             end
 
           {_, [k]} ->
             quote do
               {:hash, unquote(p)} -> {List.keymember?(unquote(p), unquote(k), 0), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {is_map_key(unquote(mm), unquote(k)), unquote_splicing(kept)}
             end
         end
 
@@ -7034,6 +7056,7 @@ defmodule Corundum.Compiler do
       x when x == nil -> true
       x when is_binary(x) or is_number(x) or is_list(x) or is_boolean(x) -> false
       {k, _} when k in [:sym, :hash] -> false
+      {:mhash, _, _} -> false
     end
   end
 
