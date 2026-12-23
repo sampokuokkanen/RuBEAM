@@ -8,9 +8,6 @@ fails	array/assoc	Array#assoc calls == on first element of each array
 runner	array/assoc	Array#assoc calls to_ary on non-array elements
 fails	array/assoc	Array#assoc ignores any non-Array elements
 fails	array/assoc	Array#assoc returns the first array whose 1st item is == obj or nil
-fails	array/at	Array#at raises a TypeError when the passed argument can't be coerced to Integer
-fails	array/at	Array#at raises an ArgumentError when 2 or more arguments are passed
-fails	array/at	Array#at tries to convert the passed argument to an Integer using #to_int
 fails	array/bsearch	Array#bsearch (:bsearch) when no block is given returned Enumerator size returns nil
 fails	array/bsearch	Array#bsearch returns an Enumerator when not passed a block
 fails	array/bsearch	Array#bsearch with a block returning negative, zero, positive numbers accepts (+/-)Float::INFINITY from the block
@@ -19,7 +16,6 @@ fails	array/bsearch_index	Array#bsearch_index find any mode magnitude does not e
 fails	array/bsearch_index	Array#bsearch_index when not passed a block returns an Enumerator
 fails	array/bsearch_index	Array#bsearch_index when not passed a block returns an Enumerator with unknown size
 fails	array/bsearch_index	Array#bsearch_index when not passed a block returns index of element when block condition is satisfied
-fails	array/clear	Array#clear does not accept any arguments
 design	array/clear	Array#clear returns self
 fails	array/clone	Array#clone (:clone) creates a new array containing all elements or the original
 fails	array/clone	Array#clone (:clone) returns an Array or a subclass instance
@@ -47,7 +43,6 @@ fails	array/comparison	Array#<=> properly handles recursive arrays
 fails	array/comparison	Array#<=> tries to convert the passed argument to an Array using #to_ary
 runner	array/concat	Array#concat does not call #to_ary on Array subclasses
 fails	array/concat	Array#concat raises a FrozenError when Array is frozen and no modification occurs
-fails	array/concat	Array#concat tries to convert the passed argument to an Array using #to_ary
 fails	array/constructor	Array.[] returns a new array populated with the given elements
 fails	array/constructor	Array[] is a synonym for .[]
 runner	array/count	Array#count ignores the block if there is an argument
@@ -75,21 +70,14 @@ fails	array/difference	Array#difference (:difference) does not call #hash for sm
 fails	array/difference	Array#difference (:difference) does not call to_ary on array subclasses
 fails	array/difference	Array#difference (:difference) does not return subclass instance for Array subclasses
 fails	array/difference	Array#difference (:difference) doesn't remove an item with the same hash but not #eql?
-fails	array/difference	Array#difference (:difference) raises a TypeError if the argument cannot be coerced to an Array by calling #to_ary
 fails	array/difference	Array#difference (:difference) removes an item identified as equivalent via #hash and #eql?
-fails	array/difference	Array#difference (:difference) tries to convert the passed arguments to Arrays using #to_ary
 fails	array/difference	Array#difference (:difference) uses #hash when both arrays exceed the small array limit
 fails	array/difference	Array#difference does not return subclass instances for Array subclasses
 design	array/difference	Array#difference returns a copy when called without any parameter
 runner	array/dig	Array#dig calls #dig on the result of #at with the remaining arguments
-fails	array/dig	Array#dig raises a TypeError for a non-numeric index
 fails	array/dig	Array#dig raises a TypeError if any intermediate step does not respond to #dig
-fails	array/dig	Array#dig raises an ArgumentError if no arguments provided
-fails	array/drop	Array#drop raises a TypeError when the passed argument can't be coerced to Integer
-fails	array/drop	Array#drop raises a TypeError when the passed argument isn't an integer and #to_int returns non-Integer
 fails	array/drop	Array#drop raises an ArgumentError if the number of elements specified is negative
 fails	array/drop	Array#drop returns a Array instance for Array subclasses
-fails	array/drop	Array#drop tries to convert the passed argument to an Integer using #to_int
 design	array/drop_while	*
 fails	array/dup	Array#dup (:dup) creates a new array containing all elements or the original
 fails	array/dup	Array#dup (:dup) returns an Array or a subclass instance
@@ -139,7 +127,6 @@ fails	array/element_reference	Array#[] returns nil if range start is not in the 
 fails	array/element_reference	Array#[] returns the elements specified by Range indexes with [m..n]
 fails	array/element_reference	Array#[] returns the same elements as [m..n] and [m...n] with Range subclasses
 design	array/element_reference	Array#[] tries to convert Range elements to Integers using #to_int with [m..n] and [m...n]
-fails	array/element_reference	Array#[] tries to convert the passed argument to an Integer using #to_int
 fails	array/element_reference	Array#[] with a subclass of Array does not call #initialize on the subclass instance
 fails	array/element_reference	Array#[] with a subclass of Array returns [] if index == array.size with [index, length]
 fails	array/element_reference	Array#[] with a subclass of Array returns [] if the index is valid but length is zero with [index, length]
@@ -168,12 +155,8 @@ fails	array/equal_value	Array#== returns true for [NaN] == [NaN] because Array#=
 fails	array/equal_value	Array#== returns true if corresponding elements are #==
 runner	array/fetch	Array#fetch gives precedence to the default block over the default argument
 design	array/fetch	Array#fetch passes the original index argument object to the block, not the converted Integer
-fails	array/fetch	Array#fetch raises a TypeError when the passed argument can't be coerced to Integer
 fails	array/fetch	Array#fetch raises an IndexError if there is no element at index
-fails	array/fetch	Array#fetch tries to convert the passed argument to an Integer using #to_int
-fails	array/fetch_values	Array#fetch_values does not support a Range object as argument
 fails	array/fetch_values	Array#fetch_values raises a TypeError when the passed argument can't be coerced to Integer
-fails	array/fetch_values	Array#fetch_values tries to convert the passed argument to an Integer using #to_int
 fails	array/fill	Array#fill does not replicate the filler
 fails	array/fill	Array#fill is destructive
 fails	array/fill	Array#fill only changes elements before error is raised, keeping the element which raised an error.
@@ -181,7 +164,6 @@ fails	array/fill	Array#fill raises a FrozenError on a frozen array
 fails	array/fill	Array#fill raises a FrozenError on an empty frozen array
 fails	array/fill	Array#fill raises an ArgumentError if 3 or more arguments are passed when a block given
 fails	array/fill	Array#fill raises an ArgumentError if 4 or more arguments are passed when no block given
-fails	array/fill	Array#fill raises an ArgumentError if no argument passed and no block given
 fails	array/fill	Array#fill replaces all elements in the array with the filler if not given a index nor a length
 fails	array/fill	Array#fill replaces all elements with the value of block (index given to block)
 fails	array/fill	Array#fill returns self
@@ -193,8 +175,6 @@ runner	array/fill	Array#fill with (filler, index, length) makes no modifications
 runner	array/fill	Array#fill with (filler, index, length) makes no modifications if given an index greater than end and no length
 runner	array/fill	Array#fill with (filler, index, length) makes no modifications if the given length <= 0
 fails	array/fill	Array#fill with (filler, index, length) pads between the last element and the index with nil if given an index which is greater than size of the array
-fails	array/fill	Array#fill with (filler, index, length) raises a TypeError if the index is not numeric
-fails	array/fill	Array#fill with (filler, index, length) raises a TypeError when the length is not numeric
 fails	array/fill	Array#fill with (filler, index, length) raises an ArgumentError or RangeError for too-large sizes
 fails	array/fill	Array#fill with (filler, index, length) replaces all elements after the index if given an index and nil as a length
 fails	array/fill	Array#fill with (filler, index, length) replaces all elements after the index if given an index and no length
@@ -238,9 +218,7 @@ design	array/find_index	Array#find_index returns the index of the first element 
 fails	array/first	Array#first does not return subclass instance when passed count on Array subclasses
 design	array/first	Array#first properly handles recursive arrays
 fails	array/first	Array#first raises a RangeError when count is a Bignum
-fails	array/first	Array#first raises a TypeError if the passed argument is not numeric
 fails	array/first	Array#first raises an ArgumentError when count is negative
-fails	array/first	Array#first tries to convert the passed argument to an Integer using #to_int
 fails	array/flatten	*
 fails	array/frozen	Array#frozen? returns false for an array being sorted by #sort
 fails	array/frozen	Array#frozen? returns true if array is frozen
@@ -278,8 +256,6 @@ runner	array/initialize	Array#initialize with no arguments does not use the give
 fails	array/initialize	Array#initialize with no arguments makes the array empty
 fails	array/insert	Array#insert does nothing of no object is passed
 fails	array/insert	Array#insert raises a FrozenError on frozen arrays when the array would not be modified
-fails	array/insert	Array#insert raises an ArgumentError if no argument passed
-fails	array/insert	Array#insert tries to convert the passed position argument to an Integer using #to_int
 runner	array/inspect	Array#inspect does not call #to_s on a String returned from #inspect
 fails	array/inspect	Array#inspect does not call #to_str on the object returned from #inspect when it is not a String
 fails	array/inspect	Array#inspect does not call #to_str on the object returned from #to_s when it is not a String
@@ -288,20 +264,17 @@ fails	array/inspect	Array#inspect with encoding does not raise if inspected resu
 fails	array/inspect	Array#inspect with encoding use US-ASCII encoding if the default external encoding is not ascii compatible
 fails	array/intersect	Array#intersect? determines equivalence between elements in the sense of eql?
 fails	array/intersect	Array#intersect? does not call to_ary on array subclasses
-fails	array/intersect	Array#intersect? tries to convert the passed argument to an Array using #to_ary
 fails	array/intersection	Array#& (:&) determines equivalence between elements in the sense of eql?
 fails	array/intersection	Array#& (:&) does not call #hash for small arrays
 fails	array/intersection	Array#& (:&) does not call to_ary on array subclasses
 fails	array/intersection	Array#& (:&) does return subclass instances for Array subclasses
 fails	array/intersection	Array#& (:&) properly handles recursive arrays
-fails	array/intersection	Array#& (:&) tries to convert the passed argument to an Array using #to_ary
 fails	array/intersection	Array#& (:&) uses #hash unless both arrays are within the small array limit
 fails	array/intersection	Array#intersection (:intersection) determines equivalence between elements in the sense of eql?
 fails	array/intersection	Array#intersection (:intersection) does not call #hash for small arrays
 fails	array/intersection	Array#intersection (:intersection) does not call to_ary on array subclasses
 fails	array/intersection	Array#intersection (:intersection) does return subclass instances for Array subclasses
 fails	array/intersection	Array#intersection (:intersection) properly handles recursive arrays
-fails	array/intersection	Array#intersection (:intersection) tries to convert the passed argument to an Array using #to_ary
 fails	array/intersection	Array#intersection (:intersection) uses #hash unless both arrays are within the small array limit
 design	array/join	*
 fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects raises a FrozenError on a frozen array only during iteration if called without a block
@@ -311,13 +284,10 @@ fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with truthy block
 fails	array/keep_if	Array#keep_if (:keep_if) when no block is given returned Enumerator size returns the enumerable size
 fails	array/last	Array#last does not return subclass instance on Array subclasses
 design	array/last	Array#last properly handles recursive arrays
-fails	array/last	Array#last raises a TypeError if the passed argument is not numeric
 fails	array/last	Array#last raises an ArgumentError when count is negative
-fails	array/last	Array#last tries to convert the passed argument to an Integer using #to_int
 fails	array/length	Array#length is an alias of Array#size
 fails	array/map	Array#map (:map) tolerates increasing an array size during iteration
 fails	array/map	Array#map does not return subclass instance
-fails	array/map	Array#map raises an ArgumentError when no block and with arguments
 fails	array/map	Array#map returns an Enumerator when no block given
 fails	array/map	Array#map! (:map!) tolerates increasing an array size during iteration
 fails	array/map	Array#map! (:map!) when no block is given returned Enumerator size returns the enumerable size
@@ -346,16 +316,9 @@ fails	array/minus	Array#- (:-) does not call #hash for small arrays
 fails	array/minus	Array#- (:-) does not call to_ary on array subclasses
 fails	array/minus	Array#- (:-) does not return subclass instance for Array subclasses
 fails	array/minus	Array#- (:-) doesn't remove an item with the same hash but not #eql?
-fails	array/minus	Array#- (:-) raises a TypeError if the argument cannot be coerced to an Array by calling #to_ary
 fails	array/minus	Array#- (:-) removes an item identified as equivalent via #hash and #eql?
-fails	array/minus	Array#- (:-) tries to convert the passed arguments to Arrays using #to_ary
 fails	array/minus	Array#- (:-) uses #hash when both arrays exceed the small array limit
 design	array/multiply	Array#* converts the passed argument to a String rather than an Integer
-fails	array/multiply	Array#* raises a TypeError if the argument can neither be converted to a string nor an integer
-fails	array/multiply	Array#* raises a TypeError is the passed argument is nil
-fails	array/multiply	Array#* raises an ArgumentError when passed 2 or more arguments
-fails	array/multiply	Array#* raises an ArgumentError when passed no arguments
-fails	array/multiply	Array#* tires to convert the passed argument to an Integer using #to_int
 fails	array/multiply	Array#* tries to convert the passed argument to a String using #to_str
 fails	array/multiply	Array#* with a string (:*) returns a string formed by concatenating each element.to_str separated by separator
 fails	array/multiply	Array#* with a string (:*) uses the same separator with nested arrays
@@ -383,18 +346,12 @@ fails	array/permutation	Array#permutation returns an Enumerator of all permutati
 fails	array/permutation	Array#permutation returns an Enumerator of permutations of given length when called with an argument but no block
 fails	array/permutation	Array#permutation returns an Enumerator which works as expected even when the array was modified
 fails	array/permutation	Array#permutation truncates Float arguments
-fails	array/plus	Array#+ converts the passed argument to an Array using #to_ary raises a NoMethodError if the given argument raises a NoMethodError during type coercion to an Array
-fails	array/plus	Array#+ converts the passed argument to an Array using #to_ary raises a TypeError if the given argument can't be converted to an array
-fails	array/plus	Array#+ converts the passed argument to an Array using #to_ary successfully concatenates the resulting array from the #to_ary call
 fails	array/plus	Array#+ does not call to_ary on array subclasses
 fails	array/plus	Array#+ does return subclass instances with Array subclasses
 fails	array/plus	Array#+ properly handles recursive arrays
 fails	array/pop	Array#pop passed a number n as an argument does not return subclass instances with Array subclass
 fails	array/pop	Array#pop passed a number n as an argument raises a FrozenError on a frozen array
-fails	array/pop	Array#pop passed a number n as an argument raises a TypeError when the passed n cannot be coerced to Integer
-fails	array/pop	Array#pop passed a number n as an argument raises an ArgumentError if more arguments are passed
 design	array/pop	Array#pop passed a number n as an argument returns a new empty array if there are no more elements
-fails	array/pop	Array#pop passed a number n as an argument tries to convert n to an Integer using #to_int
 fails	array/pop	Array#pop properly handles recursive arrays
 fails	array/pop	Array#pop raises a FrozenError on an empty frozen array
 fails	array/prepend	Array#prepend is an alias of Array#unshift
@@ -447,7 +404,6 @@ fails	array/repeated_permutation	Array#repeated_permutation yields the empty rep
 runner	array/replace	Array#replace does not call #to_ary on Array subclasses
 fails	array/replace	Array#replace raises a FrozenError on a frozen array
 design	array/replace	Array#replace replaces the elements with elements from other array
-fails	array/replace	Array#replace tries to convert the passed argument to an Array using #to_ary
 fails	array/reverse	Array#reverse does not return subclass instance on Array subclasses
 fails	array/reverse	Array#reverse properly handles recursive arrays
 fails	array/reverse	Array#reverse! properly handles recursive arrays
@@ -474,10 +430,8 @@ fails	array/rindex	Array#rindex returns the first index backwards from the end w
 fails	array/rindex	Array#rindex tolerates increasing an array size during iteration
 design	array/rotate	Array#rotate does not return self
 fails	array/rotate	Array#rotate does not return subclass instance for Array subclasses
-fails	array/rotate	Array#rotate with an argument n coerces the argument using to_int
 fails	array/rotate	Array#rotate with an argument n raises a TypeError if not passed an integer-like argument
 fails	array/rotate	Array#rotate! raises a FrozenError on a frozen array
-fails	array/rotate	Array#rotate! with an argument n coerces the argument using to_int
 fails	array/rotate	Array#rotate! with an argument n raises a TypeError if not passed an integer-like argument
 fails	array/sample	Array#sample calls #to_int to convert the count when passed an Object
 fails	array/sample	Array#sample does not return subclass instances with Array subclass
@@ -511,10 +465,7 @@ fails	array/select	Array#select! (:select!) on frozen objects with falsy block r
 fails	array/select	Array#select! (:select!) on frozen objects with truthy block raises a FrozenError
 fails	array/select	Array#select! (:select!) when no block is given returned Enumerator size returns the enumerable size
 fails	array/shift	Array#shift passed a number n as an argument does not return subclass instances with Array subclass
-fails	array/shift	Array#shift passed a number n as an argument raises a TypeError when the passed n cannot be coerced to Integer
-fails	array/shift	Array#shift passed a number n as an argument raises an ArgumentError if more arguments are passed
 design	array/shift	Array#shift passed a number n as an argument returns a new empty array if there are no more elements
-fails	array/shift	Array#shift passed a number n as an argument tries to convert n to an Integer using #to_int
 fails	array/shift	Array#shift properly handles recursive arrays
 fails	array/shift	Array#shift raises a FrozenError on an empty frozen array
 fails	array/shuffle	Array#shuffle accepts a Float for the value returned by #rand
@@ -566,7 +517,6 @@ fails	array/sort_by	Array#sort_by! raises a FrozenError on an empty frozen array
 fails	array/sort_by	Array#sort_by! returns an Enumerator if not given a block
 fails	array/sort_by	Array#sort_by! returns the specified value when it would break in the given block
 fails	array/sum	Array#sum handles infinite values and NaN
-fails	array/sum	Array#sum raises TypeError if any element cannot be added to init value
 fails	array/sum	Array#sum uses Kahan's compensated summation algorithm for precise sum of float numbers
 fails	array/take	Array#take raises an ArgumentError when the argument is negative
 fails	array/take	Array#take returns a Array instance for Array subclasses
@@ -574,9 +524,7 @@ fails	array/take_while	Array#take_while returns a Array instance for Array subcl
 fails	array/to_a	Array#to_a does not return subclass instance on Array subclasses
 fails	array/to_ary	Array#to_ary returns self
 fails	array/to_h	Array#to_h calls #to_ary on contents
-fails	array/to_h	Array#to_h does not accept arguments
 fails	array/to_h	Array#to_h raises ArgumentError if an element is not a [key, value] pair
-fails	array/to_h	Array#to_h raises TypeError if an element is not an array
 fails	array/to_h	Array#to_h with block coerces returned pair to Array with #to_ary
 fails	array/to_h	Array#to_h with block does not coerce returned pair to Array with #to_a
 fails	array/to_h	Array#to_h with block raises ArgumentError if block returns longer or shorter array
@@ -600,7 +548,6 @@ fails	array/union	Array#union (:union) does not call #hash for small arrays
 fails	array/union	Array#union (:union) does not call to_ary on array subclasses
 fails	array/union	Array#union (:union) does not return subclass instances for Array subclasses
 fails	array/union	Array#union (:union) properly handles recursive arrays
-fails	array/union	Array#union (:union) tries to convert the passed argument to an Array using #to_ary
 fails	array/union	Array#union (:union) uses #hash when the combined size exceeds the small array limit
 fails	array/union	Array#union does not return subclass instances for Array subclasses
 fails	array/union	Array#| (:|) acts as if using an intermediate hash to collect values
@@ -608,7 +555,6 @@ fails	array/union	Array#| (:|) does not call #hash for small arrays
 fails	array/union	Array#| (:|) does not call to_ary on array subclasses
 fails	array/union	Array#| (:|) does not return subclass instances for Array subclasses
 fails	array/union	Array#| (:|) properly handles recursive arrays
-fails	array/union	Array#| (:|) tries to convert the passed argument to an Array using #to_ary
 fails	array/union	Array#| (:|) uses #hash when the combined size exceeds the small array limit
 fails	array/uniq	*
 fails	array/unshift	*

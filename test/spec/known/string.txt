@@ -1,10 +1,7 @@
 fails	string/allocate	String.allocate returns a binary String
 fails	string/allocate	String.allocate returns a fully-formed String
 fails	string/append	String#<< (:<<) concatenates the given argument to self and returns self
-fails	string/append	String#<< (:<<) converts the given argument to a String using to_str
 fails	string/append	String#<< (:<<) raises a FrozenError when self is frozen
-fails	string/append	String#<< (:<<) raises a NoMethodError if the given argument raises a NoMethodError during type coercion to a String
-fails	string/append	String#<< (:<<) raises a TypeError if the given argument can't be converted to a String
 fails	string/append	String#<< (:<<) returns a String when given a subclass instance
 fails	string/append	String#<< (:<<) returns an instance of same class when called on a subclass
 fails	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
@@ -21,18 +18,15 @@ fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatibl
 fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses self's encoding if the argument is empty
 fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
 fails	string/append	String#<< (:<<) with Integer concatenates the argument interpreted as a codepoint
-fails	string/append	String#<< (:<<) with Integer doesn't call to_int on its argument
 fails	string/append	String#<< (:<<) with Integer raises RangeError if the argument is an invalid codepoint for self's encoding
 fails	string/append	String#<< (:<<) with Integer raises RangeError if the argument is negative
 fails	string/append	String#<< (:<<) with Integer raises a FrozenError when self is frozen
 fails	string/append	String#<< (:<<) with Integer returns a BINARY string if self is US-ASCII and the argument is between 128-255 (inclusive)
-fails	string/append	String#<< raises an ArgumentError when given the incorrect number of arguments
 fails	string/append_as_bytes	String#append_bytes accepts variadic String or Integer arguments
 fails	string/append_as_bytes	String#append_bytes allows creating broken strings in UTF8
 fails	string/append_as_bytes	String#append_bytes allows creating broken strings in UTF_32
 fails	string/append_as_bytes	String#append_bytes doesn't allow to mutate frozen strings
 fails	string/append_as_bytes	String#append_bytes never changes the receiver encoding
-fails	string/append_as_bytes	String#append_bytes only accepts strings or integers, and doesn't attempt to cast with #to_str or #to_int
 fails	string/append_as_bytes	String#append_bytes truncates integers to the least significant byte
 fails	string/append_as_bytes	String#append_bytes wraps negative integers
 fails	string/ascii_only	String#ascii_only? returns false for a non-empty String with non-ASCII-compatible encoding
@@ -48,10 +42,6 @@ runner	string/bitwise_and	*
 runner	string/bitwise_not	*
 runner	string/bitwise_or	*
 runner	string/bitwise_xor	*
-fails	string/byteindex	String#byteindex (:byteindex) raises on type errors raises a TypeError if passed a Symbol
-fails	string/byteindex	String#byteindex (:byteindex) raises on type errors raises a TypeError if passed a boolean
-fails	string/byteindex	String#byteindex (:byteindex) raises on type errors raises a TypeError if passed an Integer
-fails	string/byteindex	String#byteindex (:byteindex) raises on type errors raises a TypeError if passed nil
 design	string/byteindex	String#byteindex (:byteindex) with global variables doesn't set $~ for non regex search
 fails	string/byteindex	String#byteindex (:byteindex) with global variables sets $~ to MatchData of match and nil when there's none
 fails	string/byteindex	String#byteindex (:byteindex) with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible
@@ -84,7 +74,6 @@ fails	string/byteindex	String#byteindex with String starts the search at offset 
 fails	string/byteindex	String#byteindex with String starts the search at the given offset
 fails	string/byteindex	String#byteindex with String treats the offset as a byteindex
 fails	string/byterindex	String#byterindex with Regexp behaves the same as String#byterindex(string) for escaped string regexps
-fails	string/byterindex	String#byterindex with Regexp raises a TypeError when given offset is nil
 fails	string/byterindex	String#byterindex with Regexp returns nil if the substring isn't found
 fails	string/byterindex	String#byterindex with Regexp returns the character index before the finish
 fails	string/byterindex	String#byterindex with Regexp returns the index of the first match from the end of string of regexp
@@ -98,16 +87,11 @@ fails	string/byterindex	String#byterindex with String behaves the same as String
 fails	string/byterindex	String#byterindex with String handles a substring in a subset encoding
 fails	string/byterindex	String#byterindex with String handles a substring in a superset encoding
 fails	string/byterindex	String#byterindex with String ignores string subclasses
-fails	string/byterindex	String#byterindex with String raises a TypeError when given offset is nil
 fails	string/byterindex	String#byterindex with String returns nil if the substring isn't found
 fails	string/byterindex	String#byterindex with String returns the index of the last occurrence of the given substring
 fails	string/byterindex	String#byterindex with String starts the search at offset + self.length if offset is negative
 fails	string/byterindex	String#byterindex with String starts the search at the given offset
 runner	string/byterindex	String#byterindex with String tries to convert start_offset to an integer via to_int
-fails	string/byterindex	String#byterindex with object (:byterindex) raises on type errors raises a TypeError if passed a Symbol
-fails	string/byterindex	String#byterindex with object (:byterindex) raises on type errors raises a TypeError if passed a boolean
-fails	string/byterindex	String#byterindex with object (:byterindex) raises on type errors raises a TypeError if passed an Integer
-fails	string/byterindex	String#byterindex with object (:byterindex) raises on type errors raises a TypeError if passed nil
 design	string/byterindex	String#byterindex with object (:byterindex) with global variables doesn't set $~ for non regex search
 fails	string/byterindex	String#byterindex with object (:byterindex) with global variables sets $~ to MatchData of match and nil when there's none
 fails	string/byterindex	String#byterindex with object (:byterindex) with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible
@@ -116,10 +100,7 @@ fails	string/byterindex	String#byterindex with object calls #to_int to convert t
 fails	string/byterindex	String#byterindex with object does not raise IndexError when byte offset is correct or on string boundary
 runner	string/byterindex	String#byterindex with object tries to convert obj to a string via to_str
 fails	string/bytes	String#bytes yields each byte to a block if one is given, returning self
-fails	string/byteslice	String#byteslice (:byteslice) calls to_int on the given index
 fails	string/byteslice	String#byteslice (:byteslice) raises a RangeError if the index is too big
-fails	string/byteslice	String#byteslice (:byteslice) raises a TypeError if the given index can't be converted to an Integer
-fails	string/byteslice	String#byteslice (:byteslice) raises a TypeError if the given index is nil
 fails	string/byteslice	String#byteslice on non ASCII strings returns a String in the same encoding as self
 fails	string/byteslice	String#byteslice with Range (:byteslice) calls to_int on range arguments
 fails	string/byteslice	String#byteslice with Range (:byteslice) raises a RangeError if one of the bound is too big
@@ -128,11 +109,8 @@ fails	string/byteslice	String#byteslice with Range (:byteslice) returns String i
 fails	string/byteslice	String#byteslice with Range (:byteslice) returns nil if the beginning of the range falls outside of self
 fails	string/byteslice	String#byteslice with Range (:byteslice) works with Range subclasses
 fails	string/byteslice	String#byteslice with Range (:byteslice) works with endless ranges
-fails	string/byteslice	String#byteslice with index, length (:byteslice) calls to_int on the given index and the given length
 fails	string/byteslice	String#byteslice with index, length (:byteslice) raises a RangeError if the index or length is too big
 fails	string/byteslice	String#byteslice with index, length (:byteslice) raises a RangeError if the index or length is too small
-fails	string/byteslice	String#byteslice with index, length (:byteslice) raises a TypeError when idx or length can't be converted to an integer
-fails	string/byteslice	String#byteslice with index, length (:byteslice) raises a TypeError when the given index or the given length is nil
 fails	string/byteslice	String#byteslice with index, length (:byteslice) returns a string with the same encoding as self
 fails	string/bytesplice	String#bytesplice mutates self
 fails	string/bytesplice	String#bytesplice mutates self with substring and str index/length
@@ -208,12 +186,7 @@ fails	string/casecmp	String#casecmp? independent of case returns nil if incompat
 fails	string/casecmp	String#casecmp? independent of case tries to convert other to string using to_str
 fails	string/casecmp	String#casecmp? independent of case when comparing a subclass instance returns false when not equal to other
 fails	string/casecmp	String#casecmp? independent of case when comparing a subclass instance returns true when equal to other
-fails	string/center	String#center with length, padding calls #to_int to convert length to an integer
-fails	string/center	String#center with length, padding calls #to_str to convert padstr to a String
-fails	string/center	String#center with length, padding raises a TypeError when length can't be converted to an integer
-fails	string/center	String#center with length, padding raises a TypeError when padstr can't be converted to a string
 fails	string/center	String#center with length, padding raises an ArgumentError if padstr is empty
-fails	string/center	String#center with length, padding returns String instances when called on subclasses
 fails	string/center	String#center with length, padding returns self if it's longer than or as long as the specified length
 fails	string/center	String#center with length, padding with width returns a String in the same encoding as the original
 fails	string/center	String#center with length, padding with width, pattern raises an Encoding::CompatibilityError if the encodings are incompatible
@@ -250,10 +223,7 @@ fails	string/comparison	String#<=> with String ignores encoding difference
 fails	string/comparison	String#<=> with String returns 0 when comparing 2 empty strings but one is not ASCII-compatible
 fails	string/comparison	String#<=> with String returns 0 with identical ASCII-compatible bytes of different encodings
 fails	string/concat	String#concat (:concat) concatenates the given argument to self and returns self
-fails	string/concat	String#concat (:concat) converts the given argument to a String using to_str
 fails	string/concat	String#concat (:concat) raises a FrozenError when self is frozen
-fails	string/concat	String#concat (:concat) raises a NoMethodError if the given argument raises a NoMethodError during type coercion to a String
-fails	string/concat	String#concat (:concat) raises a TypeError if the given argument can't be converted to a String
 fails	string/concat	String#concat (:concat) returns a String when given a subclass instance
 fails	string/concat	String#concat (:concat) returns an instance of same class when called on a subclass
 fails	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
@@ -270,7 +240,6 @@ fails	string/concat	String#concat (:concat) when the argument is in an ASCII-inc
 fails	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses self's encoding if the argument is empty
 fails	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
 fails	string/concat	String#concat (:concat) with Integer concatenates the argument interpreted as a codepoint
-fails	string/concat	String#concat (:concat) with Integer doesn't call to_int on its argument
 fails	string/concat	String#concat (:concat) with Integer raises RangeError if the argument is an invalid codepoint for self's encoding
 fails	string/concat	String#concat (:concat) with Integer raises RangeError if the argument is negative
 fails	string/concat	String#concat (:concat) with Integer raises a FrozenError when self is frozen
@@ -279,37 +248,26 @@ fails	string/concat	String#concat concatenates the initial value when given argu
 fails	string/concat	String#concat returns self when given no arguments
 fails	string/concat	String#concat takes multiple arguments
 fails	string/count	String#count counts all chars in a sequence
-fails	string/count	String#count raises a TypeError when an argument can't be converted to a string
-fails	string/count	String#count raises an ArgumentError when given no arguments
 fails	string/count	String#count raises an ArgumentError when the sequence is invalid
 fails	string/count	String#count raises an Encoding::CompatibilityError when the encodings are incompatible
-fails	string/count	String#count tries to convert each argument to a string using to_str
 fails	string/crypt	String#crypt calls #to_str to converts the salt arg to a String
 fails	string/crypt	String#crypt doesn't return subclass instances
-fails	string/crypt	String#crypt raises a type error when the salt arg can't be converted to a string
 fails	string/crypt	String#crypt raises an ArgumentError when the salt is shorter than two characters
 fails	string/crypt	String#crypt raises an ArgumentError when the string contains NUL character
 fails	string/crypt	String#crypt returns a cryptographic hash of self by applying the UNIX crypt algorithm with the specified salt
 fails	string/dedup	String#dedup is an alias of String#-@
 fails	string/delete	String#delete deletes all chars in a sequence
-fails	string/delete	String#delete raises a TypeError when an argument can't be converted to a string
-fails	string/delete	String#delete raises an ArgumentError when given no arguments
 fails	string/delete	String#delete raises an ArgumentError when the sequence is invalid
 fails	string/delete	String#delete raises an Encoding::CompatibilityError when the encodings are incompatible
-fails	string/delete	String#delete tries to convert each argument to a string using to_str
 fails	string/delete	String#delete! raises a FrozenError when self is frozen
-fails	string/delete_prefix	String#delete_prefix calls to_str on its argument
 fails	string/delete_prefix	String#delete_prefix does not remove partial bytes, only full characters
 design	string/delete_prefix	String#delete_prefix doesn't set $~
 design	string/delete_prefix	String#delete_prefix returns a copy of the string, when the prefix isn't found
-fails	string/delete_prefix	String#delete_prefix! calls to_str on its argument
 design	string/delete_prefix	String#delete_prefix! doesn't set $~
 fails	string/delete_prefix	String#delete_prefix! raises a FrozenError when self is frozen
-fails	string/delete_suffix	String#delete_suffix calls to_str on its argument
 fails	string/delete_suffix	String#delete_suffix does not remove partial bytes, only full characters
 design	string/delete_suffix	String#delete_suffix doesn't set $~
 design	string/delete_suffix	String#delete_suffix returns a copy of the string, when the suffix isn't found
-fails	string/delete_suffix	String#delete_suffix! calls to_str on its argument
 design	string/delete_suffix	String#delete_suffix! doesn't set $~
 fails	string/delete_suffix	String#delete_suffix! raises a FrozenError when self is frozen
 fails	string/downcase	String#downcase ASCII-only case mapping does not downcase non-ASCII characters
@@ -390,10 +348,7 @@ fails	string/each_line	String#each_line (:each_line) when no block is given retu
 fails	string/each_line	String#each_line (:each_line) when passed '' (paragraph mode, broken by 2 or more successive newlines) handles \r\n-style newlines
 fails	string/each_line	String#each_line (:each_line) when passed '' (paragraph mode, broken by 2 or more successive newlines) removes trailing newlines with `chomp: true`
 fails	string/each_line	String#each_line (:each_line) when passed '' (paragraph mode, broken by 2 or more successive newlines) replaces multiple newlines with only two ones
-fails	string/element_reference	String#[] (:[]) calls to_int on the given index
 fails	string/element_reference	String#[] (:[]) raises a RangeError if the index is too big
-fails	string/element_reference	String#[] (:[]) raises a TypeError if the given index can't be converted to an Integer
-fails	string/element_reference	String#[] (:[]) raises a TypeError if the given index is nil
 fails	string/element_reference	String#[] with Range (:[]) calls to_int on range arguments
 fails	string/element_reference	String#[] with Range (:[]) handles repeated application
 fails	string/element_reference	String#[] with Range (:[]) raises a RangeError if one of the bound is too big
@@ -403,22 +358,14 @@ fails	string/element_reference	String#[] with Range (:[]) returns an empty strin
 fails	string/element_reference	String#[] with Range (:[]) returns nil if the beginning of the range falls outside of self
 fails	string/element_reference	String#[] with Range (:[]) works with Range subclasses
 fails	string/element_reference	String#[] with Range (:[]) works with endless ranges
-fails	string/element_reference	String#[] with Regexp, group (:[]) raises a TypeError when the given name is not a String
 fails	string/element_reference	String#[] with Regexp, group (:[]) returns the innermost capture for nested duplicate names
 fails	string/element_reference	String#[] with Regexp, group (:[]) returns the last capture for duplicate names
-fails	string/element_reference	String#[] with Regexp, index (:[]) calls to_int on the given index
-fails	string/element_reference	String#[] with Regexp, index (:[]) raises a TypeError when the given index can't be converted to Integer
-fails	string/element_reference	String#[] with Regexp, index (:[]) raises a TypeError when the given index is nil
 fails	string/element_reference	String#[] with Regexp, index (:[]) returns nil if the index is larger than the number of captures
-fails	string/element_reference	String#[] with String (:[]) doesn't call to_str on its argument
 design	string/element_reference	String#[] with String (:[]) doesn't set $~
 fails	string/element_reference	String#[] with String (:[]) returns a String instance when given a subclass instance
-fails	string/element_reference	String#[] with Symbol (:[]) raises TypeError
-fails	string/element_reference	String#[] with index, length (:[]) calls to_int on the given index and the given length
 fails	string/element_reference	String#[] with index, length (:[]) raises a RangeError if the index or length is too big
 fails	string/element_reference	String#[] with index, length (:[]) raises a RangeError if the index or length is too small
 fails	string/element_reference	String#[] with index, length (:[]) raises a TypeError when idx or length can't be converted to an integer
-fails	string/element_reference	String#[] with index, length (:[]) raises a TypeError when the given index or the given length is nil
 fails	string/element_reference	String#[] with index, length (:[]) returns a string with the same encoding as self
 fails	string/element_set	String#[]= with Integer index allows assignment to the zero'th element of an empty String
 fails	string/element_set	String#[]= with Integer index calls #to_int to convert the index
@@ -445,14 +392,11 @@ design	string/element_set	String#[]= with a Regexp index raises an Encoding::Com
 fails	string/element_set	String#[]= with a Regexp index with 3 arguments allows the specified capture to be negative and count from the end
 fails	string/element_set	String#[]= with a Regexp index with 3 arguments calls #to_int to convert the second object
 design	string/element_set	String#[]= with a Regexp index with 3 arguments raises IndexError if the specified capture isn't available
-fails	string/element_set	String#[]= with a Regexp index with 3 arguments raises a TypeError if #to_int does not return an Integer
 fails	string/element_set	String#[]= with a Regexp index with 3 arguments uses the 2nd of 3 arguments as which capture should be replaced
 fails	string/empty	String#empty? returns true if the string has a length of zero
 fails	string/encode	*
 fails	string/encoding	*
 fails	string/end_with	String#end_with? (:to_s) checks that we are starting to match at the head of a character
-fails	string/end_with	String#end_with? (:to_s) converts its argument using :to_str
-fails	string/end_with	String#end_with? (:to_s) ignores arguments not convertible to string
 fails	string/end_with	String#end_with? (:to_s) raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/eql	String#eql? (:eql?) considers encoding compatibility
 fails	string/eql	String#eql? (:eql?) considers encoding difference of incompatible string
@@ -467,17 +411,12 @@ fails	string/equal_value	String#== (:==) returns true when comparing 2 empty str
 runner	string/equal_value	String#== returns obj == self if obj responds to to_str
 fails	string/force_encoding	String#force_encoding accepts a String as the name of an Encoding
 fails	string/force_encoding	String#force_encoding accepts an Encoding instance
-fails	string/force_encoding	String#force_encoding calls #to_str to convert an object to an encoding name
 fails	string/force_encoding	String#force_encoding does not transcode self
 fails	string/force_encoding	String#force_encoding raises a FrozenError if self is frozen
-fails	string/force_encoding	String#force_encoding raises a TypeError if #to_str does not return a String
-fails	string/force_encoding	String#force_encoding raises a TypeError if passed nil
 fails	string/force_encoding	String#force_encoding sets the encoding even if the String contents are invalid in that encoding
 fails	string/force_encoding	String#force_encoding with a special encoding name accepts valid special encoding names
 fails	string/force_encoding	String#force_encoding with a special encoding name defaults to BINARY if special encoding name is not set
 design	string/freeze	String#freeze doesn't produce the same object for different instances of literals in the source
-fails	string/getbyte	String#getbyte raises a TypeError unless its argument can be coerced into an Integer
-fails	string/getbyte	String#getbyte raises an ArgumentError unless given one argument
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) is unicode aware
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) passes each char in self to the given block
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) passes each grapheme cluster in self to the given block
@@ -494,7 +433,6 @@ fails	string/gsub	String#gsub with pattern and Hash uses the hash's default valu
 fails	string/gsub	String#gsub with pattern and Hash uses the hash's value set from default_proc for missing keys
 design	string/gsub	String#gsub with pattern and block converts the block's return value to a string using to_s
 fails	string/gsub	String#gsub with pattern and block does not set $~ for procs created from methods
-fails	string/gsub	String#gsub with pattern and block raises an ArgumentError if encoding is not valid
 fails	string/gsub	String#gsub with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
 fails	string/gsub	String#gsub with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub with pattern and block restores $~ after leaving the block
@@ -504,7 +442,6 @@ fails	string/gsub	String#gsub with pattern and block sets $~ to MatchData of las
 fails	string/gsub	String#gsub with pattern and block uses the compatible encoding if they are compatible
 fails	string/gsub	String#gsub with pattern and replacement ignores a block if supplied
 fails	string/gsub	String#gsub with pattern and replacement raises a TypeError when pattern can't be converted to a string
-fails	string/gsub	String#gsub with pattern and replacement raises a TypeError when replacement can't be converted to a string
 fails	string/gsub	String#gsub with pattern and replacement replaces \& and \0 with the complete match
 fails	string/gsub	String#gsub with pattern and replacement replaces \' with everything after the current match
 fails	string/gsub	String#gsub with pattern and replacement replaces \+ with the last paren that actually matched
@@ -523,7 +460,6 @@ fails	string/gsub	String#gsub! with pattern and Hash sets $~ to MatchData of las
 fails	string/gsub	String#gsub! with pattern and Hash uses the hash's default value for missing keys
 fails	string/gsub	String#gsub! with pattern and Hash uses the hash's value set from default_proc for missing keys
 fails	string/gsub	String#gsub! with pattern and block raises a FrozenError when self is frozen
-fails	string/gsub	String#gsub! with pattern and block raises an ArgumentError if encoding is not valid
 fails	string/gsub	String#gsub! with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
 fails	string/gsub	String#gsub! with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub! with pattern and block uses the compatible encoding if they are compatible
@@ -533,24 +469,13 @@ fails	string/gsub	String#gsub! with pattern and without replacement and block re
 fails	string/hex	String#hex requires that the sign is in front of the 0x if present
 fails	string/hex	String#hex takes an optional 0x
 fails	string/hex	String#hex treats leading characters of self as a string of hex digits
-fails	string/include	String#include? with String ignores subclass differences
-fails	string/include	String#include? with String raises a TypeError if other can't be converted to string
 fails	string/include	String#include? with String raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/include	String#include? with String returns true if both strings are empty
 fails	string/include	String#include? with String returns true if the RHS is empty
-fails	string/include	String#include? with String tries to convert other to string using to_str
-fails	string/index	String#index calls #to_int to convert the second argument
-fails	string/index	String#index calls #to_str to convert the first argument
-fails	string/index	String#index raises a TypeError if passed a Symbol
-fails	string/index	String#index raises a TypeError if passed a boolean
-fails	string/index	String#index raises a TypeError if passed an Integer
-fails	string/index	String#index raises a TypeError if passed nil
 fails	string/index	String#index with Regexp behaves the same as String#index(string) for escaped string regexps
-fails	string/index	String#index with Regexp converts start_offset to an integer via to_int
 fails	string/index	String#index with Regexp returns nil if the Regexp matches the empty string and the offset is out of range
 fails	string/index	String#index with Regexp starts the search at offset + self.length if offset is negative
 design	string/index	String#index with String doesn't set $~
-fails	string/index	String#index with String ignores string subclasses
 fails	string/index	String#index with String raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/index	String#index with String returns the index of the first occurrence of the given substring
 fails	string/index	String#index with String starts the search at offset + self.length if offset is negative
@@ -588,8 +513,6 @@ fails	string/lines	String#lines (:lines) does not care if the string is modified
 fails	string/lines	String#lines (:lines) does not split lines for dummy UTF-16
 fails	string/lines	String#lines (:lines) passes self as a whole to the block if the separator is nil
 fails	string/lines	String#lines (:lines) raises Encoding::ConverterNotFoundError for dummy UTF-7
-fails	string/lines	String#lines (:lines) raises a TypeError when the separator can't be converted to a string
-fails	string/lines	String#lines (:lines) raises a TypeError when the separator is a symbol
 design	string/lines	String#lines (:lines) returns self
 fails	string/lines	String#lines (:lines) splits self using the supplied record separator and passes each substring to the block
 fails	string/lines	String#lines (:lines) splits strings containing multibyte characters
@@ -605,20 +528,14 @@ fails	string/lines	String#lines (:lines) when passed '' (paragraph mode, broken 
 fails	string/lines	String#lines (:lines) yields String instances for subclasses
 fails	string/lines	String#lines returns an array when no block given
 fails	string/lines	String#lines when `chomp` keyword argument is passed removes new line characters
-fails	string/ljust	String#ljust with length, padding raises a TypeError when length can't be converted to an integer
-fails	string/ljust	String#ljust with length, padding raises a TypeError when padstr can't be converted
 fails	string/ljust	String#ljust with length, padding raises an ArgumentError when padstr is empty
-fails	string/ljust	String#ljust with length, padding returns String instances when called on subclasses
 fails	string/ljust	String#ljust with length, padding returns self if it's longer than or as long as the specified length
-fails	string/ljust	String#ljust with length, padding tries to convert length to an integer using to_int
-fails	string/ljust	String#ljust with length, padding tries to convert padstr to a string using to_str
 fails	string/ljust	String#ljust with length, padding with width returns a String in the same encoding as the original
 fails	string/ljust	String#ljust with length, padding with width, pattern raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/ljust	String#ljust with length, padding with width, pattern returns a String in the compatible encoding
 fails	string/lstrip	String#lstrip (:lstrip) returns String instances when called on a subclass
 fails	string/lstrip	String#lstrip strips leading \0
 fails	string/lstrip	String#lstrip when given character selectors arguments negates sets starting with ^
-fails	string/lstrip	String#lstrip when given character selectors arguments raises a TypeError when an argument can't be converted to a string
 fails	string/lstrip	String#lstrip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/lstrip	String#lstrip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/lstrip	String#lstrip when given character selectors arguments removes leading characters in a sequence
@@ -653,9 +570,7 @@ fails	string/oct	String#oct with a leading minus sign treats numeric digits as b
 fails	string/oct	String#oct with a leading plus sign accepts numbers formatted as decimal
 fails	string/oct	String#oct with a leading plus sign treats numeric digits as base-8 digits by default
 fails	string/ord	String#ord raises ArgumentError if the character is broken
-fails	string/ord	String#ord raises an ArgumentError if called on an empty String
 fails	string/partition	String#partition with String converts its argument using :to_str
-fails	string/partition	String#partition with String raises an error if not convertible to string
 fails	string/plus	String#+ (:+) converts the given argument to a String using to_str
 fails	string/plus	String#+ (:+) raises a NoMethodError if the given argument raises a NoMethodError during type coercion to a String
 fails	string/plus	String#+ (:+) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
@@ -675,10 +590,8 @@ fails	string/prepend	String#prepend works when given a subclass instance
 fails	string/replace	String#replace (:replace) carries over the encoding invalidity
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance that is modified
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance when self-replacing
-fails	string/replace	String#replace (:replace) raises a TypeError if other can't be converted to string
 fails	string/replace	String#replace (:replace) replaces the content of self with other
 fails	string/replace	String#replace (:replace) returns self
-fails	string/replace	String#replace (:replace) tries to convert other to string using to_str
 fails	string/reverse	String#reverse returns String instances when called on a subclass
 fails	string/reverse	String#reverse! raises a FrozenError on a frozen instance that is modified
 fails	string/reverse	String#reverse! raises a FrozenError on a frozen instance that would not be modified
@@ -688,32 +601,21 @@ fails	string/rindex	String#rindex with Regexp supports \G which matches at the g
 runner	string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
 fails	string/rindex	String#rindex with String behaves the same as String#rindex(?char) for one-character strings
 design	string/rindex	String#rindex with String doesn't set $~
-fails	string/rindex	String#rindex with String ignores string subclasses
 fails	string/rindex	String#rindex with String raises a TypeError when given offset is nil
 fails	string/rindex	String#rindex with String raises an Encoding::CompatibilityError if the encodings are incompatible
 runner	string/rindex	String#rindex with String tries to convert start_offset to an integer via to_int
-fails	string/rindex	String#rindex with object doesn't try to convert obj to an integer via to_int
-fails	string/rindex	String#rindex with object raises a TypeError if obj is an Integer
-fails	string/rindex	String#rindex with object raises a TypeError if obj isn't a String or Regexp
 runner	string/rindex	String#rindex with object tries to convert obj to a string via to_str
-fails	string/rjust	String#rjust with length, padding raises a TypeError when length can't be converted to an integer
-fails	string/rjust	String#rjust with length, padding raises a TypeError when padstr can't be converted
 fails	string/rjust	String#rjust with length, padding raises an ArgumentError when padstr is empty
-fails	string/rjust	String#rjust with length, padding returns String instances when called on subclasses
 fails	string/rjust	String#rjust with length, padding returns self if it's longer than or as long as the specified length
-fails	string/rjust	String#rjust with length, padding tries to convert length to an integer using to_int
-fails	string/rjust	String#rjust with length, padding tries to convert padstr to a string using to_str
 fails	string/rjust	String#rjust with length, padding with width returns a String in the same encoding as the original
 fails	string/rjust	String#rjust with length, padding with width, pattern raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/rjust	String#rjust with length, padding with width, pattern returns a String in the compatible encoding
 fails	string/rpartition	String#rpartition with String converts its argument using :to_str
-fails	string/rpartition	String#rpartition with String raises an error if not convertible to string
 design	string/rpartition	String#rpartition with String returns new object if doesn't match
 fails	string/rstrip	String#rstrip (:rstrip) returns String instances when called on a subclass
 fails	string/rstrip	String#rstrip returns a copy of self with all trailing whitespace and NULL bytes removed
 fails	string/rstrip	String#rstrip returns a copy of self with trailing whitespace removed
 fails	string/rstrip	String#rstrip when given character selectors arguments negates sets starting with ^
-fails	string/rstrip	String#rstrip when given character selectors arguments raises a TypeError when an argument can't be converted to a string
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/rstrip	String#rstrip when given character selectors arguments removes trailing characters in a sequence
@@ -728,7 +630,6 @@ fails	string/rstrip	String#rstrip! raises a FrozenError on a frozen instance tha
 fails	string/rstrip	String#rstrip! raises an Encoding::CompatibilityError if the last non-space codepoint is invalid
 fails	string/rstrip	String#rstrip! removes trailing NULL bytes and whitespace
 fails	string/scan	String#scan does not raise any errors when passed a multi-byte string
-fails	string/scan	String#scan raises a TypeError if pattern isn't a Regexp and can't be converted to a String
 fails	string/scan	String#scan scans for occurrences of the string if pattern is a string
 fails	string/scan	String#scan sets $~ to MatchData of last match and nil when there's none
 fails	string/scan	String#scan tries to convert pattern to a string via to_str
@@ -746,10 +647,7 @@ fails	string/scrub	String#scrub with a default replacement replaces invalid byte
 fails	string/scrub	String#scrub with a default replacement returns String instances when called on a subclass
 fails	string/scrub	String#scrub! accepts blocks
 fails	string/scrub	String#scrub! preserves the instance variables of already valid strings
-fails	string/setbyte	String#setbyte calls #to_int to convert the index
-fails	string/setbyte	String#setbyte calls to_int to convert the value
 fails	string/setbyte	String#setbyte modifies the receiver
-fails	string/setbyte	String#setbyte raises a TypeError unless the second argument is an Integer
 fails	string/size	String#size is an alias of String#length
 fails	string/slice	String#slice is an alias of String#[]
 runner	string/slice	String#slice! Range calls to_int on range arguments
@@ -757,7 +655,6 @@ fails	string/slice	String#slice! Range raises a FrozenError on a frozen instance
 fails	string/slice	String#slice! Range returns nil if the given range is out of self
 fails	string/slice	String#slice! Range works with Range subclasses
 fails	string/slice	String#slice! with Regexp raises a FrozenError on a frozen instance that would not be modified
-fails	string/slice	String#slice! with Regexp, index accepts a Float for capture index
 fails	string/slice	String#slice! with Regexp, index calls #to_int to convert an Object to capture index
 fails	string/slice	String#slice! with Regexp, index raises a FrozenError if self is frozen
 fails	string/slice	String#slice! with Regexp, index returns nil if there is no capture for idx
@@ -771,22 +668,17 @@ fails	string/slice	String#slice! with index raises a FrozenError if self is froz
 runner	string/slice	String#slice! with index, length calls to_int on idx and length
 fails	string/slice	String#slice! with index, length raises a FrozenError if self is frozen
 design	string/split	*
-fails	string/squeeze	String#squeeze raises a TypeError when an argument can't be converted to a string
 fails	string/squeeze	String#squeeze raises an ArgumentError when the sequence is invalid
 fails	string/squeeze	String#squeeze raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/squeeze	String#squeeze squeezes all chars in a sequence
-fails	string/squeeze	String#squeeze tries to convert each argument to a string using to_str
 fails	string/squeeze	String#squeeze! raises a FrozenError when self is frozen
 design	string/squeeze	String#squeeze! raises an ArgumentError when the parameter is out of sequence
 fails	string/start_with	String#start_with? (:to_s) checks that we are not matching part of a character
-fails	string/start_with	String#start_with? (:to_s) converts its argument using :to_str
-fails	string/start_with	String#start_with? (:to_s) ignores arguments not convertible to string
 fails	string/start_with	String#start_with? (:to_s) sets Regexp.last_match if it returns true
 fails	string/start_with	String#start_with? checks we are matching only part of a character
 fails	string/strip	String#strip (:strip) returns String instances when called on a subclass
 fails	string/strip	String#strip returns a copy of self without leading and trailing NULL bytes and whitespace
 fails	string/strip	String#strip when given character selectors arguments negates sets starting with ^
-fails	string/strip	String#strip when given character selectors arguments raises a TypeError when an argument can't be converted to a string
 fails	string/strip	String#strip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/strip	String#strip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/strip	String#strip when given character selectors arguments removes leading and trailing characters in a sequence
@@ -809,12 +701,9 @@ fails	string/sub	String#sub with pattern and Hash uses the hash's default value 
 fails	string/sub	String#sub with pattern and Hash uses the hash's value set from default_proc for missing keys
 fails	string/sub	String#sub with pattern and block sets $~ for access from the block
 fails	string/sub	String#sub with pattern and block sets $~ to MatchData of last match and nil when there's none for access from outside
-fails	string/sub	String#sub with pattern and without replacement and block raises a ArgumentError
 fails	string/sub	String#sub with pattern, replacement ignores a block if supplied
-fails	string/sub	String#sub with pattern, replacement raises a TypeError when pattern can't be converted to a string
 fails	string/sub	String#sub with pattern, replacement raises a TypeError when pattern is a Symbol
 fails	string/sub	String#sub with pattern, replacement raises a TypeError when pattern is an Array
-fails	string/sub	String#sub with pattern, replacement raises a TypeError when replacement can't be converted to a string
 fails	string/sub	String#sub with pattern, replacement replaces \& and \0 with the complete match
 fails	string/sub	String#sub with pattern, replacement replaces \' with everything after the current match
 fails	string/sub	String#sub with pattern, replacement replaces \+ with the last paren that actually matched
@@ -825,7 +714,6 @@ fails	string/sub	String#sub with pattern, replacement sets $~ to MatchData of ma
 fails	string/sub	String#sub with pattern, replacement treats \+ as an empty string if there was no captures
 fails	string/sub	String#sub with pattern, replacement treats \1 sequences without corresponding captures as empty strings
 fails	string/sub	String#sub with pattern, replacement tries to convert pattern to a string using to_str
-fails	string/sub	String#sub with pattern, replacement tries to convert replacement to a string using to_str
 fails	string/sub	String#sub! with pattern and Hash coerces the hash values with #to_s
 fails	string/sub	String#sub! with pattern and Hash returns self with the first occurrence of pattern replaced with the value of the corresponding hash key
 fails	string/sub	String#sub! with pattern and Hash sets $~ to MatchData of first match and nil when there's none for access from outside
@@ -833,7 +721,6 @@ fails	string/sub	String#sub! with pattern and Hash uses the hash's default value
 fails	string/sub	String#sub! with pattern and Hash uses the hash's value set from default_proc for missing keys
 fails	string/sub	String#sub! with pattern and block raises a FrozenError when self is frozen
 fails	string/sub	String#sub! with pattern and block sets $~ for access from the block
-fails	string/sub	String#sub! with pattern and without replacement and block raises a ArgumentError
 fails	string/sub	String#sub! with pattern, replacement raises a FrozenError when self is frozen
 fails	string/succ	String#succ adds an additional character (just left to the last increased one) if there is a carry and no character left to increase
 fails	string/succ	String#succ increases the next best character if there is a carry for non-alphanumerics
@@ -841,7 +728,6 @@ fails	string/succ	String#succ returns String instances when called on a subclass
 design	string/succ	String#succ! is equivalent to succ, but modifies self in place (still returns self)
 fails	string/succ	String#succ! raises a FrozenError if self is frozen
 fails	string/sum	String#sum returns sum of the bytes in self if n less or equal to zero
-fails	string/sum	String#sum tries to convert n to an integer using to_int
 fails	string/swapcase	String#swapcase ASCII-only case mapping does not swapcase non-ASCII characters
 fails	string/swapcase	String#swapcase ASCII-only case mapping works with substrings
 fails	string/swapcase	String#swapcase does not allow invalid options
@@ -929,15 +815,11 @@ fails	string/to_sym	String#to_sym ignores existing symbols with different encodi
 fails	string/to_sym	String#to_sym raises an EncodingError for UTF-8 String containing invalid bytes
 fails	string/to_sym	String#to_sym returns a UTF-16LE Symbol for a UTF-16LE String containing non US-ASCII characters
 fails	string/to_sym	String#to_sym returns a binary Symbol for a binary String containing non US-ASCII characters
-fails	string/tr	String#tr raises a TypeError when an argument can't be converted to a string
-fails	string/tr	String#tr raises an ArgumentError when given 1 argument
-fails	string/tr	String#tr raises an ArgumentError when given wrong number of arguments
 fails	string/tr	String#tr raises an ArgumentError when the receiver has broken encoding
 fails	string/tr	String#tr raises an ArgumentError when the replacement contains a descending range
 fails	string/tr	String#tr raises an ArgumentError when the source contains a descending range
 fails	string/tr	String#tr raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/tr	String#tr respects backslash for escaping
-fails	string/tr	String#tr tries to convert each argument to a string using to_str
 fails	string/tr	String#tr! raises a FrozenError if self is frozen
 fails	string/tr_s	String#tr_s accepts c1-c1 notation to denote range of one character
 fails	string/tr_s	String#tr_s accepts c1-c2 notation to denote ranges of characters
@@ -948,8 +830,6 @@ fails	string/tr_s	String#tr_s can replace multiple multibyte characters with a s
 fails	string/tr_s	String#tr_s deletes the characters in from_str and does not squeeze the result if to_str is empty
 fails	string/tr_s	String#tr_s does not replace a multibyte character where part of the bytes match the tr string
 fails	string/tr_s	String#tr_s pads to_str with its last char if it is shorter than from_string
-fails	string/tr_s	String#tr_s raises a TypeError when an argument can't be converted to a string
-fails	string/tr_s	String#tr_s raises an ArgumentError when given wrong number of arguments
 fails	string/tr_s	String#tr_s raises an ArgumentError when the replacement contains a descending range
 fails	string/tr_s	String#tr_s raises an ArgumentError when the source contains a descending range
 fails	string/tr_s	String#tr_s raises an Encoding::CompatibilityError when the encodings are incompatible
@@ -1025,7 +905,6 @@ fails	string/unpack1	String#unpack1 returns the first value of #unpack
 fails	string/unpack1	String#unpack1 starts unpacking from the given offset
 fails	string/unpack1	String#unpack1 traits offset as a bytes offset
 fails	string/unpack1	String#unpack1 when the offset is negative raises an ArgumentError
-fails	string/unpack1	String#unpack1 with format 'm0' raises an ArgumentError for an invalid base64 character
 fails	string/upcase	String#upcase ASCII-only case mapping does not upcase non-ASCII characters
 fails	string/upcase	String#upcase ASCII-only case mapping works with substrings
 fails	string/upcase	String#upcase does not allow invalid options
@@ -1052,10 +931,8 @@ runner	string/uplus	String#+@ if file has "frozen_string_literal: true" magic co
 fails	string/uplus	String#+@ if file has no frozen_string_literal magic comment returns mutable copy of a literal
 fails	string/uplus	String#+@ returns a mutable String itself
 fails	string/uplus	String#+@ returns an unfrozen copy of a frozen String
-fails	string/upto	String#upto does not work with symbols
 fails	string/upto	String#upto on sequence of numbers calls the block as Integer#upto
 fails	string/upto	String#upto raises Encoding::CompatibilityError when incompatible characters are given
-fails	string/upto	String#upto raises a TypeError if other can't be converted to a string
 design	string/upto	String#upto tries to convert other to string using to_str
 fails	string/upto	String#upto when no block is given returned Enumerator size should return nil
 fails	string/upto	String#upto when no block is given returns an enumerator

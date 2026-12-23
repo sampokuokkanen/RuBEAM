@@ -37,7 +37,6 @@ fails	hash/constructor	Hash.[] returns an instance of a subclass when passed an 
 fails	hash/constructor	Hash.[] returns an instance of the class it's called on
 fails	hash/constructor	Hash.[] returns instances of subclasses
 fails	hash/deconstruct_keys	Hash#deconstruct_keys ignores argument
-fails	hash/deconstruct_keys	Hash#deconstruct_keys requires one argument
 fails	hash/deconstruct_keys	Hash#deconstruct_keys returns self
 fails	hash/default	Hash#default returns the default value
 fails	hash/default	Hash#default= raises a FrozenError if called on a frozen instance
@@ -56,7 +55,6 @@ fails	hash/delete_if	Hash#delete_if yields two arguments: key and value
 runner	hash/dig	Hash#dig calls #dig on the result of #[] with the remaining arguments
 design	hash/dig	Hash#dig handles type-mixed deep digging
 fails	hash/dig	Hash#dig raises TypeError if an intermediate element does not respond to #dig
-fails	hash/dig	Hash#dig raises an ArgumentError if no arguments provided
 design	hash/dig	Hash#dig respects Hash's default
 fails	hash/each	Hash#each is an alias of Hash#each_pair
 fails	hash/each_key	Hash#each_key (:each_key) returns an Enumerator if called on a frozen instance
@@ -98,11 +96,9 @@ fails	hash/fetch_values	Hash#fetch_values with unmatched keys (#<Proc (lambda)>)
 fails	hash/fetch_values	Hash#fetch_values with unmatched keys (#<Proc (lambda)>) sets the unmatched key as the key of KeyError
 fails	hash/filter	Hash#filter is an alias of Hash#select
 fails	hash/filter	Hash#filter! is an alias of Hash#select!
-fails	hash/flatten	Hash#flatten raises a TypeError if given a non-Integer argument
 fails	hash/flatten	Hash#flatten recursively flattens Array values to the given depth
 fails	hash/flatten	Hash#flatten recursively flattens Array values when called with an argument >= 2
 design	hash/gt	Hash#> (:>) converts the right operand to a hash before comparing
-fails	hash/gt	Hash#> (:>) raises a TypeError if the right operand is not a hash
 fails	hash/gt	Hash#> (:>) returns false if both hashes have the same keys but different values
 fails	hash/gt	Hash#> (:>) returns false if the other hash is not a subset of self
 fails	hash/gt	Hash#> (:>) returns true if the other hash is a subset of self
@@ -112,7 +108,6 @@ fails	hash/gt	Hash#> returns false when receiver size is smaller than argument
 fails	hash/gt	Hash#> returns false when receiver size is the same as argument
 fails	hash/gt	Hash#> returns true when argument is a subset of receiver
 design	hash/gte	Hash#>= (:>=) converts the right operand to a hash before comparing
-fails	hash/gte	Hash#>= (:>=) raises a TypeError if the right operand is not a hash
 fails	hash/gte	Hash#>= (:>=) returns false if both hashes have the same keys but different values
 fails	hash/gte	Hash#>= (:>=) returns false if the other hash is not a subset of self
 fails	hash/gte	Hash#>= (:>=) returns true if the other hash is a subset of self
@@ -153,7 +148,6 @@ fails	hash/key	Hash#key compares values using ==
 fails	hash/key	Hash#key? is an alias of Hash#include?
 fails	hash/length	Hash#length is an alias of Hash#size
 design	hash/lt	Hash#< (:<) converts the right operand to a hash before comparing
-fails	hash/lt	Hash#< (:<) raises a TypeError if the right operand is not a hash
 fails	hash/lt	Hash#< (:<) returns false if both hashes have the same keys but different values
 fails	hash/lt	Hash#< (:<) returns false if self is not a subset of the other hash
 fails	hash/lt	Hash#< (:<) returns true if self is a subset of the other hash
@@ -163,7 +157,6 @@ fails	hash/lt	Hash#< returns false when receiver size is larger than argument
 fails	hash/lt	Hash#< returns false when receiver size is the same as argument
 fails	hash/lt	Hash#< returns true when receiver is a subset of argument
 design	hash/lte	Hash#<= (:<=) converts the right operand to a hash before comparing
-fails	hash/lte	Hash#<= (:<=) raises a TypeError if the right operand is not a hash
 fails	hash/lte	Hash#<= (:<=) returns false if both hashes have the same keys but different values
 fails	hash/lte	Hash#<= (:<=) returns false if self is not a subset of the other hash
 fails	hash/lte	Hash#<= (:<=) returns true if self is a subset of the other hash
@@ -215,7 +208,6 @@ fails	hash/replace	Hash#replace raises a FrozenError if called on a frozen insta
 fails	hash/replace	Hash#replace transfers compare_by_identity flag of an argument
 fails	hash/replace	Hash#replace transfers the default value of an argument
 fails	hash/replace	Hash#replace transfers the default_proc of an argument
-fails	hash/replace	Hash#replace tries to convert the passed argument to a hash using #to_hash
 fails	hash/ruby2_keywords_hash	*
 fails	hash/select	Hash#select (:select) returns an Enumerator if called on a frozen instance
 fails	hash/select	Hash#select (:select) returns an Enumerator if called on a non-empty hash without a block
@@ -256,7 +248,6 @@ fails	hash/to_s	Hash#to_s is an alias of Hash#inspect
 fails	hash/transform_keys	Hash#transform_keys allows a combination of hash and block argument
 fails	hash/transform_keys	Hash#transform_keys allows a hash argument
 fails	hash/transform_keys	Hash#transform_keys allows a partial transformation of keys when using a hash argument
-fails	hash/transform_keys	Hash#transform_keys raises TypeError when the given mapping is nil
 fails	hash/transform_keys	Hash#transform_keys returns a Hash instance, even on subclasses
 fails	hash/transform_keys	Hash#transform_keys when no block is given returns a sized Enumerator
 fails	hash/transform_keys	Hash#transform_keys! allows a hash argument
@@ -264,7 +255,6 @@ fails	hash/transform_keys	Hash#transform_keys! on frozen instance keeps pairs an
 fails	hash/transform_keys	Hash#transform_keys! on frozen instance raises a FrozenError on an empty hash
 fails	hash/transform_keys	Hash#transform_keys! on frozen instance raises a FrozenError on hash argument
 fails	hash/transform_keys	Hash#transform_keys! on frozen instance when no block is given does not raise an exception
-fails	hash/transform_keys	Hash#transform_keys! raises TypeError when the given mapping is nil
 fails	hash/transform_keys	Hash#transform_keys! returns the processed keys and non evaluated keys if we break from the block
 fails	hash/transform_keys	Hash#transform_keys! when no block is given returns a sized Enumerator
 fails	hash/transform_values	Hash#transform_values retains compare_by_identity flag
