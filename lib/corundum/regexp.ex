@@ -230,6 +230,25 @@ defmodule Corundum.Regexp do
 
   def match_p(re, x, env), do: Corundum.Builtins.call(re, "match?", [x], nil, env)
 
+  @doc "String#=~: where the first match starts, in characters, or nil; leaves no last match"
+  def index(re, str) do
+    case first(cached(re), str, 0) do
+      :nomatch -> nil
+      [{b, _} | _] -> char_index(str, b)
+    end
+  end
+
+  @doc "Runs `fun` with the last match put back after it"
+  def quietly(fun) do
+    saved = last()
+
+    try do
+      fun.()
+    after
+      restore(saved)
+    end
+  end
+
   def match(re, str, pos \\ 0) do
     {pat, names, _, _} = entry = cached(re)
     offset = char_to_byte(str, pos)
@@ -408,9 +427,16 @@ defmodule Corundum.Regexp do
 
   def str(s, "split", [re | rest], _, _) do
     limit = List.first(rest) || 0
-    rx = elem(cached(re), 2)
-    parts = if limit > 0, do: Regex.split(rx, s, parts: limit, include_captures: has_groups?(re)), else: Regex.split(rx, s, include_captures: has_groups?(re))
-    parts = if parts != [] and hd(parts) == "" and s != "", do: drop_leading_empty(parts, rx, s), else: parts
+    {_, _, rx, _} = entry = cached(re)
+
+    parts =
+      cond do
+        has_groups?(re) -> split_groups(run_all(entry, s), s, 0, limit)
+        limit > 0 -> Regex.split(rx, s, parts: limit)
+        true -> Regex.split(rx, s)
+      end
+
+    parts = if not has_groups?(re) and parts != [] and hd(parts) == "" and s != "", do: drop_leading_empty(parts, rx, s), else: parts
     if limit == 0, do: parts |> Enum.reverse() |> Enum.drop_while(&(&1 == "")) |> Enum.reverse(), else: parts
   end
 
@@ -425,7 +451,18 @@ defmodule Corundum.Regexp do
     end
   end
 
-  defp has_groups?({:regex, src, _}), do: String.contains?(src, "(") and Regex.match?(~r/\((?!\?)/, src)
+  defp has_groups?({:regex, src, _}), do: String.contains?(src, "(") and Regex.match?(~r/\((?!\?)|\(\?<[a-zA-Z_]/, src)
+
+  # what the groups captured goes between the pieces (Regex.split's captures are
+  # the whole match); an empty match at either end doesn't split
+  defp split_groups(_, s, from, 1), do: [binary_part(s, from, byte_size(s) - from)]
+  defp split_groups([], s, from, _), do: [binary_part(s, from, byte_size(s) - from)]
+  defp split_groups([[{b, 0} | _] | ms], s, from, limit) when b == 0 or b == byte_size(s), do: split_groups(ms, s, from, limit)
+
+  defp split_groups([[{b, l} | groups] | ms], s, from, limit) do
+    captured = for {gb, gl} <- groups, gb >= 0, do: binary_part(s, gb, gl)
+    [binary_part(s, from, b - from) | captured ++ split_groups(ms, s, b + l, limit - 1)]
+  end
 
   defp replace(s, op, re, how, env) do
     {pat, names, _, _} = entry = cached(re)
@@ -494,10 +531,12 @@ defmodule Corundum.Regexp do
 
   def re(re, "=~", [s], blk, env) when is_binary(s), do: str(s, "=~", [re], blk, env)
   def re(_re, "=~", [nil], _, _), do: set_last(nil)
+  def re(_re, "=~", [x], _, _), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(x)} into String")
   def re(re, "!~", [s], blk, env), do: re(re, "=~", [s], blk, env) == nil
   def re(re, "match", [s | rest], _, _) when is_binary(s), do: set_last(match(re, s, List.first(rest) || 0))
   def re(_re, "match", [nil], _, _), do: set_last(nil)
   def re(re, "match?", [s | rest], _, _) when is_binary(s), do: match(re, s, List.first(rest) || 0) != nil
+  def re(_re, "match", [x | _], _, _), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(x)} into String")
   def re(_re, "match?", [nil], _, _), do: false
 
   def re(re, "===", [s], _, _) do

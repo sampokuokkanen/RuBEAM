@@ -67,7 +67,8 @@ defmodule Corundum.Cache do
 
   defp expanded do
     with nil <- :persistent_term.get(:corundum_expanded, nil) do
-      structs = for m <- Enum.sort(modules()), Code.ensure_loaded?(m), function_exported?(m, :__struct__, 0), do: m.__struct__()
+      # (not the compiler's own: no generated code has one, and it changes often)
+      structs = for m <- Enum.sort(modules()) -- [Corundum.Compiler.Ctx], Code.ensure_loaded?(m), function_exported?(m, :__struct__, 0), do: m.__struct__()
       id = :crypto.hash(:sha256, :erlang.term_to_binary({toolchain(), structs}, [:deterministic]))
       :persistent_term.put(:corundum_expanded, id)
       id

@@ -24,6 +24,10 @@ defmodule Corundum.Builtins do
 
   defp err(c, m), do: RubyError.raise!(c, m)
   defp t?(v), do: Values.truthy(v)
+  # (:binary.copy goes one copy at a time: a short string many times is made of
+  # copies of a longer one)
+  defp times(s, n) when n > 256 and byte_size(s) < 256, do: <<:binary.copy(:binary.copy(s, 256), div(n, 256))::binary, :binary.copy(s, rem(n, 256))::binary>>
+  defp times(s, n), do: :binary.copy(s, n)
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
   defp yield2(f, x, y, _env) when is_function(f, 1), do: f.([x, y])
@@ -1668,7 +1672,10 @@ defmodule Corundum.Builtins do
   # (a String subclass's instance, SafeBuffer: its string; the result is a String)
   defp string(s, :"+", _, [%Obj{ivars: %{__value__: o}}], _, _) when is_binary(o), do: s <> o
   defp string(_, :"+", _, [o], _, _), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into String")
-  defp string(s, :"*", _, [n], _, _) when is_integer(n), do: String.duplicate(s, n)
+  defp string(s, :"*", _, [n], _, _) when is_integer(n) and n >= 0, do: times(s, n)
+  defp string(_, :"*", _, [n], _, _) when is_integer(n), do: err("ArgumentError", "negative argument")
+  defp string(s, :"*", _, [f], _, env) when is_float(f), do: string(s, :"*", "*", [trunc(f)], nil, env)
+  defp string(_, :"*", _, [nil], _, _), do: err("TypeError", "no implicit conversion from nil to integer")
   defp string(s, :"%", _, [args], _, env), do: format(s, if(is_list(args), do: args, else: [args]), env)
   defp string(s, op__m, op, [o], _, _) when is_binary(o) and op__m in ~w(< > <= >=)a, do: apply(Kernel, String.to_existing_atom(op), [s, o])
   defp string(s, :"<=>", _, [o], _, env) when is_binary(o), do: I.compare(s, o, env)
@@ -2918,7 +2925,8 @@ defmodule Corundum.Builtins do
   defp generic(r, :"!", _, [], _, _), do: not t?(r)
   defp generic(r, n__m, _n, [o], _, _) when n__m in [:eql?, :equal?], do: r === o
   defp generic(r, :"===", _, [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
-  defp generic(r, :"=~", _, [_], _, _), do: (_ = r; nil)
+  defp generic(nil, :"=~", _, [_], _, _), do: nil
+  defp generic(r, :"!~", _, [o], _, env), do: not t?(I.call(r, "=~", [o], nil, nil, env))
   defp generic({:class, c}, :class, _, [], _, env), do: {:class, if(Values.module?(c, env.program), do: "Module", else: "Class")}
   defp generic(r, :class, _, [], _, _), do: {:class, Values.shown_class(Values.class_of(r))}
   # a class is an instance of its own and its superclasses' singleton classes
