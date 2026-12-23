@@ -36,7 +36,7 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
 - **CI** (`.github/workflows/ci.yml`) runs both suites on Linux, with Elixir and Rails at the commits
   above and the gems in `test/Gemfile`. `SHARD=2/4 zsh test/rails/run.sh` runs a part of the scripts.
 - **[ruby/spec](https://github.com/ruby/spec)** (`ruby test/spec/run.rb`), for String, Array, Hash and
-  Integer: 2,280 examples pass, of the 4,731 that pass in CRuby with the same runner. Those that don't
+  Integer: 2,288 examples pass, of the 4,731 that pass in CRuby with the same runner. Those that don't
   are listed in `test/spec/known/`, and a run fails when an example stops passing or a listed one passes.
   The runner is `test/spec/mspec.rb`: mspec itself redefines methods of single objects.
 - **Core methods given arguments they don't take** raise CRuby's errors, after its conversions (`to_str`,
@@ -90,7 +90,9 @@ runtime can explain the conversion instead of printing a bare syntax error.
 | `a << x << y`                          | same as Ruby: `<<` returns its receiver, so it's `a << x; a << y` |
 | `(h[k] \|\|= []) << x`, `Thread.current[:k] << x` | same as Ruby: the element is read again through `h` (a variable or `Thread.current`, with a plain key) and goes back into it |
 | `x.freeze`                             | x: a value is nobody else's to change. A change to what the source shows is frozen raises FrozenError, at no cost at run time: `"a".freeze << "b"`, a constant, or a local variable assigned once, with a literal frozen there, by `# frozen_string_literal: true`, or by `x.freeze` before the call. A frozen instance variable, parameter or object can still be changed |
-| blocks close over variables            | a block passed to a call (`map`, `each_pair_of(s) { h[k] = v }`, `super { }`) may rebind the caller's locals and, in a mutating method, `self`: the writes come back when the call returns. Escaping lambdas/procs close over **values**; reassigning an outer local raises |
+| blocks close over variables            | a block passed to a call (`map`, `each_pair_of(s) { h[k] = v }`, `super { }`) may rebind the caller's locals and, in a mutating method, `self`: the writes come back when the call returns. Escaping lambdas/procs close over **values**; reassigning an outer local raises, and so does a block that changes one after its call has returned (a callback kept in an ivar) |
+| `return` in a lambda                   | ends the lambda, as in Ruby (in a block or a proc: the method) |
+| `1 / 0.0`, `Float::NAN`                | Infinity and NaN, as in Ruby, though the BEAM's floats have neither. Except between values known to be floats while compiling (typed parameters, `x = 1.5`), which are divided natively: ZeroDivisionError |
 | `n.times { e = x }`, `xs.each { d[j] = e }` | same as Ruby: blocks of `times`/`upto`/`downto`/`each`/`each_with_index`/`each_char`/`reverse_each`/`each_pair`…/`loop` can't escape, so they run as loop bodies and may rebind locals |
 | `@x = ...` in any method               | allowed: the method is *mutating* (like Swift's `mutating func`) and the caller rebinds the receiver: `cb.discard_a(e)` rebinds `cb` |
 | a method mutates an argument (`list << x`, `cb.match(e)`) | the parameter is **inout**: its final value comes back and the caller's variable is rebound |

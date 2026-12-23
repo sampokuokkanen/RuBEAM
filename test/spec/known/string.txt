@@ -694,7 +694,6 @@ fails	string/to_c	String#to_c treats a sequence of underscores as an end of Comp
 fails	string/to_f	String#to_f allows String representation without a fractional part
 fails	string/to_f	String#to_f allows for underscores, even in the decimal side
 fails	string/to_f	String#to_f raises Encoding::CompatibilityError if String is in not ASCII-compatible encoding
-fails	string/to_f	String#to_f returns zero for a zero mantissa regardless of the exponent
 fails	string/to_f	String#to_f takes an optional sign
 fails	string/to_f	String#to_f treats leading characters of self as a floating point number
 fails	string/to_f	String#to_f treats non-printable ASCII characters as terminals

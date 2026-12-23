@@ -40,7 +40,7 @@ defmodule Corundum.Compiler do
               kind: :main,
               init?: false,
               method: nil,
-              ret_tag: nil,
+              ret_tag: nil, ret_self: false,
               # a method that never asks for the last match (`$~`, `$1`…)
               quiet: false,
               vars: MapSet.new(),
@@ -1582,6 +1582,7 @@ defmodule Corundum.Compiler do
         mut?: minfo != nil and minfo.self and ctx.kind == :instance,
         mconv: mconv,
         ret_tag: tag,
+        ret_self: false,
         quiet: not reads_match?(d["body"]),
         vars: MapSet.new(all_params),
         captured: MapSet.new(),
@@ -3365,10 +3366,12 @@ defmodule Corundum.Compiler do
   end
 
   defp node("return_node", n, ctx) do
-    if ctx.method == nil, do: unsupported(n, "top-level return")
+    if ctx.ret_tag == nil, do: unsupported(n, "top-level return")
     {q, ctx} = c_args_value(n["arguments"], ctx)
     flag(ctx.ret_tag)
     q = if ctx.mconv, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self, unquote(ctx.mconv)})), else: q
+    # (a lambda run on another self hands that back too)
+    q = if ctx.ret_self, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self})), else: q
     {quote(do: throw({:rb_ret, unquote(ctx.ret_tag), unquote(q)})), ctx}
   end
 
@@ -3384,7 +3387,7 @@ defmodule Corundum.Compiler do
 
       ctx.self_block and ctx.loop == nil ->
         flag({:snext, ctx.block_tag})
-        {quote(do: throw({:rb_snext, unquote(ctx.block_tag), unquote(q)})), ctx}
+        {quote(do: (rb_ret_v = unquote(q); throw({:rb_snext, unquote(ctx.block_tag), {rb_ret_v, rb_self}}))), ctx}
 
       ctx.loop ->
         flag({:wnext, ctx.loop.tag})
@@ -4155,7 +4158,7 @@ defmodule Corundum.Compiler do
       # the process environment, read when used (a Hash snapshot; a change to it
       # goes back with RT.os_env_write)
       full == "ENV" and not MapSet.member?(ctx.consts, full) -> quote(do: RT.os_env())
-      Map.has_key?(Values.globals(), full) and not MapSet.member?(ctx.consts, full) -> Values.globals()[full]
+      Map.has_key?(Values.globals(), full) and not MapSet.member?(ctx.consts, full) -> Macro.escape(Values.globals()[full])
       Map.has_key?(ctx.classes, full) or Values.builtin?(full) or full in ["Comparable", "Kernel"] -> {:class, full}
       true -> quote(do: RT.const_get(unquote(ctx.main), unquote(full)))
     end
@@ -4368,7 +4371,7 @@ defmodule Corundum.Compiler do
 
   # infinities are atoms, but Floats
   defp type_test(f, s) when f in [:is_float, :is_number],
-    do: quote(do: unquote({f, [], [s]}) or unquote(s) in [:infinity, :neg_infinity])
+    do: quote(do: unquote({f, [], [s]}) or unquote(s) in [:infinity, :neg_infinity, {:nan}])
 
   # a Proc is a %Corundum.Proc{} (blocks, lambdas), a function, or a symbol/composed proc
   defp type_test(:is_proc, s),
@@ -4994,7 +4997,7 @@ defmodule Corundum.Compiler do
         lt in num and rt in num and (lt == :float or rt == :float) and op in ["+", "-", "*"] ->
           erl(@int_ops[op], lq, rq)
 
-        lt in num and rt in num and (lt == :float or rt == :float) and op == "/" ->
+        lt in num and rt in num and (lt == :float or rt == :float) and op == "/" and not Types.zero_literal?(r) ->
           quote(do: unquote(lq) / unquote(rq))
 
         lt in num and rt in num and Map.has_key?(@cmp_ops, op) ->
@@ -5374,12 +5377,15 @@ defmodule Corundum.Compiler do
       String.ends_with?(name, "=")
   end
 
-  defp self_block_fun(b, bind, args, bctx) do
+  defp self_block_fun(b, bind, args, bctx, lambda?) do
     names = MapSet.new(unresolved_calls(b["body"], bctx))
     body = b["body"] |> to_self_calls(names) |> mark_shared({nil, nil, false}, bctx)
 
     sctx = %{bctx | kind: :instance, mut?: true, in_block: false, self_block: true, mconv: nil, loop: nil, class: nil,
                     block_tag: Corundum.Fresh.tag("sblk")}
+
+    # a lambda's `return` ends the lambda (see c_block2)
+    sctx = if lambda?, do: %{sctx | ret_tag: Corundum.Fresh.tag("sret"), ret_self: true}, else: sctx
 
     {sq, _} =
       case body do
@@ -5390,24 +5396,25 @@ defmodule Corundum.Compiler do
 
     r = tmp()
 
-    sq =
-      if flag?({:snext, sctx.block_tag}) do
+    # (`next` and `return` bring self with them: it may have changed before)
+    leaves =
+      if(flag?({:snext, sctx.block_tag}), do: quote(do: (:throw, {:rb_snext, unquote(sctx.block_tag), left} -> left)), else: []) ++
+        if(lambda? and flag?(sctx.ret_tag), do: quote(do: (:throw, {:rb_ret, unquote(sctx.ret_tag), left} -> left)), else: [])
+
+    result =
+      if leaves == [] do
         quote do
-          try do
-            unquote(sq)
-          catch
-            :throw, {:rb_snext, unquote(sctx.block_tag), v} -> v
-          end
+          unquote(r) = unquote(sq)
+          {unquote(r), rb_self}
         end
       else
-        sq
+        {:try, [], [[do: quote(do: (unquote(r) = unquote(sq); {unquote(r), rb_self})), catch: leaves]]}
       end
 
     quote do
       fn rb_self, unquote(args) ->
         unquote_splicing(bind)
-        unquote(r) = unquote(sq)
-        {unquote(r), rb_self}
+        unquote(result)
       end
     end
   end
@@ -5536,6 +5543,9 @@ defmodule Corundum.Compiler do
         mut?: ctx.mut? or "__self__" in boxed
     }
 
+    # `return` in a lambda ends the lambda, not the method it's written in
+    bctx = if lambda?, do: %{bctx | ret_tag: Corundum.Fresh.tag("lret"), ret_self: false, mconv: nil}, else: bctx
+
     # variables handed back after the body (the box, mutated parameters) must see
     # writes in a trailing `if`'s branches, which tail position drops
     yb? = ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx)
@@ -5560,9 +5570,10 @@ defmodule Corundum.Compiler do
           # change none, where the call that might, `xs.any?`, didn't)
           block([
             quote(do: unquote(got) = Process.get(unquote(ref))),
-            quote(do: unquote(vars) = unquote(got) || unquote(vars)),
+            quote(do: unquote(got) = unquote(got) || unquote(vars)),
+            quote(do: unquote(vars) = unquote(got)),
             quote(do: unquote(r) = unquote(body)),
-            quote(do: if(unquote(got) !== unquote(vars) and Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars)))),
+            quote(do: if(unquote(got) !== unquote(vars), do: RT.box_put(unquote(ref), unquote(vars), unquote(got), unquote(names)))),
             r
           ])
       end
@@ -5589,6 +5600,19 @@ defmodule Corundum.Compiler do
             unquote(body)
           catch
             :throw, {:corundum_next, val, _} -> val
+          end
+        end
+      else
+        body
+      end
+
+    body =
+      if lambda? and flag?(bctx.ret_tag) do
+        quote do
+          try do
+            unquote(body)
+          catch
+            :throw, {:rb_ret, unquote(bctx.ret_tag), val} -> val
           end
         end
       else
@@ -5633,7 +5657,7 @@ defmodule Corundum.Compiler do
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter
       self_block?(b["body"], ctx) ->
-        sf = self_block_fun(b, bind, args, bctx)
+        sf = self_block_fun(b, bind, args, bctx, lambda?)
         {quote(do: %Corundum.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(sf)}}), ctx}
 
       lambda? ->

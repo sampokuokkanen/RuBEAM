@@ -1379,6 +1379,28 @@ defmodule Corundum.Runtime do
     )
   end
 
+  # a block's changes to the variables around it, for the call it was given to
+  # to hand back. When that call is over (a block kept in an ivar, or run by
+  # another thread) nothing would read them: said, not lost.
+  def box_put(ref, vars, old, names) do
+    if Process.get(ref) != nil do
+      Process.put(ref, vars)
+    else
+      at = Enum.find(0..(tuple_size(vars) - 1), &(elem(old, &1) !== elem(vars, &1)))
+      kept_error(Enum.at(names, at))
+    end
+  end
+
+  defp kept_error("__self__"), do: kept_error("self")
+
+  defp kept_error(name) do
+    RubyError.raise!(
+      "ImmutableError",
+      "can't change '#{name}' in a block that runs after the call it was given to has returned (or in another thread): " <>
+        "it has a copy, and the change would be lost. Keep the state in an object with `include Corundum::Holder`"
+    )
+  end
+
   def block_ivar_error(name) do
     RubyError.raise!(
       "ImmutableError",

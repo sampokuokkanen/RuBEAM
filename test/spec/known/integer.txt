@@ -35,10 +35,6 @@ fails	integer/coerce	Integer#coerce bignum coerces both values to Floats and ret
 fails	integer/coerce	Integer#coerce fixnum tries to convert the given Object into a Float by using #to_f
 fails	integer/coerce	Integer#coerce fixnum when given a String raises an ArgumentError when trying to coerce with a non-number String
 fails	integer/coerce	Integer#coerce fixnum when given a String returns an array containing two Floats
-fails	integer/comparison	Integer#<=> bignum returns -1 when self is -Infinity and other is negative
-fails	integer/comparison	Integer#<=> bignum returns -1 when self is negative and other is Infinity
-fails	integer/comparison	Integer#<=> bignum returns 1 when self is Infinity and other is a Bignum
-fails	integer/comparison	Integer#<=> bignum returns 1 when self is negative and other is -Infinity
 fails	integer/constants	Bignum is no longer defined
 fails	integer/constants	Fixnum is no longer defined
 fails	integer/div	*
@@ -81,7 +77,6 @@ fails	integer/fdiv	Integer#fdiv returns -Infinity when the argument is 0 and sel
 fails	integer/fdiv	Integer#fdiv returns -Infinity when the argument is 0.0 and self is negative
 fails	integer/fdiv	Integer#fdiv returns Infinity when the argument is 0
 fails	integer/fdiv	Integer#fdiv returns Infinity when the argument is 0.0
-fails	integer/fdiv	Integer#fdiv returns NaN when the argument is NaN
 fails	integer/fdiv	Integer#fdiv rounds to the correct float for bignum denominators
 fails	integer/fdiv	Integer#fdiv rounds to the correct value for bignums
 fails	integer/floor	Integer#floor (:floor) returns itself if passed a positive precision

@@ -909,6 +909,29 @@ defmodule Corundum.Builtins do
     Enum.find_value(Values.ancestors(c, env.program), [rest: nil], &(is_map_key(env.program.classes, &1) && Map.get(env.program.classes[&1], key)[n]))
   end
 
+  @floats [:infinity, :neg_infinity, {:nan}]
+
+  # --- Float::NAN ({:nan}) ----------------------------------------------------
+  defp nan(n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: "NaN"
+  defp nan(n__m, _n, [], _, _) when n__m in [:"-@", :"+@", :to_f, :abs], do: {:nan}
+  defp nan(:nan?, _, [], _, _), do: true
+  defp nan(:infinite?, _, [], _, _), do: nil
+  defp nan(n__m, _n, [], _, _) when n__m in [:finite?, :zero?, :integer?, :positive?, :negative?], do: false
+  defp nan(n__m, _n, [], _, _) when n__m in [:to_i, :floor, :ceil, :round, :truncate, :to_r], do: err("FloatDomainError", "NaN")
+  defp nan(n__m, _n, [], _, _) when n__m in [:hash, :object_id], do: :erlang.phash2({:nan})
+  defp nan(n__m, _n, [_], _, _) when n__m in [:==, :===, :eql?], do: false
+  defp nan(:equal?, _, [b], _, _), do: b == {:nan}
+  defp nan(:!=, _, [_], _, _), do: true
+  defp nan(:"<=>", _, [_], _, _), do: nil
+  defp nan(n__m, _n, [b], _, _) when n__m in [:+, :-, :*, :/, :%, :**, :fdiv, :modulo] and (is_number(b) or b in @floats), do: {:nan}
+  defp nan(n__m, _n, [b], _, _) when n__m in [:<, :>, :<=, :>=] and (is_number(b) or b in @floats), do: false
+  defp nan(n__m, n, args, blk, env), do: generic({:nan}, n__m, n, args, blk, env)
+
+  defp with_nan(n) when n in ["+", "-", "*", "/", "%", "**", "fdiv", "modulo"], do: {:nan}
+  defp with_nan("<=>"), do: nil
+  defp with_nan("!="), do: true
+  defp with_nan(_), do: false
+
   # --- Float::INFINITY (:infinity / :neg_infinity) ---------------------------
   defp neg_inf(:infinity), do: :neg_infinity
   defp neg_inf(:neg_infinity), do: :infinity
@@ -935,6 +958,12 @@ defmodule Corundum.Builtins do
   defp inf(i, op__m, op, [b], _, env) when op__m in ~w(< > <= >=)a and (is_number(b) or b in [:infinity, :neg_infinity]), do: cmp_op(op, I.compare(i, b, env))
   defp inf(i, op__m, _op, [b], _, _) when op__m in [:"==", :"===", :eql?, :equal?], do: i == b
   defp inf(i, :"!=", _, [b], _, _), do: i != b
+  defp inf(i, :+, _, [b], _, _) when b in [:infinity, :neg_infinity] and b != i, do: {:nan}
+  defp inf(i, :-, _, [i], _, _), do: {:nan}
+  defp inf(_, :/, _, [b], _, _) when b in [:infinity, :neg_infinity], do: {:nan}
+  defp inf(_, :*, _, [b], _, _) when is_number(b) and b == 0, do: {:nan}
+  defp inf(i, :*, _, [b], _, _) when b in [:infinity, :neg_infinity], do: if(i == b, do: :infinity, else: :neg_infinity)
+  defp inf(_, :%, _, [b], _, _) when is_number(b) or b in [:infinity, :neg_infinity], do: {:nan}
   defp inf(i, :"+", _, [b], _, _) when is_number(b) or b == i, do: i
   defp inf(i, :"-", _, [b], _, _) when is_number(b) or b != i, do: i
   defp inf(i, :"*", _, [b], _, _) when is_number(b) and b != 0, do: if(sign_of(b) < 0, do: neg_inf(i), else: i)
@@ -948,7 +977,8 @@ defmodule Corundum.Builtins do
   defp num_inf(_, "!=", _, _), do: true
   defp num_inf(_, "+", i, _), do: i
   defp num_inf(_, "-", i, _), do: neg_inf(i)
-  defp num_inf(a, "*", i, _) when a != 0, do: if(a < 0, do: neg_inf(i), else: i)
+  defp num_inf(a, "*", _, _) when a == 0, do: {:nan}
+  defp num_inf(a, "*", i, _), do: if(a < 0, do: neg_inf(i), else: i)
   defp num_inf(_, "/", _, _), do: 0.0
   defp num_inf(a, n, i, env), do: num(a, n, [i], nil, env)
 
@@ -1055,6 +1085,11 @@ defmodule Corundum.Builtins do
 
   def call({:class, c}, name__m, name, args, blk, env), do: klass(c, name__m, name, args, blk, env)
   def call({:io, dev} = io, _name__m, name, args, blk, env), do: io(io, dev, name, args, blk, env)
+  def call({:nan}, name__m, name, args, blk, env), do: nan(name__m, name, args, blk, env)
+  def call(r, _name__m, name, [{:nan}], _blk, _env)
+      when (is_number(r) or r in [:infinity, :neg_infinity]) and name in ~w(+ - * / % ** fdiv modulo <=> == != === eql? equal? < > <= >=),
+      do: with_nan(name)
+
   def call(r, name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name__m, name, args, blk, env)
   def call({:method, _, _} = m, name__m, name, args, blk, env), do: meth(m, name__m, name, args, blk, env)
   def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner], do: meth(m, name__m, name, args, blk, env)
@@ -1630,8 +1665,14 @@ defmodule Corundum.Builtins do
   defp num(a, :"/", _, [b], _, _) when is_integer(a) and is_integer(b),
     do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.floor_div(a, b))
 
-  defp num(a, :"/", _, [b], _, _) when is_number(b),
-    do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: a / b)
+  defp num(a, :"/", _, [b], _, _) when is_number(b) do
+    cond do
+      b != 0 -> a / b
+      a == 0 -> {:nan}
+      a < 0 == (b === -0.0) -> :infinity
+      true -> :neg_infinity
+    end
+  end
 
   defp num(a, :"%", _, [b], _, _) when is_integer(a) and is_integer(b),
     do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.mod(a, b))
@@ -1730,6 +1771,7 @@ defmodule Corundum.Builtins do
   defp num(a, :div, _, [b], _, _) when is_integer(a) and is_integer(b), do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: Integer.floor_div(a, b))
   defp num(a, :div, _, [b], _, _), do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: floor(a / b))
   defp num(a, :modulo, _, [b], _, env), do: num(a, :"%", "%", [b], nil, env)
+  defp num(_, :divmod, _, [b], _, _) when is_number(b) and b == 0, do: err("ZeroDivisionError", "divided by 0")
   defp num(a, :divmod, _, [b], _, env), do: [num(a, :"/", "/", [b], nil, env) |> floor(), num(a, :"%", "%", [b], nil, env)]
   defp num(a, :gcd, _, [b], _, _), do: Integer.gcd(a, b)
   defp num(a, :anybits?, _, [m], _, _) when is_integer(a), do: Bitwise.band(a, m) != 0
