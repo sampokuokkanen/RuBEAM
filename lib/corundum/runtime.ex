@@ -557,8 +557,11 @@ defmodule Corundum.Runtime do
   def os_env, do: {:hash, System.get_env() |> Enum.sort() |> Enum.map(fn {k, v} -> {k, v} end)}
 
   @doc "ENV after a change (`ENV[k] = v`, `ENV.delete(k)`): the difference goes to the OS environment"
-  def os_env_write({:hash, pairs}) do
-    now = System.get_env()
+  def os_env_write(new), do: os_env_write(os_env(), new)
+
+  # (against what it was read as: a variable another process sets meanwhile stays)
+  def os_env_write({:hash, old}, {:hash, pairs}) do
+    now = Map.new(old)
     new = Map.new(pairs, fn {k, v} -> {env_str(k), v && env_str(v)} end)
     for {k, _} <- now, not is_map_key(new, k), do: System.delete_env(k)
     for {k, v} <- new, Map.get(now, k) != v, do: if(v == nil, do: System.delete_env(k), else: System.put_env(k, v))
@@ -567,7 +570,7 @@ defmodule Corundum.Runtime do
 
   defp env_str(s) when is_binary(s), do: s
   defp env_str(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
-  defp env_str(x), do: raise_error("TypeError", "no implicit conversion of #{inspect(x)} into String")
+  defp env_str(x), do: raise_error("TypeError", "no implicit conversion of #{Corundum.Values.shown_class(Corundum.Values.class_of(x))} into String")
 
   @doc "defined?(recv.name) / defined?(name): does the method exist"
   @doc """
