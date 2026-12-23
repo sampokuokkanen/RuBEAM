@@ -68,7 +68,8 @@ each edit. Build before the last run of the tests all the same: the build is wha
 | `CORUNDUM_DEBUG_EXTEND=1` | the hidden classes made for `obj.extend(M)` (`Compiler.Extends`) |
 | `CORUNDUM_TIME=1` | time per compilation phase |
 | `CORUNDUM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
-| `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed, with totals by layer |
+| `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed (each function's own time, untraced callees included), with totals by layer |
+| `CORUNDUM_PROFILE_OVERHEAD_NS=<ns>` | with `CORUNDUM_PROFILE_CALLS`: takes what tracing adds to each call off each function's time. Calibrate so the total matches the untraced time ((traced − untraced) / calls; about 76 ns on an M-series laptop, OTP 29) |
 | `CORUNDUM_PROFILE_CALLERS=<runs>` | with `CORUNDUM_PROFILE`: every call into the runtime, exactly counted, by callee, by caller and by pair, per run |
 | `CORUNDUM_PROFILE_RUBY=1` | with `CORUNDUM_PROFILE_CALLERS`: compiled Ruby functions counted too (how many runtime calls each Ruby call costs). Setting the trace takes seconds: run thousands of requests and normalize by a function called once per request |
 | `CORUNDUM_PROFILE_SITES=<n>` | with `CORUNDUM_PROFILE`: each dispatch through the runtime from compiled code (`obj_value_mcall`, `call`, `core_call`, …), by calling function, method name and receiver class; prints the n busiest sites and how many dispatches saw one class only |

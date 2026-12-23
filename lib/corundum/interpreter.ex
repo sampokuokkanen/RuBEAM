@@ -999,7 +999,7 @@ defmodule Corundum.Interpreter do
   # doesn't have to its instance: `BenchApp.initialize!`): after the builtin
   # class methods, as in Ruby
   def no_user_method({:class, c} = recv, name, args, kw, blk, env) when name != "method_missing" do
-    case find_in_chain(c, env.program, &Map.get(&1.smethods, "method_missing")) do
+    case class_method_missing(c, env.program) do
       nil ->
         Builtins.call(recv, name, with_kw(args, kw), blk, env)
 
@@ -1016,6 +1016,17 @@ defmodule Corundum.Interpreter do
   end
 
   def no_user_method(recv, name, args, kw, blk, env), do: Builtins.call(recv, name, with_kw(args, kw), blk, env)
+
+  # whether c has a class-level method_missing follows from the class table
+  # alone: kept (MethodCache.static), the chain walked only for the few that do.
+  # Every builtin class method called on a class (`Process.clock_gettime`)
+  # asked, about 40 times a request.
+  defp class_method_missing(c, %{main: _} = program) do
+    if MethodCache.static(program, {:class_mm?, c}, fn -> find_in_chain(c, program, &Map.get(&1.smethods, "method_missing")) != nil end),
+      do: find_in_chain(c, program, &Map.get(&1.smethods, "method_missing"))
+  end
+
+  defp class_method_missing(c, program), do: find_in_chain(c, program, &Map.get(&1.smethods, "method_missing"))
 
   def user_method({:class, c}, name, %{main: _} = program, allow_private),
     do: MethodCache.method(program, {:class, c, name, allow_private}, name, fn -> find_class_method(c, name, program, allow_private) end)
