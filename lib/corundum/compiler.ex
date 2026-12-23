@@ -215,7 +215,7 @@ defmodule Corundum.Compiler do
 
     Macro.prewalk(quoted, fn
       {name, meta, c} when is_atom(name) and is_atom(c) and c != nil -> {name, meta, nil}
-      other -> other
+      other -> Corundum.Fresh.tag_atom(other)
     end)
   after
     Process.get_keys() |> Enum.filter(&match?({:corundum_flag, _}, &1)) |> Enum.each(&Process.delete/1)
@@ -359,6 +359,7 @@ defmodule Corundum.Compiler do
     # quote fragments and Macro.var, so drop the quote context from every variable.
     Macro.prewalk(quoted, fn
       {name, meta, c} when is_atom(name) and is_atom(c) and c != nil -> {name, meta, nil}
+      {:__rb_tag__, _, _} = tag -> Corundum.Fresh.tag_atom(tag)
       other -> pd_call(other)
     end)
   end
@@ -1480,7 +1481,7 @@ defmodule Corundum.Compiler do
   # raises NotImplementedError saying so when it's called: a program may never
   # call it. In the program's own code it's a compile error.
   defp method_defs(d, fun, ctx) do
-    method_defs2(d, fun, ctx)
+    Corundum.Fresh.in_method(fn -> method_defs2(d, fun, ctx) end)
   rescue
     e in Unsupported ->
       if Corundum.Loader.library_line?(e.line || d["line"]) and d["__stub"] != true do
@@ -1519,7 +1520,7 @@ defmodule Corundum.Compiler do
     types = Types.infer(body_stmts, param_types, ctx.rets)
     all_params = ps.req ++ Enum.map(ps.opt, &elem(&1, 0)) ++ List.wrap(ps.rest) ++ Enum.map(ps.kw, &elem(&1, 0)) ++ List.wrap(ps.kwrest) ++ List.wrap(ps.block)
 
-    tag = :"ret_#{Corundum.Fresh.id()}"
+    tag = Corundum.Fresh.tag("ret")
     minfo = if ctx.init?, do: nil, else: Map.get(ctx.mut, name)
 
     # mutating convention: return {value, self, [inout params]}
@@ -1936,6 +1937,10 @@ defmodule Corundum.Compiler do
   defp in_var(name), do: Macro.var(String.to_atom("rb_in_" <> name), nil)
 
   defp v("__self__"), do: self_var()
+  # (`__arg12`, what the compiler added: named by the method, see Fresh; an
+  # initialize's `__iv@name` is one name for all already)
+  defp v("__iv@" <> _ = name), do: Macro.var(String.to_atom("r_" <> name), nil)
+  defp v("__" <> _ = name), do: Macro.var(String.to_atom("r_" <> Corundum.Fresh.hidden(name)), nil)
   defp v(name), do: Macro.var(String.to_atom("r_" <> name), nil)
   defp self_var, do: Macro.var(:rb_self, nil)
   defp blk_var, do: Macro.var(:rb_blk, nil)
@@ -2039,7 +2044,7 @@ defmodule Corundum.Compiler do
           ]}
        )
        when is_atom(t) and is_atom(c) and is_atom(key) do
-    if plain_value?(val) or tm[:corundum_blind], do: {tv, val, key}
+    if plain_value?(val) or tm[:blind] == true, do: {tv, val, key}
   end
 
   defp ivar_put_stmt(_), do: nil
@@ -2976,16 +2981,13 @@ defmodule Corundum.Compiler do
     {w, ctx} = set_ivar(n["name"], q, ctx)
 
     # a value that can't see the object's state lets the write wait for the
-    # ones after it (merge_puts)
-    # (marked on the variable: temporaries' names repeat from class to class)
-    case w do
-      {:__block__, bm, [{:=, am, [{t, vm, vc}, val]}, {:=, _, [{:rb_self, _, _}, {{:., _, [_, :put]}, _, _}]} = put | rest]} ->
-        if ctx.kind == :instance and not sees_self?(ctx, n["value"]),
-          do: {{:__block__, bm, [{:=, am, [{t, [corundum_blind: true] ++ vm, vc}, val]}, put | rest]}, ctx},
-          else: {w, ctx}
-
-      _ ->
-        {w, ctx}
+    # ones after it (merge_puts). Said on the variable itself: other methods
+    # have one of the same name
+    with {:__block__, bm, [{:=, em, [{t, tm, c}, v]}, {:=, _, [{:rb_self, _, _}, {{:., _, [_, :put]}, _, _}]} = put | rest]} <- w,
+         true <- ctx.kind == :instance and not sees_self?(ctx, n["value"]) do
+      {{:__block__, bm, [{:=, em, [{t, [blind: true] ++ tm, c}, v]}, put | rest]}, ctx}
+    else
+      _ -> {w, ctx}
     end
   end
 
@@ -4369,7 +4371,7 @@ defmodule Corundum.Compiler do
   defp c_while(n, ctx, negate, early \\ nil) do
     names = threadable(MapSet.union(assigned(n["predicate"]), assigned(n["statements"])), ctx)
     {pre, ctx} = prebind(names, ctx)
-    tag = :"loop_#{Corundum.Fresh.id()}"
+    tag = Corundum.Fresh.tag("loop")
     # Append-only accumulators (`a << x` and nothing else touches `a` in the loop)
     # are built by prepending and reversed once on exit: O(1) per append.
     rev = Enum.filter(names, &(MapSet.member?(ctx.vars, &1) and not MapSet.member?(ctx.vecs, &1) and append_only?(n, &1)))
@@ -5004,7 +5006,7 @@ defmodule Corundum.Compiler do
   defp c_block_arg(nil, ctx), do: {nil, nil, ctx}
 
   defp c_block_arg(%{"type" => "block_node"} = b, ctx) do
-    tag = :"blk_#{Corundum.Fresh.id()}"
+    tag = Corundum.Fresh.tag("blk")
 
     # outer variables (and self) the block rebinds: boxed for the call (see with_break)
     names = boxed_names(b, ctx)
@@ -5209,7 +5211,7 @@ defmodule Corundum.Compiler do
     body = b["body"] |> to_self_calls(names) |> mark_shared({nil, nil, false}, bctx)
 
     sctx = %{bctx | kind: :instance, mut?: true, in_block: false, self_block: true, mconv: nil, loop: nil, class: nil,
-                    block_tag: :"sblk_#{Corundum.Fresh.id()}"}
+                    block_tag: Corundum.Fresh.tag("sblk")}
 
     {sq, _} =
       case body do
@@ -5342,7 +5344,7 @@ defmodule Corundum.Compiler do
     names = ps.req ++ List.wrap(ps.rest)
     # |(a, _), b|: the destructured names are parameters too (they shadow outer ones)
     own = names ++ destructured_names(b["parameters"])
-    tag = ctx.block_tag || :"blk_#{Corundum.Fresh.id()}"
+    tag = ctx.block_tag || Corundum.Fresh.tag("blk")
     stmts = body_list(b["body"])
     btypes = Types.infer(stmts, Map.merge(Map.take(ctx.types, MapSet.to_list(ctx.vars)), Map.new(names, &{&1, :any})), ctx.rets)
 
@@ -6462,7 +6464,7 @@ defmodule Corundum.Compiler do
     {aq, _, ctx} = c_args(n["arguments"], ctx)
     r = tmp()
     lim = tmp()
-    tag = :"loop_#{Corundum.Fresh.id()}"
+    tag = Corundum.Fresh.tag("loop")
 
     counter? = name in ["times", "upto", "downto"]
     ptypes = Map.new(pnames, &{&1, :any}) |> then(&if(counter? and ps.req != [], do: Map.put(&1, hd(ps.req), :int), else: &1))

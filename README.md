@@ -1265,9 +1265,10 @@ x`, then `response.pop`) still aren't one array.
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf` and `mv`.
 - The VM keeps every atom, 1,048,576 at most. Compiling ActiveRecord, Action Pack and 50 models and
-  controllers makes 214,000 (970,000 before classes shared the names of their temporaries); running
-  it from the cache, 60,000, of which a model with its controller is about 60. `CORUNDUM_TIME=1`
-  prints the count.
+  controllers makes 119,000: it was 970,000 before methods shared the names of their temporaries and
+  a tag to throw was made only where something throws it (`Corundum.Fresh`). Running it from the
+  cache takes 60,000, of which a model with its controller is about 60. `CORUNDUM_TIME=1` prints the
+  count.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what

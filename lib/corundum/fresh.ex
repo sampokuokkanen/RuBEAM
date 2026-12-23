@@ -10,6 +10,7 @@ defmodule Corundum.Fresh do
 
   @lines {__MODULE__, :lines}
   @scope {__MODULE__, :scope}
+  @method {__MODULE__, :method}
 
   @doc "Starts a program: what's named next is named as in any other compile of it"
   def reset do
@@ -41,18 +42,64 @@ defmodule Corundum.Fresh do
     "#{scope}_#{n}"
   end
 
-  @doc """
-  An id for a local variable of the code being generated: just the number, so
-  that classes share the names. A name is an atom, which the VM keeps for good,
-  a million at most: with the class in them, the temporaries were nine tenths of
-  the 912,000 that compiling ActiveRecord and Action Pack took.
-  """
-  def local do
-    {scope, n} = Process.get(@scope, {"0", 0})
-    Process.put(@scope, {scope, n + 1})
-    # (made outside any class: it may end up inside one, next to its own)
-    if scope == "0", do: "0_#{n}", else: n
+  # A name is an atom, which the VM keeps for good, a million at most. With the
+  # class in them, the temporaries were nine tenths of the 912,000 that compiling
+  # ActiveRecord and Action Pack took. So a method numbers its own, from 0, and
+  # all methods share the names.
+
+  @doc "Runs `fun`, which generates a method (one inside another goes on with its numbers)"
+  def in_method(fun) do
+    if Process.get(@method) do
+      fun.()
+    else
+      Process.put(@method, {0, %{}})
+
+      try do
+        fun.()
+      after
+        Process.delete(@method)
+      end
+    end
   end
+
+  @doc "An id for a local variable of the code being generated"
+  def local do
+    case Process.get(@method) do
+      {n, names} ->
+        Process.put(@method, {n + 1, names})
+        n
+
+      # (outside any method: it may end up inside one, next to its own)
+      nil ->
+        {scope, n} = Process.get(@scope, {"0", 0})
+        Process.put(@scope, {scope, n + 1})
+        if scope == "0", do: "0_#{n}", else: "x#{n}"
+    end
+  end
+
+  @doc "The method's name for a local the compiler added to the source (`__arg…`), which has an id of the program's"
+  def hidden(name) do
+    case Process.get(@method) do
+      {_, %{^name => short}} ->
+        short
+
+      {n, names} ->
+        short = "__h#{map_size(names)}"
+        Process.put(@method, {n, Map.put(names, name, short)})
+        short
+
+      nil ->
+        name
+    end
+  end
+
+  @doc """
+  A tag to throw, for quoted code: a placeholder, made an atom by tag_atom/1
+  where the code kept it. Every method and block has one, few throw it.
+  """
+  def tag(kind), do: {:__rb_tag__, [], ["#{kind}_#{id()}"]}
+  def tag_atom({:__rb_tag__, _, [name]}), do: String.to_atom(name)
+  def tag_atom(other), do: other
 
   @doc "Runs `fun`, which generates the code of `unit` (a class, an eval'd module)"
   def scoped(unit, fun) do
