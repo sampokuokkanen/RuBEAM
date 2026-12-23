@@ -1,0 +1,20 @@
+"chat"
+"chat:a"
+"chat:a:b"
+["speak", "subscribed", "unsubscribed"]
+[:current_user]
+-> {"type":"welcome"}
+"ann"
+"ann"
+-> {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","type":"confirm_subscription"}
+["{\"channel\":\"ChatChannel\",\"room\":1}"]
+=> {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"text":"hello","n":[1,null]}}
+=> {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"hi","by":"ann","greeted":true}}
+bye ann
+-> {"identifier":"{\"channel\":\"ChatChannel\"}","type":"reject_subscription"}
+1
+ActionCable::Connection::Subscriptions::UnknownSubscription
+bye ann
+[]
+-> {"type":"disconnect","reason":"done","reconnect":false}
+closed

@@ -594,7 +594,12 @@ by one. Each has a script in `test/rails/` that prints what CRuby does:
 - **Active Storage** (`active_storage_disk`): the disk service, and content types by `marcel`. The
   attachment and blob models are untested.
 - **Action Text** (`action_text_fragments`): fragments. The rich text model is untested.
-- **Action Cable** doesn't load yet: its files are found by Zeitwerk at run time.
+- **Action Cable** (`cable_basics`): broadcasting, connections and channels (subscribe, stream,
+  perform, reject, unsubscribe) with the inline adapter, given an object where the WebSocket would
+  be. `shims/patches/action_cable.rb` declares the files that Zeitwerk finds in Rails. The server,
+  connections, channels and adapter are `Corundum::Holder`s, so they live in one process, and tasks
+  Rails gives to a thread pool run in place. Not yet: WebSockets themselves, timers
+  (`periodically`), and subscribers in another process than the broadcaster; the first two raise.
 
 They need `Enumerator::Lazy` (`shims/lazy.rb`, infinite ranges included) and `IO.copy_stream`, each
 loaded when a program mentions it. Request times are as before (`/posts` 545-595 µs against 540-676,
