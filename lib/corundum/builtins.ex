@@ -452,6 +452,14 @@ defmodule Corundum.Builtins do
     {v, new}
   end
 
+  # obj.extend(M) (see Compiler.Extends)
+  def mutate(%Obj{} = o, :__extend, _, mods, _, env) do
+    new = Enum.reduce(Enum.reverse(mods), o, &Corundum.Runtime.extended(env, &2, &1))
+    {new, new}
+  end
+
+  def mutate(r, :__extend, _, mods, _, env), do: (v = call(r, :extend, "extend", mods, nil, env); {v, r})
+
   def mutate(%Obj{} = o, :instance_variable_set, _, [n, v], _, _), do: {v, Corundum.Holder.put(o, String.to_atom(const_str(n)), v)}
 
   def mutate(%Obj{} = o, :remove_instance_variable, _, [n], _, _) do
@@ -740,7 +748,7 @@ defmodule Corundum.Builtins do
 
   @mutators ~w(<< push append unshift prepend concat replace pop shift delete delete_at delete_if keep_if clear insert
                store update instance_eval instance_exec instance_variable_set remove_instance_variable set_backtrace
-               send public_send __send__)
+               send public_send __send__ __extend)
 
   @doc "Can a method of this name change a builtin value (see mutate/5)?"
   def mutator?(name),
@@ -896,7 +904,7 @@ defmodule Corundum.Builtins do
   def call(s, :empty?, _, [], _, _) when is_binary(s), do: s == ""
   def call(r, :nil?, _, [], _, _) when not is_struct(r, Obj), do: r == nil
   def call(%Obj{ivars: iv} = r, :nil?, _, [], _, _) when not is_map_key(iv, :__value__), do: (_ = r; false)
-  def call(%Obj{ivars: iv} = r, :class, _, [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.class_of(r)}
+  def call(%Obj{ivars: iv} = r, :class, _, [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.shown_class(Values.class_of(r))}
   def call(%Obj{ivars: iv} = r, n__m, _n, [o], _, _) when n__m in [:equal?, :eql?] and not is_map_key(iv, :__value__), do: r === o
   def call(i, :to_i, _, [], _, _) when is_integer(i), do: i
   def call({:sym, s}, :to_s, _, [], _, _), do: s
@@ -1391,7 +1399,7 @@ defmodule Corundum.Builtins do
   defp klass(c, :subclasses, _, [], _, env) do
     booting? = PD.get(:corundum_booting) == true
 
-    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not booting? or PD.get({:corundum_class_defined, env.program[:main], n}) == true, do: {:class, n})
+    for({n, %Corundum.Klass{superclass: ^c}} <- env.program.classes, not match?("+" <> _, n), not booting? or PD.get({:corundum_class_defined, env.program[:main], n}) == true, do: {:class, n})
     |> Enum.sort()
   end
 
@@ -2830,15 +2838,17 @@ defmodule Corundum.Builtins do
   end
 
   # a connection's state isn't something to print (and may refer back to it)
-  defp obj(%Obj{ivars: %{__holder__: _}} = o, :inspect, _, [], _, _), do: "#<#{o.class}>"
+  defp obj(%Obj{ivars: %{__holder__: _}} = o, :inspect, _, [], _, _), do: "#<#{Values.shown_class(o.class)}>"
   defp obj(%Obj{ivars: iv} = o, n__m, _n, args, _, env) when n__m in [:dup, :clone] and (args == [] or n__m == :clone) do
     copy = if is_map_key(iv, :__holder__), do: Corundum.Holder.dup(o), else: o
+    # (a dup isn't extended with what the object was; a clone is)
+    copy = if n__m == :dup and match?("+" <> _, o.class), do: (c = Values.shown_class(o.class); %{copy | class: c, mod: env.program.classes[c].mod}), else: copy
     Corundum.Runtime.copied(env, copy, o, if(n__m == :dup, do: "initialize_dup", else: "initialize_clone"))
   end
 
   defp obj(%Obj{} = o, :inspect, _, [], _, env) do
     if Values.is_a?(o, "Exception", env.program) do
-      "#<#{o.class}: #{o.ivars[:"@message"]}>"
+      "#<#{Values.shown_class(o.class)}: #{o.ivars[:"@message"]}>"
     else
       attrs = I.all_attrs(o.class, env.program)
 
@@ -2848,12 +2858,12 @@ defmodule Corundum.Builtins do
         # (a map's own order is that of when the VM first saw each name)
         |> Enum.sort_by(fn {k, _} -> Enum.find_index(attrs, &(&1 == String.trim_leading(Atom.to_string(k), "@"))) || length(attrs) end)
         |> Enum.map_join(", ", fn {k, v} -> "#{String.trim_leading(Atom.to_string(k), "@")}=#{insp(v, env)}" end)
-      if fields == "", do: "#<#{o.class}>", else: "#<#{o.class} #{fields}>"
+      if fields == "", do: "#<#{Values.shown_class(o.class)}>", else: "#<#{Values.shown_class(o.class)} #{fields}>"
     end
   end
 
   defp obj(%Obj{} = o, :to_s, _, [], _, env) do
-    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: "#<#{o.class}>"
+    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: "#<#{Values.shown_class(o.class)}>"
   end
 
   # Enumerable in a user class: the elements its `each` yields, then Array's version
@@ -2910,13 +2920,13 @@ defmodule Corundum.Builtins do
   defp generic(r, :"===", _, [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
   defp generic(r, :"=~", _, [_], _, _), do: (_ = r; nil)
   defp generic({:class, c}, :class, _, [], _, env), do: {:class, if(Values.module?(c, env.program), do: "Module", else: "Class")}
-  defp generic(r, :class, _, [], _, _), do: {:class, Values.class_of(r)}
+  defp generic(r, :class, _, [], _, _), do: {:class, Values.shown_class(Values.class_of(r))}
   # a class is an instance of its own and its superclasses' singleton classes
   defp generic({:class, k}, n__m, _n, [{:class, "#<Class:" <> c}], _, env) when n__m in [:is_a?, :kind_of?],
     do: defining(k, env, &(&1.name <> ">" == c)) != nil
 
   defp generic(r, n__m, _n, [{:class, c}], _, env) when n__m in [:is_a?, :kind_of?], do: Values.is_a?(r, c, env.program)
-  defp generic(r, :instance_of?, _, [{:class, c}], _, _), do: Values.class_of(r) == c
+  defp generic(r, :instance_of?, _, [{:class, c}], _, _), do: Values.shown_class(Values.class_of(r)) == c
   defp generic(r, :nil?, _, [], _, _), do: r == nil
   # objects change through their methods (rebinding the receiver), so code
   # guarding a mutation with `raise FrozenError if frozen?` must see them as

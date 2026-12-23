@@ -80,7 +80,7 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load gem)
-  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
+  @mutators ~w(__extend instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(gem __corundum_undef __corundum_undef? __corundum_ca puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
@@ -3976,7 +3976,8 @@ defmodule Corundum.Compiler do
   defp const_value(full, ctx) do
     cond do
       Map.has_key?(ctx.const_lits, full) -> Macro.escape(ctx.const_lits[full])
-      # the process environment, read when used (a Hash snapshot; ENV is read-only)
+      # the process environment, read when used (a Hash snapshot; a change to it
+      # goes back with RT.os_env_write)
       full == "ENV" and not MapSet.member?(ctx.consts, full) -> quote(do: RT.os_env())
       Map.has_key?(Values.globals(), full) and not MapSet.member?(ctx.consts, full) -> Values.globals()[full]
       Map.has_key?(ctx.classes, full) or Values.builtin?(full) or full in ["Comparable", "Kernel"] -> {:class, full}
@@ -5644,6 +5645,10 @@ defmodule Corundum.Compiler do
             {o, q} = orig
 
             case q do
+              # ENV, in a program with a `[]=` of its own
+              {{:., _, [_, :os_env]}, _, []} ->
+                [quote(do: if(unquote(new) !== unquote(o), do: RT.os_env_write(unquote(o), unquote(new))))]
+
               {{:., _, [_, :const_get]}, _, [main, full]} when is_binary(full) ->
                 [quote(do: if(unquote(new) !== unquote(o), do: RT.const_write_back(unquote(main), unquote(full), unquote(new))))]
 

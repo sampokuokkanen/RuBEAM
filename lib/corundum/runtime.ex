@@ -557,8 +557,11 @@ defmodule Corundum.Runtime do
   def os_env, do: {:hash, System.get_env() |> Enum.sort() |> Enum.map(fn {k, v} -> {k, v} end)}
 
   @doc "ENV after a change (`ENV[k] = v`, `ENV.delete(k)`): the difference goes to the OS environment"
-  def os_env_write({:hash, pairs}) do
-    now = System.get_env()
+  def os_env_write(new), do: os_env_write(os_env(), new)
+
+  # (against what it was read as: a variable another process sets meanwhile stays)
+  def os_env_write({:hash, old}, {:hash, pairs}) do
+    now = Map.new(old)
     new = Map.new(pairs, fn {k, v} -> {env_str(k), v && env_str(v)} end)
     for {k, _} <- now, not is_map_key(new, k), do: System.delete_env(k)
     for {k, v} <- new, Map.get(now, k) != v, do: if(v == nil, do: System.delete_env(k), else: System.put_env(k, v))
@@ -567,7 +570,7 @@ defmodule Corundum.Runtime do
 
   defp env_str(s) when is_binary(s), do: s
   defp env_str(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
-  defp env_str(x), do: raise_error("TypeError", "no implicit conversion of #{inspect(x)} into String")
+  defp env_str(x), do: raise_error("TypeError", "no implicit conversion of #{Corundum.Values.shown_class(Corundum.Values.class_of(x))} into String")
 
   @doc "defined?(recv.name) / defined?(name): does the method exist"
   @doc """
@@ -780,6 +783,37 @@ defmodule Corundum.Runtime do
   end
 
   def copied(_env, copy, _orig, _hook), do: copy
+
+  @doc "obj with M's methods: of the hidden class made for the two while compiling (Compiler.Extends)"
+  def extended(env, %Obj{class: c} = o, {:class, m}) do
+    hook = Corundum.Compiler.Extends.hook_name(m)
+    name = Corundum.Compiler.Extends.extended_name(c, m)
+
+    cond do
+      # (M's methods are there already, but Ruby calls M.extended each time)
+      Corundum.Values.is_a?(o, m, env.program) ->
+        cond do
+          I.user_method(o, hook, env.program, true) -> run_hook(env, o, hook, [])
+          I.user_method({:class, m}, "extended", env.program, true) -> cant_extend(o, m, "its class includes it, and #{m}.extended can't be run on it")
+          true -> o
+        end
+
+      is_map_key(o.ivars, :__holder__) ->
+        cant_extend(o, m, "its state is shared by its copies, which wouldn't be extended")
+
+      k = env.program.classes[name] ->
+        o = %{o | class: name, mod: k.mod}
+        run_hook(env, o, hook, []) || o
+
+      true ->
+        cant_extend(o, m, "the compiler didn't see that a #{Corundum.Values.shown_class(c)} may get there. Extend it where it's made (`x = #{Corundum.Values.shown_class(c)}.new; x.extend(#{m})`), or include #{m} in a subclass")
+    end
+  end
+
+  def extended(_env, o, m), do: cant_extend(o, Corundum.Values.describe(m), "not a module known while compiling")
+
+  defp cant_extend(o, m, why),
+    do: Corundum.RubyError.raise!("NotImplementedError", "can't extend this #{Corundum.Values.shown_class(o.class)} with #{m}: #{why}")
 
   def copy_super(_env, self, "initialize_copy", _args), do: self
   def copy_super(env, self, _hook, args), do: run_hook(env, self, "initialize_copy", Enum.take(args, 1)) || self

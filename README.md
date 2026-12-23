@@ -150,6 +150,13 @@ BEAM variable and every method call target is known at compile time.
   constants where they were written.
 - `extend M` in a class body, and the `def self.included(base) = base.extend(ClassMethods)` hook,
   make M's methods class methods (`super` in them reaches the superclass's class method).
+- `obj.extend(M)` on one object gives it another class: a hidden subclass of its own that includes M,
+  made while compiling (`Compiler.Extends`, `test/fixtures/object_extend.rb`). `super`, `is_a?`,
+  `M.extended` and `clone` work as in Ruby; `class`, `inspect` and `subclasses` don't show it. It is
+  made for the class the object is seen to be made of (`x = C.new; x.extend(M)`), or, where that
+  isn't known, for each class with the methods M calls on self or through `super`. Any other object
+  raises when it's extended, saying what to do, and so does one whose state is shared
+  (`Corundum::Holder`). `singleton_class` and `def obj.x` on an object aren't supported.
 - `alias`/`alias_method`, `undef`, `private :name`, `module X; end unless defined?(X)`, and
   `unless 0.respond_to?(...)` backport guards are resolved statically.
 - Modules are compiler-only: the interpreter still rejects them.
@@ -932,6 +939,10 @@ been done so far:
   through it, so rotation (by size or period) and `reopen` in one request hold for all. A line takes
   13 µs (CRuby 5; load average 6) and is with the system when the call returns
   (`test/rails/logger_devices.rb`).
+- **A Rails app boots with the logger Rails makes** (`test/rails/railtie_logger.rb`): `log/<env>.log`,
+  tagged and broadcast. The tags are kept for each thread under a number of the logger's own
+  (`shims/patches/active_support/tagged_logging.after.rb`). A line takes 14 µs, in a `tagged` block
+  18 (CRuby 5 and 6; load average 10).
 - **Events nobody would hear aren't built.** Each action, template and query makes a notification,
   which Rails' structured subscribers turn into an event for the event reporter; whether any
   reporter subscriber takes that one (a logger, at its level) was asked once it was built.
@@ -1177,7 +1188,7 @@ route. It boots through railties' initializers. What railties needs that a scrip
   stores (`config.session_store :cookie_store`), `rails/application/bootstrap` and `finisher`
   (autoloaded where `initialize!` first asks for them, they could land after a class that needed
   them as it loaded).
-- **Run-time `include`, `extend` and `attr_accessor`** are no-ops when the class already has what
+- **Run-time `include`, `extend` and `attr_accessor`** of a class are no-ops when it already has what
   they'd add, declared in its body (a patch, for a library: `ActionController::Base` gets the routes'
   helper modules that way, `Application::Reloader` its `routes_reloader`); otherwise they raise.
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
@@ -1243,8 +1254,8 @@ x`, then `response.pop`) still aren't one array.
   lost for a plain object (a holder keeps them).
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
-- `ActiveSupport::TaggedLogging`, which a Rails app wraps its logger in at boot, raises: it extends
-  one object with a module (`logger.extend(M)`), which isn't supported.
+- `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
+  (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf` and `mv`.
