@@ -501,6 +501,10 @@ defmodule Corundum.Regexp do
     end
   end
 
+  # (a hash with a default)
+  defp replacement({:rep, {:dhash, _, _} = h}, m, env),
+    do: Interpreter.to_s(Corundum.Builtins.call(h, :"[]", "[]", [group(m, 0)], nil, env), env)
+
   defp replacement({:rep, rep}, m, _env) when is_binary(rep) do
     if :binary.match(rep, "\\") == :nomatch, do: rep, else: expand(rep, m)
   end

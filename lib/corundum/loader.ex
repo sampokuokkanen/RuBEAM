@@ -1039,6 +1039,22 @@ defmodule Corundum.Loader do
   defp mentioned_names(%{"type" => "call_node", "name" => "to_set"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "to_set"))
 
+  # what gives a Rational: `2 ** -1` (any exponent but a literal that isn't
+  # negative), `3.to_r`
+  defp mentioned_names(%{"type" => "call_node", "receiver" => %{} = r, "name" => n} = node, acc) when n in ["**", "pow", "to_r", "rationalize"] do
+    exact? =
+      case {n, node["arguments"]} do
+        {"**", %{"arguments" => [%{"type" => "integer_node", "value" => v}]}} -> v < 0
+        {"**", %{"arguments" => [%{"type" => "float_node"}]}} -> false
+        {"**", _} -> r["type"] != "float_node"
+        {"pow", %{"arguments" => [_]}} -> true
+        {"pow", _} -> false
+        _ -> true
+      end
+
+    node |> Map.delete("name") |> mentioned_names(if(exact?, do: MapSet.put(acc, "Rational"), else: acc))
+  end
+
   defp mentioned_names(%{"type" => "call_node", "receiver" => nil, "name" => n} = node, acc) when n in ["caller", "caller_locations"],
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, n))
 

@@ -1023,6 +1023,10 @@ defmodule Corundum.Runtime do
     out
   end
 
+  @doc "a call that changes a variable's frozen literal (Corundum.Frozen); nil when it was never assigned"
+  def frozen_error(_env, nil, m), do: RubyError.raise!("NoMethodError", "undefined method '#{m}' for nil")
+  def frozen_error(env, x, _m), do: RubyError.raise!("FrozenError", "can't modify frozen #{Corundum.Values.class_of(x)}: #{I.inspect_value(x, env)}")
+
   def kernel(env, name, args, kw, blk) do
     case Builtins.kernel(name, args, kw, blk, env) do
       {:ok, v} -> v
@@ -1385,6 +1389,28 @@ defmodule Corundum.Runtime do
       "ImmutableError",
       "can't reassign '#{name}' inside a block: blocks capture values, not variables. " <>
         "Return a value instead (map / reduce / sum / tally / group_by)"
+    )
+  end
+
+  # a block's changes to the variables around it, for the call it was given to
+  # to hand back. When that call is over (a block kept in an ivar, or run by
+  # another thread) nothing would read them: said, not lost.
+  def box_put(ref, vars, old, names) do
+    if Process.get(ref) != nil do
+      Process.put(ref, vars)
+    else
+      at = Enum.find(0..(tuple_size(vars) - 1), &(elem(old, &1) !== elem(vars, &1)))
+      kept_error(Enum.at(names, at))
+    end
+  end
+
+  defp kept_error("__self__"), do: kept_error("self")
+
+  defp kept_error(name) do
+    RubyError.raise!(
+      "ImmutableError",
+      "can't change '#{name}' in a block that runs after the call it was given to has returned (or in another thread): " <>
+        "it has a copy, and the change would be lost. Keep the state in an object with `include Corundum::Holder`"
     )
   end
 

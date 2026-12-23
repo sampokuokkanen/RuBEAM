@@ -10,5 +10,10 @@ module ActiveRecord
     class PartialQueryCollector
       include Corundum::Holder
     end
+
+    # counts the binds it gave out, from a block AssociationScope.create keeps
+    class Params
+      include Corundum::Holder
+    end
   end
 end

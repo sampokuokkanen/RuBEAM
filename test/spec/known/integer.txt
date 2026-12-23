@@ -31,36 +31,16 @@ fails	integer/chr	Integer#chr without argument when Encoding.default_internal is
 fails	integer/chr	Integer#chr without argument when Encoding.default_internal is not nil and self is greater than 255 returns a String encoding self interpreted as a codepoint in the default internal encoding
 fails	integer/chr	Integer#chr without argument when Encoding.default_internal is not nil and self is greater than 255 returns a String with the default internal encoding
 fails	integer/coerce	Integer#coerce bignum calls #to_f to coerce other to a Float
-fails	integer/coerce	Integer#coerce bignum coerces both values to Floats and returns [other, self] when passed a Float
 fails	integer/coerce	Integer#coerce bignum coerces both values to Floats and returns [other, self] when passed a String
-fails	integer/coerce	Integer#coerce bignum coerces other to a Bignum and returns [other, self] when passed a Fixnum
-fails	integer/coerce	Integer#coerce bignum returns [other, self] when passed a Bignum
 fails	integer/coerce	Integer#coerce fixnum tries to convert the given Object into a Float by using #to_f
-fails	integer/coerce	Integer#coerce fixnum when given a Fixnum returns an array containing two Fixnums
 fails	integer/coerce	Integer#coerce fixnum when given a String raises an ArgumentError when trying to coerce with a non-number String
 fails	integer/coerce	Integer#coerce fixnum when given a String returns an array containing two Floats
-fails	integer/comparison	Integer#<=> bignum returns -1 when self is -Infinity and other is negative
-fails	integer/comparison	Integer#<=> bignum returns -1 when self is negative and other is Infinity
-fails	integer/comparison	Integer#<=> bignum returns 1 when self is Infinity and other is a Bignum
-fails	integer/comparison	Integer#<=> bignum returns 1 when self is negative and other is -Infinity
-fails	integer/comparison	Integer#<=> bignum with an Object returns nil if #coerce does not return an Array
-fails	integer/comparison	Integer#<=> fixnum returns nil when the given argument is not an Integer
 fails	integer/constants	Bignum is no longer defined
 fails	integer/constants	Fixnum is no longer defined
-fails	integer/digits	Integer#digits can be used with base > 37
-fails	integer/digits	Integer#digits converts the radix with #to_int
-fails	integer/digits	Integer#digits raises ArgumentError when calling with a negative radix
-fails	integer/digits	Integer#digits raises ArgumentError when calling with a radix less than 2
-fails	integer/digits	Integer#digits raises Math::DomainError when calling digits on a negative number
-fails	integer/digits	Integer#digits returns [0] when called on 0, regardless of base
-fails	integer/digits	Integer#digits returns digits by place value of a given radix
-fails	integer/digits	Integer#digits returns integer values > 9 when base is above 10
 fails	integer/div	*
 design	integer/divide	*
 fails	integer/divmod	Integer#divmod bignum raises a FloatDomainError if other is NaN
-fails	integer/divmod	Integer#divmod bignum raises a TypeError when the given argument is not an Integer
 fails	integer/divmod	Integer#divmod bignum returns an Array containing quotient and modulus obtained from dividing self by the given argument
-fails	integer/divmod	Integer#divmod fixnum raises a TypeError when given a non-Integer
 fails	integer/downto	Integer#downto [stop] when self and stop are Integers raises an ArgumentError for invalid endpoints
 fails	integer/downto	Integer#downto [stop] when self and stop are Integers when no block is given returned Enumerator size raises an ArgumentError for invalid endpoints
 fails	integer/downto	Integer#downto [stop] when self and stop are Integers yields while decreasing self until it less than ceil for a Float endpoint
@@ -86,21 +66,17 @@ fails	integer/element_reference	Integer#[] fixnum when range passed raises Float
 fails	integer/element_reference	Integer#[] fixnum when range passed returns bits specified by range
 fails	integer/element_reference	Integer#[] fixnum when range passed when passed (..i) raises ArgumentError if any of i bit equals 1
 fails	integer/element_reference	Integer#[] fixnum when range passed when passed (..i) returns 0 if all i bits equal 0
-fails	integer/exponent	Integer#** (:**) bignum raises a TypeError when given a non-Integer
 fails	integer/exponent	Integer#** (:**) bignum raises an ArgumentError when Bignum result exceeds the limit
 fails	integer/exponent	Integer#** (:**) bignum returns a complex number when negative and raised to a fractional power
 fails	integer/exponent	Integer#** (:**) bignum returns an Integer for large Bignum results exceeding the old limit
 fails	integer/exponent	Integer#** (:**) fixnum raises an ArgumentError when the result size exceeds the limit
-fails	integer/exponent	Integer#** (:**) fixnum returns Float::INFINITY for 0 ** -1.0
 fails	integer/exponent	Integer#** (:**) fixnum returns a complex number when negative and raised to a fractional power
 fails	integer/exponent	Integer#** (:**) fixnum returns an Integer for results larger than the old 32MB limit
 fails	integer/fdiv	Integer#fdiv performs floating-point division between self bignum and a bignum
-fails	integer/fdiv	Integer#fdiv raises a TypeError when argument isn't numeric
 fails	integer/fdiv	Integer#fdiv returns -Infinity when the argument is 0 and self is negative
 fails	integer/fdiv	Integer#fdiv returns -Infinity when the argument is 0.0 and self is negative
 fails	integer/fdiv	Integer#fdiv returns Infinity when the argument is 0
 fails	integer/fdiv	Integer#fdiv returns Infinity when the argument is 0.0
-fails	integer/fdiv	Integer#fdiv returns NaN when the argument is NaN
 fails	integer/fdiv	Integer#fdiv rounds to the correct float for bignum denominators
 fails	integer/fdiv	Integer#fdiv rounds to the correct value for bignums
 fails	integer/floor	Integer#floor (:floor) returns itself if passed a positive precision
@@ -110,67 +86,24 @@ fails	integer/floor	Integer#floor with precision (:Integer) precision is negativ
 fails	integer/floor	Integer#floor with precision (:Integer) precision is negative returns largest integer less than self with at least precision.abs trailing zeros
 fails	integer/floor	Integer#floor with precision (:Integer) precision is positive returns self
 fails	integer/floor	Integer#floor with precision (:Integer) precision is zero returns integer self
-fails	integer/gcdlcm	Integer#gcdlcm accepts a Bignum argument
-fails	integer/gcdlcm	Integer#gcdlcm returns [self, self] if self is equal to the argument
-fails	integer/gcdlcm	Integer#gcdlcm returns a two-element Array
-fails	integer/gcdlcm	Integer#gcdlcm returns an Array
-fails	integer/gcdlcm	Integer#gcdlcm returns the greatest common divisor of self and argument as the first element
-fails	integer/gcdlcm	Integer#gcdlcm returns the least common multiple of self and argument as the last element
-fails	integer/gcdlcm	Integer#gcdlcm works if self is a Bignum
-fails	integer/gt	Integer#> bignum raises an ArgumentError when given a non-Integer
-fails	integer/gt	Integer#> fixnum raises an ArgumentError when given a non-Integer
-fails	integer/gte	Integer#>= bignum raises an ArgumentError when given a non-Integer
-fails	integer/gte	Integer#>= fixnum raises an ArgumentError when given a non-Integer
 fails	integer/inspect	Integer#inspect is an alias of Integer#to_s
 fails	integer/integer	Integer is the class of both small and large integers
 fails	integer/left_shift	Integer#<< (with n << m) bignum calls #to_int to convert the argument to an Integer
 fails	integer/left_shift	Integer#<< (with n << m) fixnum calls #to_int to convert the argument to an Integer
 fails	integer/left_shift	Integer#<< (with n << m) when m is a bignum or larger than int raises RangeError when m > 0 and n != 0
-fails	integer/lt	Integer#< bignum raises an ArgumentError when given a non-Integer
-fails	integer/lt	Integer#< fixnum raises an ArgumentError when given a non-Integer
-fails	integer/lte	Integer#<= bignum raises an ArgumentError when given a non-Integer
-fails	integer/lte	Integer#<= fixnum raises an ArgumentError when given a non-Integer
 fails	integer/magnitude	Integer#magnitude is an alias of Integer#abs
 design	integer/minus	*
-fails	integer/modulo	Integer#% bignum raises a TypeError when given a non-Integer
 fails	integer/modulo	Integer#% bignum returns the modulus obtained from dividing self by the given argument
-fails	integer/modulo	Integer#% fixnum raises a TypeError when given a non-Integer
 fails	integer/modulo	Integer#modulo is an alias of Integer#%
-fails	integer/multiply	Integer#* bignum raises a TypeError when given a non-Integer
-fails	integer/multiply	Integer#* fixnum raises a TypeError when given a non-Integer
 fails	integer/next	Integer#next is an alias of Integer#succ
 design	integer/plus	*
 fails	integer/pow	Integer#pow one argument is passed (:pow) bignum raises an ArgumentError when Bignum result exceeds the limit
 fails	integer/pow	Integer#pow one argument is passed (:pow) bignum returns a complex number when negative and raised to a fractional power
 fails	integer/pow	Integer#pow one argument is passed (:pow) bignum returns an Integer for large Bignum results exceeding the old limit
-fails	integer/pow	Integer#pow one argument is passed (:pow) bignum returns self raised to other power
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum can raise -1 to a bignum safely
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum can raise 1 to a bignum safely
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum coerces power and calls #**
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum overflows the answer to a bignum transparently
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum raises a ZeroDivisionError for 0 ** -1
 fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum raises an ArgumentError when the result size exceeds the limit
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum raises negative numbers to the given power
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum returns Float when power is Float
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum returns Float::INFINITY for 0 ** -1.0
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum returns Rational when power is Rational
 fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum returns a complex number when negative and raised to a fractional power
 fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum returns an Integer for results larger than the old 32MB limit
-fails	integer/pow	Integer#pow one argument is passed (:pow) fixnum returns self raised to the given power
-fails	integer/pow	Integer#pow two arguments are passed ensures all arguments are integers
-fails	integer/pow	Integer#pow two arguments are passed handles sign like #divmod does
-fails	integer/pow	Integer#pow two arguments are passed raises TypeError for non-numeric value
-fails	integer/pow	Integer#pow two arguments are passed raises a RangeError when the first argument is negative and the second argument is present
-fails	integer/pow	Integer#pow two arguments are passed raises a ZeroDivisionError when the given argument is 0
-fails	integer/pow	Integer#pow two arguments are passed returns modulo of self raised to the given power
-fails	integer/pow	Integer#pow two arguments are passed works well with bignums
-fails	integer/rationalize	Integer#rationalize ignores a single argument
-fails	integer/rationalize	Integer#rationalize returns a Rational object
 fails	integer/remainder	Integer#remainder bignum does raises ZeroDivisionError if other is zero and a Float
-fails	integer/remainder	Integer#remainder bignum raises a ZeroDivisionError if other is zero and not a Float
-fails	integer/remainder	Integer#remainder bignum returns the remainder of dividing self by other
-fails	integer/remainder	Integer#remainder fixnum keeps sign of self
-fails	integer/remainder	Integer#remainder fixnum means x-y*(x/y).truncate
 fails	integer/remainder	Integer#remainder fixnum returns the remainder of dividing self by other
 fails	integer/right_shift	Integer#>> (with n >> m) when m is a bignum or larger than int raises RangeError when m < 0 and n != 0
 fails	integer/round	Integer#round calls #to_int on the argument to convert it to an Integer
@@ -189,20 +122,13 @@ fails	integer/sqrt	Integer.sqrt converts the argument with #to_int
 fails	integer/sqrt	Integer.sqrt raises a Math::DomainError if the argument is negative
 fails	integer/sqrt	Integer.sqrt raises a TypeError if the argument cannot be coerced to Integer
 fails	integer/sqrt	Integer.sqrt returns the integer square root of the argument
-fails	integer/to_r	Integer#to_r returns a Rational object
-fails	integer/to_r	Integer#to_r works even if self is a Bignum
 fails	integer/to_s	Integer#to_s bignum returns a String in US-ASCII encoding when Encoding.default_internal is not nil
 fails	integer/to_s	Integer#to_s fixnum returns a String in US-ASCII encoding when Encoding.default_internal is not nil
 fails	integer/truncate	Integer#truncate (:truncate) returns itself if passed a positive precision
 fails	integer/truncate	Integer#truncate (:truncate) returns self if passed a precision of zero
 fails	integer/truncate	Integer#truncate precision argument specified as part of the truncate method is negative returns an integer with at least precision.abs trailing zeros
-fails	integer/try_convert	Integer.try_convert does not rescue exceptions raised by #to_int
 fails	integer/try_convert	Integer.try_convert responds with a different error message when it raises a TypeError, depending on the type of the non-Integer object :to_int returns
-fails	integer/try_convert	Integer.try_convert returns nil when the argument does not respond to #to_int
-fails	integer/try_convert	Integer.try_convert returns the argument if it's an Integer
 fails	integer/try_convert	Integer.try_convert sends #to_int to the argument and raises TypeError if it's not a kind of Integer
-fails	integer/try_convert	Integer.try_convert sends #to_int to the argument and returns the result if it's an Integer
-fails	integer/try_convert	Integer.try_convert sends #to_int to the argument and returns the result if it's nil
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers raises an ArgumentError for non-numeric endpoints
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers when no block is given returned Enumerator size raises an ArgumentError for non-numeric endpoints
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers yields while increasing self until it is greater than floor of a Float endpoint
