@@ -3156,9 +3156,12 @@ defmodule Corundum.Compiler do
     {quote(do: unquote(cur) || unquote(ivar_put_or(n["name"], q, q))), ctx}
   end
 
-  # (a value that changes self, `@app ||= begin config.middleware = …; … end` in
-  # Rails::Engine#app, is `@app || (@app = …)`: inside an Elixir `||` its
-  # changes to self would be lost)
+  # `@x ||= v` is `@x || (@x = v)`, as in Ruby: no write when @x is set (a
+  # holder's write is a process dictionary put; Logger#level_override's
+  # `@level_override ||= {}` wrote 13 times a request). Compiled as an or_node,
+  # whose branches carry self: inside an Elixir `||` a write's new self (or the
+  # changes a value like `begin config.middleware = …; … end` makes to self)
+  # would be lost
   defp node("instance_variable_or_write_node", n, ctx) do
     if MapSet.member?(assigned(n["value"]), "__self__") do
       l = n["line"]
@@ -3167,9 +3170,29 @@ defmodule Corundum.Compiler do
       paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
       c(%{"type" => "or_node", "left" => read, "right" => paren, "line" => l}, ctx)
     else
+      # `@x ||= v` is `@x || (@x = v)`: no write when @x is set (a holder's
+      # write is a process dictionary put: Logger#level_override's
+      # `@level_override ||= {}` wrote 13 times a request). The write's new
+      # self is carried out of its branch.
       {cur, ctx} = node("instance_variable_read_node", n, ctx)
       {q, ctx} = c(n["value"], ctx)
-      set_ivar(n["name"], quote(do: unquote(cur) || unquote(q)), ctx)
+      {set, ctx} = set_ivar(n["name"], q, ctx)
+      {x, r} = {tmp(), tmp()}
+
+      q =
+        quote do
+          {unquote(r), rb_self} =
+            case unquote(cur) do
+              unquote(x) when unquote(x) != nil and unquote(x) != false -> {unquote(x), rb_self}
+              _ ->
+                unquote(r) = unquote(set)
+                {unquote(r), rb_self}
+            end
+
+          unquote(r)
+        end
+
+      {q, ctx}
     end
   end
 
@@ -5891,7 +5914,8 @@ defmodule Corundum.Compiler do
           # class) mustn't reject `@parts.sort_by { … }` on a Hash
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
-              [unless_holder(new, elem(set_ivar(iv, new, ctx), 0))]
+              {cur, _} = node("instance_variable_read_node", recv, ctx)
+              [unless_holder(new, cur, elem(set_ivar(iv, new, ctx), 0))]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
               [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
@@ -7336,18 +7360,22 @@ defmodule Corundum.Compiler do
   # handle: nothing to store back, which skips reading and comparing its state.
   defp holder_q(q), do: quote(do: match?(%Corundum.Obj{ivars: %{__holder__: _}}, unquote(q)))
 
-  # `upd` stores `new` into an ivar of self (rebinding rb_self)
-  defp unless_holder(new, upd) do
+  # `upd` stores `new` into an ivar of self (rebinding rb_self), unless the
+  # call handed back what the ivar holds (`cur`, read again: the same term, a
+  # pointer compare): most calls on a name that mutates somewhere don't change
+  # their receiver (`@broadcasts.any? { … }`), and a put on a holder self is a
+  # process dictionary write, on a value self a new map
+  defp unless_holder(new, cur, upd) do
     if Corundum.Holder.mode() do
       quote do
         rb_self =
           case unquote(new) do
             %Corundum.Obj{ivars: %{__holder__: _}} -> rb_self
-            _ -> (unquote(upd); rb_self)
+            n -> if(n === unquote(cur), do: rb_self, else: (unquote(upd); rb_self))
           end
       end
     else
-      upd
+      quote(do: rb_self = if(unquote(new) === unquote(cur), do: rb_self, else: (unquote(upd); rb_self)))
     end
   end
 
