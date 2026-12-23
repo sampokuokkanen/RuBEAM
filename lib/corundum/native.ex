@@ -35,22 +35,46 @@ defmodule Corundum.Native do
   @shim_files Path.wildcard(Path.join(@shim_dir, "**/*.rb"))
   for path <- @shim_files, do: @external_resource(path)
   @all Map.new(@shim_files, fn path -> {Path.rootname(Path.relative_to(path, @shim_dir)), File.read!(path)} end)
-  @shims for {"patches/" <> _ = k, _} <- @all, reduce: @all, do: (acc -> Map.delete(acc, k))
 
   # shims/patches/<gem>/<file>.rb: Corundum's version of one file of a pure-Ruby
   # gem, used in its place when it's loaded. For the few spots where a gem relies
   # on aliasing (mutating an object through a second reference) and value
   # semantics would silently lose the change.
-  @patches for {"patches/" <> rel, src} <- @all, into: %{}, do: {rel, src}
+
+  # CORUNDUM_SHIMS=<dir>: read from there instead, for working on them without a
+  # build after every edit
+  defp all do
+    with nil <- :persistent_term.get({__MODULE__, :all}, nil) do
+      all = read(System.get_env("CORUNDUM_SHIMS"))
+      :persistent_term.put({__MODULE__, :all}, all)
+      all
+    end
+  end
+
+  defp read(dir) when dir in [nil, ""], do: @all
+
+  defp read(dir) do
+    case Path.wildcard(Path.join(dir, "**/*.rb")) do
+      [] ->
+        IO.puts(:stderr, "corundum: CORUNDUM_SHIMS=#{dir}: no Ruby files there")
+        System.halt(1)
+
+      files ->
+        Map.new(files, fn path -> {Path.rootname(Path.relative_to(path, dir)), File.read!(path)} end)
+    end
+  end
+
+  defp source(name), do: Map.get(all(), name)
+
+  @doc "What the build doesn't say of the shims: their hash where they're read from disk and differ, or nil"
+  def on_disk, do: if(all() != @all, do: :crypto.hash(:sha256, :erlang.term_to_binary(all(), [:deterministic])))
 
   @doc """
   Patches for a gem file at `path` (…/lib/<rel>.rb) -> {replacement | nil, appended | nil}:
   `patches/<rel>.rb` replaces the file, `patches/<rel>.after.rb` runs after it.
   """
   def patch(path) do
-    lookup = fn want ->
-      Enum.find_value(@patches, fn {rel, src} -> if rel == want, do: src end)
-    end
+    lookup = fn want -> source("patches/" <> want) end
 
     case Regex.run(~r{.*/lib/(.+)\.rb$}, path) do
       [_, rel] -> {lookup.(rel), lookup.(rel <> ".after")}
@@ -63,9 +87,10 @@ defmodule Corundum.Native do
   def __mix_recompile__?, do: Enum.sort(Path.wildcard(Path.join(@shim_dir, "**/*.rb"))) != Enum.sort(@shim_files)
 
   @doc "Source of the shim for `require name`, or nil."
-  def shim(name), do: Map.get(@shims, name)
+  def shim("patches/" <> _), do: nil
+  def shim(name), do: source(name)
 
-  def shims, do: Map.keys(@shims)
+  def shims, do: Enum.reject(Map.keys(all()), &String.starts_with?(&1, "patches/"))
 
   @doc "{module, function} of a native known while compiling, called directly; or nil"
   def target(mod, fun, arity) do

@@ -29,8 +29,9 @@ A test is its files, in no list: `test/fixtures/<name>.rb` with `<name>.out` (re
 runs compiled; `test/rails/<name>.rb` with `<name>.out` runs in `run.sh`. Only a fixture the
 interpreter runs too, or one with a test of its own, is named (in `test/corundum_test.exs`).
 
-What to run, and when (all the Rails scripts compiled cold take 10-16 minutes on a busy laptop; CI
-runs them in 8 parallel jobs, 7-9 minutes in all):
+What to run, and when (all the Rails scripts take 10-18 minutes compiled cold on a busy laptop, about
+4 after a change to Corundum that leaves most generated code as it was; CI runs them cold in 8
+parallel jobs, 7-9 minutes in all):
 
 - **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
   (`zsh test/rails/run.sh ar_basics ar_dirty`).
@@ -43,7 +44,12 @@ Give long runs `</dev/null` so nothing waits on stdin. Set
 `ERL_CRASH_DUMP=/tmp/erl_crash.dump` so crash dumps don't land in the repository.
 
 Compiled programs are cached in `~/.cache/corundum` (`CORUNDUM_CACHE_DIR`), keyed by the entry file, the load path
-and Corundum's own build; changed sources are noticed. `CORUNDUM_NO_CACHE=1` compiles from scratch.
+and Corundum's own build; changed sources are noticed. A new build takes the classes whose generated
+code is the same from the last build's entry, so keep the cache between builds. `CORUNDUM_NO_CACHE=1`
+compiles from scratch (to time a compile, or when a cached class is in doubt).
+
+While working on `shims/`, set `CORUNDUM_SHIMS=shims`: they're read from there, with no build after
+each edit. Build before the last run of the tests all the same: the build is what ships.
 
 ## Seeing what happens
 
