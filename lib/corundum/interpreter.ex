@@ -9,7 +9,7 @@ defmodule Corundum.Interpreter do
   """
   alias Corundum.{Env, Obj, Proc, Method, RubyError, Builtins, Values, MethodCache}
 
-  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace delete_if keep_if)
+  @mutators ~w(instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace fill delete_if keep_if)
   @not_setters ~w(== != <= >= === =~ !)
   @class_macros ~w(attr_reader attr_accessor attr_writer private public protected include alias_method)
 

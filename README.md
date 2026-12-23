@@ -36,7 +36,7 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
 - **CI** (`.github/workflows/ci.yml`) runs both suites on Linux, with Elixir and Rails at the commits
   above and the gems in `test/Gemfile`. `SHARD=2/4 zsh test/rails/run.sh` runs a part of the scripts.
 - **[ruby/spec](https://github.com/ruby/spec)** (`ruby test/spec/run.rb`), for String, Array, Hash and
-  Integer: 1,833 examples pass, of the 4,731 that pass in CRuby with the same runner. Those that don't
+  Integer: 2,242 examples pass, of the 4,731 that pass in CRuby with the same runner. Those that don't
   are listed in `test/spec/known/`, and a run fails when an example stops passing or a listed one passes.
   The runner is `test/spec/mspec.rb`: mspec itself redefines methods of single objects.
 - **Core methods given arguments they don't take** raise CRuby's errors, after its conversions (`to_str`,

@@ -1,0 +1,54 @@
+"aAbあ"
+"abcd"
+"hero"
+"xdd"
+"aabbcc*"
+"ifmp  xpsme"
+"AbCÄ"
+"bb"
+nil
+[1024, 2, -2, 3]
+RangeError: Integer#pow() 1st argument cannot be negative when 2nd argument specified
+ZeroDivisionError: divided by 0
+TypeError: Integer#pow() 2nd argument not allowed unless all arguments are integers
+[1, -1, 2.0]
+[[6, 36], [4, 3], [4.5, 3.0]]
+[[4, 3, 2, 1], [34, 12], [0]]
+ArgumentError: invalid radix 1
+ArgumentError: negative radix
+Math::DomainError: out of domain
+[1, 0, 0, 4]
+[0, 0, 0, 0]
+[1, 2, nil, "x", "x"]
+[1, 1, 4, 4]
+[1, 2, 4, 9]
+RangeError: -5..1 out of range
+ArgumentError: wrong number of arguments (given 0, expected 1..3)
+[[1, 2], [1, 3], [2, 3]]
+[[1, 1], [1, 2], [2, 2]]
+[[1, 1], [1, 2], [2, 1], [2, 2]]
+[[]]
+[]
+5
+"ccc"
+["b", "aa"]
+[0, 1]
+:none
+2
+[1, 2, 1, 2]
+TypeError: no implicit conversion of String into Integer
+[2, [], [1]]
+ArgumentError: negative sample number
+[1]
+MA
+2
+1
+[1, 2]
+[true, true, true, true, false, true, false, false]
+TypeError: no implicit conversion of Integer into Hash
+[[:b, 2], [:b, 2], nil]
+{x: 1, b: 2}
+{x: 1, "b" => 2}
+MH
+2
+5

@@ -1,0 +1,37 @@
+[MS, 3]
+7
+"Object's"
+[MA, 3]
+7
+"Object's"
+[MN, 3]
+7
+"Object's"
+[ME, 3]
+7
+"own"
+[MF, 3]
+7
+"own"
+[[ME, 2], 7]
+[[MF, 2], 7]
+[MF, 1]
+"raised"
+7
+7
+false
+Array
+Array
+MA
+MA
+MA
+String
+String
+MS
+MS
+Infinity
+"azz"
+ZeroDivisionError
+Infinity
+1
+0

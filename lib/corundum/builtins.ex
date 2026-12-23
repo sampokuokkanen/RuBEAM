@@ -413,6 +413,7 @@ defmodule Corundum.Builtins do
   def new_builtin("Array", [n], nil, _) when is_integer(n), do: List.duplicate(nil, n)
   def new_builtin("Array", [n, v], nil, _) when is_integer(n), do: List.duplicate(v, n)
 
+  def new_builtin("Array", [a], _, _) when is_list(a), do: a
   def new_builtin("Array", [n], blk, env) when is_integer(n),
     do: Enum.map(Values.to_list({:range, 0, n, true}), &yield1(blk, &1, env))
 
@@ -544,7 +545,12 @@ defmodule Corundum.Builtins do
   def mutate(s, op__m, _op, [x], _, env)
       when is_binary(s) and op__m in [:"<<", :concat] and
              (is_binary(x) or is_integer(x) or (is_struct(x, Obj) and is_map_key(x.ivars, :__value__))),
-    do: (n = s <> str(x, env); {n, n})
+    do: (n = s <> appended(x, env); {n, n})
+
+  def mutate(s, :concat, _, xs, _, env) when is_binary(s) and length(xs) != 1,
+    do: (n = Enum.reduce(xs, s, &elem(mutate(&2, :concat, "concat", [&1], nil, env), 1)); {n, n})
+
+  def mutate(a, :fill, _, args, blk, env) when is_list(a), do: (n = fill(a, args, blk, env); {n, n})
 
   def mutate(s, :replace, _, [x], _, _) when is_binary(s) and is_binary(x), do: {x, x}
   def mutate(s, :clear, _, [], _, _) when is_binary(s), do: {"", ""}
@@ -659,6 +665,13 @@ defmodule Corundum.Builtins do
     end
   end
 
+  def mutate({:hash, _}, :replace, _, [{:dhash, _, _} = o], _, _), do: {o, o}
+
+  # (without a block: the elements, an array standing in for the enumerator)
+  def mutate(r, _, op, [], nil, _)
+      when op in ~w(select! filter! reject! keep_if delete_if map! collect! sort_by!) and (is_list(r) or (is_tuple(r) and elem(r, 0) == :hash)),
+      do: {{:enum, Values.to_list(r), "each"}, r}
+
   # (`a.concat(obj)`, of an obj with to_ary: again with the array)
   def mutate(recv, op__m, op, [_ | _] = args, blk, env)
       when op__m in [:"<<", :concat, :replace, :insert, :"[]=", :pop, :shift, :delete_at, :prepend, :setbyte, :merge!, :update] and not is_struct(recv) do
@@ -669,6 +682,44 @@ defmodule Corundum.Builtins do
   end
 
   def mutate(recv, _op__m, op, args, blk, env), do: bang(recv, op, args, blk, env)
+
+  # what `<<` adds: an Integer is a codepoint
+  defp appended(x, _env) when is_integer(x) and x in 0..0x10FFFF and x not in 0xD800..0xDFFF, do: <<x::utf8>>
+  defp appended(x, _env) when is_integer(x), do: err("RangeError", if(x < 0, do: "#{x} out of char range", else: "invalid codepoint 0x#{Integer.to_string(x, 16)} in UTF-8"))
+  defp appended(x, env), do: str(x, env)
+
+  # Array#fill: (value), or a block given each index, then (start, length) or a range
+  defp fill(a, args, blk, env) do
+    {least, most} = if blk, do: {0, 2}, else: {1, 3}
+    n = length(args)
+    if n < least or n > most, do: err("ArgumentError", "wrong number of arguments (given #{n}, expected #{least}..#{most})")
+    {value, at} = if blk, do: {nil, args}, else: {hd(args), tl(args)}
+    len = length(a)
+    from = fn i -> (i = Corundum.CoreArgs.int(i || 0, env); if(i < 0, do: max(0, i + len), else: i)) end
+
+    {start, count} =
+      case at do
+        [{:range, lo, _, _} = r] ->
+          if (lo || 0) < -len, do: err("RangeError", "#{insp(r, env)} out of range")
+          span(len, r)
+
+        [i, c] when c != nil ->
+          {from.(i), Corundum.CoreArgs.int(c, env)}
+
+        _ ->
+          s = from.(List.first(at))
+          {s, len - s}
+      end
+
+    if start + count >= 0x1000000000000000, do: err("ArgumentError", "argument too big")
+
+    if count <= 0 do
+      a
+    else
+      new = if blk, do: Enum.map(start..(start + count - 1), &yield1(blk, &1, env)), else: List.duplicate(value, count)
+      Enum.take(a, start) ++ List.duplicate(nil, max(0, start - len)) ++ new ++ Enum.drop(a, start + count)
+    end
+  end
 
   # {start, count} of an index, start+length or range in n elements; nil outside
   defp span(n, {:range, a, b, ex}) do
@@ -764,7 +815,7 @@ defmodule Corundum.Builtins do
   # ===================================================================
 
   @mutators ~w(<< push append unshift prepend concat replace pop shift delete delete_at delete_if keep_if clear insert
-               store update instance_eval instance_exec instance_variable_set remove_instance_variable set_backtrace
+               store update fill instance_eval instance_exec instance_variable_set remove_instance_variable set_backtrace
                send public_send __send__ __extend)
 
   @doc "Can a method of this name change a builtin value (see mutate/5)?"
@@ -914,9 +965,16 @@ defmodule Corundum.Builtins do
 
   def put_value(%Obj{ivars: iv} = o, v), do: %{o | ivars: Map.put(iv, :__value__, v)}
 
-  # a method returning its receiver (each, merge!, ...) returns the object
-  defp value_result(o, v, name, ret) when ret === v and name not in ~w(to_h to_hash to_a to_ary to_s to_str values),
-    do: o
+  # a method returning its receiver (each, merge!, ...) returns the object. The
+  # others return a plain Array, Hash or String, also when it's equal to what
+  # the object holds (`MyArray[1, 2].sort`)
+  @returns_self ~w(each each_entry each_with_index each_with_object each_index each_pair each_key each_value each_slice each_cons
+                   each_char each_byte each_line each_codepoint each_grapheme_cluster reverse_each permutation combination
+                   repeated_combination repeated_permutation freeze itself +@ -@ dedup compare_by_identity force_encoding
+                   << push append unshift prepend concat replace clear insert fill store update delete_if keep_if setbyte bytesplice
+                   append_as_bytes rehash)
+  defp value_result(o, v, name, ret) when ret === v,
+    do: if(name in @returns_self or String.ends_with?(name, "!"), do: o, else: if(name in ~w(dup clone merge), do: put_value(o, ret), else: ret))
 
   defp value_result(o, _v, name, ret) when name in ~w(dup clone), do: put_value(o, ret)
   defp value_result(_o, _v, _name, ret), do: ret
@@ -1496,6 +1554,21 @@ defmodule Corundum.Builtins do
 
   defp klass("Hash", :"[]", _, _, _, _), do: err("ArgumentError", "odd number of arguments for Hash")
   defp klass("Array", :"[]", _, xs, _, _), do: xs
+
+  # `MyArray[1, 2]`: made without initialize, as in Ruby
+  defp klass(c, :"[]", n, args, blk, env) when is_map_key(env.program.classes, c) do
+    case Values.value_base(c, env.program) do
+      base when base in ["Array", "Hash"] ->
+        %Obj{class: c, mod: env.program.classes[c].mod, ivars: %{__value__: klass(base, :"[]", n, args, blk, env)}}
+
+      _ ->
+        generic({:class, c}, :"[]", n, args, blk, env)
+    end
+  end
+
+  defp klass(c, :try_convert, _, [x], _, env) when c in ["Array", "Hash", "String", "Integer"],
+    do: Corundum.CoreArgs.try_convert(x, c, env)
+
   defp klass("Range", :new, _, [a, b], _, _), do: {:range, a, b, false}
   defp klass("Range", :new, _, [a, b, excl], _, _), do: {:range, a, b, excl not in [nil, false]}
 
@@ -1566,7 +1639,19 @@ defmodule Corundum.Builtins do
     if I.call(b, "negative?", [], nil, nil, env), do: err("ZeroDivisionError", "divided by 0"), else: if(I.call(b, "zero?", [], nil, nil, env), do: 1, else: 0)
   end
 
-  defp num(a, :"**", _, [b], _, _) when is_number(b), do: :math.pow(a, b)
+  defp num(0, :"**", _, [b], _, _) when is_integer(b), do: err("ZeroDivisionError", "divided by 0")
+  defp num(a, :"**", _, [b], _, _) when a == 0 and is_number(b) and b < 0, do: :infinity
+
+  defp num(a, :"**", _, [b], _, _) when is_number(b) do
+    :math.pow(a, b)
+  rescue
+    ArithmeticError ->
+      # (Erlang's floats have no infinity: too large, or the root of a negative)
+      if a < 0 and trunc(b) != b,
+        do: err("NotImplementedError", "a negative number to a fractional power is a Complex, which Corundum doesn't have"),
+        else: if(a < 0 and rem(trunc(b), 2) != 0, do: :neg_infinity, else: :infinity)
+  end
+
   defp num(a, :"<", _, [b], _, _) when is_number(b), do: a < b
   defp num(a, :">", _, [b], _, _) when is_number(b), do: a > b
   defp num(a, :"<=", _, [b], _, _) when is_number(b), do: a <= b
@@ -1577,8 +1662,12 @@ defmodule Corundum.Builtins do
 
   # `1 + BigDecimal("1.5")`: the other operand's #coerce gives the pair to retry with
   defp num(a, op__m, op, [%Corundum.Obj{} = b], _, env) when op__m in ~w(+ - * / % ** < > <= >= <=> div divmod fdiv quo)a do
-    case I.call(b, "coerce", [a], nil, nil, env) do
+    coerces? = I.call(b, "respond_to?", [{:sym, "coerce"}, true], nil, nil, env) == true
+
+    case coerces? && I.call(b, "coerce", [a], nil, nil, env) do
       [x, y] -> I.call(x, op, [y], nil, nil, env)
+      _ when op__m == :"<=>" -> nil
+      _ when op__m in ~w(< > <= >=)a -> err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed")
       _ -> err("TypeError", "#{if b == nil or is_boolean(b), do: inspect(b), else: Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
     end
   end
@@ -1645,6 +1734,36 @@ defmodule Corundum.Builtins do
 
   defp num(a, :bit_length, _, [], _, _) when is_integer(a), do: if(a < 0, do: bit_len(-a - 1), else: bit_len(a))
   defp num(a, :lcm, _, [b], _, _), do: div(abs(a * b), Integer.gcd(a, b))
+  defp num(a, :gcdlcm, _, [b], _, env) when is_integer(a) and is_integer(b), do: [Integer.gcd(a, b), num(a, :lcm, "lcm", [b], nil, env)]
+  defp num(a, :pow, _, [b], _, env), do: num(a, :"**", "**", [b], nil, env)
+
+  defp num(a, :pow, _, [b, m], _, _) when is_integer(a) and is_integer(b) and is_integer(m) do
+    cond do
+      b < 0 -> err("RangeError", "Integer#pow() 1st argument cannot be negative when 2nd argument specified")
+      m == 0 -> err("ZeroDivisionError", "divided by 0")
+      true -> pow_mod(Integer.mod(a, m), b, m, Integer.mod(1, m))
+    end
+  end
+
+  defp num(a, :pow, _, [b, _], _, _) when is_integer(a) and is_integer(b),
+    do: err("TypeError", "Integer#pow() 2nd argument not allowed unless all arguments are integers")
+
+  defp num(a, :remainder, _, [b], _, _) when is_integer(a) and is_integer(b),
+    do: if(b == 0, do: err("ZeroDivisionError", "divided by 0"), else: rem(a, b))
+
+  defp num(a, :remainder, _, [b], _, _) when is_number(b) and b != 0, do: :math.fmod(a, b)
+  defp num(a, :coerce, _, [b], _, _) when is_integer(a) and is_integer(b), do: [b, a]
+  defp num(a, :coerce, _, [b], _, _) when is_number(b), do: [b * 1.0, a * 1.0]
+  defp num(a, :digits, _, _, _, _) when is_integer(a) and a < 0, do: err("Math::DomainError", "out of domain")
+
+  defp num(a, :digits, _, [b], _, _) when is_integer(a) and is_integer(b) do
+    cond do
+      b < 0 -> err("ArgumentError", "negative radix")
+      b < 2 -> err("ArgumentError", "invalid radix #{b}")
+      true -> a |> Integer.digits(b) |> Enum.reverse()
+    end
+  end
+
   defp num(a, :digits, _, [], _, _), do: a |> Integer.digits() |> Enum.reverse()
   defp num(a, :chr, _, [], _, _), do: <<a::utf8>>
   defp num(a, :between?, _, [lo, hi], _, _), do: a >= lo and a <= hi
@@ -1952,6 +2071,28 @@ defmodule Corundum.Builtins do
     |> Enum.map_join(fn [c | _] = run -> if sets == [] or in_sets?(c, sets), do: c, else: Enum.join(run) end)
   end
 
+  defp string(s, :swapcase, _, [{:sym, "ascii"}], _, _),
+    do: for(<<c <- s>>, into: "", do: <<if(c in ?A..?Z, do: c + 32, else: if(c in ?a..?z, do: c - 32, else: c))>>)
+
+  # (runs of the same translated character collapse to one)
+  defp string(s, :tr_s, _, [from, to], _, _) when is_binary(from) and is_binary(to) do
+    {neg, map, _} = tr_table(from, to)
+
+    s
+    |> String.codepoints()
+    |> Enum.map(fn <<c::utf8>> = ch -> if(is_map_key(map, c) != neg, do: {:tr, tr(ch, from, to)}, else: ch) end)
+    |> Enum.chunk_by(&(&1))
+    |> Enum.map_join(fn [{:tr, c} | _] -> c; same -> Enum.join(same) end)
+  end
+
+  # (Ruby 4: the characters to strip, as `delete` takes them)
+  defp string(s, n__m, _n, [_ | _] = sets, _, _) when n__m in [:strip, :lstrip, :rstrip] and is_binary(hd(sets)) do
+    drop = fn chars -> Enum.drop_while(chars, &in_sets?(&1, sets)) end
+    chars = String.codepoints(s)
+    chars = if n__m == :rstrip, do: chars, else: drop.(chars)
+    if(n__m == :lstrip, do: chars, else: chars |> Enum.reverse() |> drop.() |> Enum.reverse()) |> Enum.join()
+  end
+
   defp string(s, :swapcase, _, [], _, _),
     do: s |> String.graphemes() |> Enum.map_join(fn c -> if (u = String.upcase(c)) != c, do: u, else: String.downcase(c) end)
 
@@ -2171,6 +2312,17 @@ defmodule Corundum.Builtins do
   end
 
   defp arr(a, n__m, _n, [], blk, env) when n__m in [:find, :detect], do: Enum.find(a, &t?(yield1(blk, &1, env)))
+  # (the argument: what to call when nothing is found)
+  defp arr(a, n__m, _n, [none], blk, env) when n__m in [:find, :detect, :rfind] and blk != nil do
+    found = Enum.find_index(a = if(n__m == :rfind, do: Enum.reverse(a), else: a), &t?(yield1(blk, &1, env)))
+
+    cond do
+      found != nil -> Enum.at(a, found)
+      none == nil -> nil
+      true -> I.call(none, "call", [], nil, nil, env)
+    end
+  end
+
   defp arr(a, n__m, _n, [x], nil, _) when n__m in [:index, :find_index], do: Enum.find_index(a, &(&1 == x))
   defp arr(a, n__m, _n, [], blk, env) when n__m in [:index, :find_index], do: Enum.find_index(a, &t?(yield1(blk, &1, env)))
 
@@ -2207,6 +2359,7 @@ defmodule Corundum.Builtins do
   defp arr(a, n__m, _n, [x], _, _) when n__m in [:include?, :member?], do: Enum.any?(a, &(&1 == x))
   defp arr(a, :intersect?, _, [b], _, env), do: arr(a, :"&", "&", [b], nil, env) != []
   defp arr(a, :each_index, _, [], nil, _), do: Enum.to_list(0..(length(a) - 1)//1)
+  defp arr(a, :each_index, _, [], blk, env), do: (Enum.each(0..(length(a) - 1)//1, &yield1(blk, &1, env)); a)
   defp arr(a, :chain, _, os, _, _), do: a ++ Enum.flat_map(os, &Values.to_list/1)
 
   defp arr(a, :transpose, _, [], _, _) do
@@ -2222,6 +2375,18 @@ defmodule Corundum.Builtins do
   defp arr(a, :drop, _, [n], _, _), do: Enum.drop(a, n)
   defp arr(a, :take_while, _, [], blk, env), do: Enum.take_while(a, &t?(yield1(blk, &1, env)))
   defp arr(a, :drop_while, _, [], blk, env), do: Enum.drop_while(a, &t?(yield1(blk, &1, env)))
+  # (compared by the block; `nil` for how many is the same as nothing)
+  defp arr(a, n__m, n, [nil], blk, env) when n__m in [:min, :max], do: arr(a, n__m, n, [], blk, env)
+
+  defp arr(a, n__m, _n, args, blk, env) when n__m in [:min, :max] and blk != nil and length(args) < 2 do
+    order = if n__m == :min, do: fn x, y -> block_order(blk, x, y, env) <= 0 end, else: fn x, y -> block_order(blk, x, y, env) >= 0 end
+
+    case args do
+      [] -> Enum.min(a, order, fn -> nil end)
+      [k] -> a |> Enum.sort(order) |> Enum.take(Corundum.CoreArgs.int(k, env))
+    end
+  end
+
   defp arr(a, :min, _, [], nil, env), do: Enum.min(a, sorter(env), fn -> nil end)
   defp arr(a, :max, _, [], nil, env), do: Enum.max(a, fn x, y -> I.compare(x, y, env) >= 0 end, fn -> nil end)
   defp arr(a, :min, _, [n], nil, env), do: a |> Enum.sort(sorter(env)) |> Enum.take(n)
@@ -2385,6 +2550,23 @@ defmodule Corundum.Builtins do
   defp arr(a, n__m, _n, [], _, _) when n__m in [:to_a, :entries], do: a
   defp arr(a, :to_h, _, [], nil, _), do: {:hash, Values.h_from_lists(a)}
   defp arr(a, :to_h, _, [], blk, env), do: {:hash, Values.h_from_lists(Enum.map(a, &yield1(blk, &1, env)))}
+  defp arr(a, :sample, _, [n], _, _) when is_integer(n),
+    do: if(n < 0, do: err("ArgumentError", "negative sample number"), else: Enum.take_random(a, n))
+
+  defp arr(a, :sample, _, [{:hash, [{{:sym, "random"}, r}]}], _, env),
+    do: if(a == [], do: nil, else: Enum.at(a, random_index(r, length(a), env)))
+
+  defp arr(a, :sample, _, [n, {:hash, [{{:sym, "random"}, _}]} = kw], _, env) do
+    n = Corundum.CoreArgs.int(n, env)
+    if n < 0, do: err("ArgumentError", "negative sample number")
+    a |> arr(:shuffle, "shuffle", [kw], nil, env) |> Enum.take(n)
+  end
+
+  defp arr(a, :shuffle, _, [{:hash, [{{:sym, "random"}, r}]}], _, env) do
+    {out, []} = Enum.map_reduce(length(a)..1//-1, a, fn n, left -> List.pop_at(left, random_index(r, n, env)) end)
+    out
+  end
+
   defp arr([], :sample, _, [], _, _), do: nil
   defp arr(a, :sample, _, [], _, _), do: Enum.random(a)
   defp arr(a, :shuffle, _, [], _, _), do: Enum.shuffle(a)
@@ -2448,6 +2630,14 @@ defmodule Corundum.Builtins do
 
   defp arr(a, :collect_concat, _, [], blk, env), do: arr(a, :flat_map, "flat_map", [], blk, env)
 
+  defp arr(a, :cycle, n, [nil], blk, env), do: arr(a, :cycle, n, [], blk, env)
+  defp arr([], :cycle, _, [], blk, _), do: if(blk, do: nil, else: {:enum, [], "each"})
+  defp arr(a, :cycle, n, [x], blk, env) when not is_integer(x), do: arr(a, :cycle, n, [Corundum.CoreArgs.int(x, env)], blk, env)
+  defp arr(a, :cycle, _, [n], nil, _), do: {:enum, Enum.concat(for _ <- 1..n//1, do: a), "each"}
+
+  defp arr(_, :cycle, _, [], nil, _),
+    do: err("NotImplementedError", "cycle without a block or a count never ends: enumerators are arrays in Corundum; give it one of them")
+
   defp arr(a, :cycle, _, [n], blk, env) when is_integer(n) and blk != nil,
     do: (for(_ <- 1..n//1, x <- a, do: yield1(blk, x, env)); nil)
 
@@ -2476,6 +2666,35 @@ defmodule Corundum.Builtins do
   defp arr(a, :minmax_by, _, [], blk, env) when blk != nil,
     do: [arr(a, :min_by, "min_by", [], blk, env), arr(a, :max_by, "max_by", [], blk, env)]
 
+  defp arr(a, n__m, n, [k], blk, env) when n__m in [:combination, :repeated_combination, :repeated_permutation] do
+    k = Corundum.CoreArgs.int(k, env)
+    len = length(a)
+
+    walk =
+      case n__m do
+        _ when k < 0 -> fn acc, _ -> acc end
+        :combination -> &combinations(a, len, k, [], &1, &2)
+        :repeated_combination -> &repeated_combinations(a, k, [], &1, &2)
+        :repeated_permutation -> &repeated_permutations(a, k, [], &1, &2)
+      end
+
+    if blk do
+      # (one at a time: there may be more than memory holds)
+      walk.(nil, fn c, _ -> yield1(blk, c, env); nil end)
+      a
+    else
+      many = 5_000_000
+
+      {_, all} =
+        walk.({0, []}, fn c, {i, acc} ->
+          if i == many, do: err("NotImplementedError", "#{n} without a block makes them all, over #{many} here: enumerators are arrays in Corundum; give it a block")
+          {i + 1, [c | acc]}
+        end)
+
+      {:enum, Enum.reverse(all), "each"}
+    end
+  end
+
   defp arr(a, :permutation, _, args, blk, env) do
     n = List.first(args, length(a))
     perms = if n < 0 or n > length(a), do: [], else: permutations(a, n)
@@ -2502,6 +2721,47 @@ defmodule Corundum.Builtins do
       :right -> bsearch(t, mid + 1, hi, best, f)
     end
   end
+
+  # each calls f with what it makes and f's last answer
+  defp combinations(_, _, 0, made, acc, f), do: f.(Enum.reverse(made), acc)
+  defp combinations(_, len, k, _, acc, _) when len < k, do: acc
+
+  defp combinations([x | rest], len, k, made, acc, f),
+    do: combinations(rest, len - 1, k, made, combinations(rest, len - 1, k - 1, [x | made], acc, f), f)
+
+  defp repeated_combinations(_, 0, made, acc, f), do: f.(Enum.reverse(made), acc)
+  defp repeated_combinations([], _, _, acc, _), do: acc
+
+  defp repeated_combinations([x | rest] = a, k, made, acc, f),
+    do: repeated_combinations(rest, k, made, repeated_combinations(a, k - 1, [x | made], acc, f), f)
+
+  defp repeated_permutations(_, 0, made, acc, f), do: f.(Enum.reverse(made), acc)
+  defp repeated_permutations(a, k, made, acc, f), do: Enum.reduce(a, acc, &repeated_permutations(a, k - 1, [&1 | made], &2, f))
+
+  # is every pair of p in q?
+  defp within?(p, q), do: Enum.all?(p, fn {k, v} -> Values.h_get(q, k) == {:ok, v} end)
+  defp same?(a, b, env), do: a == b or t?(I.call(a, "==", [b], nil, nil, env))
+
+  # what a comparing block says of two elements
+  defp block_order(blk, x, y, env) do
+    case yield2(blk, x, y, env) do
+      c when is_number(c) -> c
+      nil -> err("ArgumentError", "comparison of #{Values.class_of(x)} with #{compared(y, env)} failed")
+      c -> I.compare(c, 0, env)
+    end
+  end
+
+  # `sample(random: r)`: an index below n, by r's rand
+  defp random_index(r, n, env) do
+    i = Corundum.CoreArgs.int(I.call(r, "rand", [n], nil, nil, env), env)
+    if i < 0 or i >= n, do: err("RangeError", "random number too #{if i < 0, do: "small", else: "big"} #{i}")
+    i
+  end
+
+  defp pow_mod(_, 0, _, acc), do: acc
+
+  defp pow_mod(a, b, m, acc),
+    do: pow_mod(Integer.mod(a * a, m), Bitwise.bsr(b, 1), m, if(Bitwise.band(b, 1) == 1, do: Integer.mod(acc * a, m), else: acc))
 
   defp permutations(_, 0), do: [[]]
 
@@ -2589,6 +2849,30 @@ defmodule Corundum.Builtins do
 
   defp hsh({:hash, p}, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?], do: List.keymember?(p, k, 0)
   defp hsh({:hash, p}, n__m, _n, [v], _, _) when n__m in [:value?, :has_value?], do: Enum.any?(p, fn {_, x} -> x == v end)
+  defp hsh({:hash, p}, :"<=", _, [{:hash, q}], _, _), do: within?(p, q)
+  defp hsh({:hash, p}, :">=", _, [{:hash, q}], _, _), do: within?(q, p)
+  defp hsh({:hash, p}, :"<", _, [{:hash, q}], _, _), do: length(p) < length(q) and within?(p, q)
+  defp hsh({:hash, p}, :">", _, [{:hash, q}], _, _), do: length(q) < length(p) and within?(q, p)
+  defp hsh(h, n__m, n, [{:dhash, q, _}], blk, env) when n__m in [:"<=", :">=", :"<", :">"], do: hsh(h, n__m, n, [{:hash, q}], blk, env)
+  defp hsh({:hash, p}, :assoc, _, [x], _, env), do: Enum.find_value(p, fn {k, v} -> if same?(k, x, env), do: [k, v] end)
+  defp hsh({:hash, p}, :rassoc, _, [x], _, env), do: Enum.find_value(p, fn {k, v} -> if same?(v, x, env), do: [k, v] end)
+
+  # (`transform_keys({a: :b})`: the block, or the key itself, for the others)
+  defp hsh({:hash, p}, :transform_keys, _, [{:hash, to}], blk, env) do
+    {:hash,
+     Values.h_from_lists(
+       Enum.map(p, fn {k, v} ->
+         case Values.h_get(to, k) do
+           {:ok, new} -> [new, v]
+           :error -> [if(blk, do: yield1(blk, k, env), else: k), v]
+         end
+       end)
+     )}
+  end
+
+  defp hsh({:hash, _} = h, n__m, _n, [], nil, _) when n__m in [:select, :filter, :reject, :transform_keys],
+    do: {:enum, if(n__m == :transform_keys, do: hsh(h, :keys, "keys", [], nil, nil), else: Values.to_list(h)), "each"}
+
   defp hsh({:hash, p}, :key, _, [v], _, _), do: Enum.find_value(p, fn {k, x} -> if x == v, do: k end)
   defp hsh({:hash, p}, :keys, _, [], _, _), do: Enum.map(p, &elem(&1, 0))
   defp hsh({:hash, p}, :values, _, [], _, _), do: Enum.map(p, &elem(&1, 1))
