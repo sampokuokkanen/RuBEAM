@@ -1,0 +1,32 @@
+no tag
+[web] one tag
+[web] [42] two tags
+[outer] [inner] nested
+[outer] back
+blank tags are left out
+after stop
+the one it was made from
+false
+true
+ActiveSupport::Logger
+without a block
+[job] tagged for good
+[job] [more] and more
+[job] still one
+not this one
+[a] [b] from inside
+pushed
+[x] [y] pushed
+[x] popped
+flushed
+each thread its own
+thread
+[t] thread tagged
+[main] main
+two loggers
+two
+[one] one
+its own formatter, and a broadcast
+W, [T]  WARN -- : [fmt] formatted
+[cast] broadcast
+[made] by logger

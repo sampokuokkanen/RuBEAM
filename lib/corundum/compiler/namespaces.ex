@@ -30,7 +30,7 @@ defmodule Corundum.Compiler.Namespaces do
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
-    stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> mixins()
+    stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> Corundum.Compiler.Extends.run() |> mixins()
   end
 
   # `module Enumerable` / `module Comparable` add methods to every class that
@@ -774,7 +774,8 @@ defmodule Corundum.Compiler.Namespaces do
         extended =
           (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} = ext <- body,
                m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table), do: full) ++
-            Enum.flat_map(included, &Map.get(hooks, &1, []))
+            # (extending an object runs `extended`, not `included`)
+            if(c["__hidden"], do: [], else: Enum.flat_map(included, &Map.get(hooks, &1, [])))
 
         ext_defs = for x <- Enum.uniq(extended), d <- Map.get(table, x, []), d["type"] == "def_node", do: d
         ext_names = MapSet.new(ext_defs, & &1["name"])

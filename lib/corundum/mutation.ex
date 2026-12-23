@@ -27,12 +27,12 @@ defmodule Corundum.Mutation do
 
   @sends ~w(send public_send __send__)
   # (the last three: dup and clone run them on the copy, see Runtime.copied)
-  @mutators ~w(<< push append unshift prepend concat []= pop shift delete delete_at clear store update replace
+  @mutators ~w(__extend << push append unshift prepend concat []= pop shift delete delete_at clear store update replace
                insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
                transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__
                initialize_copy initialize_dup initialize_clone)
   # (of the above, the ones Object has: handled where they're called, not as data)
-  @object_mutators ~w(instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
+  @object_mutators ~w(__extend instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   @ivar_writes ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
                   instance_variable_and_write_node instance_variable_target_node)
@@ -53,6 +53,8 @@ defmodule Corundum.Mutation do
   # `title_will_change!`), which may change the receiver. One the program
   # defines (`save!`, `fetch_value_at!`) mutates only as its definitions do,
   # which the analysis sees.
+  def mutator?("__extended:" <> _), do: true
+
   def mutator?(name) do
     name in @mutators or Corundum.MethodTables.core_bang?(name) or undefined_bang?(name) or
       (String.ends_with?(name, "=") and name not in @not_setters)
@@ -93,7 +95,7 @@ defmodule Corundum.Mutation do
   # core's does, they don't replace it. (`Bag#push(a)` changing only its
   # argument made every `list.push(x)` lose the element.)
   defp with_core(info, defs) do
-    for d <- defs, n = d["name"], (n in @mutators and n not in @object_mutators) or Corundum.MethodTables.core_bang?(n), reduce: info do
+    for d <- defs, n = d["name"], (n in @mutators and n not in @object_mutators) or match?("__extended:" <> _, n) or Corundum.MethodTables.core_bang?(n), reduce: info do
       acc -> Map.update(acc, n, %{self: true, inout: []}, &Map.put(&1, :self, true))
     end
   end
