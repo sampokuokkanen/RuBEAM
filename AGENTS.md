@@ -32,7 +32,7 @@ interpreter runs too, or one with a test of its own, is named (in `test/corundum
 `ruby test/spec/run.rb [array string/split …]` runs ruby/spec's files for four core classes (3 minutes,
 2 from the cache; `git clone https://github.com/ruby/spec ~/corundum-vendor/ruby-spec` first). After
 fixing a core method, `UPDATE=1` takes what passes now off the lists in `test/spec/known/`: read the
-diff, nothing should be added to them. `OUT=<dir>` leaves each example's result and message.
+diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` leaves each example's result and message.
 
 What to run, and when (all the Rails scripts take 10-18 minutes compiled cold on a busy laptop, about
 4 after a change to Corundum that leaves most generated code as it was; CI runs them cold in 8

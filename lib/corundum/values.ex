@@ -91,6 +91,7 @@ defmodule Corundum.Values do
     {"Object", "BasicObject"},
     {"Regexp", "Object"},
     {"MatchData", "Object"},
+    {"Enumerator", "Object"},
     {"RegexpError", "StandardError"},
     {"Numeric", "Object"},
     {"Integer", "Numeric"},
@@ -172,6 +173,7 @@ defmodule Corundum.Values do
     {"Errno::ENOTCONN", "SystemCallError"},
     {"Errno::ESPIPE", "SystemCallError"},
     {"FrozenError", "RuntimeError"},
+    {"Math::DomainError", "ArgumentError"},
     {"EncodingError", "StandardError"},
     {"Encoding::UndefinedConversionError", "EncodingError"},
     {"Encoding::InvalidByteSequenceError", "EncodingError"},
@@ -180,7 +182,7 @@ defmodule Corundum.Values do
     {"ImmutableError", "FrozenError"}
   ]
 
-  @core_includes %{"Array" => ["Enumerable"], "Hash" => ["Enumerable"], "Range" => ["Enumerable"],
+  @core_includes %{"Array" => ["Enumerable"], "Hash" => ["Enumerable"], "Range" => ["Enumerable"], "Enumerator" => ["Enumerable"],
                    "String" => ["Comparable"], "Symbol" => ["Comparable"], "Numeric" => ["Comparable"]}
 
   def base_classes,

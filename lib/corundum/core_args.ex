@@ -88,6 +88,26 @@ defmodule Corundum.CoreArgs do
     end
   end
 
+  @doc "x as an Integer, for a method that checks its own argument"
+  def int(x, _env) when is_integer(x), do: x
+
+  def int(x, env) do
+    case convert_to(x, "Integer", env) do
+      i when is_integer(i) -> i
+      nil -> RubyError.raise!("TypeError", "no implicit conversion from nil to integer")
+      other -> RubyError.raise!("TypeError", "no implicit conversion of #{shown(other)} into Integer")
+    end
+  end
+
+  @doc "`Array.try_convert(x)`: x, what its to_ary answers, or nil"
+  def try_convert(x, want, env) do
+    cond do
+      is?(x, want) -> x
+      not is_struct(x, Obj) -> nil
+      true -> if((v = convert_to(x, want, env, true)) === x, do: nil, else: v)
+    end
+  end
+
   def undefined(r, name), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for #{Values.describe(r)}")
 
   defp missing(r, name, args) do
@@ -112,15 +132,17 @@ defmodule Corundum.CoreArgs do
     Enum.find(~w(Integer String Array Hash), &String.ends_with?(msg, "conversion of %s into #{&1}")) || if(String.ends_with?(msg, "(expected Regexp)"), do: "String")
   end
 
-  defp convert_to(f, "Integer", _env) when is_float(f), do: trunc(f)
+  # (nil_too: an answer of nil is one too)
+  defp convert_to(a, want, env, nil_too \\ false)
+  defp convert_to(f, "Integer", _env, _) when is_float(f), do: trunc(f)
 
-  defp convert_to(%Obj{} = o, want, env) when want != nil do
+  defp convert_to(%Obj{} = o, want, env, nil_too) when want != nil do
     m = %{"Integer" => "to_int", "String" => "to_str", "Array" => "to_ary", "Hash" => "to_hash"}[want]
 
     if I.call(o, "respond_to?", [{:sym, m}, true], nil, nil, env) == true do
       v = I.call(o, m, [], nil, nil, env)
 
-      if is?(v, want),
+      if is?(v, want) or (nil_too and v == nil),
         do: v,
         else: RubyError.raise!("TypeError", "can't convert #{shown(o)} to #{want} (#{shown(o)}##{m} gives #{shown(v)})")
     else
@@ -128,7 +150,7 @@ defmodule Corundum.CoreArgs do
     end
   end
 
-  defp convert_to(a, _, _), do: a
+  defp convert_to(a, _, _, _), do: a
 
   defp is?(v, "Integer"), do: is_integer(v)
   defp is?(v, "String"), do: is_binary(v) or match?(%Obj{ivars: %{__value__: s}} when is_binary(s), v)

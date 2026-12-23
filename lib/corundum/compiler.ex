@@ -82,7 +82,7 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load gem)
-  @mutators ~w(__extend instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
+  @mutators ~w(__extend instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert fill setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(gem __corundum_undef __corundum_undef? __corundum_ca puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
@@ -946,7 +946,28 @@ defmodule Corundum.Compiler do
         kind == :methods and List.keymember?(info.attrs, m, 0) -> {:attr, info}
         true -> nil
       end
-    end)
+    end) || if(kind == :methods, do: find_past_core(ctx, cname, m))
+  end
+
+  # A class whose superclass is a core one (`class MyError < StandardError`) has
+  # what the program added to that one's ancestors: `class Object; def try`. (Not
+  # what the core class has itself, which comes first.)
+  defp find_past_core(ctx, cname, m) do
+    core =
+      case chain(ctx, cname) do
+        [] -> nil
+        infos -> List.last(infos).sup
+      end
+
+    if core not in [nil, "Object", "BasicObject"] and Corundum.Values.builtin?(core) do
+      cores = core |> Stream.iterate(&Corundum.Values.builtin_superclass/1) |> Enum.take_while(&(&1 != nil))
+
+      own? =
+        Corundum.MethodTables.object?(m) or Corundum.MethodTables.responds?(core, m) == true or
+          ("Exception" in cores and Corundum.MethodTables.exception?(m))
+
+      unless own?, do: Enum.find_value(cores, &(ctx.classes[&1] && find_method(ctx, &1, m)))
+    end
   end
 
   # Classes where `name` resolves to a plain attr_reader (closed world: nothing can
