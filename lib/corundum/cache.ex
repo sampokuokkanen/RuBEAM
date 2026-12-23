@@ -67,7 +67,8 @@ defmodule Corundum.Cache do
 
   defp expanded do
     with nil <- :persistent_term.get(:corundum_expanded, nil) do
-      structs = for m <- Enum.sort(modules()), Code.ensure_loaded?(m), function_exported?(m, :__struct__, 0), do: m.__struct__()
+      # (not the compiler's own: no generated code has one, and it changes often)
+      structs = for m <- Enum.sort(modules()) -- [Corundum.Compiler.Ctx], Code.ensure_loaded?(m), function_exported?(m, :__struct__, 0), do: m.__struct__()
       id = :crypto.hash(:sha256, :erlang.term_to_binary({toolchain(), structs}, [:deterministic]))
       :persistent_term.put(:corundum_expanded, id)
       id
@@ -307,13 +308,15 @@ defmodule Corundum.Cache do
   # from, and comparing two builds goes back and forth. (Twice the Rails scripts
   # fit in @keep: running them all with a new build finds the old one's.)
   @builds 2
+  # CORUNDUM_CACHE_KEEP=<n>: for a cache of more programs (test/spec/run.rb)
   @keep 80
+  defp keep, do: String.to_integer(System.get_env("CORUNDUM_CACHE_KEEP") || "#{@keep}")
 
   # (the entry just written is kept whatever the clock, which counts seconds, says)
   defp prune(key) do
     new = path(key)
     old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
-    Enum.each(old ++ Enum.drop(entries("") -- [new | old], @keep - 1), &File.rm/1)
+    Enum.each(old ++ Enum.drop(entries("") -- [new | old], keep() - 1), &File.rm/1)
   end
 
   # the most recently used first

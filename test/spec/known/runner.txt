@@ -1,0 +1,109 @@
+array/all	Array#all? (:all?) tolerates increasing an array size during iteration
+array/all	Array#all? ignores the block if there is an argument
+array/any	Array#any? when given a pattern argument ignores the block if there is an argument
+array/assoc	Array#assoc calls to_ary on non-array elements
+array/comparison	Array#<=> does not call #to_ary on Array subclasses
+array/concat	Array#concat does not call #to_ary on Array subclasses
+array/count	Array#count ignores the block if there is an argument
+array/dig	Array#dig calls #dig on the result of #at with the remaining arguments
+array/drop_while	Array#drop_while (:drop_while) tolerates increasing an array size during iteration
+array/eql	Array#eql? (:eql?) does not call #to_ary on Array subclasses
+array/equal_value	Array#== (:==) does not call #to_ary on Array subclasses
+array/equal_value	Array#== compares with an equivalent Array-like object using #to_ary
+array/fetch	Array#fetch gives precedence to the default block over the default argument
+array/fill	Array#fill with (filler, index, length) does not raise an exception even if the given length is negative and its absolute value exceeds the index
+array/fill	Array#fill with (filler, index, length) does not raise an exception if the given length is negative and its absolute value does not exceed the index
+array/fill	Array#fill with (filler, index, length) makes no modifications if given an index greater than end and nil as a length
+array/fill	Array#fill with (filler, index, length) makes no modifications if given an index greater than end and no length
+array/fill	Array#fill with (filler, index, length) makes no modifications if the given length <= 0
+array/fill	Array#fill with (filler, index, length) replaces length elements beginning with start index if given an index >= 0 and a length >= 0
+array/fill	Array#fill with (filler, range) makes no modifications if given an range which implies a section of negative width
+array/fill	Array#fill with (filler, range) makes no modifications if given an range which implies a section of zero width
+array/fill	Array#fill with (filler, range) raises an exception if some of the given range lies before the first of the array
+array/find_index	Array#find_index ignores the block if there is an argument
+array/flatten	Array#flatten does not call flatten on elements
+array/flatten	Array#flatten with a non-Array object in the Array calls #method_missing if defined
+array/flatten	Array#flatten! does not call flatten! on elements
+array/initialize	Array#initialize with (array) does not call #to_ary on instances of Array or subclasses of Array
+array/initialize	Array#initialize with (size, object=nil) uses the block value instead of using the default value
+array/initialize	Array#initialize with no arguments does not use the given block
+array/inspect	Array#inspect does not call #to_s on a String returned from #inspect
+array/join	Array#join with default separator when $, is not nil warns
+array/new	Array.new with (array) does not call #to_ary on instances of Array or subclasses of Array
+array/new	Array.new with (size, object=nil) uses the block value instead of using the default value
+array/new	Array.new with no arguments does not use the given block
+array/none	Array#none? ignores the block if there is an argument
+array/one	Array#one? ignores the block if there is an argument
+array/rassoc	Array#rassoc calls to_ary on non-array elements
+array/replace	Array#replace does not call #to_ary on Array subclasses
+array/rindex	Array#rindex ignores the block if there is an argument
+array/sort	Array#sort uses the sign of Integer block results as the sort result
+array/sum	Array#sum (:sum) tolerates increasing an array size during iteration
+array/take_while	Array#take_while (:take_while) tolerates increasing an array size during iteration
+array/to_h	Array#to_h (:to_h) tolerates increasing an array size during iteration
+hash/dig	Hash#dig calls #dig on the result of #[] with the remaining arguments
+hash/element_reference	Hash#[] does not dispatch to hash for Boolean, Integer, Float, String, or Symbol
+hash/element_set	Hash#[]= does not dispatch to hash for Boolean, Integer, Float, String, or Symbol
+hash/element_set	Hash#[]= stores unequal keys that hash to the same value
+hash/fetch	Hash#fetch gives precedence to the default block over the default argument when passed both
+hash/inspect	Hash#inspect does not call #to_s on a String returned from #inspect
+integer/bit_count	*
+integer/plus	Integer#+ can be redefined
+string/bit_clear	*
+string/bit_count	*
+string/bit_flip	*
+string/bit_get	*
+string/bit_set	*
+string/bit_set_p	*
+string/bitwise_and	*
+string/bitwise_not	*
+string/bitwise_or	*
+string/bitwise_xor	*
+string/byterindex	String#byterindex with Regexp tries to convert start_offset to an integer
+string/byterindex	String#byterindex with String tries to convert start_offset to an integer via to_int
+string/byterindex	String#byterindex with object tries to convert obj to a string via to_str
+string/chilled_string	chilled String chilled string literals #clone preserves chilled status
+string/chilled_string	chilled String chilled string literals mutation emits a warning
+string/chilled_string	chilled String chilled string literals mutation emits a warning for concatenated strings
+string/chilled_string	chilled String chilled string literals mutation emits a warning on instance variable assignment
+string/chilled_string	chilled String chilled string literals mutation emits a warning on singleton_class creation
+string/chilled_string	chilled String chilled string literals mutation raises FrozenError after the string was explicitly frozen
+string/chilled_string	chilled String chilled strings returned by Symbol#to_s #clone preserves chilled status
+string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation emits a warning
+string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation emits a warning on instance variable assignment
+string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation emits a warning on singleton_class creation
+string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation raises FrozenError after the string was explicitly frozen
+string/comparison	String#<=> returns nil if argument also uses an inverse comparison for <=>
+string/encode	String#encode (:encode) given the fallback option given a hash calls to_str on the returned value
+string/encode	String#encode (:encode) given the fallback option given a hash does not call to_s on the returned value
+string/encode	String#encode (:encode) given the fallback option given a lambda calls to_str on the returned value
+string/encode	String#encode (:encode) given the fallback option given a lambda does not call to_s on the returned value
+string/encode	String#encode (:encode) given the fallback option given a method calls to_str on the returned value
+string/encode	String#encode (:encode) given the fallback option given a method does not call to_s on the returned value
+string/encode	String#encode (:encode) given the fallback option given a proc calls to_str on the returned value
+string/encode	String#encode (:encode) given the fallback option given a proc does not call to_s on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a hash calls to_str on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a hash does not call to_s on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a lambda calls to_str on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a lambda does not call to_s on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a method calls to_str on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a method does not call to_s on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a proc calls to_str on the returned value
+string/encode	String#encode! (:encode!) given the fallback option given a proc does not call to_s on the returned value
+string/equal_value	String#== returns obj == self if obj responds to to_str
+string/match	String#match tries to convert pattern to a string via to_str
+string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) integer formats converts argument into Integer with to_i if to_int isn't available
+string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) integer formats converts argument into Integer with to_int
+string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) reference by name %{name} style converts value to String with to_s
+string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true does not warns if too many keyword arguments are passed
+string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true doesn't warns if keyword arguments are passed and none are used
+string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true warns if too many arguments are passed
+string/modulo	String#% raises an ArgumentError for unused arguments when $DEBUG is true
+string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
+string/rindex	String#rindex with String tries to convert start_offset to an integer via to_int
+string/rindex	String#rindex with object tries to convert obj to a string via to_str
+string/slice	String#slice! Range calls to_int on range arguments
+string/slice	String#slice! with index calls to_int on index
+string/slice	String#slice! with index, length calls to_int on idx and length
+string/split	String#split with String when $; is not nil warns
+string/uplus	String#+@ if file has "frozen_string_literal: true" magic comment returns mutable copy of a literal

@@ -41,6 +41,8 @@ defmodule Corundum.Compiler do
               init?: false,
               method: nil,
               ret_tag: nil,
+              # a method that never asks for the last match (`$~`, `$1`…)
+              quiet: false,
               vars: MapSet.new(),
               captured: MapSet.new(),
               types: %{},
@@ -349,9 +351,11 @@ defmodule Corundum.Compiler do
     quoted =
       if item == :main do
         # it holds top-level code that runs once: the Erlang type optimizer is
-        # most of its compile time and buys nothing there
+        # most of its compile time and buys nothing there, nor does moving
+        # reads nearer their use, which takes a minute over a big function
+        # (ruby/spec's files, all blocks at the top level)
         {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx)
-        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(:no_type_opt)), body]}]]}
+        {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile([:no_type_opt, :no_ssa_opt_sink])), body]}]]}
       else
         class_module(Map.fetch!(ctx.classes, item), ctx, env)
       end
@@ -1557,6 +1561,7 @@ defmodule Corundum.Compiler do
         mut?: minfo != nil and minfo.self and ctx.kind == :instance,
         mconv: mconv,
         ret_tag: tag,
+        quiet: not reads_match?(d["body"]),
         vars: MapSet.new(all_params),
         captured: MapSet.new(),
         types: Map.merge(Map.new(all_params, &{&1, :any}), types),
@@ -1591,9 +1596,11 @@ defmodule Corundum.Compiler do
     body = if shares?, do: block([quote(do: unquote(sbox()) = RT.take_sbox(rb_self)), body]), else: body
 
     # $~ / $1 are frame-local in Ruby: a method that can match restores its
-    # caller's last match on exit. Methods without regexp code pay nothing.
+    # caller's last match on exit. Methods without regexp code pay nothing, nor
+    # do those that never ask for the match and have only matches that then
+    # leave no trace (quiet_match).
     body =
-      if may_match?(d["body"]) do
+      if may_match?(d["body"]) and not (mctx.quiet and leaves_match?(d["body"], mctx) == false) do
         saved = tmp()
 
         quote do
@@ -1923,6 +1930,99 @@ defmodule Corundum.Compiler do
   defp may_match?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
   defp may_match?(%{} = node), do: node |> Types.children() |> Enum.any?(&may_match?/1)
   defp may_match?(_), do: false
+
+  # does the method's text ask for the last match? (`Regexp.last_match` is `$~`
+  # by now; no other code can see a method's own)
+  defp reads_match?(%{"type" => t}) when t in ["numbered_reference_read_node", "back_reference_read_node"], do: true
+  defp reads_match?(%{"type" => "global_variable_read_node", "name" => "$~"}), do: true
+  defp reads_match?(%{"type" => t}) when t in ~w(def_node class_node module_node), do: false
+  defp reads_match?(%{} = node), do: node |> Types.children() |> Enum.any?(&reads_match?/1)
+  defp reads_match?(_), do: false
+
+  # In a quiet method, could something still set the last match, for the caller to
+  # find? Any regexp that isn't an operand of a quiet_match, and the calls that
+  # match with one held in a constant.
+  @re_nodes ~w(regular_expression_node interpolated_regular_expression_node)
+  @const_nodes ~w(constant_read_node constant_path_node)
+  defp leaves_match?(%{"type" => "call_node", "name" => n} = c, ctx) do
+    args = (c["arguments"] && c["arguments"]["arguments"]) || []
+
+    cond do
+      quiet_match(c, ctx) != nil or n == "match?" ->
+        Enum.any?([c["receiver"] | args], &(&1 != nil and &1["type"] != "regular_expression_node" and leaves_match?(&1, ctx)))
+
+      n in @match_calls -> true
+      Enum.any?(args, &(&1["type"] in @const_nodes and pattern_name?(&1))) -> true
+      n == "===" and pattern_name?(c["receiver"]) -> true
+      true -> c |> Types.children() |> Enum.any?(&leaves_match?(&1, ctx))
+    end
+  end
+
+  defp leaves_match?(%{"type" => "when_node", "conditions" => conds} = w, ctx) do
+    Enum.any?(conds, &(&1["type"] != "regular_expression_node" and (&1["type"] == "splat_node" or pattern_name?(&1) or leaves_match?(&1, ctx)))) or
+      leaves_match?(w["statements"], ctx)
+  end
+
+  defp leaves_match?(%{"type" => t}, _) when t in @re_nodes, do: true
+  defp leaves_match?(%{"type" => t}, _) when t in ~w(def_node class_node module_node), do: false
+  defp leaves_match?(%{} = node, ctx), do: node |> Types.children() |> Enum.any?(&leaves_match?(&1, ctx))
+  defp leaves_match?(_, _), do: false
+
+  # a constant that may hold a regexp: not a class's name
+  defp pattern_name?(%{"type" => t, "name" => n}) when t in @const_nodes and is_binary(n), do: n == String.upcase(n)
+  defp pattern_name?(_), do: false
+
+  # A match against a regexp literal whose match data nobody can ask for:
+  # {:receiver | :argument, the other operand}, or nil. (=~, === and match of
+  # String and Regexp are sealed.)
+  defp quiet_match(%{"type" => "call_node", "name" => n, "block" => nil, "receiver" => %{} = r, "arguments" => %{"arguments" => [%{} = a]}} = c, %{quiet: true} = ctx)
+       when n in ["=~", "!~", "===", "match"] do
+    cond do
+      c["safe_navigation"] == true or a["type"] in ["splat_node", "keyword_hash_node", "block_argument_node"] -> nil
+      r["type"] == "regular_expression_node" -> {:receiver, a}
+      # (an object's own method of the name may change it: the ordinary call)
+      a["type"] == "regular_expression_node" and n != "===" and not Map.has_key?(ctx.mut, n) -> {:argument, r}
+      true -> nil
+    end
+  end
+
+  defp quiet_match(_, _), do: nil
+
+  # an operand that isn't a String takes the ordinary call, its match undone after
+  defp c_quiet(%{"name" => n} = c, side, test?, ctx) do
+    [arg] = c["arguments"]["arguments"]
+    {rq, ctx} = c(c["receiver"], ctx)
+    {aq, ctx} = c(arg, ctx)
+    {re, x} = if side == :receiver, do: {rq, aq}, else: {aq, rq}
+    s = tmp()
+    {recv, last} = if side == :receiver, do: {re, s}, else: {s, re}
+
+    found =
+      case n do
+        "match" -> quote(do: Corundum.Regexp.match(unquote(re), unquote(s)))
+        "!~" -> quote(do: not Corundum.Regexp.match_p(unquote(re), unquote(s), nil))
+        "=~" when not test? -> quote(do: Corundum.Regexp.index(unquote(re), unquote(s)))
+        _ -> quote(do: Corundum.Regexp.match_p(unquote(re), unquote(s), nil))
+      end
+
+    {quote do
+       case unquote(x) do
+         unquote(s) when is_binary(unquote(s)) -> unquote(found)
+         unquote(s) -> Corundum.Regexp.quietly(fn -> RT.call(env(), unquote(recv), unquote(n), [unquote(last)], nil, nil) end)
+       end
+     end, ctx}
+  end
+
+  # a condition: of a quiet `s =~ /x/` only whether it matched, not where
+  defp c_pred(%{"type" => "call_node", "name" => "=~"} = n, ctx) do
+    case quiet_match(n, ctx) do
+      {side, _} -> c_quiet(n, side, true, ctx)
+      nil -> c(n, ctx)
+    end
+  end
+
+  defp c_pred(%{"type" => "parentheses_node", "body" => %{"type" => "statements_node", "body" => [n]}}, ctx), do: c_pred(n, ctx)
+  defp c_pred(n, ctx), do: c(n, ctx)
 
   defp mk_def(name, args, guard, body) do
     head = {name, [], args}
@@ -2663,14 +2763,14 @@ defmodule Corundum.Compiler do
   defp c_tail(%{"type" => "next_node", "arguments" => a}, ctx, :block), do: c_args_value(a, ctx)
 
   defp c_tail(%{"type" => "if_node"} = n, ctx, tail) do
-    {pq, ctx} = c(n["predicate"], ctx)
+    {pq, ctx} = c_pred(n["predicate"], ctx)
     {b1, _} = c_seq(n["statements"], ctx, tail)
     {b2, _} = c_seq(n["subsequent"], ctx, tail)
     {annotate(quote(do: if(unquote(pq), do: unquote(b1), else: unquote(b2))), n["line"]), ctx}
   end
 
   defp c_tail(%{"type" => "unless_node"} = n, ctx, tail) do
-    {pq, ctx} = c(n["predicate"], ctx)
+    {pq, ctx} = c_pred(n["predicate"], ctx)
     {b1, _} = c_seq(n["statements"], ctx, tail)
     {b2, _} = c_seq(n["else_clause"], ctx, tail)
     {quote(do: if(unquote(pq), do: unquote(b2), else: unquote(b1))), ctx}
@@ -3365,6 +3465,13 @@ defmodule Corundum.Compiler do
       {quote(do: unquote(m).unquote(f)(unquote_splicing(rest))), ctx}
     else
       _ -> {quote(do: Corundum.Native.call(unquote(aq))), ctx}
+    end
+  end
+
+  defp node("call_node", %{"name" => n, "block" => nil} = c, %{quiet: true} = ctx) when n in ["=~", "!~", "===", "match"] and not is_map_key(c, "__loud") do
+    case quiet_match(c, ctx) do
+      {side, _} -> c_quiet(c, side, false, ctx)
+      nil -> node("call_node", Map.put(c, "__loud", true), ctx)
     end
   end
 
@@ -4189,7 +4296,7 @@ defmodule Corundum.Compiler do
   # --- if / case ------------------------------------------------------------
   defp c_if(pred, then_n, else_n, ctx, mode) do
     mode = if mode == :discard, do: :discard, else: false
-    {pq, ctx} = c(pred, ctx)
+    {pq, ctx} = c_pred(pred, ctx)
     names = threadable(MapSet.union(assigned(then_n), assigned(else_n)), ctx)
     {pre, ctx} = prebind(names, ctx)
     {b1, _} = c_seq(then_n, ctx, mode)
@@ -4286,6 +4393,12 @@ defmodule Corundum.Compiler do
   defp c_test(%{"type" => "range_node", "left" => %{"type" => "integer_node", "value" => a}, "right" => %{"type" => "integer_node", "value" => b}} = r, s, true, ctx) do
     hi = if r["exclude_end"], do: quote(do: unquote(s) < unquote(b)), else: quote(do: unquote(s) <= unquote(b))
     {quote(do: is_number(unquote(s)) and unquote(s) >= unquote(a) and unquote(hi)), ctx}
+  end
+
+  defp c_test(%{"type" => "regular_expression_node"} = pat, s, true, %{quiet: true} = ctx) do
+    {q, ctx} = c(pat, ctx)
+    {quote(do: if(is_binary(unquote(s)), do: Corundum.Regexp.match_p(unquote(q), unquote(s), nil),
+                                         else: Corundum.Regexp.quietly(fn -> RT.case_eq(env(), unquote(q), unquote(s)) end))), ctx}
   end
 
   defp c_test(%{"type" => "splat_node", "expression" => e}, s, true, ctx) do
@@ -5028,8 +5141,11 @@ defmodule Corundum.Compiler do
 
   defp c_block_arg(%{"type" => "block_argument_node", "expression" => nil}, ctx), do: {blk_var(), nil, ctx}
 
-  defp c_block_arg(%{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => s}}, ctx),
-    do: {{:symproc, s}, nil, ctx}
+  defp c_block_arg(%{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => s}} = b, ctx) do
+    if b["__each"] == true and s =~ ~r/\A[a-z_]\w*\??\z/ and not Map.has_key?(ctx.mut, s),
+      do: {sym_block(s, b["line"], ctx), nil, ctx},
+      else: {{:symproc, s}, nil, ctx}
+  end
 
   defp c_block_arg(%{"type" => "block_argument_node", "expression" => e}, ctx) do
     {q, ctx} = c(e, ctx)
@@ -5040,6 +5156,24 @@ defmodule Corundum.Compiler do
          other -> other
        end
      end, nil, ctx}
+  end
+
+  # `xs.map(&:name)`: `{ |x| x.name }`, a call compiled here, where the Symbol
+  # would look the method up for each element. Asked for its parameters, or
+  # given more than one argument, it answers as the Symbol does.
+  defp sym_block(s, line, ctx) do
+    x = "__sym_#{Corundum.Fresh.id()}"
+    bctx = %{ctx | captured: MapSet.union(ctx.captured, ctx.vars), vars: MapSet.put(ctx.vars, x), types: Map.put(ctx.types, x, :any), loop: nil, in_block: true, init?: false, box: nil}
+    recv = %{"type" => "local_variable_read_node", "name" => x, "line" => line}
+    {q, _} = c(%{"type" => "call_node", "receiver" => recv, "name" => s, "arguments" => nil, "block" => nil, "line" => line}, bctx)
+
+    quote do
+      fn
+        :__corundum_params__ -> %{req: ["x"], opt: [], rest: "args", kw: [], kwrest: nil, block: nil}
+        [unquote(v(x))] -> unquote(q)
+        args -> Corundum.Interpreter.call_block({:symproc, unquote(s)}, args, env())
+      end
+    end
   end
 
   defp boxed_names(b, ctx) do

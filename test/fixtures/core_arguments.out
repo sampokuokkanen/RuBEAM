@@ -1,0 +1,26 @@
+ArgumentError: wrong number of arguments (given 0, expected 1..2)
+ArgumentError: wrong number of arguments (given 3, expected 1..2)
+TypeError: no implicit conversion of String into Integer
+TypeError: no implicit conversion from nil to integer
+"abc|"
+1
+TypeError: no implicit conversion of Integer into String
+"bc"
+[1]
+TypeError: can't convert Bad to Integer (Bad#to_int gives String)
+TypeError: no implicit conversion of nil into Array
+[1, 9, 8]
+[1, 9, 8]
+"abc"
+TypeError: nil can't be coerced into Integer
+TypeError: String can't be coerced into Integer
+ArgumentError: comparison of Integer with String failed
+ArgumentError: comparison of Integer with nil failed
+TypeError: no implicit conversion of Integer into String
+ArgumentError: wrong number of arguments (given 1, expected 2)
+NoMethodError: undefined method 'nothing' for an instance of String
+TypeError: no implicit conversion of Integer into Hash
+TypeError: not an integer
+ZeroDivisionError: divided by 0
+ZeroDivisionError: divided by 0
+TypeError: no implicit conversion of String into Integer

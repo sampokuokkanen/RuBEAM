@@ -1613,7 +1613,20 @@ defmodule Corundum.Interpreter do
   def to_exception(e) do
     msg = Exception.message(Exception.normalize(:error, e))
     if System.get_env("CORUNDUM_DEBUG") == "raise", do: IO.puts(:stderr, "[raise] internal: #{msg}\n" <> dbg_stack())
-    exc("StandardError", msg)
+
+    # a core method given what it can't take, found out inside it: Ruby's errors
+    # for that are of these classes, if with other words
+    class =
+      case e do
+        %FunctionClauseError{} -> "TypeError"
+        %CaseClauseError{} -> "TypeError"
+        %ArgumentError{} -> "ArgumentError"
+        :badarg -> "ArgumentError"
+        :function_clause -> "TypeError"
+        _ -> "StandardError"
+      end
+
+    exc(class, msg)
   end
 
   # (called in the rescue that converts the error; its own frames are the best there is)
@@ -1631,6 +1644,8 @@ defmodule Corundum.Interpreter do
       s when is_binary(s) -> s
       # a String subclass's to_s is itself (SafeBuffer)
       %Obj{ivars: %{__value__: s}} when is_binary(s) -> s
+      # (a to_s that doesn't answer a String: Ruby's own for the object)
+      _ when is_struct(v, Obj) -> "#<#{Values.shown_class(v.class)}>"
       _ -> inspect_value(v, env)
     end
   end
@@ -1673,7 +1688,7 @@ defmodule Corundum.Interpreter do
       _ ->
         RubyError.raise!(
           "ArgumentError",
-          "comparison of #{Values.class_of(a)} with #{inspect_value(b, env)} failed"
+          "comparison of #{Values.class_of(a)} with #{Builtins.compared(b, env)} failed"
         )
     end
   end

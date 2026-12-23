@@ -1,0 +1,16 @@
+#<Odd
+[#<Odd
+1
+4
+7
+[10, 7, 4, 1]
+[1, 5, 9]
+[1, 5]
+ArgumentError
+"step can't be 0"
+ArgumentError
+"negative array size"
+ArgumentError
+"array size too big"
+RangeError
+"too big to product"

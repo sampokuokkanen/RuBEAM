@@ -35,6 +35,14 @@ One dependency: exqlite (with Ecto's `db_connection`), for ActiveRecord on SQLit
 
 - **CI** (`.github/workflows/ci.yml`) runs both suites on Linux, with Elixir and Rails at the commits
   above and the gems in `test/Gemfile`. `SHARD=2/4 zsh test/rails/run.sh` runs a part of the scripts.
+- **[ruby/spec](https://github.com/ruby/spec)** (`ruby test/spec/run.rb`), for String, Array, Hash and
+  Integer: 1,833 examples pass, of the 4,731 that pass in CRuby with the same runner. Those that don't
+  are listed in `test/spec/known/`, and a run fails when an example stops passing or a listed one passes.
+  The runner is `test/spec/mspec.rb`: mspec itself redefines methods of single objects.
+- **Core methods given arguments they don't take** raise CRuby's errors, after its conversions (`to_str`,
+  `to_int`, …). `tool/core_args.rb` asks CRuby what each method takes and writes
+  `lib/corundum/core_args.txt`, which is read only once a call has failed: requests take as long as
+  before. A call that Ruby takes and Corundum doesn't yet says "Corundum doesn't have String#tr_s …".
 
 Compiled programs are cached in `~/.cache/corundum` (by entry file, load path and Corundum build; a changed source file is noticed); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
@@ -251,7 +259,14 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
 - `\w`, `\d`, `\s` are ASCII as in Ruby, while `\b` and POSIX classes (`[[:alpha:]]`) are
   Unicode-aware; `\uXXXX`/`\u{…}` escapes work
 - `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
-  restores its caller's last match; methods without regexps pay nothing
+  restores its caller's last match; methods without regexps pay nothing. Nor does a method that never
+  asks for the match (ZRuby's idea) and only tests literals: `s =~ /x/`, `!~`, `===`, `match` and
+  `when /x/` then make no match data (`Compiler.quiet_match`; `if s =~ /json; (\w+)/` 686 -> 428 ns,
+  what `match?` takes, a `case` of two regexps 1,049 -> 730 ns). `=~`, `===` and `match` of String and
+  Regexp can't be redefined, as `match?` can't
+- `xs.map(&:name)`, and the like for the methods that just call their block, compiles as
+  `xs.map { |x| x.name }`: 4 elements 313 -> 138 ns (`Compiler.sym_block`). Neither this nor the
+  above changes a Rails request measurably (`/posts` 545-560 µs before, 549-551 after; load average 6-8)
 
 **Simple regexps skip PCRE.** On OTP 29 `:re.run` costs ≈250 ns a call before it looks at the
 subject (≈500 with Unicode options); CRuby's whole `match?` takes ≈60. A regexp without groups,

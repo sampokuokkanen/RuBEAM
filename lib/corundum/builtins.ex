@@ -24,6 +24,10 @@ defmodule Corundum.Builtins do
 
   defp err(c, m), do: RubyError.raise!(c, m)
   defp t?(v), do: Values.truthy(v)
+  # (:binary.copy goes one copy at a time: a short string many times is made of
+  # copies of a longer one)
+  defp times(s, n) when n > 256 and byte_size(s) < 256, do: <<:binary.copy(:binary.copy(s, 256), div(n, 256))::binary, :binary.copy(s, rem(n, 256))::binary>>
+  defp times(s, n), do: :binary.copy(s, n)
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
   defp yield2(f, x, y, _env) when is_function(f, 1), do: f.([x, y])
@@ -404,6 +408,8 @@ defmodule Corundum.Builtins do
   # ===================================================================
 
   def new_builtin("Array", [], nil, _), do: []
+  def new_builtin("Array", [n | _], _, _) when is_integer(n) and n < 0, do: err("ArgumentError", "negative array size")
+  def new_builtin("Array", [n | _], _, _) when is_integer(n) and n >= 0x1000000000000000, do: err("ArgumentError", "array size too big")
   def new_builtin("Array", [n], nil, _) when is_integer(n), do: List.duplicate(nil, n)
   def new_builtin("Array", [n, v], nil, _) when is_integer(n), do: List.duplicate(v, n)
 
@@ -476,7 +482,7 @@ defmodule Corundum.Builtins do
 
   def mutate(a, op__m, _op, xs, _, _) when is_list(a) and op__m in [:push, :append], do: (n = a ++ xs; {n, n})
   def mutate(a, op__m, _op, xs, _, _) when is_list(a) and op__m in [:unshift, :prepend], do: (n = xs ++ a; {n, n})
-  def mutate(a, :concat, _, ls, _, _) when is_list(a), do: (n = a ++ Enum.concat(ls); {n, n})
+  def mutate(a, :concat, _, ls, _, _) when is_list(a) and (ls == [] or is_list(hd(ls))), do: (n = a ++ Enum.concat(ls); {n, n})
   # a[1, 2] = [9] / a[0..1] = x: the span is replaced by v's elements
   def mutate(a, :"[]=", _, [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, span(length(a), i, n), v)}
   def mutate(a, :"[]=", _, [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
@@ -535,7 +541,9 @@ defmodule Corundum.Builtins do
   def mutate(a, :clear, _, [], _, _) when is_list(a), do: {[], []}
   def mutate(a, :replace, _, [b], _, _) when is_list(a) and is_list(b), do: {b, b}
 
-  def mutate(s, op__m, _op, [x], _, env) when is_binary(s) and op__m in [:"<<", :concat],
+  def mutate(s, op__m, _op, [x], _, env)
+      when is_binary(s) and op__m in [:"<<", :concat] and
+             (is_binary(x) or is_integer(x) or (is_struct(x, Obj) and is_map_key(x.ivars, :__value__))),
     do: (n = s <> str(x, env); {n, n})
 
   def mutate(s, :replace, _, [x], _, _) when is_binary(s) and is_binary(x), do: {x, x}
@@ -651,6 +659,15 @@ defmodule Corundum.Builtins do
     end
   end
 
+  # (`a.concat(obj)`, of an obj with to_ary: again with the array)
+  def mutate(recv, op__m, op, [_ | _] = args, blk, env)
+      when op__m in [:"<<", :concat, :replace, :insert, :"[]=", :pop, :shift, :delete_at, :prepend, :setbyte, :merge!, :update] and not is_struct(recv) do
+    case Corundum.CoreArgs.converted(recv, op, args, env) do
+      nil -> bang(recv, op, args, blk, env)
+      new -> mutate(recv, op__m, op, new, blk, env)
+    end
+  end
+
   def mutate(recv, _op__m, op, args, blk, env), do: bang(recv, op, args, blk, env)
 
   # {start, count} of an index, start+length or range in n elements; nil outside
@@ -755,12 +772,37 @@ defmodule Corundum.Builtins do
     do: name in @mutators or Corundum.MethodTables.core_bang?(name) or Corundum.Mutation.undefined_bang?(name) or String.ends_with?(name, "=")
 
   # Entry points for compiled code that already knows the receiver's type.
-  def str_call(s, name, args, blk, env), do: string(s, name, args, blk, env)
-  def arr_call(a, name, args, blk, env), do: arr(a, name, args, blk, env)
+  # what a comparison's error shows of the other side: a number, nil, true or
+  # false itself, else its class
+  def compared(b, env) when is_number(b) or is_atom(b), do: insp(b, env)
+  def compared(b, _), do: Values.shown_class(Values.class_of(b))
+
+  # Many clauses take an argument of any class and fail inside, in Elixir's
+  # words: what Ruby does is found out then (CoreArgs), so a call that works
+  # pays for the `try` alone, and one without arguments not even that.
+  defmacrop checked({f, _, [r, ma, name, args, blk, env]}) do
+    quote do
+      case unquote(args) do
+        [] ->
+          unquote(f)(unquote(r), unquote(ma), unquote(name), [], unquote(blk), unquote(env))
+
+        _ ->
+          try do
+            unquote(f)(unquote(r), unquote(ma), unquote(name), unquote(args), unquote(blk), unquote(env))
+          catch
+            :error, e when not is_struct(e, RubyError) ->
+              Corundum.CoreArgs.crashed(unquote(r), unquote(name), unquote(args), unquote(env), e, __STACKTRACE__, &call(unquote(r), unquote(ma), unquote(name), &1, unquote(blk), unquote(env)))
+          end
+      end
+    end
+  end
+
+  def str_call(s, name, args, blk, env), do: str_call(s, ma(name), name, args, blk, env)
+  def arr_call(a, name, args, blk, env), do: arr_call(a, ma(name), name, args, blk, env)
   # (the name's atom given by the compiler, which knows it: no lookup per call)
-  def str_call(s, ma, name, args, blk, env), do: string(s, ma, name, args, blk, env)
-  def arr_call(a, ma, name, args, blk, env), do: arr(a, ma, name, args, blk, env)
-  def hsh_call(h, ma, name, args, blk, env), do: hsh(h, ma, name, args, blk, env)
+  def str_call(s, ma, name, args, blk, env), do: checked(string(s, ma, name, args, blk, env))
+  def arr_call(a, ma, name, args, blk, env), do: checked(arr(a, ma, name, args, blk, env))
+  def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, args, blk, env))
 
   # Object methods that act on the object itself, not on a value subclass's value
   @value_obj_methods ~w(class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
@@ -960,12 +1002,12 @@ defmodule Corundum.Builtins do
   def call(r, _name__m, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 
-  def call(r, name__m, name, args, blk, env) when is_number(r), do: num(r, name__m, name, args, blk, env)
-  def call(r, name__m, name, args, blk, env) when is_binary(r), do: string(r, name__m, name, args, blk, env)
-  def call({:sym, _} = r, name__m, name, args, blk, env), do: sym(r, name__m, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_number(r), do: checked(num(r, name__m, name, args, blk, env))
+  def call(r, name__m, name, args, blk, env) when is_binary(r), do: checked(string(r, name__m, name, args, blk, env))
+  def call({:sym, _} = r, name__m, name, args, blk, env), do: checked(sym(r, name__m, name, args, blk, env))
   def call({:encoding, _} = e, name__m, name, args, blk, env), do: encoding(e, name__m, name, args, blk, env)
-  def call(r, name__m, name, args, blk, env) when is_list(r), do: arr(r, name__m, name, args, blk, env)
-  def call({:hash, _} = r, name__m, name, args, blk, env), do: hsh(r, name__m, name, args, blk, env)
+  def call(r, name__m, name, args, blk, env) when is_list(r), do: checked(arr(r, name__m, name, args, blk, env))
+  def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, args, blk, env))
 
   def call({:enum, a, kind}, n__m, n, off, blk, env) when n__m in [:with_index, :each_with_index] and blk != nil do
     start = if n == "with_index", do: List.first(off) || 0, else: 0
@@ -1014,7 +1056,7 @@ defmodule Corundum.Builtins do
   end
 
   def call({:dhash, p, _}, name__m, name, args, blk, env), do: hsh({:hash, p}, name__m, name, args, blk, env)
-  def call({:range, _, _, _} = r, name__m, name, args, blk, env), do: rng(r, name__m, name, args, blk, env)
+  def call({:range, _, _, _} = r, name__m, name, args, blk, env), do: checked(rng(r, name__m, name, args, blk, env))
   def call({:future, _} = r, name__m, name, args, blk, env), do: future(r, name__m, name, args, blk, env)
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # a method the value doesn't have goes to the class's method_missing
@@ -1522,6 +1564,10 @@ defmodule Corundum.Builtins do
 
   defp num(a, :"%", _, [b], _, _) when is_number(b), do: a - b * Float.floor(a / b)
   defp num(a, :"**", _, [b], _, _) when is_integer(a) and is_integer(b) and b >= 0, do: Integer.pow(a, b)
+  defp num(0, :"**", _, [%Obj{class: "Rational"} = b], _, env) do
+    if I.call(b, "negative?", [], nil, nil, env), do: err("ZeroDivisionError", "divided by 0"), else: if(I.call(b, "zero?", [], nil, nil, env), do: 1, else: 0)
+  end
+
   defp num(a, :"**", _, [b], _, _) when is_number(b), do: :math.pow(a, b)
   defp num(a, :"<", _, [b], _, _) when is_number(b), do: a < b
   defp num(a, :">", _, [b], _, _) when is_number(b), do: a > b
@@ -1535,17 +1581,17 @@ defmodule Corundum.Builtins do
   defp num(a, op__m, op, [%Corundum.Obj{} = b], _, env) when op__m in ~w(+ - * / % ** < > <= >= <=> div divmod fdiv quo)a do
     case I.call(b, "coerce", [a], nil, nil, env) do
       [x, y] -> I.call(x, op, [y], nil, nil, env)
-      _ -> err("TypeError", "#{Values.class_of(b)} can't be coerced into #{Values.class_of(a)}")
+      _ -> err("TypeError", "#{if b == nil or is_boolean(b), do: inspect(b), else: Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
     end
   end
 
   defp num(_, :"<=>", _, [_], _, _), do: nil
 
   defp num(a, op__m, _op, [b], _, _) when op__m in ~w(+ - * / % **)a,
-    do: err("TypeError", "#{Values.class_of(b)} can't be coerced into #{Values.class_of(a)}")
+    do: err("TypeError", "#{if b == nil or is_boolean(b), do: inspect(b), else: Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
 
   defp num(a, op__m, _op, [b], _, env) when op__m in ~w(< > <= >=)a,
-    do: err("ArgumentError", "comparison of #{Values.class_of(a)} with #{insp(b, env)} failed")
+    do: err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed")
 
   defp num(a, :"-@", _, [], _, _), do: -a
   defp num(a, :"+@", _, [], _, _), do: a
@@ -1670,7 +1716,10 @@ defmodule Corundum.Builtins do
   # (a String subclass's instance, SafeBuffer: its string; the result is a String)
   defp string(s, :"+", _, [%Obj{ivars: %{__value__: o}}], _, _) when is_binary(o), do: s <> o
   defp string(_, :"+", _, [o], _, _), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into String")
-  defp string(s, :"*", _, [n], _, _) when is_integer(n), do: String.duplicate(s, n)
+  defp string(s, :"*", _, [n], _, _) when is_integer(n) and n >= 0, do: times(s, n)
+  defp string(_, :"*", _, [n], _, _) when is_integer(n), do: err("ArgumentError", "negative argument")
+  defp string(s, :"*", _, [f], _, env) when is_float(f), do: string(s, :"*", "*", [trunc(f)], nil, env)
+  defp string(_, :"*", _, [nil], _, _), do: err("TypeError", "no implicit conversion from nil to integer")
   defp string(s, :"%", _, [args], _, env), do: format(s, if(is_list(args), do: args, else: [args]), env)
   defp string(s, op__m, op, [o], _, _) when is_binary(o) and op__m in ~w(< > <= >=)a, do: apply(Kernel, String.to_existing_atom(op), [s, o])
   defp string(s, :"<=>", _, [o], _, env) when is_binary(o), do: I.compare(s, o, env)
@@ -2247,8 +2296,11 @@ defmodule Corundum.Builtins do
   defp arr(a, :uniq, _, [], blk, env), do: Enum.uniq_by(a, &yield1(blk, &1, env))
 
   defp arr(a, :product, _, others, blk, env) do
+    lists = [a | Enum.map(others, &Values.to_list/1)]
+    if blk == nil and Enum.reduce(lists, 1, &(length(&1) * &2)) >= 0x8000000000000000, do: err("RangeError", "too big to product")
+
     combos =
-      Enum.reduce(Enum.reverse([a | Enum.map(others, &Values.to_list/1)]), [[]], fn xs, acc ->
+      Enum.reduce(Enum.reverse(lists), [[]], fn xs, acc ->
         for x <- xs, rest <- acc, do: [x | rest]
       end)
 
@@ -2664,8 +2716,24 @@ defmodule Corundum.Builtins do
   end
 
   defp rng({:range, a, b, ex}, :step, _, [s], blk, env) do
-    xs = Enum.take_while(Stream.iterate(a, &(&1 + s)), &if(ex, do: &1 < b, else: &1 <= b))
-    if blk, do: (Enum.each(xs, &yield1(blk, &1, env)); {:range, a, b, ex}), else: xs
+    if is_number(s) and s == 0, do: err("ArgumentError", "step can't be 0")
+
+    if b == nil and blk == nil,
+      do: err("NotImplementedError", "an endless range's step without a block: enumerators are arrays in Corundum; give it a block, or the range an end")
+
+    down? = is_number(s) and s < 0
+
+    in? = fn x ->
+      cond do
+        b == nil -> true
+        down? -> if(ex, do: x > b, else: x >= b)
+        true -> if(ex, do: x < b, else: x <= b)
+      end
+    end
+
+    # (one at a time to a block, which may end an endless one)
+    xs = Stream.take_while(Stream.iterate(a, &(&1 + s)), in?)
+    if blk, do: (Enum.each(xs, &yield1(blk, &1, env)); {:range, a, b, ex}), else: Enum.to_list(xs)
   end
 
   defp rng({:range, a, b, ex}, :inspect, _, [], _, env),
@@ -2920,7 +2988,8 @@ defmodule Corundum.Builtins do
   defp generic(r, :"!", _, [], _, _), do: not t?(r)
   defp generic(r, n__m, _n, [o], _, _) when n__m in [:eql?, :equal?], do: r === o
   defp generic(r, :"===", _, [o], _, env), do: t?(I.call(r, "==", [o], nil, nil, env))
-  defp generic(r, :"=~", _, [_], _, _), do: (_ = r; nil)
+  defp generic(nil, :"=~", _, [_], _, _), do: nil
+  defp generic(r, :"!~", _, [o], _, env), do: not t?(I.call(r, "=~", [o], nil, nil, env))
   defp generic({:class, c}, :class, _, [], _, env), do: {:class, if(Values.module?(c, env.program), do: "Module", else: "Class")}
   defp generic(r, :class, _, [], _, _), do: {:class, Values.shown_class(Values.class_of(r))}
   # a class is an instance of its own and its superclasses' singleton classes
@@ -3043,8 +3112,8 @@ defmodule Corundum.Builtins do
   defp generic(r, :method_missing, _, [{:sym, n} | _], _, _),
     do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
 
-  defp generic(r, _n__m, n, _args, _blk, _env),
-    do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
+  defp generic(r, _n__m, n, args, blk, env),
+    do: Corundum.CoreArgs.unmatched(r, n, args, env, &call(r, n, &1, blk, env))
 
   # ===================================================================
   # format / sprintf (subset)
@@ -3123,8 +3192,11 @@ defmodule Corundum.Builtins do
           {nil, nw}
       end
 
+    wl = nw - nf
+    pl = np - nw
+
     case r do
-      <<flags::binary-size(^nf), width::binary-size(nw - nf), _::binary-size(np - nw), c, r::binary>> when c in ~c"sdifxXobepcg%" ->
+      <<flags::binary-size(^nf), width::binary-size(^wl), _::binary-size(^pl), c, r::binary>> when c in ~c"sdifxXobepcg%" ->
         {:ok, {flags, width, prec, <<c>>}, r}
 
       _ ->

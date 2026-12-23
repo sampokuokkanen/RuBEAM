@@ -19,7 +19,7 @@ defmodule Corundum.Sealed do
   @sealed %{
             "Integer" => @arith ++ @compare ++ ~w(times upto downto),
             "Float" => ~w(+ - * / %) ++ @compare,
-            "String" => ["+", "%", "each_char", "match?" | @compare],
+            "String" => ["+", "%", "each_char", "match?", "match", "=~" | @compare],
             "Symbol" => ~w(== !=),
             "NilClass" => ~w(== !=),
             "TrueClass" => ~w(== !=),
@@ -27,7 +27,7 @@ defmodule Corundum.Sealed do
             "Array" => ~w([] []= << size length empty? first last each each_with_index each_index reverse_each fetch),
             "Hash" => ~w([] each each_pair each_key each_value key? has_key? include? member? size length empty? fetch),
             "Range" => ~w(each),
-            "Regexp" => ~w(match?),
+            "Regexp" => ~w(match? match =~ ===),
             "Proc" => [],
             "Module" => @class_ops,
             "Class" => @class_ops
