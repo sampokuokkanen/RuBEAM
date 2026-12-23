@@ -1,0 +1,13 @@
+""
+"ababab"
+""
+771
+true
+1000
+"cabc"
+900
+"abab"
+ArgumentError
+"negative argument"
+TypeError
+"no implicit conversion from nil to integer"

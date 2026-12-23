@@ -148,6 +148,15 @@ defmodule Corundum.Desugar do
       else: last
   end
 
+  # `xs.map(&:name)`: marked for the compiler, which makes a block of it (see
+  # Compiler.sym_block). Only for the methods that just call it: another may keep
+  # it, and ask it things a Symbol's Proc answers differently.
+  @sym_each ~w(map collect flat_map filter_map each select filter reject find detect any? all? none? partition group_by sort_by min_by max_by
+               sum count to_h index_by each_with_index take_while drop_while uniq find_index delete_if keep_if)
+  def run(%{"type" => "call_node", "name" => m, "receiver" => %{}, "block" => %{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node"}} = b} = n)
+      when m in @sym_each and not is_map_key(b, "__each"),
+      do: run(%{n | "block" => Map.put(b, "__each", true)})
+
   # `xs.each.with_object(memo) { … }`
   def run(%{"type" => "call_node", "name" => "with_object", "receiver" => %{"type" => "call_node"}, "block" => %{"type" => "block_node"}} = n),
     do: run(%{n | "name" => "each_with_object"})

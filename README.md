@@ -251,7 +251,14 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
 - `\w`, `\d`, `\s` are ASCII as in Ruby, while `\b` and POSIX classes (`[[:alpha:]]`) are
   Unicode-aware; `\uXXXX`/`\u{…}` escapes work
 - `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
-  restores its caller's last match; methods without regexps pay nothing
+  restores its caller's last match; methods without regexps pay nothing. Nor does a method that never
+  asks for the match (ZRuby's idea) and only tests literals: `s =~ /x/`, `!~`, `===`, `match` and
+  `when /x/` then make no match data (`Compiler.quiet_match`; `if s =~ /json; (\w+)/` 686 -> 428 ns,
+  what `match?` takes, a `case` of two regexps 1,049 -> 730 ns). `=~`, `===` and `match` of String and
+  Regexp can't be redefined, as `match?` can't
+- `xs.map(&:name)`, and the like for the methods that just call their block, compiles as
+  `xs.map { |x| x.name }`: 4 elements 313 -> 138 ns (`Compiler.sym_block`). Neither this nor the
+  above changes a Rails request measurably (`/posts` 545-560 µs before, 549-551 after; load average 6-8)
 
 **Simple regexps skip PCRE.** On OTP 29 `:re.run` costs ≈250 ns a call before it looks at the
 subject (≈500 with Unicode options); CRuby's whole `match?` takes ≈60. A regexp without groups,
