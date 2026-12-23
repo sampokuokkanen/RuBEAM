@@ -192,7 +192,8 @@ BEAM variable and every method call target is known at compile time.
   `register_detail` blocks run later, so what they name doesn't count, but
   `run_load_hooks(:name)` uses what the `on_load(:name)` blocks before it name.
   `test/rails/boot_order.rb` names `ActionView::LookupContext` and `ActionDispatch::ParamBuilder`
-  in the main script.
+  in the main script. What a script names of a library goes before its first statement that names
+  the library: a method called there may use it already (`test/rails/aj_basics.rb`).
 - `Struct.new(:a, :b, keyword_init:)`, `Forwardable` (`def_delegators`), `class X < Hash`/`Array`/`String`,
   `instance_eval`/`instance_exec` DSL blocks and static `defined?` are expanded at compile time.
 
@@ -579,6 +580,25 @@ every process's, and the source's hash finds it (`Corundum.Cache`; before, each 
 templates again, `/posts` 873 ms -> 3.4 ms in an app whose views weren't next to it). An inline template's method
 is never removed: Rails removes it with a finalizer when the template is collected, and a value
 has no identity to be collected on its own (`shims/patches/action_view/template/inline.after.rb`).
+
+## Active Job, Active Storage, Action Text
+
+The parts of these that [Campfire](https://github.com/basecamp/once-campfire) needs, being added one
+by one. Each has a script in `test/rails/` that prints what CRuby does:
+
+- **Active Job** (`aj_basics`): the inline and test adapters, callbacks, `discard_on`, `rescue_from`,
+  `after_discard`, arguments and GlobalIDs. A job is a `Corundum::Holder`, since its callbacks and
+  handlers change it, and so is the test adapter. An Array carries no `ruby2_keywords` mark, so a
+  job's last symbol-keyed Hash is passed as keywords when its `perform` takes some, and as a Hash
+  when it takes none.
+- **Active Storage** (`active_storage_disk`): the disk service, and content types by `marcel`. The
+  attachment and blob models are untested.
+- **Action Text** (`action_text_fragments`): fragments. The rich text model is untested.
+- **Action Cable** doesn't load yet: its files are found by Zeitwerk at run time.
+
+They need `Enumerator::Lazy` (`shims/lazy.rb`, infinite ranges included) and `IO.copy_stream`, each
+loaded when a program mentions it. Request times are as before (`/posts` 545-595 µs against 540-676,
+`/posts/3` 461-501 against 461-498, seven alternating rounds, load average 7-30).
 
 ## Rails performance
 

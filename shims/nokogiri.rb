@@ -82,6 +82,20 @@ module Nokogiri
     end
 
     class Node
+      class SaveOptions
+        FORMAT = 1
+        NO_DECLARATION = 2
+        NO_EMPTY_TAGS = 4
+        NO_XHTML = 8
+        AS_XHTML = 16
+        AS_XML = 32
+        AS_HTML = 64
+        AS_BUILDER = 128
+        DEFAULT_XML = FORMAT | AS_XML
+        DEFAULT_HTML = FORMAT | NO_DECLARATION | NO_EMPTY_TAGS | AS_HTML
+        DEFAULT_XHTML = FORMAT | NO_DECLARATION | NO_EMPTY_TAGS | AS_XHTML
+      end
+
       ELEMENT_NODE = 1
       ATTRIBUTE_NODE = 2
       TEXT_NODE = 3
@@ -413,7 +427,14 @@ module Nokogiri
 
       def to_s = to_xml
       def to_xml = __native__(:XML, :to_xml, @handle, @id)
-      def to_html = to_xml
+      # an HTML document's nodes are written as HTML, unformatted, whatever's asked
+      def to_html(options = {})
+        with = options[:save_with]
+        if with && with & SaveOptions::AS_HTML == 0
+          raise NotImplementedError, "to_html(save_with: #{with}): only SaveOptions with AS_HTML are supported by Corundum's nokogiri"
+        end
+        to_xml
+      end
       def outer_html = to_xml
       def inner_html = __native__(:XML, :inner_xml, @handle, @id)
 
@@ -518,7 +539,7 @@ module Nokogiri
       def name = "#document-fragment"
       def to_s = to_html
       # each child serialized on its own (no formatting newlines between them)
-      def to_html = children.map(&:to_html).join
+      def to_html(options = {}) = children.map { |c| c.to_html(options) }.join
       def to_xml = children.map(&:to_xml).join
       def serialize = to_html
       def inspect = "#<#{self.class} #{children.inspect}>"
@@ -665,6 +686,7 @@ module Nokogiri
       def each_with_index(&blk) = @nodes.each_with_index(&blk)
       def map(&blk) = @nodes.map(&blk)
       def flat_map(&blk) = @nodes.flat_map(&blk)
+      def lazy = @nodes.lazy
       def select(&blk) = NodeSet.new(@nodes.select(&blk))
       def filter(&blk) = select(&blk)
       def reject(&blk) = NodeSet.new(@nodes.reject(&blk))
@@ -709,7 +731,7 @@ module Nokogiri
       def text = @nodes.map(&:text).join
       def inner_text = text
       def to_s = @nodes.map(&:to_s).join
-      def to_html = to_s
+      def to_html(options = {}) = @nodes.map { |n| n.to_html(options) }.join
       def inner_html = @nodes.map(&:inner_html).join
       def attr(key) = @nodes.empty? ? nil : @nodes.first[key]
 
@@ -760,7 +782,7 @@ module Nokogiri
         t.nil? ? nil : t.text
       end
 
-      def to_html = __native__(:XML, :html_document, @handle)
+      def to_html(_options = {}) = __native__(:XML, :html_document, @handle)
       def to_xml = to_html
       def to_s = to_html
     end

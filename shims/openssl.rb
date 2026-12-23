@@ -22,6 +22,7 @@ module OpenSSL
     def self.digest(name_or_data, data = nil) = data.nil? ? __native__(:Digest, :digest, algo, name_or_data.to_s) : __native__(:Digest, :digest, name_or_data, data.to_s)
     def self.hexdigest(name_or_data, data = nil) = data.nil? ? __native__(:Digest, :hexdigest, algo, name_or_data.to_s) : __native__(:Digest, :hexdigest, name_or_data, data.to_s)
     def self.base64digest(name_or_data, data = nil) = __native__(:Digest, :base64, digest(name_or_data, data))
+    def self.file(file) = new.update(File.binread(file.respond_to?(:path) ? file.path : file))
 
     def initialize(name = nil, data = nil)
       @name = name || self.class.algo

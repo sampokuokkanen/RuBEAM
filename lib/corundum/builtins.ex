@@ -1103,6 +1103,9 @@ defmodule Corundum.Builtins do
   def call(r, name__m, name, args, blk, env) when is_list(r), do: checked(arr(r, name__m, name, args, blk, env))
   def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, args, blk, env))
 
+  def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and kind in ["each", "reverse_each", "map"],
+    do: {:enum, a |> Enum.with_index(List.first(off) || 0) |> Enum.map(fn {x, i} -> [x, i] end), kind}
+
   def call({:enum, a, kind}, n__m, n, off, blk, env) when n__m in [:with_index, :each_with_index] and blk != nil do
     start = if n == "with_index", do: List.first(off) || 0, else: 0
     pairs = Enum.with_index(a, start) |> Enum.map(fn {x, i} -> [x, i] end)
@@ -1118,6 +1121,8 @@ defmodule Corundum.Builtins do
       "count" -> Enum.count(pairs, &t?(I.call_block(blk, &1, env)))
       "sum" -> pairs |> Enum.map(&I.call_block(blk, &1, env)) |> Enum.sum()
       "partition" -> pairs |> Enum.split_with(&t?(I.call_block(blk, &1, env))) |> then(fn {x, y} -> [pick.(x), pick.(y)] end)
+      "each" -> (Enum.each(pairs, &I.call_block(blk, &1, env)); a)
+      "reverse_each" -> (Enum.each(pairs, &I.call_block(blk, &1, env)); Enum.reverse(a))
       other -> call(Enum.map(pairs, &I.call_block(blk, &1, env)), other, [], nil, env)
     end
   end
@@ -1528,6 +1533,13 @@ defmodule Corundum.Builtins do
       "nanosecond" -> ns
     end
   end
+
+  # Whether a Hash was passed as keywords isn't known: a value carries no flag.
+  # Yes, for ActiveJob, which writes it into a job's payload: a CRuby worker then
+  # passes keywords, or, to a method that takes none, a Hash. (Here the job's
+  # signature decides: shims/patches/active_job/execution.after.rb)
+  defp klass("Hash", :ruby2_keywords_hash, _, [h], _, _), do: h
+  defp klass("Hash", :ruby2_keywords_hash?, _, [_], _, _), do: true
 
   defp klass("Process", :pid, _, [], _, _), do: List.to_integer(:os.getpid())
   # the hierarchy is closed: known from the program. While the program runs
@@ -2330,7 +2342,8 @@ defmodule Corundum.Builtins do
   # --- Array -------------------------------------------------------------
   defp arr(r, n, args, blk, env), do: arr(r, ma(n), n, args, blk, env)
 
-  defp arr(a, :each, _, [], nil, _), do: a
+  # (an enumerator that knows it's each: with_index gives the array back)
+  defp arr(a, :each, _, [], nil, _), do: {:enum, a, "each"}
   defp arr(a, :each, _, [], blk, env), do: (Enum.each(a, &yield1(blk, &1, env)); a)
 
   defp arr(a, :each_with_index, _, [], nil, _), do: Enum.with_index(a, fn x, i -> [x, i] end)
@@ -2757,7 +2770,7 @@ defmodule Corundum.Builtins do
 
   defp arr(a, :rindex, _, [x], nil, _), do: last_index(a, &(&1 == x))
   defp arr(a, :rindex, _, [], blk, env) when blk != nil, do: last_index(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, :reverse_each, _, [], nil, _), do: {:enum, Enum.reverse(a), "each"}
+  defp arr(a, :reverse_each, _, [], nil, _), do: {:enum, Enum.reverse(a), "reverse_each"}
   defp arr(a, :reverse_each, _, [], blk, env), do: (a |> Enum.reverse() |> Enum.each(&yield1(blk, &1, env)); a)
   defp arr(a, :rfind, _, [], blk, env) when blk != nil, do: a |> Enum.reverse() |> Enum.find(&t?(yield1(blk, &1, env)))
 
@@ -2925,7 +2938,7 @@ defmodule Corundum.Builtins do
   end
 
   defp hsh({:hash, _} = h, n__m, _n, [], nil, _) when n__m in [:select, :filter, :reject, :transform_keys],
-    do: {:enum, if(n__m == :transform_keys, do: hsh(h, :keys, "keys", [], nil, nil), else: Values.to_list(h)), "each"}
+    do: {:enum, if(n__m == :transform_keys, do: hsh(h, :keys, "keys", [], nil, nil), else: Values.to_list(h)), "map"}
 
   defp hsh({:hash, p}, :key, _, [v], _, _), do: Enum.find_value(p, fn {k, x} -> if x == v, do: k end)
   defp hsh({:hash, p}, :keys, _, [], _, _), do: Enum.map(p, &elem(&1, 0))

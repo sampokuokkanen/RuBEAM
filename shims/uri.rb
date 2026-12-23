@@ -10,9 +10,22 @@ module URI
   class Generic
     attr_accessor :scheme, :userinfo, :host, :port, :path, :query, :fragment, :opaque
 
-    def self.default_port = nil
+    COMPONENT = [:scheme, :userinfo, :host, :port, :registry, :path, :opaque, :query, :fragment].freeze
 
+    def self.default_port = nil
+    def self.component = self::COMPONENT
+
+    def self.build(args)
+      parts = args.is_a?(Hash) ? ::URI::Generic::COMPONENT.map { |c| args[c] } : args.dup
+      new(*parts, nil, true)
+    end
+
+    # `rest` is the parser and whether to check the parts: given by a scheme
+    # class of a library (GlobalID's URI::GID), which overrides check_* and
+    # set_*. Our own URIs take the short way.
     def initialize(scheme, userinfo, host, port, registry, path, opaque = nil, query = nil, fragment = nil, *rest)
+      return __set_parts(scheme, userinfo, host, port, path, opaque, query, fragment, rest[1]) unless rest.empty?
+
       @scheme = scheme
       @userinfo = userinfo
       @host = host
@@ -48,6 +61,49 @@ module URI
 
     def to_str = to_s
     def inspect = "#<#{self.class} #{self}>"
+    def host=(v)
+      check_host(v)
+      set_host(v)
+    end
+
+    def path=(v)
+      check_path(v)
+      set_path(v)
+    end
+
+    def query=(v)
+      @query = v
+    end
+
+    def __set_parts(scheme, userinfo, host, port, path, opaque, query, fragment, check)
+      check_scheme(scheme) if check
+      @scheme = scheme
+      @userinfo = userinfo
+      @port = port.nil? ? self.class.default_port : port.to_i
+      @opaque = opaque
+      if check
+        self.host = host
+        self.path = path
+      else
+        set_host(host)
+        set_path(opaque ? nil : (path || ""))
+      end
+      self.query = query
+      @fragment = fragment
+    end
+
+    def check_scheme(_v) = true
+    def check_host(_v) = true
+    def check_path(_v) = true
+
+    def set_host(v)
+      @host = v
+    end
+
+    def set_path(v)
+      @path = v
+    end
+
     def ==(other) = other.is_a?(Generic) && to_s == other.to_s
     def hash = to_s.hash
     def eql?(other) = self == other
@@ -94,6 +150,28 @@ module URI
     def self.default_port = 443
   end
 
+  module Util
+    # {component => value}, from a Hash or from values in the order of the class's components
+    def self.make_components_hash(klass, args)
+      parts = {}
+      if args.is_a?(Hash)
+        klass.component.each { |c| parts[c] = args.key?(c) ? args[c] : args[c.to_s] }
+      else
+        klass.component.each_with_index { |c, i| parts[c] = args[i] }
+      end
+      parts[:scheme] = klass.name.split("::").last.downcase
+      parts
+    end
+  end
+
+  # schemes libraries add (URI::GID): written while the program loads
+  @schemes = {}
+  def self.register_scheme(scheme, klass)
+    @schemes = @schemes.merge(scheme.to_s.upcase => klass)
+  end
+
+  def self.scheme_list = { "HTTP" => HTTP, "HTTPS" => HTTPS, "WS" => WS, "WSS" => WSS }.merge(@schemes)
+
   def self.__remove_dots(path)
     out = []
     path.split("/", -1).each do |seg|
@@ -113,6 +191,8 @@ module URI
     parts = __native__(:Web, :split, s)
     raise InvalidURIError, "bad URI (is not URI?): #{s.inspect}" if parts.nil?
     scheme, userinfo, host, port, path, query, fragment = parts
+    added = scheme && @schemes[scheme.upcase]
+    return added.new(scheme, userinfo, host, port, nil, path, nil, query, fragment, nil, false) if added
     klass = case scheme&.downcase
             when "http" then HTTP
             when "https" then HTTPS
