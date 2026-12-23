@@ -624,6 +624,8 @@ defmodule Corundum.Native.XML do
     if root == nil or ns_index(h) == nil, do: %{}, else: ns_bindings(namespaces(h, root))
   end
 
+  defp ns_bindings({:mhash, _, _} = h), do: ns_bindings(Corundum.Values.hn(h))
+
   defp ns_bindings({:hash, pairs}) do
     Map.new(pairs, fn {k, v} ->
       k = if is_tuple(k), do: elem(k, 1), else: k

@@ -3158,9 +3158,12 @@ defmodule Corundum.Compiler do
     {quote(do: unquote(cur) || unquote(ivar_put_or(n["name"], q, q))), ctx}
   end
 
-  # (a value that changes self, `@app ||= begin config.middleware = …; … end` in
-  # Rails::Engine#app, is `@app || (@app = …)`: inside an Elixir `||` its
-  # changes to self would be lost)
+  # `@x ||= v` is `@x || (@x = v)`, as in Ruby: no write when @x is set (a
+  # holder's write is a process dictionary put; Logger#level_override's
+  # `@level_override ||= {}` wrote 13 times a request). Compiled as an or_node,
+  # whose branches carry self: inside an Elixir `||` a write's new self (or the
+  # changes a value like `begin config.middleware = …; … end` makes to self)
+  # would be lost
   defp node("instance_variable_or_write_node", n, ctx) do
     if MapSet.member?(assigned(n["value"]), "__self__") do
       l = n["line"]
@@ -3169,9 +3172,29 @@ defmodule Corundum.Compiler do
       paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
       c(%{"type" => "or_node", "left" => read, "right" => paren, "line" => l}, ctx)
     else
+      # `@x ||= v` is `@x || (@x = v)`: no write when @x is set (a holder's
+      # write is a process dictionary put: Logger#level_override's
+      # `@level_override ||= {}` wrote 13 times a request). The write's new
+      # self is carried out of its branch.
       {cur, ctx} = node("instance_variable_read_node", n, ctx)
       {q, ctx} = c(n["value"], ctx)
-      set_ivar(n["name"], quote(do: unquote(cur) || unquote(q)), ctx)
+      {set, ctx} = set_ivar(n["name"], q, ctx)
+      {x, r} = {tmp(), tmp()}
+
+      q =
+        quote do
+          {unquote(r), rb_self} =
+            case unquote(cur) do
+              unquote(x) when unquote(x) != nil and unquote(x) != false -> {unquote(x), rb_self}
+              _ ->
+                unquote(r) = unquote(set)
+                {unquote(r), rb_self}
+            end
+
+          unquote(r)
+        end
+
+      {q, ctx}
     end
   end
 
@@ -4368,7 +4391,7 @@ defmodule Corundum.Compiler do
   defp type_test(:is_sym, s), do: quote(do: is_tuple(unquote(s)) and tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :sym)
 
   defp type_test(:is_hash, s),
-    do: quote(do: is_tuple(unquote(s)) and ((tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :hash) or (tuple_size(unquote(s)) == 3 and elem(unquote(s), 0) == :dhash)))
+    do: quote(do: is_tuple(unquote(s)) and ((tuple_size(unquote(s)) == 2 and elem(unquote(s), 0) == :hash) or (tuple_size(unquote(s)) == 3 and elem(unquote(s), 0) in [:dhash, :mhash])))
 
   defp type_test(f, s), do: {f, [], [s]}
 
@@ -5971,7 +5994,8 @@ defmodule Corundum.Compiler do
           # class) mustn't reject `@parts.sort_by { … }` on a Hash
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
-              [unless_holder(new, elem(set_ivar(iv, new, ctx), 0))]
+              {cur, _} = node("instance_variable_read_node", recv, ctx)
+              [unless_holder(new, cur, elem(set_ivar(iv, new, ctx), 0))]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
               [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
@@ -6136,7 +6160,7 @@ defmodule Corundum.Compiler do
             case unquote(rt) do
               unquote(x) when not is_map(unquote(x)) and not is_function(unquote(x)) and
                                 (unquote(x) in [nil, true, false] or is_binary(unquote(x)) or is_list(unquote(x)) or is_number(unquote(x)) or
-                                   (is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :sym])) ->
+                                   (is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :mhash, :sym])) ->
                 {unquote(v), unquote_splicing(kept)}
 
               _ ->
@@ -6254,7 +6278,7 @@ defmodule Corundum.Compiler do
     cargs = if kw == nil, do: aq, else: quote(do: Corundum.Interpreter.with_kw(unquote(aq), unquote(kw)))
 
     core =
-      for {c, guard} <- [{"Hash", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash])},
+      for {c, guard} <- [{"Hash", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) in [:hash, :dhash, :mhash])},
                          {"Array", quote(do: is_list(unquote(x)))},
                          {"String", quote(do: is_binary(unquote(x)))},
                          {"Regexp", quote(do: is_tuple(unquote(x)) and elem(unquote(x), 0) == :regex)},
@@ -6304,6 +6328,9 @@ defmodule Corundum.Compiler do
             nil -> nil
           end
 
+        {:mhash, m, _} ->
+          :maps.get(unquote(k), m, nil)
+
         _ ->
           Corundum.Builtins.call(unquote(x), :"[]", "[]", unquote(cargs), nil, env())
       end
@@ -6325,6 +6352,12 @@ defmodule Corundum.Compiler do
             nil -> unquote(d)
           end
 
+        {:mhash, m, _} ->
+          case :maps.find(unquote(k), m) do
+            {:ok, v} -> v
+            :error -> unquote(d)
+          end
+
         _ ->
           Corundum.Builtins.call(unquote(x), :fetch, "fetch", unquote(cargs), nil, env())
       end
@@ -6335,6 +6368,7 @@ defmodule Corundum.Compiler do
     quote do
       case unquote(x) do
         {:hash, p} -> List.keymember?(p, unquote(k), 0)
+        {:mhash, m, _} -> is_map_key(m, unquote(k))
         _ -> Corundum.Builtins.call(unquote(x), unquote(String.to_atom(n)), unquote(n), [unquote(k)], nil, env())
       end
     end
@@ -6379,6 +6413,8 @@ defmodule Corundum.Compiler do
       kept = rebound(slow)
       {p, l} = {tmp(), tmp()}
       res = tmp()
+      # (a large hash, Values.mh: the Rack env past its first writes)
+      mm = tmp()
 
       clauses =
         case {name, args} do
@@ -6400,6 +6436,7 @@ defmodule Corundum.Compiler do
 
             quote do
               {:hash, unquote(p)} -> {unquote(look), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {:maps.get(unquote(k), unquote(mm), nil), unquote_splicing(kept)}
 
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_at(unquote(l), unquote(k)), unquote_splicing(kept)}
             end
@@ -6407,6 +6444,7 @@ defmodule Corundum.Compiler do
           {n, []} when n in ["size", "length"] ->
             quote do
               {:hash, unquote(p)} -> {length(unquote(p)), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {map_size(unquote(mm)), unquote_splicing(kept)}
               unquote(l) when is_list(unquote(l)) -> {length(unquote(l)), unquote_splicing(kept)}
             end
 
@@ -6419,18 +6457,26 @@ defmodule Corundum.Compiler do
                    nil -> unquote(d)
                  end, unquote_splicing(kept)}
 
+              {:mhash, unquote(mm), _} ->
+                {case :maps.find(unquote(k), unquote(mm)) do
+                   {:ok, v} -> v
+                   :error -> unquote(d)
+                 end, unquote_splicing(kept)}
+
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_fetch(unquote(l), unquote(k), unquote(d)), unquote_splicing(kept)}
             end
 
           {"empty?", []} ->
             quote do
               {:hash, unquote(p)} -> {unquote(p) == [], unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {map_size(unquote(mm)) == 0, unquote_splicing(kept)}
               unquote(l) when is_list(unquote(l)) -> {unquote(l) == [], unquote_splicing(kept)}
             end
 
           {_, [k]} ->
             quote do
               {:hash, unquote(p)} -> {List.keymember?(unquote(p), unquote(k), 0), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} -> {is_map_key(unquote(mm), unquote(k)), unquote_splicing(kept)}
             end
         end
 
@@ -7034,6 +7080,7 @@ defmodule Corundum.Compiler do
       x when x == nil -> true
       x when is_binary(x) or is_number(x) or is_list(x) or is_boolean(x) -> false
       {k, _} when k in [:sym, :hash] -> false
+      {:mhash, _, _} -> false
     end
   end
 
@@ -7418,18 +7465,22 @@ defmodule Corundum.Compiler do
   # handle: nothing to store back, which skips reading and comparing its state.
   defp holder_q(q), do: quote(do: match?(%Corundum.Obj{ivars: %{__holder__: _}}, unquote(q)))
 
-  # `upd` stores `new` into an ivar of self (rebinding rb_self)
-  defp unless_holder(new, upd) do
+  # `upd` stores `new` into an ivar of self (rebinding rb_self), unless the
+  # call handed back what the ivar holds (`cur`, read again: the same term, a
+  # pointer compare): most calls on a name that mutates somewhere don't change
+  # their receiver (`@broadcasts.any? { … }`), and a put on a holder self is a
+  # process dictionary write, on a value self a new map
+  defp unless_holder(new, cur, upd) do
     if Corundum.Holder.mode() do
       quote do
         rb_self =
           case unquote(new) do
             %Corundum.Obj{ivars: %{__holder__: _}} -> rb_self
-            _ -> (unquote(upd); rb_self)
+            n -> if(n === unquote(cur), do: rb_self, else: (unquote(upd); rb_self))
           end
       end
     else
-      upd
+      quote(do: rb_self = if(unquote(new) === unquote(cur), do: rb_self, else: (unquote(upd); rb_self)))
     end
   end
 

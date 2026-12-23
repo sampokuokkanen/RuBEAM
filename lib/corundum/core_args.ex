@@ -157,6 +157,7 @@ defmodule Corundum.CoreArgs do
   defp is?(v, "Array"), do: is_list(v) or match?(%Obj{ivars: %{__value__: s}} when is_list(s), v)
   defp is?({t, _}, "Hash") when t == :hash, do: true
   defp is?({:dhash, _, _}, "Hash"), do: true
+  defp is?({:mhash, _, _}, "Hash"), do: true
   defp is?(_, _), do: false
 
   defp check_all(args, errors, kw?) do
