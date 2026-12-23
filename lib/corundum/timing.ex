@@ -230,6 +230,19 @@ defmodule Corundum.Timing do
     for {l, rs} <- rows |> Enum.group_by(layer) |> Enum.sort_by(fn {_, rs} -> -Enum.sum(Enum.map(rs, &elem(&1, 2))) end),
         do: IO.puts(:stderr, "[calls] layer #{l}: #{rs |> Enum.map(&elem(&1, 1)) |> Enum.sum()} calls, #{div(rs |> Enum.map(&elem(&1, 2)) |> Enum.sum(), 1000)} ms")
 
+    # CORUNDUM_PROFILE_OVERHEAD_NS=<ns>: what tracing adds to each call,
+    # taken off each function's time. Calibrate it so the total matches the
+    # untraced time: (traced us - untraced us) / calls, for the same work (about
+    # 76 ns on an M-series laptop under OTP 29). Cheap functions then show what
+    # they cost, not what tracing them costs.
+    rows =
+      case System.get_env("CORUNDUM_PROFILE_OVERHEAD_NS") do
+        nil -> rows
+        ns -> for {k, n, us} <- rows, do: {k, n, max(round(us - n * String.to_integer(ns) / 1000), 0)}
+      end
+
+    total = rows |> Enum.map(&elem(&1, 2)) |> Enum.sum()
+
     for {title, i} <- [{"time", 2}, {"count", 1}] do
       IO.puts(:stderr, "[calls] by #{title}: calls, us, share of #{div(total, 1000)} ms")
 

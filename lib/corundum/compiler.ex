@@ -1015,7 +1015,8 @@ defmodule Corundum.Compiler do
             do: target_call(owner.mod, fname(name), owner.methods[name], call_args),
             else: dyn_call(owner.mod, fname(name), call_args)
 
-        quote(do: (%Corundum.Obj{class: c} when c in unquote(Enum.sort(cs)) -> unquote(call)))
+        {pat, guard} = class_in(ctx, cs)
+        quote(do: (unquote(pat) when unquote(guard) -> unquote(call)))
       end)
     end
   end
@@ -4460,10 +4461,11 @@ defmodule Corundum.Compiler do
       own == [] -> test
       true ->
         {k, _} = c(pat, ctx)
+        {opat, guard} = class_in(ctx, own)
 
         quote do
           case unquote(s) do
-            %Corundum.Obj{class: c} when c in unquote(Enum.sort(own)) -> RT.call(env(), unquote(s), unquote(name), [unquote(k)], nil, nil)
+            unquote(opat) when unquote(guard) -> RT.call(env(), unquote(s), unquote(name), [unquote(k)], nil, nil)
             _ -> unquote(test)
           end
         end
@@ -4485,7 +4487,8 @@ defmodule Corundum.Compiler do
          false <- ctx.classes[c][:module?] == true,
          nil <- find_method(ctx, c, "===", :smethods) do
       subs = for {k, _} <- ctx.classes, Enum.any?(chain(ctx, k), &(&1.name == c)), do: k
-      quote(do: match?(%Corundum.Obj{class: k} when k in unquote(Enum.sort(subs)), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
+      {opat, guard} = class_in(ctx, subs)
+      quote(do: match?(unquote(opat) when unquote(guard), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
     else
       _ -> nil
     end
@@ -5876,7 +5879,7 @@ defmodule Corundum.Compiler do
 
           # a subclass overriding it (`valid_options` per association builder): self's own
           if Enum.any?(subclasses(ctx, ctx.class), &match?({_, o} when o.name != owner.name, find_method(ctx, &1, name, :smethods))),
-            do: quote(do: RT.mcall(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout))),
+            do: self_class_dispatch(ctx, name, aq, kw, bq, &quote(do: RT.mcall(env(), rb_self, unquote(name), unquote(&1), unquote(&2), unquote(&3), unquote(m.inout)))),
             else: target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
 
         recv == nil and Map.has_key?(ctx.top, name) ->
@@ -6239,7 +6242,8 @@ defmodule Corundum.Compiler do
       end
       |> Enum.flat_map(fn {owner, cs} ->
         call = target_call(owner.mod, fname(name), owner.methods[name], [r, aq, kw, nil])
-        quote(do: (%Corundum.Obj{class: c} when c in unquote(Enum.sort(cs)) -> elem(unquote(call), 0)))
+        {pat, guard} = class_in(ctx, cs)
+        quote(do: (unquote(pat) when unquote(guard) -> elem(unquote(call), 0)))
       end)
 
     # a core value (no method of its own here: the analysis resolved `name` to
@@ -6580,7 +6584,7 @@ defmodule Corundum.Compiler do
                 end)
 
               if overridden?,
-                do: quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))),
+                do: self_class_dispatch(ctx, name, aq, kw, bq, &quote(do: RT.call(env(), rb_self, unquote(name), unquote(&1), unquote(&2), unquote(&3)))),
                 else: dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
 
             Map.has_key?(ctx.top, name) ->
@@ -6993,6 +6997,101 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # The head of a clause for objects of the classes cs: `%Obj{mod: c} when c in
+  # [modules]`. A guard on class names compares the binaries one by one (about
+  # 6 ns each, all of them on a miss: 250 ns for 40 classes); on module atoms it
+  # is a jump table (3-4 ns whatever the length). A class without a module of
+  # its own keeps the names. {pattern, guard}
+  defp class_in(ctx, cs, extra \\ []) do
+    mods = Enum.map(cs, &(ctx.classes[&1] && ctx.classes[&1].mod))
+    var = Macro.var(:c, __MODULE__)
+
+    {field, vals} =
+      if mods != [] and Enum.all?(mods, &(is_atom(&1) and &1 != nil)),
+        do: {:mod, mods |> Enum.uniq() |> Enum.sort()},
+        else: {:class, Enum.sort(cs)}
+
+    pat = {:%, [], [{:__aliases__, [alias: false], [:Corundum, :Obj]}, {:%{}, [], [{field, var} | extra]}]}
+    {pat, quote(do: unquote(var) in unquote(vals))}
+  end
+
+  # `self.class`, `x.nil?`: a few program classes define these (proxies,
+  # ActiveRecord::Promise), so each call site has a clause for them; any other
+  # receiver gets Object's answer here instead of a dispatch through the
+  # runtime (about 170 ns), unless a method of the name was defined at run
+  # time. Classes below BasicObject only are left to the runtime: they send
+  # these names to method_missing.
+  defp core_fallback(ctx, "class", [], nil, nil) do
+    basic = basic_only(ctx)
+    quote(do: (%Corundum.Obj{class: c} = o when c not in unquote(basic) -> RT.obj_class(env(), o)))
+  end
+
+  defp core_fallback(ctx, "nil?", [], nil, nil) do
+    basic = basic_only(ctx)
+
+    quote do
+      %Corundum.Obj{class: c} = o when c not in unquote(basic) -> RT.obj_nil?(env(), o)
+      x when x == nil -> true
+      x when is_binary(x) or is_number(x) or is_list(x) or is_boolean(x) -> false
+      {k, _} when k in [:sym, :hash] -> false
+    end
+  end
+
+  defp core_fallback(_, _, _, _, _), do: []
+
+  # the program's classes whose superclass chain ends at BasicObject, not Object
+  defp basic_only(ctx) do
+    key = {:corundum_basic_only, ctx.main, map_size(ctx.classes)}
+
+    with nil <- Process.get(key) do
+      l = for {c, _} <- ctx.classes, below_basic_object?(ctx, c, 0), do: c
+      Process.put(key, l)
+      l
+    end
+  end
+
+  defp below_basic_object?(_ctx, _c, 64), do: false
+  defp below_basic_object?(_ctx, "BasicObject", _), do: true
+  defp below_basic_object?(_ctx, "Object", _), do: false
+
+  defp below_basic_object?(ctx, c, d) do
+    case ctx.classes[c] do
+      %{sup: sup} when is_binary(sup) -> below_basic_object?(ctx, sup, d + 1)
+      _ -> false
+    end
+  end
+
+  # `default_logger` from `def self.logger`, which subclasses override: self is
+  # the class or one of its subclasses, each of whose methods is called
+  # directly, as `Post.primary_key` is; a class made at run time
+  # (`Class.new(Base)`) goes through `slow` (RT.call, about 300 ns)
+  defp self_class_dispatch(ctx, name, aq, kw, bq, slow) do
+    groups =
+      subclasses(ctx, ctx.class)
+      |> Enum.flat_map(fn c ->
+        case find_method(ctx, c, name, :smethods) do
+          {_, o} -> [{o.name, c}]
+          _ -> []
+        end
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    if map_size(groups) > 64 do
+      slow.(aq, kw, bq)
+    else
+      {pre, aq, kw, bq} = once(aq, kw, bq)
+
+      clauses =
+        Enum.flat_map(groups, fn {o, cs} ->
+          owner = ctx.classes[o]
+          call = target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
+          quote(do: ({:class, c} when c in unquote(Enum.sort(cs)) -> unquote(call)))
+        end)
+
+      block(pre ++ [{:case, [], [self_var(), [do: clauses ++ quote(do: (_ -> unquote(slow.(aq, kw, bq))))]]}])
+    end
+  end
+
   # A call compiled as several branches (one for each kind of receiver) has its
   # arguments and block evaluated once, before them: {statements, args, kw, block}.
   # Written out in every branch, a block inside a block inside a block was
@@ -7107,8 +7206,10 @@ defmodule Corundum.Compiler do
         inline =
           case {aq, kw, bq, attr_classes(ctx, name)} do
             {[], nil, nil, [_ | _] = cs} ->
+              {pat, guard} = class_in(ctx, cs, ivars: quote(do: iv))
+
               quote do
-                %Corundum.Obj{class: c, ivars: iv} when c in unquote(cs) -> unquote(ivar_read(quote(do: iv), String.to_atom("@" <> name)))
+                unquote(pat) when unquote(guard) -> unquote(ivar_read(quote(do: iv), String.to_atom("@" <> name)))
               end
 
             _ ->
@@ -7140,7 +7241,7 @@ defmodule Corundum.Compiler do
                 rest = if MapSet.member?(ctx.ext_names, name), do: :static_rest, else: :static_rest_plain
                 quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
               end
-            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ other]]}])
+            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ core_fallback(ctx, name, aq, kw, bq) ++ other]]}])
 
           inline != [] ->
             {:case, [], [r, [do: inline ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
@@ -7148,6 +7249,10 @@ defmodule Corundum.Compiler do
           true ->
             generic.(aq, kw, bq)
         end
+
+      name == "class" and aq == [] and kw == nil and bq == nil ->
+        other = quote(do: (_ -> RT.unquote(call_fun(ctx, name))(env(), unquote(r), :class, "class", [], nil, nil)))
+        {:case, [], [r, [do: core_fallback(ctx, name, aq, kw, bq) ++ other]]}
 
       aq == [] and kw == nil and bq == nil and inline_core(name, r) != nil ->
         case inline_core(name, r) do
@@ -7271,9 +7376,11 @@ defmodule Corundum.Compiler do
           {o, val} = {tmp(), tmp()}
           iv = n["name"] |> String.trim_trailing("=") |> then(&String.to_atom("@" <> &1))
 
+          {pat, guard} = class_in(ctx, cs)
+
           quote do
             case unquote(rq) do
-              %Corundum.Obj{class: c} = unquote(o) when c in unquote(cs) ->
+              unquote(pat) = unquote(o) when unquote(guard) ->
                 unquote(val) = unquote(vq)
                 {unquote(val), Corundum.Holder.put(unquote(o), unquote(iv), unquote(val)), :mutated}
 

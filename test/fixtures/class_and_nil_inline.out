@@ -1,0 +1,8 @@
+Foo
+Bar
+[true, false, false, false, false, false, false, false, false, false, :maybe]
+[NilClass, Integer, String, Symbol, Array, Hash, Float, TrueClass, Foo, "promise!", Class, Module]
+:later
+[:base, :a, :a, :base, :d]
+[["b1", 2], ["a3", nil], ["b4", nil]]
+[:own, :a]
