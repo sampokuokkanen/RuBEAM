@@ -1631,6 +1631,8 @@ defmodule Corundum.Interpreter do
       s when is_binary(s) -> s
       # a String subclass's to_s is itself (SafeBuffer)
       %Obj{ivars: %{__value__: s}} when is_binary(s) -> s
+      # (a to_s that doesn't answer a String: Ruby's own for the object)
+      _ when is_struct(v, Obj) -> "#<#{Values.shown_class(v.class)}>"
       _ -> inspect_value(v, env)
     end
   end

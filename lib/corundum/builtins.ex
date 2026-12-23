@@ -408,6 +408,8 @@ defmodule Corundum.Builtins do
   # ===================================================================
 
   def new_builtin("Array", [], nil, _), do: []
+  def new_builtin("Array", [n | _], _, _) when is_integer(n) and n < 0, do: err("ArgumentError", "negative array size")
+  def new_builtin("Array", [n | _], _, _) when is_integer(n) and n >= 0x1000000000000000, do: err("ArgumentError", "array size too big")
   def new_builtin("Array", [n], nil, _) when is_integer(n), do: List.duplicate(nil, n)
   def new_builtin("Array", [n, v], nil, _) when is_integer(n), do: List.duplicate(v, n)
 
@@ -2252,8 +2254,11 @@ defmodule Corundum.Builtins do
   defp arr(a, :uniq, _, [], blk, env), do: Enum.uniq_by(a, &yield1(blk, &1, env))
 
   defp arr(a, :product, _, others, blk, env) do
+    lists = [a | Enum.map(others, &Values.to_list/1)]
+    if blk == nil and Enum.reduce(lists, 1, &(length(&1) * &2)) >= 0x8000000000000000, do: err("RangeError", "too big to product")
+
     combos =
-      Enum.reduce(Enum.reverse([a | Enum.map(others, &Values.to_list/1)]), [[]], fn xs, acc ->
+      Enum.reduce(Enum.reverse(lists), [[]], fn xs, acc ->
         for x <- xs, rest <- acc, do: [x | rest]
       end)
 
@@ -2669,8 +2674,24 @@ defmodule Corundum.Builtins do
   end
 
   defp rng({:range, a, b, ex}, :step, _, [s], blk, env) do
-    xs = Enum.take_while(Stream.iterate(a, &(&1 + s)), &if(ex, do: &1 < b, else: &1 <= b))
-    if blk, do: (Enum.each(xs, &yield1(blk, &1, env)); {:range, a, b, ex}), else: xs
+    if is_number(s) and s == 0, do: err("ArgumentError", "step can't be 0")
+
+    if b == nil and blk == nil,
+      do: err("NotImplementedError", "an endless range's step without a block: enumerators are arrays in Corundum; give it a block, or the range an end")
+
+    down? = is_number(s) and s < 0
+
+    in? = fn x ->
+      cond do
+        b == nil -> true
+        down? -> if(ex, do: x > b, else: x >= b)
+        true -> if(ex, do: x < b, else: x <= b)
+      end
+    end
+
+    # (one at a time to a block, which may end an endless one)
+    xs = Stream.take_while(Stream.iterate(a, &(&1 + s)), in?)
+    if blk, do: (Enum.each(xs, &yield1(blk, &1, env)); {:range, a, b, ex}), else: Enum.to_list(xs)
   end
 
   defp rng({:range, a, b, ex}, :inspect, _, [], _, env),
