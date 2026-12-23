@@ -374,8 +374,12 @@ class Logger
   include Severity
 
   # Logging severity threshold (e.g. <tt>Logger::INFO</tt>).
+  # (Corundum: the override `with_level` sets is per thread (per Fiber in
+  # Ruby), so it is kept in the process, under a key fixed when the logger was
+  # made: on the logger it went to a copy, `ActiveRecord::Base.logger.with_level
+  # { … }`, and the readers of the logger never saw it)
   def level
-    level_override[level_key] || @level
+    (@__corundum_override_key && Thread.current[@__corundum_override_key]) || @level
   end
 
   # Sets the log level; returns +severity+.
@@ -400,15 +404,18 @@ class Logger
   #     logger.debug { "Hello" }
   #   end
   def with_level(severity)
-    prev, level_override[level_key] = level, Severity.coerce(severity)
+    key = @__corundum_override_key
+    prev = level
+    Thread.current[key] = Severity.coerce(severity)
+    # (Corundum: a level of this process's own; which subscribers hear an event
+    # isn't read from, or kept for, every process meanwhile: Native::Notify)
+    __native__(:Notify, :local, :with_level, true)
     begin
       yield
     ensure
-      if prev
-        level_override[level_key] = prev
-      else
-        level_override.delete(level_key)
-      end
+      __native__(:Notify, :local, :with_level, false)
+      # (as Ruby's: the level from before stays as the override)
+      Thread.current[key] = prev
     end
   end
 
@@ -600,6 +607,7 @@ class Logger
     self.formatter = formatter
     @logdev = nil
     @level_override = {}
+    @__corundum_override_key = :"logger_level_override_#{object_id}"
     if logdev && logdev != File::NULL
       @logdev = LogDevice.new(logdev, shift_age: shift_age,
         shift_size: shift_size,

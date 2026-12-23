@@ -147,18 +147,71 @@ module ActiveSupport
   end
 end
 
+# Corundum: Fanout keeps what groups_for worked out (below), until a setting
+# it depends on changes: its own subscriptions here, the rest where they change
+# (logger.after.rb, active_support/logger_thread_safe_level.after.rb,
+# event_reporter.after.rb, …).
+module ActiveSupport
+  module Notifications
+    class Fanout
+      alias_method :__rails_fanout_initialize, :initialize
+
+      def initialize
+        __rails_fanout_initialize
+        @__corundum_heard = Concurrent::Map.new
+      end
+
+      alias_method :__rails_clear_cache, :clear_cache
+
+      def clear_cache(key = nil) # :nodoc:
+        __native__(:Notify, :bump)
+        __rails_clear_cache(key)
+      end
+    end
+  end
+end
+
 # Corundum: groups_for leaves out a subscriber whose event nobody would hear
 # (active_support/structured_event_subscriber.after.rb).
 module ActiveSupport
   module Notifications
     class Fanout
       def groups_for(name) # :nodoc:
+        # (Corundum) kept by name and settings version: working it out asks
+        # every silenceable subscriber, ~10 us an event (Corundum::Native::Notify)
+        return __corundum_heard_groups(name) if __native__(:Notify, :local?)
+
+        version = __native__(:Notify, :version)
+        kept = @__corundum_heard[name]
+        return kept[1] if kept && kept[0] == version
+
+        __native__(:Notify, :begin_answer)
+        groups = __corundum_heard_groups(name)
+        @__corundum_heard[name] = [version, groups] unless __native__(:Notify, :tainted?)
+        groups
+      end
+
+      # Rails' own subscribers, whose silenced? reads only settings that bump
+      # Native::Notify's version or mark the process (a logger's level, the
+      # event reporter's subscribers and debug mode, EXPLAIN collecting)
+      CORUNDUM_KNOWN_SILENCERS = %w[ActiveSupport::LogSubscriber ActiveSupport::StructuredEventSubscriber
+                                    ActionView::StructuredEventSubscriber::Start ActiveRecord::ExplainRegistry::Subscriber].freeze
+
+      def __corundum_known_silencer?(subscription) # :nodoc:
+        subscriber = subscription.respond_to?(:delegate) ? subscription.delegate : subscription
+        subscriber.class.ancestors.any? { |a| CORUNDUM_KNOWN_SILENCERS.include?(a.name) }
+      end
+
+      def __corundum_heard_groups(name) # :nodoc:
         silenceable_groups, groups = @groups_for.compute_if_absent(name) do
           listeners = all_listeners_for(name)
           listeners.partition(&:silenceable).map { |l| group_listeners(l) }
         end
 
         silenceable_groups.each do |group_class, subscriptions|
+          # (Corundum: a subscriber whose silenced? is its own may read anything:
+          # its answer is asked each time, as in Rails)
+          subscriptions.each { |s| __native__(:Notify, :taint) unless __corundum_known_silencer?(s) }
           active = subscriptions.reject { |s| s.silenced?(name) || (s.respond_to?(:__unheard?) && s.__unheard?(name)) }
           next if active.empty?
 

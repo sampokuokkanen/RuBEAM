@@ -110,6 +110,8 @@ defmodule Corundum.Holder do
       PD.delete({:corundum_holder, id})
     end
 
+    Corundum.Native.Notify.bump()
+
     v
   end
 
@@ -192,6 +194,8 @@ defmodule Corundum.Holder do
       :persistent_term.put({:corundum_holder, id}, st)
       PD.delete({:corundum_holder, id})
     end
+
+    Corundum.Native.Notify.bump()
 
     ids = Enum.map(own, &elem(&1, 0))
     for id <- old -- ids, do: :persistent_term.erase({:corundum_holder, id})
