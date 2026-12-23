@@ -10,6 +10,8 @@
 #   design  can't pass under value semantics (one object seen from two places,
 #           methods of a single object, global variables): see README
 #   runner  mspec.rb's doing: it doesn't pass in CRuby either (RUNNER_GAPS=1 BIN=ruby writes runner.txt)
+#   chance  passes now and then (a shuffle that gives the same order): neither is an
+#           error. Written by hand; UPDATE=1 keeps it
 #   fails   to be done; `*` for a file that doesn't compile
 require "fileutils"
 require "open3"
@@ -123,15 +125,15 @@ names.map { |n| n.split("/").first }.uniq.each do |cls|
   mine = now.select { |(file, _), _| file.start_with?("#{cls}/") }
 
   if ENV["UPDATE"]
-    old = known(cls).reject { |(file, _), _| results.key?(file) }
-    File.write(list(cls), old.merge(mine).sort.map { |(file, title), kind| "#{kind}\t#{file}\t#{title}\n" }.join)
+    old = known(cls).select { |(file, _), kind| kind == "chance" || !results.key?(file) }
+    File.write(list(cls), mine.merge(old).sort.map { |(file, title), kind| "#{kind}\t#{file}\t#{title}\n" }.join)
     next
   end
 
   was = known(cls).select { |(file, _), _| results.key?(file) }
   dead = results.keys.to_h { |f| [f, now.key?([f, "*"])] }
   broken = mine.keys - was.keys
-  fixed = (was.keys - mine.keys).reject { |file, title| title != "*" && dead[file] }
+  fixed = (was.keys - mine.keys).reject { |k| was[k] == "chance" || (k[1] != "*" && dead[k[0]]) }
   broken.each { |file, title| puts "BROKEN #{file}: #{title}#{" (#{results[file][1].lines.first&.strip})" if title == "*"}" }
   fixed.each { |file, title| puts "PASSES NOW #{file}: #{title}" }
   clean &&= broken.empty? && fixed.empty?

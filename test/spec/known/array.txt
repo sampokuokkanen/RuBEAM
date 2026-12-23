@@ -480,7 +480,7 @@ fails	array/shuffle	Array#shuffle raises a RangeError if the value is less than 
 fails	array/shuffle	Array#shuffle! matches CRuby with random:
 fails	array/shuffle	Array#shuffle! matches CRuby with srand
 fails	array/shuffle	Array#shuffle! raises a FrozenError on a frozen array
-design	array/shuffle	Array#shuffle! returns the same values, in a usually different order
+chance	array/shuffle	Array#shuffle! returns the same values, in a usually different order
 fails	array/slice	Array#slice is an alias of Array#[]
 design	array/slice	Array#slice! calls to_int on range arguments
 design	array/slice	Array#slice! calls to_int on start and length arguments
