@@ -32,7 +32,6 @@ fails	hash/deconstruct_keys	Hash#deconstruct_keys returns self
 fails	hash/default	Hash#default returns the default value
 fails	hash/default	Hash#default= raises a FrozenError if called on a frozen instance
 design	hash/default_proc	Hash#default_proc= accepts a lambda with an arity of 2
-fails	hash/default_proc	Hash#default_proc= raises a FrozenError if self is frozen
 design	hash/default_proc	Hash#default_proc= raises a TypeError if passed a lambda with an arity other than 2
 fails	hash/default_proc	Hash#default_proc= raises an error if passed stuff not convertible to procs
 fails	hash/default_proc	Hash#default_proc= uses :to_proc on its argument
@@ -192,7 +191,6 @@ fails	hash/to_s	Hash#to_s is an alias of Hash#inspect
 fails	hash/transform_keys	Hash#transform_keys returns a Hash instance, even on subclasses
 fails	hash/transform_keys	Hash#transform_keys when no block is given returns a sized Enumerator
 fails	hash/transform_keys	Hash#transform_keys! on frozen instance keeps pairs and raises a FrozenError
-fails	hash/transform_keys	Hash#transform_keys! on frozen instance raises a FrozenError on an empty hash
 fails	hash/transform_keys	Hash#transform_keys! on frozen instance raises a FrozenError on hash argument
 fails	hash/transform_keys	Hash#transform_keys! on frozen instance when no block is given does not raise an exception
 fails	hash/transform_keys	Hash#transform_keys! returns the processed keys and non evaluated keys if we break from the block
@@ -201,7 +199,6 @@ fails	hash/transform_values	Hash#transform_values retains compare_by_identity fl
 fails	hash/transform_values	Hash#transform_values returns a Hash instance, even on subclasses
 fails	hash/transform_values	Hash#transform_values when no block is given returns a sized Enumerator
 fails	hash/transform_values	Hash#transform_values! on frozen instance keeps pairs and raises a FrozenError
-fails	hash/transform_values	Hash#transform_values! on frozen instance raises a FrozenError on an empty hash
 fails	hash/transform_values	Hash#transform_values! on frozen instance when no block is given does not raise an exception
 fails	hash/transform_values	Hash#transform_values! partially modifies the contents if we broke from the block
 fails	hash/transform_values	Hash#transform_values! when no block is given returns a sized Enumerator
