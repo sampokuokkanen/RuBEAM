@@ -34,6 +34,7 @@ defmodule Corundum.Parser do
       st = %{toks: Lexer.tokenize(src, 1 + off), scopes: [scope(:top)], no_do: false, label: label, sigs: sigs, offset: off}
       {stmts, st} = statements(st)
       unless match?({:eof, _, _, _}, peek(st)), do: fail(st, "unexpected #{describe(peek(st))}")
+      stmts = Corundum.Frozen.mark(stmts, src)
       first = with([h | _] <- stmts, do: h["line"], else: (_ -> 1 + off))
       node("program_node", first, %{"statements" => statements_node(stmts, first)})
     rescue

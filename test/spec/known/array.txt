@@ -306,7 +306,6 @@ fails	array/rindex	Array#rindex returns the first index backwards from the end w
 fails	array/rindex	Array#rindex tolerates increasing an array size during iteration
 design	array/rotate	Array#rotate does not return self
 fails	array/rotate	Array#rotate with an argument n raises a TypeError if not passed an integer-like argument
-fails	array/rotate	Array#rotate! raises a FrozenError on a frozen array
 fails	array/rotate	Array#rotate! with an argument n raises a TypeError if not passed an integer-like argument
 fails	array/sample	Array#sample returns a single value when not passed a count and a Random class is given
 fails	array/sample	Array#sample returns a single value when not passed a count and a Random is given

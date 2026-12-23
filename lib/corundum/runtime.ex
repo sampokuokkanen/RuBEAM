@@ -943,6 +943,10 @@ defmodule Corundum.Runtime do
     out
   end
 
+  @doc "a call that changes a variable's frozen literal (Corundum.Frozen); nil when it was never assigned"
+  def frozen_error(_env, nil, m), do: RubyError.raise!("NoMethodError", "undefined method '#{m}' for nil")
+  def frozen_error(env, x, _m), do: RubyError.raise!("FrozenError", "can't modify frozen #{Corundum.Values.class_of(x)}: #{I.inspect_value(x, env)}")
+
   def kernel(env, name, args, kw, blk) do
     case Builtins.kernel(name, args, kw, blk, env) do
       {:ok, v} -> v

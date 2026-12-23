@@ -770,7 +770,8 @@ defmodule Corundum.Builtins do
     if String.ends_with?(op, "!") do
       n = I.call(recv, String.trim_trailing(op, "!"), args, nil, blk, env)
       # like Ruby, String bangs (and uniq!/compact!/…) return nil when nothing changed
-      unchanged? = n == recv and (is_binary(recv) or op in ~w(uniq! compact! flatten! reject! select! filter!))
+      # (these return self whether they changed it or not)
+      unchanged? = n == recv and ((is_binary(recv) and op not in ~w(reverse! scrub! succ! next! unicode_normalize! encode!)) or op in ~w(uniq! compact! flatten! reject! select! filter!))
       {if(unchanged?, do: nil, else: n), n}
     else
       :none
@@ -1640,6 +1641,15 @@ defmodule Corundum.Builtins do
   end
 
   defp num(0, :"**", _, [b], _, _) when is_integer(b), do: err("ZeroDivisionError", "divided by 0")
+
+  # an exact fraction. (The class is Ruby code, compiled into programs that
+  # have a `**` with an exponent that may be negative: Loader)
+  defp num(a, :"**", _, [b], _, env) when is_integer(a) and is_integer(b) do
+    if is_map_key(env.program.classes, "Rational"),
+      do: I.call({:class, "Rational"}, "__new", [1, Integer.pow(a, -b)], nil, nil, env),
+      else: err("NotImplementedError", "#{a} ** #{b} is a Rational, which this program doesn't mention: write Rational(#{a}) ** #{b}, or #{a}.0 ** #{b} for a Float")
+  end
+
   defp num(a, :"**", _, [b], _, _) when a == 0 and is_number(b) and b < 0, do: :infinity
 
   defp num(a, :"**", _, [b], _, _) when is_number(b) do

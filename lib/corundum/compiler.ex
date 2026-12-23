@@ -3467,6 +3467,12 @@ defmodule Corundum.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => "__corundum_undef", "arguments" => nil}, ctx),
     do: {:__corundum_undef__, ctx}
 
+  # (Corundum.Frozen: a call that changes a frozen literal)
+  defp node("call_node", %{"receiver" => nil, "name" => "__corundum_frozen", "arguments" => %{"arguments" => [x, %{"unescaped" => m}]}}, ctx) do
+    {x, ctx} = c(x, ctx)
+    {quote(do: RT.frozen_error(env(), unquote(x), unquote(m))), ctx}
+  end
+
   defp node("call_node", %{"receiver" => nil, "name" => "__corundum_undef?", "arguments" => %{"arguments" => [x]}}, ctx) do
     {x, ctx} = c(x, ctx)
     {quote(do: unquote(x) === :__corundum_undef__), ctx}

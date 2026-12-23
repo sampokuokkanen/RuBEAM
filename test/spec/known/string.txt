@@ -24,7 +24,6 @@ fails	string/append	String#<< (:<<) with Integer returns a BINARY string if self
 fails	string/append_as_bytes	String#append_bytes accepts variadic String or Integer arguments
 fails	string/append_as_bytes	String#append_bytes allows creating broken strings in UTF8
 fails	string/append_as_bytes	String#append_bytes allows creating broken strings in UTF_32
-fails	string/append_as_bytes	String#append_bytes doesn't allow to mutate frozen strings
 fails	string/append_as_bytes	String#append_bytes never changes the receiver encoding
 fails	string/append_as_bytes	String#append_bytes truncates integers to the least significant byte
 fails	string/append_as_bytes	String#append_bytes wraps negative integers
@@ -123,9 +122,6 @@ fails	string/bytesplice	String#bytesplice raises IndexError when str_index is le
 fails	string/bytesplice	String#bytesplice raises RangeError when range left boundary is less than -bytesize
 fails	string/bytesplice	String#bytesplice raises RangeError when str range left boundary is less than -bytesize
 fails	string/bytesplice	String#bytesplice raises TypeError when integer index is provided without length argument
-fails	string/bytesplice	String#bytesplice raises when string is frozen
-fails	string/bytesplice	String#bytesplice raises when string is frozen and str index/length
-fails	string/bytesplice	String#bytesplice raises when string is frozen and str range
 fails	string/bytesplice	String#bytesplice replaces on an empty string
 fails	string/bytesplice	String#bytesplice replaces on an empty string with str index/length
 fails	string/bytesplice	String#bytesplice replaces on an empty string with str range
@@ -199,7 +195,6 @@ fails	string/chilled_string	*
 design	string/chomp	*
 fails	string/chop	String#chop removes the final carriage return, newline from a non-ASCII String
 design	string/chop	String#chop returns a new string when applied to an empty string
-fails	string/chop	String#chop! raises a FrozenError on a frozen instance that would not be modified
 fails	string/chop	String#chop! removes the final carriage return, newline from a non-ASCII String
 design	string/chr	String#chr returns a copy of self
 fails	string/clear	String#clear preserves its encoding
@@ -252,17 +247,14 @@ fails	string/dedup	String#dedup is an alias of String#-@
 fails	string/delete	String#delete deletes all chars in a sequence
 fails	string/delete	String#delete raises an ArgumentError when the sequence is invalid
 fails	string/delete	String#delete raises an Encoding::CompatibilityError when the encodings are incompatible
-fails	string/delete	String#delete! raises a FrozenError when self is frozen
 fails	string/delete_prefix	String#delete_prefix does not remove partial bytes, only full characters
 design	string/delete_prefix	String#delete_prefix doesn't set $~
 design	string/delete_prefix	String#delete_prefix returns a copy of the string, when the prefix isn't found
 design	string/delete_prefix	String#delete_prefix! doesn't set $~
-fails	string/delete_prefix	String#delete_prefix! raises a FrozenError when self is frozen
 fails	string/delete_suffix	String#delete_suffix does not remove partial bytes, only full characters
 design	string/delete_suffix	String#delete_suffix doesn't set $~
 design	string/delete_suffix	String#delete_suffix returns a copy of the string, when the suffix isn't found
 design	string/delete_suffix	String#delete_suffix! doesn't set $~
-fails	string/delete_suffix	String#delete_suffix! raises a FrozenError when self is frozen
 fails	string/downcase	String#downcase ASCII-only case mapping does not downcase non-ASCII characters
 fails	string/downcase	String#downcase ASCII-only case mapping works with substrings
 fails	string/downcase	String#downcase case folding case folds special characters
@@ -283,7 +275,6 @@ fails	string/downcase	String#downcase! full Unicode case mapping adapted for Lit
 fails	string/downcase	String#downcase! full Unicode case mapping adapted for Turkic languages allows Lithuanian as an extra option
 fails	string/downcase	String#downcase! full Unicode case mapping adapted for Turkic languages does not allow any other additional option
 fails	string/downcase	String#downcase! full Unicode case mapping adapted for Turkic languages downcases characters according to Turkic semantics
-fails	string/downcase	String#downcase! raises a FrozenError when self is frozen
 fails	string/dump	String#dump does not take into account if a string is frozen
 fails	string/dump	String#dump includes .force_encoding(name) if the encoding isn't ASCII compatible
 fails	string/dump	String#dump returns a String in the same encoding as self
@@ -402,7 +393,6 @@ runner	string/equal_value	String#== returns obj == self if obj responds to to_st
 fails	string/force_encoding	String#force_encoding accepts a String as the name of an Encoding
 fails	string/force_encoding	String#force_encoding accepts an Encoding instance
 fails	string/force_encoding	String#force_encoding does not transcode self
-fails	string/force_encoding	String#force_encoding raises a FrozenError if self is frozen
 fails	string/force_encoding	String#force_encoding sets the encoding even if the String contents are invalid in that encoding
 fails	string/force_encoding	String#force_encoding with a special encoding name accepts valid special encoding names
 fails	string/force_encoding	String#force_encoding with a special encoding name defaults to BINARY if special encoding name is not set
@@ -442,11 +432,9 @@ fails	string/gsub	String#gsub with pattern and without replacement and block ret
 fails	string/gsub	String#gsub with pattern and without replacement and block returns an enumerator
 fails	string/gsub	String#gsub! with pattern and Hash returns self with all occurrences of pattern replaced with the value of the corresponding hash key
 fails	string/gsub	String#gsub! with pattern and Hash sets $~ to MatchData of last match and nil when there's none for access from outside
-fails	string/gsub	String#gsub! with pattern and block raises a FrozenError when self is frozen
 fails	string/gsub	String#gsub! with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
 fails	string/gsub	String#gsub! with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub! with pattern and block uses the compatible encoding if they are compatible
-fails	string/gsub	String#gsub! with pattern and replacement raises a FrozenError when self is frozen
 fails	string/gsub	String#gsub! with pattern and without replacement and block returned Enumerator size should return nil
 fails	string/gsub	String#gsub! with pattern and without replacement and block returns an enumerator
 fails	string/hex	String#hex requires that the sign is in front of the 0x if present
@@ -519,7 +507,6 @@ fails	string/ljust	String#ljust with length, padding with width, pattern returns
 fails	string/lstrip	String#lstrip strips leading \0
 fails	string/lstrip	String#lstrip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/lstrip	String#lstrip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
-fails	string/lstrip	String#lstrip! raises a FrozenError on a frozen instance that would not be modified
 fails	string/lstrip	String#lstrip! raises an ArgumentError if the first non-space codepoint is invalid
 fails	string/lstrip	String#lstrip! removes leading NULL bytes and whitespace
 fails	string/match	*
@@ -555,7 +542,6 @@ fails	string/plus	String#+ (:+) when the argument is in an ASCII-incompatible en
 fails	string/plus	String#+ (:+) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
 fails	string/plus	String#+ converts any non-String argument with #to_str
 fails	string/prepend	String#prepend converts the given argument to a String using to_str
-fails	string/prepend	String#prepend raises a FrozenError when self is frozen
 fails	string/prepend	String#prepend raises a TypeError if the given argument can't be converted to a String
 fails	string/prepend	String#prepend works when given a subclass instance
 fails	string/replace	String#replace (:replace) carries over the encoding invalidity
@@ -563,9 +549,6 @@ fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen 
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance when self-replacing
 fails	string/replace	String#replace (:replace) replaces the content of self with other
 fails	string/replace	String#replace (:replace) returns self
-fails	string/reverse	String#reverse! raises a FrozenError on a frozen instance that is modified
-fails	string/reverse	String#reverse! raises a FrozenError on a frozen instance that would not be modified
-fails	string/reverse	String#reverse! reverses self in place and always returns self
 fails	string/rindex	String#rindex with Regexp raises a TypeError when given offset is nil
 fails	string/rindex	String#rindex with Regexp supports \G which matches at the given start offset
 runner	string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
@@ -587,7 +570,6 @@ fails	string/rstrip	String#rstrip returns a copy of self with trailing whitespac
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/rstrip	String#rstrip! modifies self removing trailing NULL bytes and whitespace
-fails	string/rstrip	String#rstrip! raises a FrozenError on a frozen instance that would not be modified
 fails	string/rstrip	String#rstrip! raises an Encoding::CompatibilityError if the last non-space codepoint is invalid
 fails	string/rstrip	String#rstrip! removes trailing NULL bytes and whitespace
 fails	string/scan	String#scan does not raise any errors when passed a multi-byte string
@@ -609,27 +591,20 @@ fails	string/setbyte	String#setbyte modifies the receiver
 fails	string/size	String#size is an alias of String#length
 fails	string/slice	String#slice is an alias of String#[]
 runner	string/slice	String#slice! Range calls to_int on range arguments
-fails	string/slice	String#slice! Range raises a FrozenError on a frozen instance that would not be modified
 fails	string/slice	String#slice! Range returns nil if the given range is out of self
 fails	string/slice	String#slice! Range works with Range subclasses
-fails	string/slice	String#slice! with Regexp raises a FrozenError on a frozen instance that would not be modified
 fails	string/slice	String#slice! with Regexp, index calls #to_int to convert an Object to capture index
-fails	string/slice	String#slice! with Regexp, index raises a FrozenError if self is frozen
 fails	string/slice	String#slice! with Regexp, index returns nil if there is no capture for idx
 fails	string/slice	String#slice! with Regexp, index returns the encoding aware capture for the given index
 fails	string/slice	String#slice! with String doesn't call to_str on its argument
 design	string/slice	String#slice! with String doesn't set $~
-fails	string/slice	String#slice! with String raises a FrozenError if self is frozen
 fails	string/slice	String#slice! with String returns a subclass instance when given a subclass instance
 runner	string/slice	String#slice! with index calls to_int on index
-fails	string/slice	String#slice! with index raises a FrozenError if self is frozen
 runner	string/slice	String#slice! with index, length calls to_int on idx and length
-fails	string/slice	String#slice! with index, length raises a FrozenError if self is frozen
 design	string/split	*
 fails	string/squeeze	String#squeeze raises an ArgumentError when the sequence is invalid
 fails	string/squeeze	String#squeeze raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/squeeze	String#squeeze squeezes all chars in a sequence
-fails	string/squeeze	String#squeeze! raises a FrozenError when self is frozen
 design	string/squeeze	String#squeeze! raises an ArgumentError when the parameter is out of sequence
 fails	string/start_with	String#start_with? (:to_s) checks that we are not matching part of a character
 fails	string/start_with	String#start_with? (:to_s) sets Regexp.last_match if it returns true
@@ -637,8 +612,6 @@ fails	string/start_with	String#start_with? checks we are matching only part of a
 fails	string/strip	String#strip returns a copy of self without leading and trailing NULL bytes and whitespace
 fails	string/strip	String#strip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/strip	String#strip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
-fails	string/strip	String#strip! raises a FrozenError on a frozen instance that is modified
-fails	string/strip	String#strip! raises a FrozenError on a frozen instance that would not be modified
 fails	string/strip	String#strip! removes leading and trailing NULL bytes and whitespace
 fails	string/sub	String#sub with pattern and Hash returns a copy of self with the first occurrence of pattern replaced with the value of the corresponding hash key
 fails	string/sub	String#sub with pattern and Hash sets $~ to MatchData of first match and nil when there's none for access from outside
@@ -658,13 +631,9 @@ fails	string/sub	String#sub with pattern, replacement treats \1 sequences withou
 fails	string/sub	String#sub with pattern, replacement tries to convert pattern to a string using to_str
 fails	string/sub	String#sub! with pattern and Hash returns self with the first occurrence of pattern replaced with the value of the corresponding hash key
 fails	string/sub	String#sub! with pattern and Hash sets $~ to MatchData of first match and nil when there's none for access from outside
-fails	string/sub	String#sub! with pattern and block raises a FrozenError when self is frozen
 fails	string/sub	String#sub! with pattern and block sets $~ for access from the block
-fails	string/sub	String#sub! with pattern, replacement raises a FrozenError when self is frozen
 fails	string/succ	String#succ adds an additional character (just left to the last increased one) if there is a carry and no character left to increase
 fails	string/succ	String#succ increases the next best character if there is a carry for non-alphanumerics
-design	string/succ	String#succ! is equivalent to succ, but modifies self in place (still returns self)
-fails	string/succ	String#succ! raises a FrozenError if self is frozen
 fails	string/sum	String#sum returns sum of the bytes in self if n less or equal to zero
 fails	string/swapcase	String#swapcase does not allow invalid options
 fails	string/swapcase	String#swapcase does not allow the :fold option for upcasing
@@ -740,12 +709,10 @@ fails	string/tr	String#tr raises an ArgumentError when the replacement contains 
 fails	string/tr	String#tr raises an ArgumentError when the source contains a descending range
 fails	string/tr	String#tr raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/tr	String#tr respects backslash for escaping
-fails	string/tr	String#tr! raises a FrozenError if self is frozen
 fails	string/tr_s	String#tr_s raises an ArgumentError when the replacement contains a descending range
 fails	string/tr_s	String#tr_s raises an ArgumentError when the source contains a descending range
 fails	string/tr_s	String#tr_s raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/tr_s	String#tr_s respects backslash for escaping
-fails	string/tr_s	String#tr_s! raises a FrozenError if self is frozen
 fails	string/try_convert	String.try_convert sends #to_str to the argument and raises TypeError if it's not a kind of String
 design	string/uminus	String#-@ deduplicates frozen strings
 fails	string/uminus	String#-@ does not deduplicate a frozen string when it has instance variables
@@ -821,7 +788,6 @@ fails	string/upcase	String#upcase! modifies self in place for full Unicode case 
 fails	string/upcase	String#upcase! modifies self in place for full Unicode case mapping adapted for Turkic languages allows Lithuanian as an extra option
 fails	string/upcase	String#upcase! modifies self in place for full Unicode case mapping adapted for Turkic languages does not allow any other additional option
 fails	string/upcase	String#upcase! modifies self in place for full Unicode case mapping adapted for Turkic languages upcases ASCII characters according to Turkic semantics
-fails	string/upcase	String#upcase! raises a FrozenError when self is frozen
 runner	string/uplus	String#+@ if file has "frozen_string_literal: true" magic comment returns mutable copy of a literal
 fails	string/uplus	String#+@ if file has no frozen_string_literal magic comment returns mutable copy of a literal
 fails	string/uplus	String#+@ returns a mutable String itself
