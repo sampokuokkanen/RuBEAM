@@ -1,0 +1,47 @@
+extended Person
+ANN GREETS X!
+bob greets x
+ANN GREETS Y!
+ANN GREETS Z!ANN GREETS Z!
+[1, 2]
+Person
+true
+false
+true
+true
+true
+[]
+true
+false
+ANN GREETS F!
+bob greets f
+ANN GREETS M!
+bob greets m
+ANN GREETS CLONE!
+ann greets dup
+12
+"dee"
+extended Person
+DEE GREETS BOTH!
+12
+true
+true
+one two -
+one two -
+beep x
+tall tom greets x
+TALL Tom greets X
+hidden shy
+shy
+beep attr
+Shy
+true
+[Tall]
+hs
+true
+false
+lea greets team
+extended Person
+LEA GREETS TEAM!
+tool
+2

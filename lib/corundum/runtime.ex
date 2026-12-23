@@ -781,6 +781,37 @@ defmodule Corundum.Runtime do
 
   def copied(_env, copy, _orig, _hook), do: copy
 
+  @doc "obj with M's methods: of the hidden class made for the two while compiling (Compiler.Extends)"
+  def extended(env, %Obj{class: c} = o, {:class, m}) do
+    hook = Corundum.Compiler.Extends.hook_name(m)
+    name = Corundum.Compiler.Extends.extended_name(c, m)
+
+    cond do
+      # (M's methods are there already, but Ruby calls M.extended each time)
+      Corundum.Values.is_a?(o, m, env.program) ->
+        cond do
+          I.user_method(o, hook, env.program, true) -> run_hook(env, o, hook, [])
+          I.user_method({:class, m}, "extended", env.program, true) -> cant_extend(o, m, "its class includes it, and #{m}.extended can't be run on it")
+          true -> o
+        end
+
+      is_map_key(o.ivars, :__holder__) ->
+        cant_extend(o, m, "its state is shared by its copies, which wouldn't be extended")
+
+      k = env.program.classes[name] ->
+        o = %{o | class: name, mod: k.mod}
+        run_hook(env, o, hook, []) || o
+
+      true ->
+        cant_extend(o, m, "the compiler didn't see that a #{Corundum.Values.shown_class(c)} may get there. Extend it where it's made (`x = #{Corundum.Values.shown_class(c)}.new; x.extend(#{m})`), or include #{m} in a subclass")
+    end
+  end
+
+  def extended(_env, o, m), do: cant_extend(o, Corundum.Values.describe(m), "not a module known while compiling")
+
+  defp cant_extend(o, m, why),
+    do: Corundum.RubyError.raise!("NotImplementedError", "can't extend this #{Corundum.Values.shown_class(o.class)} with #{m}: #{why}")
+
   def copy_super(_env, self, "initialize_copy", _args), do: self
   def copy_super(env, self, _hook, args), do: run_hook(env, self, "initialize_copy", Enum.take(args, 1)) || self
 

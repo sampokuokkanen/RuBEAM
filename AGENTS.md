@@ -54,6 +54,7 @@ and Corundum's own build; changed sources are noticed. `CORUNDUM_NO_CACHE=1` com
 | `CORUNDUM_DEBUG=raise` | every Ruby exception raised, rescued or not, with an Elixir stack |
 | `CORUNDUM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
 | `CORUNDUM_DEBUG_IVAR=@a,@b` | each write of those ivars, by class, and the type it was given (`any`: untyped) |
+| `CORUNDUM_DEBUG_EXTEND=1` | the hidden classes made for `obj.extend(M)` (`Compiler.Extends`) |
 | `CORUNDUM_TIME=1` | time per compilation phase |
 | `CORUNDUM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
 | `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed, with totals by layer |

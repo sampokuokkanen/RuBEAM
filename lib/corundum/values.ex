@@ -243,6 +243,10 @@ defmodule Corundum.Values do
 
   def class_of({:regex, _, _}), do: "Regexp"
   def class_of({:match, _, _, _}), do: "MatchData"
+  @doc "The class Ruby code sees: an extended object's is a hidden subclass, `+C+M` (Compiler.Extends)"
+  def shown_class("+" <> rest), do: rest |> :binary.split("+") |> hd()
+  def shown_class(c), do: c
+
   def class_of({:io, dev}) when is_pid(dev), do: "File"
   def class_of({:io, _}), do: "IO"
 
@@ -418,7 +422,7 @@ defmodule Corundum.Values do
   def describe(false), do: "false"
   def describe({:class, c}), do: "class #{c}"
   def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main:Object"
-  def describe(v), do: "an instance of #{class_of(v)}"
+  def describe(v), do: "an instance of #{shown_class(class_of(v))}"
 
   @doc "The values of `a, *b, c = v` with those for targets after the splat moved before its own."
   def mlhs_order(v, nlefts, nafter) do
