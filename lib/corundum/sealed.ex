@@ -19,7 +19,7 @@ defmodule Corundum.Sealed do
   @sealed %{
             "Integer" => @arith ++ @compare ++ ~w(times upto downto),
             "Float" => ~w(+ - * / %) ++ @compare,
-            "String" => ["+", "each_char", "match?" | @compare],
+            "String" => ["+", "%", "each_char", "match?" | @compare],
             "Symbol" => ~w(== !=),
             "NilClass" => ~w(== !=),
             "TrueClass" => ~w(== !=),

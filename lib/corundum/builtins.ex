@@ -1019,10 +1019,12 @@ defmodule Corundum.Builtins do
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # a method the value doesn't have goes to the class's method_missing
     # (StringInquirer#ab?), when it defines one
-    if Corundum.MethodTables.responds?(Values.class_of(v), name) == false and
-         I.user_method(r, "method_missing", env.program, false) != nil,
-       do: I.call(r, "method_missing", [{:sym, name} | args], nil, blk, env),
-       else: value_result(r, v, name, call(v, name__m, name, args, blk, env)) |> value_copied(r, name, env)
+    # (what the lookup found is called: I.call would look it up again)
+    mm = Corundum.MethodTables.responds?(Values.class_of(v), name) == false && I.user_method(r, "method_missing", env.program, false)
+
+    if mm,
+      do: I.invoke_value(mm, r, [{:sym, name} | args], nil, blk, env),
+      else: value_result(r, v, name, call(v, name__m, name, args, blk, env)) |> value_copied(r, name, env)
   end
 
   def call(%Obj{} = r, name__m, name, args, blk, env), do: obj(r, name__m, name, args, blk, env)
@@ -3031,9 +3033,10 @@ defmodule Corundum.Builtins do
   defp generic(_, :respond_to_missing?, _, [_ | _], _, _), do: false
 
   defp generic(%Obj{} = r, n__m, n, args, blk, env) when n__m != :method_missing do
-    if I.user_method(r, "method_missing", env.program, false),
-      do: I.call(r, "method_missing", [{:sym, n} | args], nil, blk, env),
-      else: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
+    case I.user_method(r, "method_missing", env.program, false) do
+      nil -> err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
+      mm -> I.invoke_value(mm, r, [{:sym, n} | args], nil, blk, env)
+    end
   end
 
   # `super` from a class's own method_missing: the method that was missing
@@ -3047,14 +3050,11 @@ defmodule Corundum.Builtins do
   # format / sprintf (subset)
   # ===================================================================
 
-  @spec_re ~r/%[-+0 #]*\d*(?:\.\d+)?[sdifxXobepcg%]/
-  @spec_parts ~r/^%([-+0 #]*)(\d*)(?:\.(\d+))?(.)$/
-
   # `%{name}` and `%<name>05.2f`, from a hash
   @named_re ~r/%%|%([-+0 #]*\d*)(?:<(\w+)>([-+0 #]*\d*(?:\.\d+)?[a-zA-Z])|\{(\w*)\})/
 
   def format(fmt, [{:hash, _} = h] = args, env) do
-    if Regex.match?(~r/%[-+0 #]*\d*[<{]/, fmt) do
+    if String.contains?(fmt, ["<", "{"]) and Regex.match?(~r/%[-+0 #]*\d*[<{]/, fmt) do
       get = fn name, ref ->
         k = {:sym, name}
         if not I.call(h, "key?", [k], nil, nil, env), do: err("KeyError", "key#{ref} not found")
@@ -3073,23 +3073,77 @@ defmodule Corundum.Builtins do
 
   def format(fmt, args, env), do: format_args(fmt, args, env)
 
-  defp format_args(fmt, args, env) do
-    {out, _} =
-      Regex.split(@spec_re, fmt, include_captures: true)
-      |> Enum.map_reduce(args, fn
-        "%%", rest ->
-          {"%", rest}
+  # (the format is scanned once, as bytes: it was split by a regex and each
+  # piece matched by another, 5.5 us for "Views: %.1fms" (CRuby 0.3), which
+  # every request's log line formats)
+  defp format_args(fmt, args, env), do: fmt_args(fmt, args, env, [])
 
-        tok, rest ->
-          if Regex.match?(@spec_parts, tok) and String.starts_with?(tok, "%") and rest != [] do
-            [v | rest2] = rest
-            {fmt_one(tok, v, env), rest2}
-          else
-            {tok, rest}
-          end
-      end)
+  defp fmt_args(s, args, env, out) do
+    case :binary.match(s, "%") do
+      :nomatch ->
+        IO.iodata_to_binary(Enum.reverse(out, [s]))
 
-    IO.iodata_to_binary(out)
+      {i, 1} ->
+        <<lit::binary-size(^i), rest::binary>> = s
+
+        case fmt_spec(rest) do
+          {:ok, {"", "", nil, "%"}, after_} ->
+            fmt_args(after_, args, env, ["%", lit | out])
+
+          {:ok, {_, _, _, "%"}, _} ->
+            err("ArgumentError", "invalid format character - %")
+
+          {:ok, spec, after_} ->
+            case args do
+              [v | args] -> fmt_args(after_, args, env, [fmt_apply(spec, v, env), lit | out])
+              [] -> err("ArgumentError", "too few arguments")
+            end
+
+          :error ->
+            case rest do
+              <<"%">> -> err("ArgumentError", "incomplete format specifier; use %% (double %) instead")
+              _ -> err("ArgumentError", "malformed format string - " <> String.slice(rest, 0, 2))
+            end
+        end
+    end
+  end
+
+  # `%[-+0 #]*\d*(?:\.\d*)?[sdifxXobepcg%]`, parsed: {flags, width, precision, conversion}
+  defp fmt_spec(<<"%", r::binary>>) do
+    nf = fmt_flags(r, 0)
+    nw = fmt_digits(r, nf)
+
+    {prec, np} =
+      case r do
+        <<_::binary-size(^nw), ".", _::binary>> ->
+          np = fmt_digits(r, nw + 1)
+          {if(np == nw + 1, do: 0, else: String.to_integer(binary_part(r, nw + 1, np - nw - 1))), np}
+
+        _ ->
+          {nil, nw}
+      end
+
+    case r do
+      <<flags::binary-size(^nf), width::binary-size(nw - nf), _::binary-size(np - nw), c, r::binary>> when c in ~c"sdifxXobepcg%" ->
+        {:ok, {flags, width, prec, <<c>>}, r}
+
+      _ ->
+        :error
+    end
+  end
+
+  defp fmt_flags(s, n) do
+    case s do
+      <<_::binary-size(^n), c, _::binary>> when c in ~c"-+0 #" -> fmt_flags(s, n + 1)
+      _ -> n
+    end
+  end
+
+  defp fmt_digits(s, n) do
+    case s do
+      <<_::binary-size(^n), c, _::binary>> when c in ?0..?9 -> fmt_digits(s, n + 1)
+      _ -> n
+    end
   end
 
   # %f rounds the exact value, and an exact half to even (2.25 -> "2.2")
@@ -3100,9 +3154,10 @@ defmodule Corundum.Builtins do
     q = div(n, d)
     r2 = 2 * rem(n, d)
     q = if r2 > d or (r2 == d and rem(q, 2) == 1), do: q + 1, else: q
-    s = q |> Integer.to_string() |> String.pad_leading(p + 1, "0")
-    {i, f} = String.split_at(s, -p)
-    s = if p == 0, do: s, else: i <> "." <> f
+    # (digits: bytes, not graphemes, which String.split_at counts at 0.7 us)
+    s = Integer.to_string(q)
+    s = if byte_size(s) < p + 1, do: :binary.copy("0", p + 1 - byte_size(s)) <> s, else: s
+    s = if p == 0, do: s, else: binary_part(s, 0, byte_size(s) - p) <> "." <> binary_part(s, byte_size(s) - p, p)
     if neg?, do: "-" <> s, else: s
   end
 
@@ -3132,16 +3187,18 @@ defmodule Corundum.Builtins do
   end
 
   defp fmt_one(spec, v, env) do
-    [_, flags, width, prec, conv] = Regex.run(@spec_parts, spec)
-    prec = if prec == "", do: nil, else: String.to_integer(prec)
+    {:ok, parsed, ""} = fmt_spec(spec)
+    fmt_apply(parsed, v, env)
+  end
 
+  defp fmt_apply({flags, width, prec, conv}, v, env) do
     body =
       case conv do
         "s" -> (s = str(v, env); if prec, do: String.slice(s, 0, prec), else: s)
         "p" -> insp(v, env)
         c when c in ["d", "i"] -> Integer.to_string(trunc(v))
         "f" -> fmt_f(v, prec || 6)
-        "e" -> :io_lib.format(~c"~.#{(prec || 6) + 1}e", [v * 1.0]) |> to_string()
+        "e" -> :erlang.float_to_binary(v * 1.0, scientific: prec || 6)
         "x" -> String.downcase(Integer.to_string(trunc(v), 16))
         "X" -> Integer.to_string(trunc(v), 16)
         "c" -> if(is_integer(v), do: <<v::utf8>>, else: String.first(v))
@@ -3150,10 +3207,21 @@ defmodule Corundum.Builtins do
         "b" -> Integer.to_string(trunc(v), 2)
       end
 
-    body = if String.contains?(flags, "+") and is_number(v) and v >= 0, do: "+" <> body, else: body
+    body =
+      cond do
+        flags == "" or not is_number(v) or v < 0 -> body
+        String.contains?(flags, "+") -> "+" <> body
+        String.contains?(flags, " ") -> " " <> body
+        true -> body
+      end
+
     w = if width == "", do: 0, else: String.to_integer(width)
 
     cond do
+      # (padding counts graphemes: none to pad, none counted)
+      w == 0 ->
+        body
+
       String.contains?(flags, "-") ->
         String.pad_trailing(body, w)
 

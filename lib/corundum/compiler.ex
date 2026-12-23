@@ -4928,6 +4928,12 @@ defmodule Corundum.Compiler do
                   if is_binary(unquote(a)) and is_binary(unquote(b)), do: unquote(a) <> unquote(b), else: unquote(slow)
                 end
 
+              # (String#% is sealed: a format, without the 0.3 us of dispatch)
+              "%" ->
+                quote do
+                  if is_binary(unquote(a)), do: Corundum.Builtins.format(unquote(a), RT.fmt_args(unquote(b)), env()), else: unquote(slow)
+                end
+
               o when o in ["<", ">", "<=", ">="] ->
                 quote do
                   if is_binary(unquote(a)) and is_binary(unquote(b)), do: unquote(erl(@cmp_ops[o], a, b)), else: unquote(slow)

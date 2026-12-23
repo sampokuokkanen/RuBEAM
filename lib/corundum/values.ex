@@ -375,6 +375,16 @@ defmodule Corundum.Values do
   # Ruby's Float#to_s: the shortest round-trip digits, in exponent form when the
   # decimal point is more than 15 places right or 4 left ("1.0e+16", "1.0e-05")
   def num_to_s(f) when is_float(f) do
+    # (Erlang's shortest form is Ruby's where Ruby writes no exponent and it
+    # wrote none either: 1.2345, 100.0, -0.5; the general way is 0.8 us)
+    s = :erlang.float_to_binary(f, [:short])
+
+    if abs(f) >= 1.0e-4 and abs(f) < 1.0e15 and :binary.match(s, "e") == :nomatch,
+      do: s,
+      else: num_to_s_digits(f)
+  end
+
+  defp num_to_s_digits(f) do
     {sign, digits, decpt} = float_digits(f)
 
     body =

@@ -479,6 +479,10 @@ defmodule Corundum.Runtime do
   def op(_env, "!=", {:class, _} = a, b), do: a != b
   def op(env, op, a, b), do: call(env, a, op, [b], nil, nil)
 
+  @doc "String#%'s argument: an Array is the list of values, anything else the one value"
+  def fmt_args(b) when is_list(b), do: b
+  def fmt_args(b), do: [b]
+
   # Call of a mutating method name (see Corundum.Mutation): returns
   # {value, new_receiver, [inout args]}. Receivers without such a user method
   # (builtins, classes lacking it) come back unchanged.
@@ -827,6 +831,21 @@ defmodule Corundum.Runtime do
     end
   end
 
+  # (Hash#[] of a plain Hash subclass: a miss asks the class's own `default`)
+  def obj_builtin(env, %Obj{ivars: %{__value__: {:hash, p}}} = r, "[]", [k], nil, _blk) do
+    case List.keyfind(p, k, 0) do
+      {_, v} -> v
+      nil -> hash_default(env, r, k)
+    end
+  end
+
+  def obj_builtin(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = r, "[]", [k], nil, blk) do
+    case List.keyfind(p, k, 0) do
+      {_, v} -> v
+      nil -> Builtins.call(r, "[]", [k], blk, env)
+    end
+  end
+
   def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, wk(args, kw), blk, env)
 
   @doc """
@@ -834,14 +853,62 @@ defmodule Corundum.Runtime do
   (`class Headers < Hash; def []=(k, v) = super(k.downcase, v)`): returns
   `{value, self}`, self updated when the builtin method mutates the value.
   """
-  def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk) do
+  # A sealed read of a plain Hash (no default) from a subclass's method
+  # (`OrderedOptions#[]`: `super(key.to_sym)`), answered here: through
+  # Builtins.mutate and obj_builtin it was 26 runtime calls, 460 ns (CRuby 50).
+  # A miss of `[]` asks the class's own `default`, as Hash#[] does.
+  def value_super(env, %Obj{ivars: %{__value__: {:hash, p}}} = s, name, args, nil, blk)
+      when name in ["[]", "fetch", "key?", "has_key?", "include?", "member?"] and (blk == nil or name != "fetch") do
+    case {name, args} do
+      {"[]", [k]} ->
+        case List.keyfind(p, k, 0) do
+          {_, v} -> {v, s}
+          nil -> {hash_default(env, s, k), s}
+        end
+
+      {"fetch", [k]} ->
+        case List.keyfind(p, k, 0) do
+          {_, v} -> {v, s}
+          nil -> {obj_builtin(env, s, name, args, nil, blk), s}
+        end
+
+      {"fetch", [k, d]} ->
+        case List.keyfind(p, k, 0) do
+          {_, v} -> {v, s}
+          nil -> {d, s}
+        end
+
+      {_, [k]} when name != "[]" and name != "fetch" ->
+        {List.keymember?(p, k, 0), s}
+
+      _ ->
+        value_super_general(env, s, name, args, nil, blk)
+    end
+  end
+
+  # (a Hash with a default, InheritableOptions': a key it has needs no default)
+  def value_super(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = s, "[]", [k], nil, blk) do
+    case List.keyfind(p, k, 0) do
+      {_, v} -> {v, s}
+      nil -> value_super_general(env, s, "[]", [k], nil, blk)
+    end
+  end
+
+  def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk), do: value_super_general(env, s, name, args, kw, blk)
+
+  def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
+
+  # a Hash subclass that defines `default` answers a missing key with it
+  defp hash_default(env, s, k) do
+    if I.user_method(s, "default", env.program, true) != nil, do: I.call(s, "default", [k], nil, nil, env)
+  end
+
+  defp value_super_general(env, s, name, args, kw, blk) do
     case Builtins.mutate(s, name, wk(args, kw), blk, env) do
       :none -> {obj_builtin(env, s, name, args, kw, blk), s}
       {ret, new} -> {ret, new}
     end
   end
-
-  def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   def value_obj(obj, base), do: %{obj | ivars: Map.put(obj.ivars, :__value__, Corundum.Values.empty_value(base))}
 
