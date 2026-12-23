@@ -5685,7 +5685,7 @@ defmodule Corundum.Compiler do
 
           # a subclass overriding it (`valid_options` per association builder): self's own
           if Enum.any?(subclasses(ctx, ctx.class), &match?({_, o} when o.name != owner.name, find_method(ctx, &1, name, :smethods))),
-            do: quote(do: RT.mcall(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout))),
+            do: self_class_dispatch(ctx, name, aq, kw, bq, &quote(do: RT.mcall(env(), rb_self, unquote(name), unquote(&1), unquote(&2), unquote(&3), unquote(m.inout)))),
             else: target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
 
         recv == nil and Map.has_key?(ctx.top, name) ->
@@ -6389,7 +6389,7 @@ defmodule Corundum.Compiler do
                 end)
 
               if overridden?,
-                do: quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))),
+                do: self_class_dispatch(ctx, name, aq, kw, bq, &quote(do: RT.call(env(), rb_self, unquote(name), unquote(&1), unquote(&2), unquote(&3)))),
                 else: dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
 
             Map.has_key?(ctx.top, name) ->
@@ -6802,6 +6802,83 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # `self.class`, `x.nil?`: a few program classes define these (proxies,
+  # ActiveRecord::Promise), so each call site has a clause for them; any other
+  # receiver gets Object's answer here instead of a dispatch through the
+  # runtime (about 170 ns), unless a method of the name was defined at run
+  # time. Classes below BasicObject only are left to the runtime: they send
+  # these names to method_missing.
+  defp core_fallback(ctx, "class", [], nil, nil) do
+    basic = basic_only(ctx)
+    quote(do: (%Corundum.Obj{class: c} = o when c not in unquote(basic) -> RT.obj_class(env(), o)))
+  end
+
+  defp core_fallback(ctx, "nil?", [], nil, nil) do
+    basic = basic_only(ctx)
+
+    quote do
+      %Corundum.Obj{class: c} = o when c not in unquote(basic) -> RT.obj_nil?(env(), o)
+      x when x == nil -> true
+      x when is_binary(x) or is_number(x) or is_list(x) or is_boolean(x) -> false
+      {k, _} when k in [:sym, :hash] -> false
+    end
+  end
+
+  defp core_fallback(_, _, _, _, _), do: []
+
+  # the program's classes whose superclass chain ends at BasicObject, not Object
+  defp basic_only(ctx) do
+    key = {:corundum_basic_only, ctx.main, map_size(ctx.classes)}
+
+    with nil <- Process.get(key) do
+      l = for {c, _} <- ctx.classes, below_basic_object?(ctx, c, 0), do: c
+      Process.put(key, l)
+      l
+    end
+  end
+
+  defp below_basic_object?(_ctx, _c, 64), do: false
+  defp below_basic_object?(_ctx, "BasicObject", _), do: true
+  defp below_basic_object?(_ctx, "Object", _), do: false
+
+  defp below_basic_object?(ctx, c, d) do
+    case ctx.classes[c] do
+      %{sup: sup} when is_binary(sup) -> below_basic_object?(ctx, sup, d + 1)
+      _ -> false
+    end
+  end
+
+  # `default_logger` from `def self.logger`, which subclasses override: self is
+  # the class or one of its subclasses, each of whose methods is called
+  # directly, as `Post.primary_key` is; a class made at run time
+  # (`Class.new(Base)`) goes through `slow` (RT.call, about 300 ns)
+  defp self_class_dispatch(ctx, name, aq, kw, bq, slow) do
+    groups =
+      subclasses(ctx, ctx.class)
+      |> Enum.flat_map(fn c ->
+        case find_method(ctx, c, name, :smethods) do
+          {_, o} -> [{o.name, c}]
+          _ -> []
+        end
+      end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    if map_size(groups) > 64 do
+      slow.(aq, kw, bq)
+    else
+      {pre, aq, kw, bq} = once(aq, kw, bq)
+
+      clauses =
+        Enum.flat_map(groups, fn {o, cs} ->
+          owner = ctx.classes[o]
+          call = target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
+          quote(do: ({:class, c} when c in unquote(Enum.sort(cs)) -> unquote(call)))
+        end)
+
+      block(pre ++ [{:case, [], [self_var(), [do: clauses ++ quote(do: (_ -> unquote(slow.(aq, kw, bq))))]]}])
+    end
+  end
+
   # A call compiled as several branches (one for each kind of receiver) has its
   # arguments and block evaluated once, before them: {statements, args, kw, block}.
   # Written out in every branch, a block inside a block inside a block was
@@ -6949,7 +7026,7 @@ defmodule Corundum.Compiler do
                 rest = if MapSet.member?(ctx.ext_names, name), do: :static_rest, else: :static_rest_plain
                 quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
               end
-            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ other]]}])
+            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ core_fallback(ctx, name, aq, kw, bq) ++ other]]}])
 
           inline != [] ->
             {:case, [], [r, [do: inline ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
@@ -6957,6 +7034,10 @@ defmodule Corundum.Compiler do
           true ->
             generic.(aq, kw, bq)
         end
+
+      name == "class" and aq == [] and kw == nil and bq == nil ->
+        other = quote(do: (_ -> RT.unquote(call_fun(ctx, name))(env(), unquote(r), :class, "class", [], nil, nil)))
+        {:case, [], [r, [do: core_fallback(ctx, name, aq, kw, bq) ++ other]]}
 
       aq == [] and kw == nil and bq == nil and inline_core(name, r) != nil ->
         case inline_core(name, r) do

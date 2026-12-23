@@ -680,6 +680,19 @@ defmodule Corundum.Runtime do
 
   def static_rest(env, r, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 
+  @doc "`o.class` and `o.nil?` of an object whose class defines neither (Compiler.core_fallback)"
+  def obj_class(env, %Obj{class: c} = r) do
+    if is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), "class"),
+      do: call(env, r, :class, "class", [], nil, nil),
+      else: {:class, Values.shown_class(c)}
+  end
+
+  def obj_nil?(env, %Obj{} = r) do
+    if is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), "nil?"),
+      do: call(env, r, :nil?, "nil?", [], nil, nil),
+      else: false
+  end
+
   @doc "static_rest/6 given the name's atom; _plain: no core class has an extension of the name"
   def static_rest(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil do
     if is_map_key(:persistent_term.get({:corundum_dyn_names, env.program.main}, %{}), name),
