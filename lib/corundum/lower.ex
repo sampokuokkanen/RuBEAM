@@ -1150,6 +1150,15 @@ defmodule Corundum.Lower do
     end
   end
 
+  # ActionCable's `identified_by :current_user`: the accessors it would add as it
+  # runs are declared here (it still runs, for the list)
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "identified_by", "arguments" => %{"arguments" => args}} = c, owner) do
+    case literal_strings(args) do
+      names when is_list(names) -> [walk(%{c | "name" => "attr_accessor"}, owner), walk(c, owner)]
+      _ -> [walk(c, owner)]
+    end
+  end
+
   # ActiveSupport's `attr_internal :foo`: accessors over `@_foo` (the default
   # attr_internal_naming_format)
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => args}} = c, owner)
