@@ -23,6 +23,10 @@ defmodule Corundum.MethodTables do
   @enumerator MapSet.new(~w(! != !~ + <=> == === __id__ __send__ all? any? chain chunk chunk_while class clone collect collect_concat compact count cycle define_singleton_method detect display drop drop_while dup each each_cons each_entry each_slice each_with_index each_with_object entries enum_for eql? equal? extend feed filter filter_map find find_all find_index first flat_map freeze frozen? grep grep_v group_by hash include? inject inspect instance_eval instance_exec instance_of? instance_variable_defined? instance_variable_get instance_variable_set instance_variables is_a? itself kind_of? lazy map max max_by member? method methods min min_by minmax minmax_by next next_values nil? none? object_id one? partition peek peek_values private_methods protected_methods public_method public_methods public_send reduce reject remove_instance_variable respond_to? reverse_each rewind select send singleton_class singleton_method singleton_methods size slice_after slice_before slice_when sort sort_by sum take take_while tally tap then to_a to_enum to_h to_s to_set uniq with_index with_object yield_self zip))
 
   @doc "Does an instance of the builtin class respond to name?"
+  @io ~w(puts print write << printf p flush fsync sync sync= binmode binmode? set_encoding tty? isatty closed? fileno
+         gets read each_line path to_path close)
+  @file_only ~w(readline seek pos tell rewind eof? eof size)
+
   def responds?("Enumerable", m), do: MapSet.member?(@enumerable, m)
   def responds?("Array", m), do: MapSet.member?(@array, m)
   def responds?("Hash", m), do: MapSet.member?(@hash, m)
@@ -40,6 +44,8 @@ defmodule Corundum.MethodTables do
   def responds?("Encoding", m), do: MapSet.member?(@encoding, m)
   def responds?("Method", m), do: MapSet.member?(@method, m)
   def responds?("Enumerator", m), do: MapSet.member?(@enumerator, m)
+  # (what Builtins.io/6 has, not all of CRuby's: libraries ask before they call)
+  def responds?(c, m) when c in ["IO", "File"], do: m in @io or (c == "File" and m in @file_only) or public_object?(m)
   def responds?(_, _), do: nil
 
   @core_bangs [@enumerable, @array, @hash, @string, @integer, @float, @symbol, @range, @nilclass, @trueclass, @falseclass,

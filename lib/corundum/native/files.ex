@@ -1,11 +1,35 @@
 defmodule Corundum.Native.Files do
   @moduledoc """
   `File` and `Dir` class methods: path manipulation (pure) and whole-file
-  reads and writes. There are no IO handles: `File.open` isn't supported yet.
+  reads and writes, and the devices `File.open` returns.
   """
   alias Corundum.RubyError
 
-  @doc "An Erlang file device for File.open (binary; Ruby mode string)"
+  # (the values of File::CREAT & co. in values.ex)
+  @append 8
+  @creat 512
+  @trunc 1024
+  @excl 2048
+
+  @doc "An Erlang file device for File.open (binary; Ruby mode string, or File::WRONLY & co.)"
+  def open_device(path, mode) when is_integer(mode) do
+    import Bitwise
+    has = &(band(mode, &1) != 0)
+    there = File.exists?(path)
+    creat = has.(@creat)
+
+    cond do
+      not there and not creat -> errno(:enoent, path)
+      there and creat and has.(@excl) -> errno(:eexist, path)
+      true -> :ok
+    end
+
+    # (Erlang empties a file opened for writing alone, so it's opened for both)
+    access = case band(mode, 3) do 0 -> [:read]; _ -> if(has.(@append), do: [:read, :append], else: [:read, :write]) end
+    if not there or has.(@trunc), do: write!(path, "")
+    device(path, access)
+  end
+
   def open_device(path, mode) do
     m = String.replace(mode, ~r/[bt]|:.*/, "")
 
@@ -22,15 +46,61 @@ defmodule Corundum.Native.Files do
 
     if m == "w+", do: File.write!(path, "")
 
+    device(path, modes)
+  end
+
+  defp device(path, modes) do
     case :file.open(path, [:binary | modes]) do
-      {:ok, dev} -> (Process.put({:corundum_file_path, dev}, path); dev)
-      {:error, :enoent} -> Corundum.RubyError.raise!("Errno::ENOENT", "No such file or directory @ rb_sysopen - #{path}")
-      {:error, :eisdir} -> Corundum.RubyError.raise!("Errno::EISDIR", "Is a directory @ rb_sysopen - #{path}")
-      {:error, :eacces} -> Corundum.RubyError.raise!("Errno::EACCES", "Permission denied @ rb_sysopen - #{path}")
-      {:error, e} -> Corundum.RubyError.raise!("IOError", "#{e}: #{path}")
+      {:ok, dev} -> (:ets.insert(paths(), {dev, path}); send(:persistent_term.get({__MODULE__, :owner}), {:watch, dev}); dev)
+      {:error, e} -> errno(e, path)
     end
   end
 
+  @doc "The path a device was opened with, in any process (nil once it's closed)"
+  def device_path(dev), do: :ets.lookup_element(paths(), dev, 2, nil)
+
+  # open devices' paths, for every process: a logger's file is opened at boot and
+  # written by requests. The table's owner drops each when its device ends.
+  defp paths do
+    :persistent_term.get({__MODULE__, :paths}, nil) ||
+      :global.trans({{__MODULE__, :paths}, self()}, fn ->
+        :persistent_term.get({__MODULE__, :paths}, nil) ||
+          (
+            me = self()
+
+            owner =
+              spawn(fn ->
+                t = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])
+                send(me, {__MODULE__, t})
+                watch(t)
+              end)
+
+            t = receive do: ({__MODULE__, t} -> t)
+            :persistent_term.put({__MODULE__, :owner}, owner)
+            :persistent_term.put({__MODULE__, :paths}, t)
+            t
+          )
+      end)
+  end
+
+  defp watch(t) do
+    receive do
+      {:watch, dev} -> Process.monitor(dev)
+      {:DOWN, _, _, dev, _} -> :ets.delete(t, dev)
+    end
+
+    watch(t)
+  end
+
+  @doc "Bytes to a device as they are (IO.write would turn UTF-8 into Latin-1)"
+  def device_write(dev, data) do
+    case :file.write(dev, data) do
+      :ok -> :ok
+      {:error, :ebadf} -> RubyError.raise!("IOError", "not opened for writing")
+      {:error, e} when e in [:terminated, :einval] -> RubyError.raise!("IOError", "closed stream")
+      {:error, e} -> errno(e, device_path(dev))
+    end
+  end
 
   @doc "File.x / Dir.x: paths may be Pathnames or String subclasses, as Ruby's to_path / to_str take them"
   def call(c, name, args), do: file_call(c, name, Enum.map(args, &path_arg/1))
@@ -65,6 +135,9 @@ defmodule Corundum.Native.Files do
   defp file_call("File", n, [p, data | _]) when n in ["write", "binwrite"], do: (write!(p, data); byte_size(data))
   defp file_call("File", "delete", paths), do: (Enum.each(paths, &File.rm!/1); length(paths))
   defp file_call("File", "unlink", paths), do: call("File", "delete", paths)
+  defp file_call("File", "rename", [a, b]), do: done(:file.rename(a, b), "rb_file_s_rename - (#{a}, #{b})")
+  defp file_call("Dir", "mkdir", [p | _]), do: done(:file.make_dir(p), "dir_s_mkdir - #{p}")
+  defp file_call("Dir", n, [p]) when n in ["rmdir", "delete", "unlink"], do: done(:file.del_dir(p), "dir_s_rmdir - #{p}")
   defp file_call("Dir", "pwd", []), do: File.cwd!()
   defp file_call("Dir", "getwd", []), do: File.cwd!()
   defp file_call("Dir", n, [p]) when n in ["exist?", "exists?"], do: match?({:ok, {:file_info, _, :directory, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
@@ -148,9 +221,15 @@ defmodule Corundum.Native.Files do
 
   defp lines(s), do: s |> String.split(~r/(?<=\n)/) |> Enum.reject(&(&1 == ""))
 
-  defp errno(reason, p) do
+  defp done(:ok, _), do: 0
+  defp done({:error, reason}, at), do: raise_errno(reason, at)
+
+  @doc false
+  def errno(reason, p), do: raise_errno(reason, "rb_sysopen - #{p}")
+
+  defp raise_errno(reason, at) do
     cls = "Errno::" <> (reason |> Atom.to_string() |> String.upcase())
-    text = %{enoent: "No such file or directory", eacces: "Permission denied", eisdir: "Is a directory", enotdir: "Not a directory"}[reason] || "#{reason}"
-    RubyError.raise!(cls, "#{text} @ rb_sysopen - #{p}")
+    text = %{enoent: "No such file or directory", eacces: "Permission denied", eisdir: "Is a directory", enotdir: "Not a directory", eexist: "File exists", enospc: "No space left on device"}[reason] || "#{reason}"
+    RubyError.raise!(cls, "#{text} @ #{at}")
   end
 end

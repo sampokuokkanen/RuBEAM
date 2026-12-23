@@ -220,14 +220,17 @@ defmodule Corundum.Builtins do
 
   defp puts_one(v, env), do: puts_one(:stdio, v, env)
 
-  defp puts_one(dev, [], _env), do: IO.puts(dev, "")
+  defp puts_one(dev, [], _env), do: out(dev, "\n")
   defp puts_one(dev, l, env) when is_list(l), do: Enum.each(List.flatten(l), &puts_one(dev, &1, env))
-  defp puts_one(dev, nil, _env), do: IO.puts(dev, "")
+  defp puts_one(dev, nil, _env), do: out(dev, "\n")
 
   defp puts_one(dev, v, env) do
     s = str(v, env)
-    if String.ends_with?(s, "\n"), do: IO.write(dev, s), else: IO.puts(dev, s)
+    out(dev, if(String.ends_with?(s, "\n"), do: s, else: [s, "\n"]))
   end
+
+  defp out(dev, s) when is_pid(dev), do: Corundum.Native.Files.device_write(dev, s)
+  defp out(dev, s), do: IO.write(dev, s)
 
   defp lines_chomp(s, kw) do
     ls = Regex.split(~r/(?<=\n)/, s, trim: true)
@@ -252,26 +255,27 @@ defmodule Corundum.Builtins do
   defp ascii_downcase(s), do: for(<<c <- s>>, into: "", do: <<if(c in ?A..?Z, do: c + 32, else: c)>>)
 
   # STDOUT / STDERR / STDIN
-  defp io(_io, dev, "puts", [], _, _), do: (IO.puts(dev, ""); nil)
+  defp io(_io, dev, "puts", [], _, _), do: (out(dev, "\n"); nil)
   defp io(_io, dev, "puts", args, _, env), do: (Enum.each(args, &puts_one(dev, &1, env)); nil)
-  defp io(_io, dev, "print", args, _, env), do: (Enum.each(args, &IO.write(dev, str(&1, env))); nil)
+  defp io(_io, dev, "print", args, _, env), do: (Enum.each(args, &out(dev, str(&1, env))); nil)
 
   defp io(_io, dev, "write", args, _, env) do
     ss = Enum.map(args, &str(&1, env))
-    Enum.each(ss, &IO.write(dev, &1))
+    Enum.each(ss, &out(dev, &1))
     Enum.sum(Enum.map(ss, &byte_size/1))
   end
 
-  defp io(io, dev, "<<", [x], _, env), do: (IO.write(dev, str(x, env)); io)
-  defp io(_io, dev, "printf", [f | args], blk, env), do: (IO.write(dev, string(f, :"%", "%", [args], blk, env)); nil)
-  defp io(_io, dev, "p", args, _, env), do: (Enum.each(args, &IO.puts(dev, insp(&1, env))); nil)
+  defp io(io, dev, "<<", [x], _, env), do: (out(dev, str(x, env)); io)
+  defp io(_io, dev, "printf", [f | args], blk, env), do: (out(dev, string(f, :"%", "%", [args], blk, env)); nil)
+  defp io(_io, dev, "p", args, _, env), do: (Enum.each(args, &out(dev, [insp(&1, env), "\n"])); nil)
   defp io(io, _dev, n, _, _, _) when n in ["flush", "fsync"], do: io
   defp io(_io, _dev, n, _, _, _) when n in ["sync", "binmode?"], do: true
   defp io(io, _dev, n, _, _, _) when n in ["sync=", "binmode", "set_encoding"], do: io
   defp io(_io, _dev, n, _, _, _) when n in ["tty?", "isatty"], do: false
-  defp io(_io, _dev, "closed?", _, _, _), do: false
+  defp io(_io, dev, "closed?", _, _, _) when is_atom(dev), do: false
   defp io(_io, dev, "fileno", _, _, _), do: %{stdin: 0, stdio: 1, standard_error: 2}[dev]
   defp io(_io, dev, n, [], _, _) when n in ["inspect", "to_s"], do: "#<IO:<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>>"
+  defp io(_io, dev, n, [], _, _) when is_atom(dev) and n in ["path", "to_path"], do: "<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>"
   defp io(_io, dev, "gets", [], _, _), do: (case IO.gets(dev, "") do s when is_binary(s) -> s; _ -> nil end)
 
   # file devices (File.open)
@@ -311,9 +315,9 @@ defmodule Corundum.Builtins do
     end
   end
 
-  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: PD.get({:corundum_file_path, dev})
-  defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(PD.get({:corundum_file_path, dev})).size
-  defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); PD.delete({:corundum_file_path, dev}); nil)
+  defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["path", "to_path"], do: Corundum.Native.Files.device_path(dev)
+  defp io(_io, dev, "size", [], _, _) when is_pid(dev), do: File.stat!(Corundum.Native.Files.device_path(dev)).size
+  defp io(_io, dev, "close", [], _, _) when is_pid(dev), do: (File.close(dev); nil)
   defp io(_io, dev, "closed?", [], _, _) when is_pid(dev), do: not Process.alive?(dev)
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["inspect", "to_s"], do: "#<File:#{inspect(dev)}>"
 
@@ -1411,7 +1415,7 @@ defmodule Corundum.Builtins do
   # File.open/new: an Erlang file device (a process holding the position), so
   # reads and seeks don't change the Ruby value. With a block it's closed after.
   defp klass("File", n__m, n, [path | rest], blk, env) when n__m in [:open, :new] do
-    mode = case rest do [m | _] when is_binary(m) -> m; _ -> "r" end
+    mode = case rest do [m | _] when is_binary(m) or is_integer(m) -> m; _ -> "r" end
     dev = Corundum.Native.Files.open_device(path, mode)
 
     if blk != nil and n == "open" do
@@ -1419,7 +1423,6 @@ defmodule Corundum.Builtins do
         yield1(blk, {:io, dev}, env)
       after
         File.close(dev)
-        PD.delete({:corundum_file_path, dev})
       end
     else
       {:io, dev}
