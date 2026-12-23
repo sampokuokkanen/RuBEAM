@@ -216,6 +216,23 @@ been done so far is below, by subject. Each entry gives the times of its own day
   block raised (`test/rails/notifications.rb`). Most of what's left is the EventReporter's filters
   and `consumes?` checks (3.2 µs a `notify` against 0.6).
 
+- **Who hears an event, kept.** Before each event, `Fanout#groups_for(name)` asks every
+  silenceable subscriber whether it's silenced, and the structured subscribers whether the event
+  reporter would take what they'd emit (`emitting?`: each reporter subscriber's filter, its log
+  level, the logger's `debug?`): ~10 µs an event, an instrumented query 11.2 µs against CRuby's
+  1.6. The answer is now kept by event name (`shims/patches/active_support/notifications/fanout.after.rb`,
+  `Corundum.Native.Notify`) with a version number, an atomics counter every process reads. Every
+  write that changes something for every process bumps it: class-level state, constants and
+  published holders are written to persistent_term only there, and a logger's level, a subscriber
+  list or a log subscriber's levels live in them. What a process has alone is never read from or
+  kept in the cache while it lasts: a logger's local level (`silence`, `log_at`, `with_level`),
+  `EventReporter#with_debug`, EXPLAIN collecting. An answer that asked an `if:` condition of a log
+  level is worked out each time. An instrumented query takes 4.9 µs, a template's event 2.2 (12.1);
+  `/posts` 560-567 → 508-515 µs, `/posts/3` 459-471 → 411-424, an action rendering plain text
+  189-197 → 161-170 (load average 3.5-15, two runs). `test/rails/ar_event_settings.rb` changes
+  each setting between queries. Only Rails' own subscribers are trusted this way: when a
+  subscriber of the app's own has a `silenced?`, which may read anything, the answer for its
+  events is worked out each time, as before.
 - **Controller config inherits live.** A controller class's config is an InheritableOptions over
   its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
   so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached

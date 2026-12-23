@@ -1486,7 +1486,11 @@ defmodule Corundum.Runtime do
 
   def set_civar(main, {:class, c}, name, v) do
     key = {:corundum_civar, main, c, name}
-    if :persistent_term.get(key, :__unset) !== v, do: :persistent_term.put(key, Corundum.Native.SharedMap.share(v))
+    # (a setting changed for every process: Native.Notify's kept answers may
+    # depend on it, as a logger's level)
+    if :persistent_term.get(key, :__unset) !== v,
+      do: (:persistent_term.put(key, Corundum.Native.SharedMap.share(v)); Corundum.Native.Notify.bump())
+
     v
   end
 
@@ -1699,6 +1703,7 @@ defmodule Corundum.Runtime do
     ikey = {main, :hidx, name}
     if :persistent_term.get(ikey, nil), do: :persistent_term.erase(ikey)
     :persistent_term.put({main, name}, v)
+    Corundum.Native.Notify.bump()
 
     case v do
       {:hash, pairs} when length(pairs) >= @hidx_min -> :persistent_term.put(ikey, :maps.from_list(pairs))
