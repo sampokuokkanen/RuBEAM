@@ -1034,6 +1034,17 @@ been done so far:
 - **Instance variable types** ([above](#instance-variable-types)): a call on an ivar that every
   class it can hold reads compiles to a direct call. 2.6% fewer reductions for `/posts`; most of
   Rails' ivars are set from parameters, which aren't typed yet.
+- **A controller's logging, cheaper.** An action of a railties app logs through four
+  `EventReporter::LogSubscriber`s, each asking its logger's level and the options of its class, and
+  formats its "Completed" line with `String#%`. Measured alone against CRuby (ns, CRuby in brackets):
+  `format("%.1f")` 5,500 → 830 (335): the format is scanned as bytes, not split by one regex and
+  matched by another, and `String#%` is sealed and compiled inline on a String; `Float#to_s`
+  824 → 162 (Erlang's shortest form where it is Ruby's); `super(k)` from a Hash subclass's `[]`
+  (`OrderedOptions#[]`) 463 → 120 (49), read in place and not through the mutating protocol;
+  `method_missing` 460 → 350 (134), the method found is called, not looked up again;
+  `Fiber.current` 320 → 47 (one object a process); `Ractors.store_if_absent` 635 → 104 (54), a
+  read without the Mutex (patch). `PingController.action(:index)` 340 → 296 µs (CRuby 44), load
+  average 4–8; the bench app's `/posts`, which has no log subscribers, is unchanged.
 
 Next: types for parameters and method results, so that more ivars type.
 

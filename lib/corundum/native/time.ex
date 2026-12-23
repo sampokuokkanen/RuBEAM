@@ -13,7 +13,28 @@ defmodule Corundum.Native.Time do
   def now_ns, do: :os.system_time(:nanosecond)
 
   @doc "The local UTC offset (seconds) at epoch second `sec`"
+  # Kept for the 15 minutes of UTC that `sec` is in, for the TZ it was computed
+  # under: a zone's offset changes only at a transition, and those fall on whole
+  # or half local hours of offsets that are multiples of 15 minutes, so on a
+  # quarter hour of UTC too. (Time.now: 1.1 µs, CRuby 0.08; the OS's local time
+  # conversion is 0.4 of it.)
   def local_offset(sec) do
+    window = Integer.floor_div(sec, 900)
+    tz = :os.getenv(~c"TZ")
+
+    case :persistent_term.get({__MODULE__, :offset}, nil) do
+      {^window, ^tz, off} ->
+        off
+
+      _ ->
+        off = local_offset_now(sec)
+        :persistent_term.put({__MODULE__, :offset}, {window, tz, off})
+        off
+    end
+  end
+
+  @doc false
+  def local_offset_now(sec) do
     utc = :calendar.system_time_to_universal_time(sec, :second)
     local = :calendar.universal_time_to_local_time(utc)
     :calendar.datetime_to_gregorian_seconds(local) - :calendar.datetime_to_gregorian_seconds(utc)
