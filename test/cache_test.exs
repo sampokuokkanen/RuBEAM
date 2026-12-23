@@ -140,6 +140,18 @@ defmodule Corundum.CacheTest do
     refute unpacked?(entry)
   end
 
+  test "a string eval'd in several processes of one run is compiled once", %{dir: dir} do
+    write(dir, %{"main.rb" => "class A\nend\n3.times { Thread.new { A.class_eval(\"def x = 7\"); A.new.x }.value }\np A.new.x\n"})
+    System.put_env("CORUNDUM_DEBUG_EVAL", "1")
+
+    try do
+      err = capture_io(:stderr, fn -> assert {"7\n", _} = run(dir) end)
+      assert length(Regex.scan(~r/^\[eval\]/m, err)) == 1
+    after
+      System.delete_env("CORUNDUM_DEBUG_EVAL")
+    end
+  end
+
   test "a route set's module is kept", %{dir: dir} do
     write(dir, %{"main.rb" => "p 1\n"})
     {_, entry} = run(dir)

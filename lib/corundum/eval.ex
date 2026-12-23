@@ -27,6 +27,9 @@ defmodule Corundum.Eval do
   end
 
   defp compile_eval(env, owner, src, file, line, ekey) do
+    if System.get_env("CORUNDUM_DEBUG_EVAL"),
+      do: IO.puts(:stderr, "[eval] #{inspect(owner)} #{file}:#{line} in #{inspect(self())} #{inspect(binary_part(src, 0, min(byte_size(src), 160)))}")
+
     main = env.program.main
 
     ctx =

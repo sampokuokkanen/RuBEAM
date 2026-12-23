@@ -546,7 +546,9 @@ one that changes it 439 µs. CRuby with YJIT takes 78, 158 and 134 µs (load ave
 and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
 error line numbers, and templates added while the server runs. A template outside those
 directories, or `render inline:`, is compiled at run time as Rails does (Erubi, then
-`module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`). An inline template's method
+`module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`), once a run: the module is
+every process's, and the source's hash finds it (`Corundum.Cache`; before, each request compiled its
+templates again, `/posts` 873 ms -> 3.4 ms in an app whose views weren't next to it). An inline template's method
 is never removed: Rails removes it with a finalizer when the template is collected, and a value
 has no identity to be collected on its own (`shims/patches/action_view/template/inline.after.rb`).
 
