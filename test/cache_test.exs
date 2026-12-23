@@ -20,11 +20,45 @@ defmodule Corundum.CacheTest do
   # what's run, and the entry it left
   defp run(dir) do
     out = capture_io(fn -> Corundum.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
-    [entry] = Path.wildcard(Path.join([dir, "cache", "*.cache"]))
-    {out, entry |> File.read!() |> :erlang.binary_to_term()}
+    {out, dir |> last() |> File.read!() |> :erlang.binary_to_term()}
+  end
+
+  defp entries(dir), do: Path.wildcard(Path.join([dir, "cache", "*.cache"]))
+  defp last(dir), do: Enum.find(entries(dir), &String.ends_with?(&1, Corundum.Cache.key({:file, Path.join(dir, "main.rb")}, [dir]) <> ".cache"))
+
+  # as if by another build of Corundum
+  defp as_build(id, fun) do
+    key = Corundum.Cache.key("", [])
+    was = :persistent_term.get(:corundum_build_id)
+    :persistent_term.put(:corundum_build_id, id)
+    assert Corundum.Cache.key("", []) != key
+
+    try do
+      fun.()
+    after
+      :persistent_term.put(:corundum_build_id, was)
+    end
   end
 
   defp units(entry), do: MapSet.new(entry.units, &elem(&1, 0))
+
+  # puts another A in the entry than its source's: what a run that uses it answers
+  defp swap_a(dir, src) do
+    path = last(dir)
+    was = File.read!(Path.join(dir, "a.rb"))
+    e = path |> File.read!() |> :erlang.binary_to_term()
+    cache = System.get_env("CORUNDUM_CACHE_DIR")
+    System.put_env("CORUNDUM_CACHE_DIR", Path.join(dir, "elsewhere"))
+    File.rm_rf!(Path.join(dir, "elsewhere"))
+    write(dir, %{"a.rb" => src})
+    capture_io(fn -> Corundum.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
+    [other] = Path.wildcard(Path.join([dir, "elsewhere", "*.cache"]))
+    System.put_env("CORUNDUM_CACHE_DIR", cache)
+    write(dir, %{"a.rb" => was})
+    a? = fn {m, _} -> String.ends_with?(Atom.to_string(m), ".C_A") end
+    a = other |> File.read!() |> :erlang.binary_to_term() |> Map.fetch!(:beams) |> Enum.find(a?)
+    File.write!(path, :erlang.term_to_binary(%{e | beams: Enum.map(e.beams, &if(a?.(&1), do: a, else: &1))}))
+  end
 
   @a """
   class A
@@ -72,6 +106,76 @@ defmodule Corundum.CacheTest do
     File.rm_rf!(Path.join(dir, "cache"))
     {_, clean} = run(dir)
     assert Map.new(clean.beams) == Map.new(second.beams)
+  end
+
+  test "another build of Corundum takes the classes whose code is the same", %{dir: dir} do
+    write(dir, %{"main.rb" => "require \"a\"\np A.new.pair([[1, 2], 3])\n", "a.rb" => @a})
+    {_, first} = run(dir)
+    as_build("other", fn ->
+      {_, second} = run(dir)
+      assert length(entries(dir)) == 2
+      assert units(first) == units(second)
+      assert Map.new(first.beams) == Map.new(second.beams)
+    end)
+
+    # the class is theirs, not one compiled again
+    swap_a(dir, String.replace(@a, "[a, b, c]", "77"))
+    as_build("other", fn -> swap_a(dir, String.replace(@a, "[a, b, c]", "77")) end)
+
+    as_build("third", fn ->
+      {out, _} = run(dir)
+      assert out == "77\n"
+      # (of the program's entries, the last two builds')
+      assert length(entries(dir)) == 2
+    end)
+  end
+
+  test "a class isn't taken when what Elixir expands in it has changed", %{dir: dir} do
+    write(dir, %{"main.rb" => "require \"a\"\np A.new.pair([[1, 2], 3])\n", "a.rb" => @a})
+    {out, first} = run(dir)
+    swap_a(dir, String.replace(@a, "[a, b, c]", "77"))
+    was = :persistent_term.get(:corundum_expanded)
+    :persistent_term.put(:corundum_expanded, "another struct")
+    on_exit(fn -> :persistent_term.put(:corundum_expanded, was) end)
+
+    as_build("other", fn ->
+      {again, second} = run(dir)
+      assert again == out
+      assert MapSet.disjoint?(units(first), units(second))
+    end)
+  end
+
+  test "another build takes what the boot compiled", %{dir: dir} do
+    write(dir, %{"main.rb" => "class A\n  def base = 40\nend\nA.class_eval(\"def more = base + 2\")\np A.new.more\n"})
+    assert {"42\n", first} = run(dir)
+    [%{unit: unit, beams: beams}] = Map.values(first.evals)
+
+    as_build("other", fn ->
+      assert {"42\n", second} = run(dir)
+      assert Corundum.Cache.eval_unit(second.main, unit) == beams
+      assert Map.values(second.evals) == Map.values(first.evals)
+    end)
+  end
+
+  test "CORUNDUM_SHIMS: the shims there, noticed when edited", %{dir: dir} do
+    shims = Path.join(dir, "shims")
+    forget = fn -> for k <- [{Corundum.Native, :all}, :corundum_build_id], do: :persistent_term.erase(k) end
+    on_exit(fn -> System.delete_env("CORUNDUM_SHIMS"); forget.() end)
+    write(dir, %{"main.rb" => "require \"my_shim\"\np MyShim.x\n"})
+    File.cp_r!(Path.expand("../shims", __DIR__), shims)
+    built_in = Corundum.Cache.key("", [])
+
+    # the build's own, copied: the same build
+    System.put_env("CORUNDUM_SHIMS", shims)
+    forget.()
+    assert Corundum.Cache.key("", []) == built_in
+
+    for x <- [1, 2] do
+      write(shims, %{"my_shim.rb" => "module MyShim\n  def self.x = #{x}\nend\n"})
+      forget.()
+      assert {out, _} = run(dir)
+      assert out == "#{x}\n"
+    end
   end
 
   test "an edit is run, not the old class", %{dir: dir} do

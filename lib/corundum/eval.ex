@@ -12,6 +12,7 @@ defmodule Corundum.Eval do
   """
   alias Corundum.{Compiler, Runtime, RubyError}
 
+  @compiler_options [infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true]
   @visibilities ~w(private protected public)
   @hints ~w(silence_redefinition_of_method private public protected ruby2_keywords module_function)
 
@@ -73,16 +74,25 @@ defmodule Corundum.Eval do
       owner_class = if Map.has_key?(ctx.classes, owner), do: owner
 
       try do
-        quoted = Compiler.compile_fragment(%{ctx | mut: mut}, owner_class, mod, defs)
+        quoted = Compiler.pd_inline(Compiler.compile_fragment(%{ctx | mut: mut}, owner_class, mod, defs))
+        unit = Corundum.Cache.unit(quoted, file, @compiler_options)
+        Process.put({__MODULE__, :unit}, unit)
         opts = Code.compiler_options()
-        Code.compiler_options(infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true)
+        Code.compiler_options(@compiler_options)
 
         try do
           # generated code: warnings (unused temporaries) aren't the program's
           {res, diags} =
             Code.with_diagnostics(fn ->
               try do
-                {:beams, Corundum.Compiler.compile_one(Corundum.Compiler.pd_inline(quoted), file)}
+                case Corundum.Cache.eval_unit(main, unit) do
+                  nil ->
+                    {:beams, Compiler.compile_one(quoted, file)}
+
+                  beams ->
+                    Corundum.Cache.load_beams(beams)
+                    {:beams, beams}
+                end
               rescue
                 e -> {:error, e}
               end
@@ -114,15 +124,15 @@ defmodule Corundum.Eval do
             else: {:owner, name, {:fn, mod, String.to_atom("rb_" <> name), Map.has_key?(mut, name)}}
         end
 
-      finish(main, owner, ekey, Process.delete({__MODULE__, :beams}) || [], entries ++ vis)
+      finish(main, owner, ekey, Process.delete({__MODULE__, :beams}) || [], entries ++ vis, Process.delete({__MODULE__, :unit}))
     else
       finish(main, owner, ekey, [], vis)
     end
   end
 
-  defp finish(main, owner, ekey, beams, entries) do
+  defp finish(main, owner, ekey, beams, entries, unit \\ nil) do
     install(main, owner, entries)
-    Corundum.Cache.eval_compiled(main, ekey, beams, entries)
+    Corundum.Cache.eval_compiled(main, ekey, beams, entries, unit)
     nil
   end
 
