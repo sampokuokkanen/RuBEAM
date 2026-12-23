@@ -202,7 +202,7 @@ defmodule Corundum.Compiler.Types do
 
   def ty(%{"type" => "call_node", "receiver" => l, "name" => op, "arguments" => %{"arguments" => [r]}, "block" => nil}, types, rets)
       when l != nil and (op in @arith or op in @cmp),
-      do: binop_type(op, ty(l, types, rets), ty(r, types, rets))
+      do: if(op == "/" and zero_literal?(r), do: :any, else: binop_type(op, ty(l, types, rets), ty(r, types, rets)))
 
   def ty(%{"type" => "call_node", "receiver" => r, "name" => "-@", "arguments" => nil}, types, rets) when r != nil do
     case ty(r, types, rets) do
@@ -225,6 +225,10 @@ defmodule Corundum.Compiler.Types do
       do: join(ty(List.last(a), types, rets), ty(List.last(b), types, rets))
 
   def ty(_, _, _), do: :any
+
+  # `1 / 0.0`, `0.0 / 0.0` spell Infinity and NaN, which aren't BEAM floats: not compiled as one
+  def zero_literal?(%{"type" => t, "value" => v}) when t in ["float_node", "integer_node"], do: v == 0
+  def zero_literal?(_), do: false
 
   def binop_type(op, a, b) do
     cond do

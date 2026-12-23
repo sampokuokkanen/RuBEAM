@@ -130,6 +130,27 @@ defmodule CorundumTest do
       assert run_err(code) =~ "ImmutableError"
     end
 
+    test "a kept block that changes a local after its call returned is an error" do
+      code = """
+      class T
+        def after(&b) = (@b = b)
+        def fire = @b.call(5)
+      end
+      def run
+        t = T.new
+        x = 0
+        t.after { |v| x = v }
+        t.fire
+        p x
+      end
+      run
+      """
+
+      # (the interpreter refuses it too, as it does any such block)
+      err = capture_io(:stderr, fn -> capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+      assert err =~ "can't change 'x' in a block that runs after the call"
+    end
+
     test "classes can be reopened; a later definition replaces an earlier one, aliases keep the old" do
       assert run(@point <> "class Point\n  def sum = x + y\nend\np Point.new(1, 2).sum") == "3\n"
 

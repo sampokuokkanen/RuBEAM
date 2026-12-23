@@ -104,7 +104,6 @@ fails	array/equal_value	Array#== (:==) handles well recursive arrays
 fails	array/equal_value	Array#== (:==) ignores array class differences
 runner	array/equal_value	Array#== compares with an equivalent Array-like object using #to_ary
 fails	array/equal_value	Array#== returns false if any corresponding elements are not #==
-fails	array/equal_value	Array#== returns true for [NaN] == [NaN] because Array#== first checks with #equal? and NaN.equal?(NaN) is true
 fails	array/equal_value	Array#== returns true if corresponding elements are #==
 runner	array/fetch	Array#fetch gives precedence to the default block over the default argument
 design	array/fetch	Array#fetch passes the original index argument object to the block, not the converted Integer
@@ -357,7 +356,6 @@ fails	array/sort_by	Array#sort_by! raises a FrozenError on a frozen array only d
 fails	array/sort_by	Array#sort_by! raises a FrozenError on an empty frozen array
 fails	array/sort_by	Array#sort_by! returns an Enumerator if not given a block
 fails	array/sort_by	Array#sort_by! returns the specified value when it would break in the given block
-fails	array/sum	Array#sum handles infinite values and NaN
 fails	array/sum	Array#sum uses Kahan's compensated summation algorithm for precise sum of float numbers
 fails	array/take	Array#take raises an ArgumentError when the argument is negative
 fails	array/to_a	Array#to_a does not return subclass instance on Array subclasses

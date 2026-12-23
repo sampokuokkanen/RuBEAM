@@ -224,7 +224,7 @@ defmodule Corundum.Values do
              "Float::EPSILON" => 2.220446049250313e-16, "Float::DIG" => 15, "Float::MANT_DIG" => 53,
              "Float::MAX_10_EXP" => 308, "Float::MIN_10_EXP" => -307, "Float::MAX_EXP" => 1024,
              "Float::MIN_EXP" => -1021, "Float::RADIX" => 2,
-             "Float::INFINITY" => :infinity,
+             "Float::INFINITY" => :infinity, "Float::NAN" => {:nan},
              # the standard streams; the only IO objects (files are File class methods)
              "STDOUT" => {:io, :stdio},
              "STDERR" => {:io, :standard_error},
@@ -256,6 +256,8 @@ defmodule Corundum.Values do
   def class_of(v) when is_float(v), do: "Float"
   # Float::INFINITY and its negation: the BEAM has no infinite floats
   def class_of(v) when v in [:infinity, :neg_infinity], do: "Float"
+  # Float::NAN: a tuple, since compiled `==` compares atoms by identity, and NaN isn't equal to itself
+  def class_of({:nan}), do: "Float"
   def class_of(v) when is_binary(v), do: "String"
   def class_of(nil), do: "NilClass"
   def class_of(true), do: "TrueClass"
