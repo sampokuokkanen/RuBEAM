@@ -23,7 +23,7 @@ defmodule Corundum.Native.Server do
   (used by tests). Returns nil.
   """
   def serve(host, port, handler, opts \\ {:hash, []}) do
-    opts = Map.new(elem(opts, 1), fn {{:sym, k}, v} -> {k, v}; {k, v} -> {k, v} end)
+    opts = Map.new(elem(Corundum.Values.hn(opts), 1), fn {{:sym, k}, v} -> {k, v}; {k, v} -> {k, v} end)
     ip = parse_ip(host)
 
     {:ok, listen} =

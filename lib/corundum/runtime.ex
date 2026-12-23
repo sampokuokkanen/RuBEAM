@@ -57,6 +57,13 @@ defmodule Corundum.Runtime do
     end
   end
 
+  def core_call({:mhash, _, _} = r, ma, name, args, blk, env) do
+    case core_dyn(env, r, name) do
+      nil -> Builtins.call(r, ma, name, args, blk, env)
+      e -> call_dyn(env, r, e, args, nil, blk)
+    end
+  end
+
   def core_call({:hash, _} = r, ma, name, args, blk, env) do
     case core_dyn(env, r, name) do
       nil -> Builtins.hsh_call(r, ma, name, args, blk, env)
@@ -167,6 +174,7 @@ defmodule Corundum.Runtime do
         r == true -> "TrueClass"
         r == false -> "FalseClass"
         is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) in [:hash, :sym] -> if(elem(r, 0) == :hash, do: "Hash", else: "Symbol")
+        is_tuple(r) and tuple_size(r) == 3 and elem(r, 0) == :mhash -> "Hash"
         true -> nil
       end
 
@@ -245,6 +253,12 @@ defmodule Corundum.Runtime do
   def obj_value_mcall({:hash, p} = r, _fun, ma, _, [], nil, nil, pos, _mut?, _env) when ma in [:size, :length], do: {length(p), r, outs(pos, [])}
   def obj_value_mcall({:hash, p} = r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env), do: {p == [], r, outs(pos, [])}
 
+  def obj_value_mcall({:mhash, m, _} = r, _fun, :"[]", _, [k] = args, nil, nil, pos, _mut?, _env),
+    do: {(case m do %{^k => v} -> v; _ -> nil end), r, outs(pos, args)}
+
+  def obj_value_mcall({:mhash, m, _} = r, _fun, ma, _, [k] = args, nil, nil, pos, _mut?, _env) when ma in [:key?, :has_key?, :include?, :member?],
+    do: {is_map_key(m, k), r, outs(pos, args)}
+
   def obj_value_mcall(r, _fun, :"[]", _, [i] = args, nil, nil, pos, _mut?, _env) when is_list(r) and is_integer(i),
     do: {list_at(r, i), r, outs(pos, args)}
 
@@ -261,7 +275,8 @@ defmodule Corundum.Runtime do
   # Hash it doesn't mutate: the core class's own dispatch, as a plain call
   # takes. Builtins.call finds the class first: `xs.any?` 94 -> 22 ns)
   def obj_value_mcall(r, _fun, ma, name, args, kw, blk, pos, false, env)
-      when (is_list(r) or is_binary(r) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :hash)) and
+      when (is_list(r) or is_binary(r) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :hash) or
+              (is_tuple(r) and tuple_size(r) == 3 and elem(r, 0) == :mhash)) and
              ma not in [:send, :public_send, :__send__],
       do: {core_call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
 
@@ -575,6 +590,10 @@ defmodule Corundum.Runtime do
 
   @doc "ENV after a change (`ENV[k] = v`, `ENV.delete(k)`): the difference goes to the OS environment"
   def os_env_write(new), do: os_env_write(os_env(), new)
+
+  # (ENV is a large hash after a write: Values.mh)
+  def os_env_write({:mhash, _, _} = o, n), do: os_env_write(Values.hn(o), n)
+  def os_env_write(o, {:mhash, _, _} = n), do: os_env_write(o, Values.hn(n))
 
   # (against what it was read as: a variable another process sets meanwhile stays)
   def os_env_write({:hash, old}, {:hash, pairs}) do
@@ -1215,6 +1234,7 @@ defmodule Corundum.Runtime do
   defp value_method?(%Obj{ivars: %{__value__: v}}, name) do
     cls = case v do
       {:hash, _} -> "Hash"
+      {:mhash, _, _} -> "Hash"
       # (a Hash with a default proc: InheritableOptions over a parent, every
       # controller's config, whose `config.x = v` went to method_missing as a
       # read and was lost)
@@ -1513,7 +1533,8 @@ defmodule Corundum.Runtime do
   def hash_merge(pairs, {:hash, other}), do: Enum.reduce(other, pairs, fn {k, v}, acc -> Values.h_put(acc, k, v) end)
   # `**options` of a hash with a default, or of a Hash subclass's instance: its entries
   def hash_merge(pairs, {:dhash, other, _}), do: hash_merge(pairs, {:hash, other})
-  def hash_merge(pairs, %Obj{ivars: %{__value__: v}}) when elem(v, 0) in [:hash, :dhash], do: hash_merge(pairs, v)
+  def hash_merge(pairs, {:mhash, _, _} = h), do: hash_merge(pairs, Values.hn(h))
+  def hash_merge(pairs, %Obj{ivars: %{__value__: v}}) when elem(v, 0) in [:hash, :dhash, :mhash], do: hash_merge(pairs, v)
   def hash_merge(pairs, nil), do: pairs
   def hash_merge(_pairs, other), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(other)} into Hash")
 
@@ -1865,6 +1886,7 @@ defmodule Corundum.Runtime do
   def blank?(l) when is_list(l), do: l == []
   def blank?({:hash, p}), do: p == []
   def blank?({:dhash, p, _}), do: p == []
+  def blank?({:mhash, m, _}), do: map_size(m) == 0
   def blank?({:sym, s}), do: s == ""
   def blank?(""), do: true
   def blank?(<<c, _::binary>>) when c > 32 and c < 128, do: false

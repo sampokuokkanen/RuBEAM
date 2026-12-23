@@ -551,8 +551,8 @@ defmodule Corundum.Regexp do
     end
   end
 
-  # (a hash with a default)
-  defp replacement({:rep, {:dhash, _, _} = h}, m, env),
+  # (a hash with a default, or a large one)
+  defp replacement({:rep, {t, _, _} = h}, m, env) when t in [:dhash, :mhash],
     do: Interpreter.to_s(Corundum.Builtins.call(h, :"[]", "[]", [group(m, 0)], nil, env), env)
 
   defp replacement({:rep, rep}, m, _env) when is_binary(rep) do

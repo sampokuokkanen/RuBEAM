@@ -61,6 +61,7 @@ defmodule Corundum.Native.JSON do
 
   defp parse_error(msg), do: RubyError.raise!("JSON::ParserError", msg)
 
+  defp opts({:mhash, _, _} = h), do: opts(Corundum.Values.hn(h))
   defp opts({:hash, pairs}), do: Map.new(pairs, fn {{:sym, k}, v} -> {k, v}; {k, v} -> {k, v} end)
   defp opts(nil), do: %{}
 
@@ -86,6 +87,7 @@ defmodule Corundum.Native.JSON do
   defp enc(l) when is_list(l), do: ["[", Enum.map_intersperse(l, ",", &enc/1), "]"]
   defp enc({:hash, pairs}), do: ["{", Enum.map_intersperse(pairs, ",", fn {k, v} -> [key(k), ":", enc(v)] end), "}"]
   defp enc({:dhash, pairs, _}), do: enc({:hash, pairs})
+  defp enc({:mhash, _, _} = h), do: enc(Corundum.Values.hn(h))
   defp enc(%Obj{class: "JSON::Fragment", ivars: %{"@json": j}}), do: j
   defp enc(other), do: str(inspect(other))
 
@@ -100,6 +102,7 @@ defmodule Corundum.Native.JSON do
   end
 
   defp pretty({:dhash, pairs, _}, d), do: pretty({:hash, pairs}, d)
+  defp pretty({:mhash, _, _} = h, d), do: pretty(Corundum.Values.hn(h), d)
   defp pretty(v, _d), do: enc(v)
 
   defp indent(d), do: String.duplicate("  ", d)

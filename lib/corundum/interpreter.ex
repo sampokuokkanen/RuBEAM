@@ -90,7 +90,8 @@ defmodule Corundum.Interpreter do
           {Values.h_put(acc, kv, vv), env}
 
         %{"type" => "assoc_splat_node", "value" => v}, {acc, env} ->
-          {{:hash, other}, env} = ev(v, env)
+          {h, env} = ev(v, env)
+          {:hash, other} = Values.hn(h)
           {Enum.reduce(other, acc, fn {k, v}, a -> Values.h_put(a, k, v) end), env}
       end)
 

@@ -119,7 +119,7 @@ defmodule Corundum.Compiler.Types do
     do: quote(do: is_tuple(unquote(q)) and tuple_size(unquote(q)) == 2 and elem(unquote(q), 0) == :sym)
 
   def guard(:hash, q, _),
-    do: quote(do: is_tuple(unquote(q)) and tuple_size(unquote(q)) == 2 and elem(unquote(q), 0) == :hash)
+    do: quote(do: is_tuple(unquote(q)) and ((tuple_size(unquote(q)) == 2 and elem(unquote(q), 0) == :hash) or (tuple_size(unquote(q)) == 3 and elem(unquote(q), 0) == :mhash)))
 
   def guard({:class, c}, q, subs) do
     names = subs.(c)

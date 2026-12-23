@@ -80,6 +80,8 @@ defmodule Corundum.Values do
     Integer/Float -> number        String -> binary        nil/true/false -> atoms
     Symbol        -> {:sym, "s"}   (never atoms: the BEAM atom table isn't GC'd)
     Array         -> list          Hash   -> {:hash, [{k, v}, ...]} (insertion ordered)
+                                          or {:mhash, %{k => v}, [k, ...]} (keys newest first),
+                                          for a hash grown past @big by writes (see mh/1)
     Range         -> {:range, first, last, exclusive?}
     Class         -> {:class, "Name"}      Future -> {:future, pid}
     Object        -> %Corundum.Obj{}       Proc   -> %Corundum.Proc{} | {:symproc, name}
@@ -267,6 +269,7 @@ defmodule Corundum.Values do
   def class_of({:encoding, _}), do: "Encoding"
   def class_of({:hash, _}), do: "Hash"
   def class_of({:dhash, _, _}), do: "Hash"
+  def class_of({:mhash, _, _}), do: "Hash"
   def class_of({:enum, _, _}), do: "Enumerator"
   def class_of({:range, _, _, _}), do: "Range"
   def class_of({:class, _}), do: "Class"
@@ -354,6 +357,49 @@ defmodule Corundum.Values do
   end
 
   def h_delete(pairs, k), do: List.keydelete(pairs, k, 0)
+
+  # --- large hashes ---
+  # A pair list costs a scan per read and a copy per write: a Rack env of 60
+  # keys took ~300 ns a read and ~720 ns a write, an Erlang map 53 and 75. A
+  # hash that writes take past @big keys becomes {:mhash, map, keys newest
+  # first}; the keys keep Ruby's insertion order. Only reads and writes by key
+  # are done on it (Builtins, compiled fast paths); everything else takes it
+  # as pairs (hn/1). Keys compare as eql?, Ruby's: 1 and 1.0 are two.
+  @big 24
+  def big, do: @big
+
+  @doc "a large hash as {:hash, pairs}: the form every Hash method takes"
+  def hn({:mhash, m, rev}), do: {:hash, mh_pairs(m, rev)}
+  def hn(h), do: h
+
+  def mh_pairs(m, rev), do: List.foldl(rev, [], fn k, acc -> [{k, :erlang.map_get(k, m)} | acc] end)
+
+  @doc "pairs past @big as a large hash; others as they are"
+  def mh({:hash, p} = h) do
+    if length(p) > @big, do: mh_from(p), else: h
+  end
+
+  def mh(h), do: h
+
+  def mh_from(p) do
+    {m, rev} =
+      List.foldl(p, {%{}, []}, fn {k, v}, {m, rev} ->
+        if is_map_key(m, k), do: {Map.put(m, k, v), rev}, else: {Map.put(m, k, v), [k | rev]}
+      end)
+
+    {:mhash, m, rev}
+  end
+
+  def mh_put({:mhash, m, rev}, k, v) do
+    if is_map_key(m, k), do: {:mhash, Map.put(m, k, v), rev}, else: {:mhash, Map.put(m, k, v), [k | rev]}
+  end
+
+  def mh_delete({:mhash, m, rev} = h, k) do
+    case m do
+      %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), :lists.delete(k, rev)}}
+      _ -> {:error, h}
+    end
+  end
   def h_from_lists(lists), do: Enum.reduce(lists, [], fn [k, v], acc -> h_put(acc, k, v) end)
 
   def to_list(%Corundum.Obj{ivars: %{__value__: v}}), do: to_list(v)
@@ -361,6 +407,7 @@ defmodule Corundum.Values do
   def to_list(nil), do: []
   def to_list({:hash, pairs}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
   def to_list({:dhash, pairs, _}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
+  def to_list({:mhash, _, _} = h), do: to_list(hn(h))
   def to_list({:enum, a, _}), do: a
 
   def to_list({:range, a, b, ex}) when is_integer(a) and is_integer(b) do
