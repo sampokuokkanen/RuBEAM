@@ -1,0 +1,40 @@
+# Not yet
+
+What differs from CRuby or is missing. Limits of one feature are with that feature.
+
+- Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add`
+  returns `self`) changes the copy the first call returned: `builder` gets only the first
+  change, unless it's a holder. Write the calls as separate statements.
+
+- `break` out of a block given to a method whose name may change its receiver ends the call
+  with the receiver as it was before the call: changes the method made before the break are
+  lost for a plain object (a holder keeps them).
+- Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
+  the record, and isn't saved. Assign it: `comment.body += "!"`.
+- `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
+  (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
+- Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).
+- A class that includes a module with a bare `module_function` doesn't get its methods.
+- `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf`,
+  `remove_entry` and `mv`.
+- `a.b << a.b.pop` appends to `a.b` as it was before the `pop`. Take the element first.
+- A block parameter after a nameless splat (`|*, last|`) isn't supported, and raises.
+- The VM keeps every atom, 1,048,576 at most. Compiling ActiveRecord, Action Pack and 50 models and
+  controllers makes 119,000: it was 970,000 before methods shared the names of their temporaries and
+  a tag to throw was made only where something throws it (`Corundum.Fresh`). Running it from the
+  cache takes 60,000, of which a model with its controller is about 60. `CORUNDUM_TIME=1` prints the
+  count.
+- SQLite's error messages don't show the place in the SQL, as CRuby's do.
+- A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
+- `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
+  `@@subscribers ||= []` returned. The subscriptions themselves are made.
+
+Persistent vectors for every `Array` (only vec-mode locals have them) and a map-backed `Hash`, static type errors at compile
+time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
+inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
+an app server that keeps app-object state across requests,
+ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats, more native shims,
+and `Nokogiri::HTML5` (gumbo's spec parser).
+
+`author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
+(`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).

@@ -56,16 +56,23 @@ class StringIO
     if length.nil?
       out = rest > 0 ? @string.byteslice(@pos, rest) : +""
       @pos = @string.bytesize
-      return out
+    elsif rest <= 0
+      out = length.zero? ? +"" : nil
+    else
+      out = @string.byteslice(@pos, length)
+      @pos += out.bytesize
     end
-    return (length.zero? ? +"" : nil) if rest <= 0
-    out = @string.byteslice(@pos, length)
-    @pos += out.bytesize
+    outbuf.replace(out || "") if outbuf
     out
   end
 
-  def read_nonblock(length, outbuf = nil, opts = nil) = read(length)
-  def readpartial(length, outbuf = nil) = read(length) || raise(EOFError, "end of file reached")
+  def read_nonblock(length, outbuf = nil, opts = nil) = readpartial(length, outbuf)
+
+  def readpartial(length, outbuf = nil)
+    out = read(length)
+    outbuf.replace(out || "") if outbuf
+    out || raise(EOFError, "end of file reached")
+  end
 
   def getc
     return nil if eof?

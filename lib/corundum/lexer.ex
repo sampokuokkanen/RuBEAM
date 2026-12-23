@@ -318,12 +318,19 @@ defmodule Corundum.Lexer do
     # `"limit=": v` — a quoted hash key / keyword label
     plain = Enum.all?(parts, &match?({:s, _}, &1))
 
-    if plain and label?(rest, st) do
-      name = Enum.map_join(parts, fn {:s, s} -> s end)
-      lex(drop1(rest), %{emit(st, :label, name, line0) | line: line})
-    else
-      st = emit(st, :str, {parts, mode == :dq}, line0)
-      lex(rest, %{st | line: line})
+    cond do
+      not label?(rest, st) ->
+        st = emit(st, :str, {parts, mode == :dq}, line0)
+        lex(rest, %{st | line: line})
+
+      plain ->
+        name = Enum.map_join(parts, fn {:s, s} -> s end)
+        lex(drop1(rest), %{emit(st, :label, name, line0) | line: line})
+
+      # `"#{name}_blob": v` is `:"#{name}_blob" => v`
+      true ->
+        st = %{emit(st, :dsym, parts, line0) | line: line}
+        lex(drop1(rest), emit(st, :op, "=>"))
     end
   end
 
@@ -498,7 +505,11 @@ defmodule Corundum.Lexer do
       ?t -> {"\t", rest, line}
       ?s -> {" ", rest, line}
       ?r -> {"\r", rest, line}
-      ?0 -> {<<0>>, rest, line}
+      # up to three octal digits: "\0", "\033", "\211"
+      _ when c in ?0..?7 ->
+        {more, _} = take_while(binary_part(rest, 0, min(2, byte_size(rest))), &(&1 in ?0..?7))
+        {<<String.to_integer(<<c>> <> more, 8)>>, binary_part(rest, byte_size(more), byte_size(rest) - byte_size(more)), line}
+
       ?e -> {<<27>>, rest, line}
       ?a -> {<<7>>, rest, line}
       ?b -> {<<8>>, rest, line}

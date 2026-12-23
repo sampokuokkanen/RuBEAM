@@ -3,9 +3,9 @@
 # written, as with any argument a method changes.
 class IO
   def self.copy_stream(src, dst, length = nil, offset = nil)
-    return File.open(src.to_s, "rb") { |f| IO.copy_stream(f, dst, length, offset) } if src.is_a?(String) || src.is_a?(Pathname)
+    return File.open(src.to_s, "rb") { |f| IO.copy_stream(f, dst, length, offset) } if src.is_a?(String) || (defined?(Pathname) && src.is_a?(Pathname))
 
-    if dst.is_a?(String) || dst.is_a?(Pathname)
+    if dst.is_a?(String) || (defined?(Pathname) && dst.is_a?(Pathname))
       out = File.open(dst.to_s, "wb")
       begin
         return __copy_stream(src, out, length, offset)

@@ -283,6 +283,9 @@ defmodule Corundum.Builtins do
   defp io(_io, dev, "gets", [], _, _), do: (case IO.gets(dev, "") do s when is_binary(s) -> s; _ -> nil end)
 
   # file devices (File.open)
+  defp io(_io, _dev, "read", [_, buf], _, _) when buf != nil,
+    do: err("NotImplementedError", "File#read can't fill a buffer here: use what it returns (`while chunk = file.read(n)`)")
+
   defp io(_io, dev, "read", [n | _], _, _) when is_pid(dev) and is_integer(n) do
     case IO.binread(dev, n) do
       data when is_binary(data) -> data
@@ -1356,6 +1359,19 @@ defmodule Corundum.Builtins do
     if Enum.all?(wanted, has?),
       do: nil,
       else: err("NotImplementedError", "#{n} at run time (#{c}: #{Enum.join(wanted, ", ")}): declare it in the class's body (a patch, for a library)")
+  end
+
+  # `prepend M` at run time: nothing to do for a module without methods (a patch
+  # can empty one and put its methods in the class)
+  defp klass(c, :prepend, _, [_ | _] = mods, nil, env) do
+    empty? = fn
+      {:class, m} when is_binary(m) -> match?(%{methods: ms} when map_size(ms) == 0, env.program.classes[m])
+      _ -> false
+    end
+
+    if Enum.all?(mods, empty?),
+      do: {:class, c},
+      else: err("NotImplementedError", "prepend at run time (#{c}: #{inspect(mods)}): prepend it in the class's body (a patch, for a library)")
   end
 
   # `extend M` at run time: done already if the class has M's methods as its

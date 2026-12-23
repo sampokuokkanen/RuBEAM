@@ -1293,12 +1293,16 @@ defmodule Corundum.Lower do
     case literal_name(hd((c["arguments"] && c["arguments"]["arguments"]) || [nil])) do
       {:ok, target} ->
         recv = if target == "class", do: "self.class", else: target
+        options = for %{"type" => "keyword_hash_node", "elements" => es} <- c["arguments"]["arguments"], %{"key" => %{"unescaped" => k}, "value" => v} <- es, do: {k, v["type"]}
+        allow_nil = if {"allow_nil", "true_node"} in options, do: "elsif target.nil?\n    nil"
 
         generated(
           """
           def method_missing(name, *args, **kw, &blk)
-            if #{recv}.respond_to?(name)
-              #{recv}.public_send(name, *args, **kw, &blk)
+            target = #{recv}
+            if target.respond_to?(name)
+              target.public_send(name, *args, **kw, &blk)
+            #{allow_nil}
             else
               raise NoMethodError.new("undefined method '\#{name}' for an instance of \#{self.class}", name)
             end

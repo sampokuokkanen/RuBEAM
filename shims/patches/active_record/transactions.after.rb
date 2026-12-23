@@ -1,9 +1,8 @@
 
-# Corundum: a transaction has copies of the records saved in it, so it can't
-# change the callers' ones when it ends (see ConnectionAdapters::Transaction).
-# A record that began the transaction it's saved in is brought up to date right
-# after; one saved in a `transaction do … end` around it remembers which, and
-# reads the outcome there.
+# Corundum: a transaction keeps only the records with transactional callbacks
+# (see ConnectionAdapters::Transaction). Another that began the transaction it's
+# saved in is brought up to date right after; one saved in a
+# `transaction do … end` around it remembers which, and reads the outcome there.
 module ActiveRecord
   module Transactions
     def with_transaction_returning_status
@@ -17,11 +16,12 @@ module ActiveRecord
           implicit_persistence_transaction(connection) do
             transaction = connection.current_transaction
             settle_transaction_record_state
+            # (before the save, as in Rails: before the records it saves with it)
+            connection.add_transaction_record(self) if callbacks
             remember_transaction_record_state
             @_start_transaction_state = @_start_transaction_state.merge(transaction: transaction)
 
             status = yield
-            connection.add_transaction_record(self) if callbacks
             # (not `raise Rollback`: what the failed save left here, as its
             # errors, would be lost)
             transaction.rollback_only! if began && !status
@@ -29,8 +29,8 @@ module ActiveRecord
 
           rolled_back = transaction.state&.rolledback?
           if began
-            if callbacks && (done = transaction.finished_record) && done.class == self.class
-              done.instance_variables.each { |n| instance_variable_set(n, done.instance_variable_get(n)) }
+            if callbacks && transaction.records
+              # the transaction did, with the callbacks
             elsif rolled_back
               rolledback!(force_restore_state: true, should_run_callbacks: false)
             else
@@ -67,5 +67,29 @@ module ActiveRecord
         end
         @_start_transaction_state = nil
       end
+  end
+end
+
+# `after_create_commit` and the others put the options in the arguments first
+# and add the condition for `on: :create` to them after: the arguments had a
+# copy, without it, and the callback ran for every action. Here it's added
+# first. (`set_callback(:commit, :after, on: …)`, called directly, does the same
+# and still loses it: use after_commit.)
+module ActiveRecord
+  module Transactions
+    module ClassMethods
+      def set_options_for_callbacks!(position, args, enforced_options = {})
+        options = args.extract_options!
+        options = options.merge(enforced_options, enforced_prepend_option(position, options))
+
+        if options[:on]
+          fire_on = Array(options[:on]).freeze
+          assert_valid_transaction_action(fire_on)
+          options[:if] = [-> { transaction_include_any_action?(fire_on) }, *options[:if]]
+        end
+
+        args << options
+      end
+    end
   end
 end

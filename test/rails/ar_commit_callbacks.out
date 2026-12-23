@@ -1,0 +1,27 @@
+created
+{"x" => true}
+--- found again
+false
+updated
+cond n=false m=false
+--- belongs_to
+--- new through belongs_to
+created
+--- change
+updated
+cond n=true m=false
+update commit
+--- order
+C commit
+created
+true
+true
+--- a transaction
+in
+created
+--- rolled back
+4
+true
+true
+created
+"later"

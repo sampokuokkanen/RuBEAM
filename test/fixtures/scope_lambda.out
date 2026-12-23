@@ -1,0 +1,5 @@
+rel {name: :x}
+rel {name: :y}
+rel {name: :z}
+base {name: :x}
+base {name: :y}

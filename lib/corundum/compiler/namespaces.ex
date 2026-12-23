@@ -220,6 +220,8 @@ defmodule Corundum.Compiler.Namespaces do
   # as no method is defined twice: the program is still closed (every reopening is
   # known at compile time), there is just no monkey patching.
   defp merge_classes(nodes) do
+    names = for %{"type" => "class_node", "name" => n} <- nodes, into: MapSet.new(), do: n
+
     {out, _} =
       Enum.reduce(nodes, {[], %{}}, fn
         %{"type" => "class_node", "name" => name} = c, {out, seen} when not is_map_key(c, "__module") ->
@@ -242,7 +244,7 @@ defmodule Corundum.Compiler.Namespaces do
 
               sup = superclass_name(prev) || superclass_name(c)
 
-              if superclass_name(prev) && superclass_name(c) && superclass_name(prev) != superclass_name(c),
+              if superclass_name(prev) && superclass_name(c) && full_superclass(prev, names) != full_superclass(c, names),
                 do: raise(Unsupported, message: "superclass mismatch for class #{name}", line: c["line"])
 
               merged =
@@ -265,6 +267,16 @@ defmodule Corundum.Compiler.Namespaces do
 
   defp body_of(%{"body" => %{"body" => b}}) when is_list(b), do: b
   defp body_of(_), do: []
+  # `class Blob < Record` inside ActiveStorage is `class ActiveStorage::Blob <
+  # ActiveStorage::Record`: the name as its scopes find it
+  defp full_superclass(c, names) do
+    name = superclass_name(c)
+
+    if String.starts_with?(name, "::"),
+      do: String.trim_leading(name, "::"),
+      else: Enum.find_value(tl(c["__lex"] || [nil]), name, &if(MapSet.member?(names, &1 <> "::" <> name), do: &1 <> "::" <> name))
+  end
+
   defp superclass_name(%{"superclass" => nil}), do: nil
   defp superclass_name(%{"superclass" => sc}), do: path_name(sc)
   defp superclass_name(_), do: nil

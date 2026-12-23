@@ -1,8 +1,7 @@
 # Corundum: shared, changing state behind a handle (see Corundum::Holder).
 #
-# The records in a transaction are copies of the callers' ones, added after
-# each save. The latest version of each runs the callbacks; the record being
-# saved takes its state from there (see Transactions#with_transaction_returning_status).
+# The records in a transaction run their callbacks as it ends, each once
+# (see Transactions#with_transaction_returning_status).
 require "corundum/holder"
 
 module ActiveRecord
@@ -31,9 +30,6 @@ module ActiveRecord
       # roll back when the block ends, without an exception
       def rollback_only! = @rollback_only = true
       def rollback_only? = @rollback_only
-
-      # the last record added, as its callbacks left it
-      def finished_record = @records&.last
 
       def before_commit_records
         if @run_commit_callbacks
@@ -64,7 +60,7 @@ module ActiveRecord
       end
 
       private
-        # each record once, where its last version was added (the rules are
+        # each record once, where it was first added (the rules are
         # prepare_instances_to_run_callbacks_on's)
         def latest_records
           latest = []
@@ -75,9 +71,10 @@ module ActiveRecord
               next if earlier.destroyed? && !record.destroyed?
 
               record._new_record_before_last_commit = true if earlier._new_record_before_last_commit
-              latest.delete_at(i)
+              latest[i] = record
+            else
+              latest << record
             end
-            latest << record
           end
           latest
         end

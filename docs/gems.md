@@ -1,0 +1,166 @@
+# Rack, gems and native shims
+
+Gems that run unmodified, and the ones with C extensions that are replaced.
+
+- [Rack and the HTTP server](#rack-and-the-http-server)
+- [Native shims: gems with C extensions](#native-shims-gems-with-c-extensions)
+- [Nokogiri](#nokogiri)
+- [A real gem: `text` 1.3.1](#a-real-gem-text-131)
+- [A real gem: `diff-lcs` 1.6.2](#a-real-gem-diff-lcs-162)
+
+## Rack and the HTTP server
+
+Rack 3.2 runs **unmodified** from the installed gem: `Rack::Builder` (`use`/`map`/`run`, via
+`instance_eval`), `URLMap`, `Request` (`params`, `GET`/`POST`, nested query parsing, cookies),
+`Response`, `MockRequest`, `Utils` and middleware such as `ContentLength`
+(`test/fixtures/rack_app.rb`, output identical to CRuby). One file of Rack is patched
+(`shims/patches/rack/response.after.rb`: `Response#write` appended through a bound `Method`).
+
+```
+corundum serve [config.ru] [-p 9292] [-o 0.0.0.0]
+```
+
+`serve` turns `config.ru` into a `Rack::Builder` block at compile time (no `eval`) and runs it on
+`Corundum::Server` (`require "corundum/server"`; also `Rackup::Handler::Corundum`). The server is
+pure OTP (`lib/corundum/native/server.ex`): a `gen_tcp` acceptor per scheduler, a BEAM process per
+connection, HTTP/1.1 keep-alive (and HTTP/1.0's `Connection: keep-alive`, answered in kind, as `ab -k` needs) and chunked request bodies, parsed by the VM's `http_bin` packet
+mode. Because values are immutable, connections share nothing and need no locks. Each request runs
+the app on its own copy, so state an app object keeps in ivars **doesn't carry over between
+requests**. Constants and class-level state do.
+
+`wrk -t4 -c64` on an M1 Pro, against the same `config.ru` (Builder + `map` + `ContentLength` +
+`Rack::Request#params`):
+
+| | req/s | avg latency |
+|---|---|---|
+| Corundum (`corundum serve`) | 61.5k | 1.2 ms |
+| CRuby 4.0 YJIT + Falcon 0.57, 8 processes | 83.3k | 1.5 ms |
+| Corundum, bare lambda app (no Rack) | 86.0k | 0.8 ms |
+
+## Native shims: gems with C extensions
+
+A Ruby C extension is written against libruby (mutable objects with identity, Ruby's GC, calls
+back into the VM), so it can't be loaded on the BEAM. Corundum replaces the gem instead
+(`lib/corundum/native.ex`):
+
+- `shims/<gem>.rb` is the gem's public Ruby API written in Corundum. It is compiled into
+  Corundum, and `require "<gem>"` picks it ahead of the load path.
+- It calls Elixir with `__native__(:Mod, :function, args...)`, which reaches only the modules
+  registered in `Corundum.Native` (`Corundum.Native.<Mod>`). Native functions take and return
+  Corundum values plus opaque handles, built on OTP first and a NIF only where nothing on the
+  BEAM fits.
+
+Pure-Ruby stdlib pieces whose CRuby versions are C or rely on identity are shims as well:
+`set` (`Set`, Hash-backed, CRuby 4.0's `inspect`; mentioning `Set` loads it, as in Ruby 3.2+),
+`strscan` (`StringScanner`, matching in place on a sub-binary), and `cgi/escape`.
+
+A gem file that leans on aliasing can be patched without editing the gem:
+`shims/patches/<gem>/<file>.rb` replaces the file whose path ends in `lib/<gem>/<file>.rb`, and
+`<file>.after.rb` is appended to it (as a file of its own, `<path> (corundum patch)`, in errors and
+for its RBS comments). Besides the [ActiveSupport and tzinfo ones](rails.md#activesupport-and-compile-time-lowering), three are for Loofah's stack: crass's parser
+(`input.collect { ... input.consume ... }` inlined), Loofah's
+`const_set` of a mutated Set, and Loofah's per-document node decorators.
+
+## Nokogiri
+
+`require "nokogiri"` gives `Nokogiri::XML`/`HTML`/`HTML4`, `Document`, `DocumentFragment`,
+`Node`/`Element`/`Text`/`Comment`/`CDATA`/`DTD`, `NodeSet`, `Attr`, `Namespace` and
+`ParseOptions`, with no libxml2:
+
+- XML is parsed with OTP's `xmerl`. Like Nokogiri's default RECOVER mode, a broken document is
+  repaired and the error goes to `doc.errors`; `{ |config| config.strict }` raises
+  `Nokogiri::XML::SyntaxError`.
+- HTML goes through a tolerant parser (`native/html.ex`): void elements, implied end tags for
+  `p`/`li`/`td`/`tr`/…, raw `script`/`style`, character references, an `html`/`head`/`body`
+  wrapper. It is not the full HTML5 tree-construction algorithm, so badly misnested markup can
+  come out shaped differently.
+- XPath 1.0 (`native/xpath.ex`) and CSS selectors (`native/css.ex`) run on Corundum's own node
+  table: all axes but `namespace`, the core function library, `tag#id.class[attr^=v]`,
+  combinators, and `:nth-child`/`:not`/`:first-child`/….
+- Namespaces work as in libxml2: `xmlns` declarations put elements in a namespace; XPath names
+  are (namespace, local name), with the root's prefixes (`xmlns:` for the default) or a given
+  hash as bindings; CSS `dc|creator`; `namespace`, `namespaces`, `namespace_definitions`,
+  `remove_namespaces!`.
+- Output follows libxml2's formatting: XML indentation, newlines around HTML4 block elements,
+  the HTML4 DOCTYPE and `<meta charset>` that libxml2 adds to HTML documents.
+
+**Documents are shared, editable resources.** Ruby code edits nodes in place
+(`doc.css("a").each { |a| a["rel"] = "nofollow" }`, and Loofah's scrubbers depend on it), so
+a document is the one thing in Corundum with identity: the native side keeps it, a `Node` is a
+handle (document + node id), and edits through any handle are seen through all of them. The rest
+of the program still has value semantics. The editing API is supported: `[]=`, `remove_attribute`, `name=`,
+`content=`, `inner_html=`, `children=`, `add_child`/`<<`, `prepend_child`, `add_next_sibling`/
+`after`, `add_previous_sibling`/`before`, `replace`, `swap`, `wrap`, `unlink`/`remove`,
+`add_class`/`remove_class`, `create_element`/`create_text_node`/…, `fragment`, `dup`, and the
+same on `NodeSet`. Like libxml2, adjacent text nodes merge, and nodes from another document are
+imported.
+
+Six scripts (`test/fixtures/nokogiri_*.rb`: parsing, 76 XPath expressions, encodings, editing,
+namespaces) give output identical to the real gem (1.19.7, libxml2), recorded in the test suite.
+Corundum floats have no NaN/Infinity, so those XPath results come back as `nil`, and nodes have
+no `0x…` address in `inspect`.
+
+**Loofah runs unmodified.** `loofah` 2.25.3 with `crass` 1.0.8 (its CSS parser), straight
+from the installed gems: every built-in scrubber (`:strip`, `:prune`, `:escape`, `:whitewash`,
+`:nofollow`, `:noopener`, `:noreferrer`, `:unprintable`, `:targetblank`,
+`:newline_block_elements`), custom `Loofah::Scrubber`s (block or subclass), `style` attribute
+sanitizing through crass, `text`/`to_text`, fragments and documents. The output is
+byte-identical to CRuby + Nokogiri (`test/fixtures/loofah_sanitize.rb`). Besides the three patches
+above, this took `included`/`extend` hooks, additive class reopening, chained `<<`, and a
+fix to the loop-accumulator optimization when a user class also defines `<<`. Compiling Loofah,
+crass and the shim takes about 6 s. It took 100 s before class modules stopped each carrying a copy of the
+program's class table and a stub per method name.
+
+| 500-row HTML table | Nokogiri | corundum |
+|---|---|---|
+| parse | 2.4 ms | 13.6 ms |
+| `css("tr.r1 td.price")` + text | 1.5 ms | 5.0 ms |
+| `css("#t a")` + `["href"]` | 1.3 ms | 1.2 ms |
+| `xpath("//tr[@class='r2']/td/a")` | 0.3 ms | 4.7 ms |
+
+## A real gem: `text` 1.3.1
+
+`./corundum -I path/to/text/lib script.rb` with `require "text"`. **The whole gem runs unmodified**
+and gives CRuby's output for every algorithm (`gemtest/run_text.rb`, checked in the test suite).
+Times are in-program seconds from `gemtest/bench_text.rb`, median of 7:
+
+| algorithm | YJIT | corundum | |
+|---|---|---|---|
+| levenshtein | 0.009 | 0.011 | 1.2× |
+| soundex | 0.041 | 0.064 | 1.6× |
+| white_similarity | 0.013 | 0.028 | 2.2× |
+| double_metaphone | 0.015 | 0.038 | 2.5× |
+| porter_stemming | 0.009 | 0.024 | 2.8× |
+| metaphone | 0.018 | 0.068 | 3.8× |
+
+The regexp-heavy algorithms are slower mainly because `:re.run` costs ≈265 ns per call on the
+BEAM, against ≈60 ns for Onigmo on short strings. Metaphone runs 25 `gsub!`s per word. Regexps
+that are plain literals (`/th/`, `/^wr/`, `/mb$/`) skip PCRE and use `:binary.match`.
+
+What the gem needed:
+- iterator blocks compiled as loops; small arrays as tuples
+- [regexps](semantics.md#regexps)
+- reopening `module Text` across files; `module_function :name`
+- `BUGGY = STANDARD.dup; BUGGY[0] = …` (constants can be built inside their module body)
+- `@cache[k] ||= …` memoization (a [mutating method](semantics.md#mutation-swift-style-value-semantics))
+- `String#chop`; `tr` with ranges and `^`
+
+## A real gem: `diff-lcs` 1.6.2
+
+`require "diff/lcs"`, gem source unmodified: `lcs`, `diff`, `sdiff`, `patch` and string LCS give
+CRuby's output (`gemtest/run_lcs.rb`, in the test suite). The gem's core is mutable callback
+objects passed by reference, which [inout inference](semantics.md#mutation-swift-style-value-semantics) handles.
+
+| call (`gemtest/bench_lcs.rb`) | YJIT | corundum | |
+|---|---|---|---|
+| `lcs` (400 elements) ×20 | 0.0166 | 0.034 | 2.1× |
+| `diff` ×20 | 0.0205 | 0.040 | 2.0× |
+| `patch` ×10 | 0.0104 | 0.023 | 2.2× |
+| `sdiff` on strings ×20 | 0.0203 | 0.043 | 2.1× |
+
+The first working version was 4.4–8× slower. The rest of the gap is mostly `replace_next_larger`'s
+binary search: a persistent-vector read costs a few `elem` calls where YJIT reads a C array.
+
+What it needed: mutation inference, mixins, `class << X`, aliases, `undef`, constants inherited
+from superclasses, `Hash.new` with a default block, `h[k] << x`, enumerator chains
+(`reject.with_index`), `loop do`, `flatten` through `to_ary`, and integer bit operators.

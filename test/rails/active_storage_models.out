@@ -1,0 +1,36 @@
+"text/plain"
+5
+"XUFAKrxLKna5cZ2REBfFkg=="
+28
+"a.txt"
+"hello"
+true
+"f.txt"
+"face"
+true
+"face"
+false
+[["1.txt", "one"], ["2.txt", "two"]]
+-- replacing, purging, validating
+"g.txt"
+"new face"
+false
+["2.txt"]
+3
+2
+false
+false
+false
+true
+false
+"later"
+[["ann", false], ["bob", true]]
+true
+nil
+"hello"
+0
+2
+[:avatar, :files]
+"hello"
+".txt"
+"image/png"

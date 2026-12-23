@@ -29,7 +29,7 @@ run_one() {
     rails_json|event_silencing) I="-I $V/activerecord/lib $AP" ;;
     aj_*) I="$AR -I $V/activejob/lib" ;;
     cable_*) I="$AP -I $V/actioncable/lib" ;;
-    active_storage*|action_text*) I="-I $V/activerecord/lib -I $V/activejob/lib -I $V/activestorage/lib -I $V/actiontext/lib $AP" ;;
+    active_storage*|action_text*) I="-I $V/activestorage/app/models -I $V/activestorage/app/jobs -I $V/activerecord/lib -I $V/activejob/lib -I $V/activestorage/lib -I $V/actiontext/lib $AP" ;;
     railtie_*) I="$AP -I $V/railties/lib" ;;
     *) I=$AP ;;
   esac

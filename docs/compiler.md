@@ -1,0 +1,217 @@
+# How the compiler works
+
+From Ruby source to BEAM modules, and what is kept between runs.
+
+- [The compiler](#the-compiler)
+- [Instance variable types](#instance-variable-types)
+- [Modules and `require`](#modules-and-require)
+- [The parser](#the-parser)
+- [The compile cache](#the-compile-cache)
+- [Where things are](#where-things-are)
+
+## The compiler
+
+Value semantics is what makes compilation straightforward. A block can't reassign an outer
+local, there's no `binding`, and classes are closed, so every variable can become a plain
+BEAM variable and every method call target is known at compile time.
+
+- **Locals are SSA.** `if`/`case`/`begin` return a tuple of the locals they rebind. A `while`
+  loop becomes a tail-recursive closure carrying those locals. `break`/`next` are throws with
+  static tags, emitted only when used. A guard clause like `return x if c` becomes an
+  `if/else`, not a throw, also inside a `while` loop that is a statement of the method body: the
+  loop closure returns `{:__rb_ret, value}` and the rest of the method runs in the other branch.
+- **Closed world.** Each class becomes a module. Inherited methods become delegating
+  functions and `super` is a static call. Call sites switch on the receiver's class and call
+  the owning module directly, and so do class methods called on a class held in a variable
+  (`klass = self.class; klass.strict_loading_mode`: 235 -> 141 ns, `klass.primary_key` 201 -> 123;
+  names a core value answers, like `[]`, are left to their own fast paths). A plain `attr_reader` is inlined as a map match. Every method
+  without `*rest`/keywords gets a positional entry point per accepted arity
+  (`prb_dot(self, other, blk)`; optional parameters get one clause per arity that fills the
+  defaults), so statically resolved calls build no argument list. An `initialize` that only
+  assigns ivars builds the object in one step.
+- **Static facts.** Constants bound once to a literal (`VALID = %w(+ -).freeze`,
+  `IntClass = 1.class`) are inlined. `x.is_a?(K)` and `when K` against a known class compile
+  to a type test or a match on the class and its subclasses (includes are tracked, so mixins
+  count).
+- **Arrays.** Locals indexed in loops are kept as vecs: a tuple up to 32 elements, then a
+  32-way persistent vector (`lib/corundum/pvec.ex`, 2–3 `elem` calls per read). Vec-ness
+  flows through calls to functions, module functions and methods with optional parameters.
+- **Types.** A per-scope fixpoint infers `:int`/`:float`/`:str`/`:bool` for locals. Known
+  integer arithmetic compiles to raw `:erlang.+`. Unknown operands get an inline
+  `is_integer` fast path, with generic dispatch as the fallback.
+- **Signatures.** rbs-inline comments are checked at runtime, and their types feed
+  inference:
+
+  ```ruby
+  #: (Integer) -> Integer
+  def fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2)
+  ```
+
+  This compiles to `def prb_fib(rb_self, r_n, rb_blk) when is_integer(r_n)`, a `TypeError`
+  clause for anything else, and a check on the return value. Ruby sees an ordinary comment,
+  so the file still runs under `ruby`.
+- **Fallback.** Constructs the compiler doesn't handle yet raise `Compiler.Unsupported`, and
+  the CLI runs the program on the interpreter instead (`CORUNDUM_VERBOSE=1` says why).
+  Every test snippet runs on both backends and the output must match.
+
+## Instance variable types
+
+(A name a core class changes its receiver with, like `push` or `delete`, keeps doing so when the
+program defines it too: the program's methods add to what the core's does.)
+
+The analysis goes by name, so if any class's `include?` changes its receiver, `@set.include?(x)`
+returns `{value, receiver, inout args}` and `@set` is stored back, and so is `self`, which a block
+has to box. `Compiler.IvarTypes` works out what each ivar can hold, per class: the classes of every
+value assigned to it in that class, its ancestors and its descendants (literals, `X.new`, `dup`,
+results of core methods like `Hash#merge`, other ivars), plus `nil`. When each of those classes
+resolves the method to one that changes nothing (decided by a fixpoint together with the mutation
+pass), the call compiles as a read: a direct call per class (`C_Set.prb_include?`, or the core
+builtin for a Hash, Array or String) and nothing stored back.
+
+An ivar written in a way the pass can't follow is untyped and keeps the protocol: `attr_writer`,
+`obj.instance_variable_set`, `instance_eval`, its name in a string passed to `class_eval`, or an
+assigned value of unknown class (a parameter, most method results). A `instance_variable_set` with
+a computed name isn't seen; if it puts in something whose method does change it, the call raises
+(`RuntimeError: @set.include? changed @set … compiled as a read`) rather than lose the change.
+`CORUNDUM_DEBUG_IVAR=@a,@b` prints what each write of those ivars was typed as.
+
+In Rails it removes the box and dynamic dispatch from `Mime::Mimes#valid_symbols?` (105 times a
+request), but most ivars Rails reads are set from parameters, so the effect so far is small: 2.6%
+fewer reductions for `/posts`, within noise in time. It adds about 1.4 s to an uncached compile
+of the Rails app (the mutation pass: 3.2 → 4.6 s). `shims/set.rb` builds `@hash` from a literal so
+that it types.
+
+**RBS comments** (`Compiler.Rbs`), read as [ZRuby](https://github.com/tenderlove/zruby) reads them,
+add types the assignments can't give. `#: (Array[String], TypeTable) -> void` above a def types its
+parameters (one it never assigns), and an ivar assigned from one takes that type;
+`@x = v #: T` and `attr_reader :x #: T` declare an ivar's type in its class, whatever else is
+assigned it; a call on a typed value gets an `attr_reader`'s ivar type or the def's declared return
+type. Calls on typed parameters compile as reads too, and the mutation pass uses them (so
+`Context#type_at` in ActiveModel, which passes its `indexes` parameter on, no longer counts as
+changing anything). A class named in a type includes its subclasses, but a core class is itself
+alone: `Hash[String, Integer]` means a Hash, not every Hash subclass some gem defines. Rails master
+has these comments on ActiveModel's attribute sets. A program's own signatures are checked when a
+method is entered (`TypeError`); a library's aren't, so a wrong one in Rails shows up only if a call
+compiled as a read changes its receiver, which raises (`… correct the comment`) instead of losing
+the change. For `/posts` this is another 1.2% fewer reductions, not measurable in time yet: most of
+what the protocol still costs there is `Type::Integer#deserialize(value)` and its kind, whose
+parameters have no comment.
+
+**self and constants** are typed too. In a method of a core value class (`class String; def
+blank?`), self is that class or a subclass of it, so a bare `empty?` or `getbyte(0)` there is a read
+when no such class of the program changes anything in it (a name the program never defines must
+be the core class's own; a Kernel function like `format` stays untyped). A constant has the type of
+what's assigned it (`BLANK_RE = /…/` is a Regexp), looked up from the class's namespace outward.
+Neither shows in request time yet. ActiveSupport's `String#blank?` counted as changing self through
+its rescue branch (`ENCODED_BLANKS[encoding].match?(self)`, an untyped receiver);
+`shims/patches/active_support/core_ext/object/blank.after.rb` drops that branch, which only served
+other encodings (a binary string beyond ASCII is never blank, as in CRuby; it raised here before).
+`Hash#blank?` still counts, because some Hash subclass's `empty?` changes it. They matter once parameters are typed
+from their callers, so that `Type::Integer#deserialize(value)` can see what `value.blank?` does.
+
+## Modules and `require`
+
+- `require "a/b"` / `require_relative "x"` are resolved **at compile time**, like loading an
+  Elixir module. The file is parsed once and its definitions spliced in. `-I dir` adds to the
+  search path. A missing file is a compile-time error.
+- `module` is a static namespace. `extend self` / `module_function` / `def self.x` /
+  `class << Mod` give module functions (`Text::Levenshtein.distance`). Under `extend self` the methods
+  a module includes are its functions too, `super` reaches them, and a class can still include the
+  module (`test/fixtures/extend_self_includes.rb`). Classes and constants nest.
+  Constants resolve lexically, then through the class's ancestors, as in Ruby.
+- `include M` copies M's instance methods into the class at compile time (the class's own methods
+  win). Modules nobody includes keep only their module functions. Copied methods resolve
+  constants where they were written.
+- `extend M` in a class body, and the `def self.included(base) = base.extend(ClassMethods)` hook,
+  make M's methods class methods (`super` in them reaches the superclass's class method).
+- `obj.extend(M)` on one object gives it another class: a hidden subclass of its own that includes M,
+  made while compiling (`Compiler.Extends`, `test/fixtures/object_extend.rb`). `super`, `is_a?`,
+  `M.extended` and `clone` work as in Ruby; `class`, `inspect` and `subclasses` don't show it. It is
+  made for the class the object is seen to be made of (`x = C.new; x.extend(M)`), or, where that
+  isn't known, for each class with the methods M calls on self or through `super`. Any other object
+  raises when it's extended, saying what to do, and so does one whose state is shared
+  (`Corundum::Holder`). `singleton_class` and `def obj.x` on an object aren't supported.
+- `alias`/`alias_method`, `undef`, `private :name`, `module X; end unless defined?(X)`, and
+  `unless 0.respond_to?(...)` backport guards are resolved statically.
+- Modules are compiler-only: the interpreter still rejects them.
+- A require that isn't on the load path is looked up like RubyGems does: the newest installed gem
+  (`GEM_PATH`, else `ruby -e 'puts Gem.path'`) whose `lib/` has the file. Requires inside class
+  bodies, methods and `begin/rescue` load up front. `require "x" if RUBY_VERSION < "3.5"` and
+  `require_relative "m" unless defined?(Rack::Multipart)` are decided at compile time. Requires
+  under a runtime condition stay unloaded.
+- An autoloaded file goes where Ruby's lazy load would have run it: after the files it uses as it
+  loads, including those that files it needs but that aren't loaded yet will use (each is parsed
+  once more for that: about 7% more loading time). `ActiveSupport.on_load` blocks and
+  `register_detail` blocks run later, so what they name doesn't count, but
+  `run_load_hooks(:name)` uses what the `on_load(:name)` blocks before it name.
+  `test/rails/boot_order.rb` names `ActionView::LookupContext` and `ActionDispatch::ParamBuilder`
+  in the main script. What a script names of a library goes before its first statement that names
+  the library: a method called there may use it already (`test/rails/aj_basics.rb`).
+- `Struct.new(:a, :b, keyword_init:)`, `Forwardable` (`def_delegators`), `class X < Hash`/`Array`/`String`,
+  `instance_eval`/`instance_exec` DSL blocks and static `defined?` are expanded at compile time.
+
+## The parser
+
+The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
+Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
+The parser accepts Ruby constructs Corundum rejects (globals, `@@vars`, `module`, …) so the
+runtime can explain the conversion instead of printing a bare syntax error.
+
+## The compile cache
+
+Compiled programs are cached in `~/.cache/corundum` (by entry file, load path and Corundum build; a changed source file is noticed); the first run of a
+Rails script compiles for a minute or two, later runs load in about a second.
+
+After an edit, only the classes whose generated code changed are compiled again. The whole program is
+parsed, analysed and its code generated as before, then a class whose code hashes to what it was at the
+last compile takes its modules from the old cache entry, so no dependencies are tracked. This needs
+generated names (temporaries, throw tags, hidden methods) to be the same at each compile:
+`Corundum.Fresh` makes them from the source line or the class they're in, never from a VM-wide
+counter. For `test/rails/views_basic.rb` (1,113 modules; load average 5-11, so not an idle machine):
+52 s from scratch, 21 s after an edit to `ActionDispatch::Response` (1 module compiled), 31 s after
+one to a helper that `ActionView::Base` includes (9 modules, one of them the biggest). An edit that makes a method name mutating changes the code
+of every class calling that name. `CORUNDUM_TIME=1` says how many modules were as they were.
+
+A new build of Corundum does the same with the cache entry of the build before it: it generates all
+the code again, and compiles the classes for which it now generates something else. The hash covers
+what else a compiled class depends on: Corundum's structs, the compiler's options, Elixir and OTP. An
+Action Controller app (1,115 modules) after a change to the runtime alone: 15 s, 43 s from scratch
+(load average 10); the modules are byte for byte those of a compile from scratch. All 32 Rails
+scripts, 4 at a time: 227 s, 1,105 s from scratch (load average 33-47, their own). The methods the
+boot compiles (`class_eval` of text) are reused the same way.
+
+`CORUNDUM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
+to one needs no `mix escript.build`.
+
+What a boot compiles is kept in the entry as well: methods from source text (`class_eval`), and the
+module a route set compiles to. It's added when the program ends, or when its server starts listening.
+The compile context (every class's syntax tree: 46 MB for the bench app) stays packed until code that
+isn't in the entry has to be compiled, such as a template rendered from a directory given at run time.
+The bench app's warm start, load average 7-9, best of three alternating rounds: loading 2.5 -> 1.6 s, boot
+1.96 -> 1.45 s, 4.9 -> 3.5 s in all, and the VM's memory 350 -> 227 MB.
+
+## Where things are
+
+- `lib/corundum/lexer.ex`: Ruby lexer (heredocs, `%w`, interpolation, regex/division disambiguation)
+- `lib/corundum/parser.ex`: recursive descent + Pratt parser; tracks locals like Ruby does; collects `#:` signatures
+- `lib/corundum/compiler.ex`: AST → Elixir quoted modules
+- `lib/corundum/compiler/types.ex`: signature parsing, guards, local type inference
+- `lib/corundum/runtime.ex`: helpers called by compiled code (slow paths, binding, errors)
+- `lib/corundum/interpreter.ex`: `ev(node, env) :: {value, env}`; also the slow-path dispatcher
+- `lib/corundum/builtins.ex`: core library + the copy-on-write `mutate/5` table
+- `lib/corundum/values.ex`: value representation (symbols are `{:sym, s}`, ivars are atoms)
+- `lib/corundum/pvec.ex`: persistent vector, the large form of vec-mode arrays
+- `lib/corundum/encoding.ex`, `priv/encodings/`: `String#encode` (UTF-8 only inside)
+- `lib/corundum/mutation.ex`: mutating-method and inout-parameter inference
+- `lib/corundum/native.ex`, `lib/corundum/native/`, `shims/`: native shims (Nokogiri, Set,
+  StringScanner, CGI, Time, StringIO, URI, the HTTP server) and `shims/patches/` (gem file patches)
+- `lib/corundum/compiler/structs.ex`: `Struct.new` and `Forwardable` expansion
+- `lib/corundum/lower.ex`: compile-time lowering of class-level state and ActiveSupport macros
+- `lib/corundum/pack.ex`: `Array#pack` / `String#unpack`
+- `lib/corundum/native/files.ex`: `File`/`Dir` class methods; `lib/corundum/method_tables.ex`: builtin `respond_to?`
+- `lib/corundum/views.ex`, `lib/corundum/native/view.ex`: ERB templates compiled with the program, iodata output
+- `lib/corundum/holder.ex`: objects with identity (state in the process dictionary)
+- `lib/corundum/cache.ex`, `lib/corundum/fresh.ex`: compiled programs on disk, and the stable names that let unchanged classes be reused
+- `lib/corundum/method_cache.ex`: dynamic dispatch's lookups; `lib/corundum/sealed.ex`: core methods that can't be redefined
+- `lib/corundum/timing.ex`: `CORUNDUM_TIME`, `CORUNDUM_PROFILE`, `CORUNDUM_PROFILE_CALLS`
+- `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark

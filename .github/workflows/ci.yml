@@ -12,7 +12,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The versions the README names. Rails and Elixir are pinned so that a failure
+# The versions docs/setup.md names. Rails and Elixir are pinned so that a failure
 # is this repository's: move them here and there together.
 env:
   OTP_VERSION: "29.2.1"
