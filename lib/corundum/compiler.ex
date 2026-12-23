@@ -1015,7 +1015,8 @@ defmodule Corundum.Compiler do
             do: target_call(owner.mod, fname(name), owner.methods[name], call_args),
             else: dyn_call(owner.mod, fname(name), call_args)
 
-        quote(do: (%Corundum.Obj{class: c} when c in unquote(Enum.sort(cs)) -> unquote(call)))
+        {pat, guard} = class_in(ctx, cs)
+        quote(do: (unquote(pat) when unquote(guard) -> unquote(call)))
       end)
     end
   end
@@ -4499,10 +4500,11 @@ defmodule Corundum.Compiler do
       own == [] -> test
       true ->
         {k, _} = c(pat, ctx)
+        {opat, guard} = class_in(ctx, own)
 
         quote do
           case unquote(s) do
-            %Corundum.Obj{class: c} when c in unquote(Enum.sort(own)) -> RT.call(env(), unquote(s), unquote(name), [unquote(k)], nil, nil)
+            unquote(opat) when unquote(guard) -> RT.call(env(), unquote(s), unquote(name), [unquote(k)], nil, nil)
             _ -> unquote(test)
           end
         end
@@ -4524,7 +4526,8 @@ defmodule Corundum.Compiler do
          false <- ctx.classes[c][:module?] == true,
          nil <- find_method(ctx, c, "===", :smethods) do
       subs = for {k, _} <- ctx.classes, Enum.any?(chain(ctx, k), &(&1.name == c)), do: k
-      quote(do: match?(%Corundum.Obj{class: k} when k in unquote(Enum.sort(subs)), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
+      {opat, guard} = class_in(ctx, subs)
+      quote(do: match?(unquote(opat) when unquote(guard), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
     else
       _ -> nil
     end
@@ -6159,7 +6162,8 @@ defmodule Corundum.Compiler do
       end
       |> Enum.flat_map(fn {owner, cs} ->
         call = target_call(owner.mod, fname(name), owner.methods[name], [r, aq, kw, nil])
-        quote(do: (%Corundum.Obj{class: c} when c in unquote(Enum.sort(cs)) -> elem(unquote(call), 0)))
+        {pat, guard} = class_in(ctx, cs)
+        quote(do: (unquote(pat) when unquote(guard) -> elem(unquote(call), 0)))
       end)
 
     # a core value (no method of its own here: the analysis resolved `name` to
@@ -6913,6 +6917,24 @@ defmodule Corundum.Compiler do
     end
   end
 
+  # The head of a clause for objects of the classes cs: `%Obj{mod: c} when c in
+  # [modules]`. A guard on class names compares the binaries one by one (about
+  # 6 ns each, all of them on a miss: 250 ns for 40 classes); on module atoms it
+  # is a jump table (3-4 ns whatever the length). A class without a module of
+  # its own keeps the names. {pattern, guard}
+  defp class_in(ctx, cs, extra \\ []) do
+    mods = Enum.map(cs, &(ctx.classes[&1] && ctx.classes[&1].mod))
+    var = Macro.var(:c, __MODULE__)
+
+    {field, vals} =
+      if mods != [] and Enum.all?(mods, &(is_atom(&1) and &1 != nil)),
+        do: {:mod, mods |> Enum.uniq() |> Enum.sort()},
+        else: {:class, Enum.sort(cs)}
+
+    pat = {:%, [], [{:__aliases__, [alias: false], [:Corundum, :Obj]}, {:%{}, [], [{field, var} | extra]}]}
+    {pat, quote(do: unquote(var) in unquote(vals))}
+  end
+
   # `self.class`, `x.nil?`: a few program classes define these (proxies,
   # ActiveRecord::Promise), so each call site has a clause for them; any other
   # receiver gets Object's answer here instead of a dispatch through the
@@ -7104,8 +7126,10 @@ defmodule Corundum.Compiler do
         inline =
           case {aq, kw, bq, attr_classes(ctx, name)} do
             {[], nil, nil, [_ | _] = cs} ->
+              {pat, guard} = class_in(ctx, cs, ivars: quote(do: iv))
+
               quote do
-                %Corundum.Obj{class: c, ivars: iv} when c in unquote(cs) -> unquote(ivar_read(quote(do: iv), String.to_atom("@" <> name)))
+                unquote(pat) when unquote(guard) -> unquote(ivar_read(quote(do: iv), String.to_atom("@" <> name)))
               end
 
             _ ->
@@ -7270,9 +7294,11 @@ defmodule Corundum.Compiler do
           {o, val} = {tmp(), tmp()}
           iv = n["name"] |> String.trim_trailing("=") |> then(&String.to_atom("@" <> &1))
 
+          {pat, guard} = class_in(ctx, cs)
+
           quote do
             case unquote(rq) do
-              %Corundum.Obj{class: c} = unquote(o) when c in unquote(cs) ->
+              unquote(pat) = unquote(o) when unquote(guard) ->
                 unquote(val) = unquote(vq)
                 {unquote(val), Corundum.Holder.put(unquote(o), unquote(iv), unquote(val)), :mutated}
 
