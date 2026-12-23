@@ -143,7 +143,7 @@ up to the defining class; `test/rails/class_attr.rb`). Not there yet: `ActiveSup
 ActiveRecord (Rails master) creates tables, saves, queries, updates and destroys on SQLite through
 exqlite (`test/rails/ar_basics.rb`). Its connection pool sits on Ecto's `DBConnection`, which owns
 the connections and replaces one whose process died; callers wait in order of arrival, up to
-`checkout_timeout`. `Thread` is a BEAM process (`test/rails/ar_pool.rb` runs several against one
+`checkout_timeout`. Unless the app says how many, there are 5 a core. `Thread` is a BEAM process (`test/rails/ar_pool.rb` runs several against one
 pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so pushes from another
 thread aren't seen.
 
@@ -166,6 +166,12 @@ associations keep it as their owner, so `post.author = a` writes `author_id` int
 were lost. It costs about 2% on a page that lists records (`/posts` 1062 -> 1087 µs, best of four
 alternating rounds; `/posts/3` unchanged). A record's state lives in the process that made it:
 `give`/`take` move it to another.
+
+**First use.** A model's attribute methods are defined when it's first used, for every process. Rails
+does that in a `Monitor`, which locks nothing here, so requests that arrived together at a server just
+started all defined them and failed (155 of the first 155). `Corundum::GlobalLock` is a lock between
+processes, for patches of code like that, and source text compiled at run time is compiled by one
+process while the others wait (`test/rails/ar_first_use.rb`).
 
 **Change tracking.** In Ruby a record and its mutation tracker share one set of attributes. Here
 the tracker held a copy, so what was assigned after anything had asked `changed?` was left out of

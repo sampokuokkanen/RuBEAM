@@ -53,15 +53,22 @@ of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own incl
 | memory after the load | 649 MB | 775 MB | 850 MB |
 
 - **Plain pages:** Puma and Falcon answer 1.4-1.5 times as many requests with 32 connections, and
-  about twice as many with 1 or 256. Why Corundum drops from 32 connections to 256 isn't known yet.
+  about twice as many with 1 or 256.
 - **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
 - **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
   so 8 computing requests can hold all 8 of its processes; with 2 it does well. The computing is
   200 ms by the clock, so Corundum's requests compute less in that time than the others' do.
-- **Database connections** (`pool:`): Corundum is one process, so Rails' default of 5 is for all its
-  cores, where Puma and Falcon have 5 in each process. With 16, `/posts` went from 5,270-7,249 to
-  8,304-8,584 requests/s, `/posts/3` from 6,092-7,741 to 9,771-9,815 (two rounds). Set it to about twice
-  the number of cores. The table has 16.
+- **Database connections:** the table is from before the change below, with a pool of 16.
+
+**Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
+requests/s to 6,000-6,600. A page without a query didn't (12,400 at both), nor did one with a pool so
+large that nobody waited. Corundum is one process, so Rails' default of 5 database connections, meant
+for a process that runs Ruby on one core, was for all of them: it's now 5 a core
+(`ConnectionPool#configured_connections`), unless the app sets `pool` or `max_connections`. And those
+waiting asked the pool again after 1, 2, 4… ms, hundreds of calls that kept it from giving out what was
+free: they now wait to be told, and look for themselves every 50 ms. `/posts` with 32 connections
+7,056-7,350 -> 8,688-8,793 requests/s, with 256 5,993-6,079 -> 7,457-7,541 (three alternating rounds,
+load average 5-7). With a pool of 300 it's 8,906 at 256, so some waiting is left.
 
 ## Queries and records
 

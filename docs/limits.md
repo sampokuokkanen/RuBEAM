@@ -18,6 +18,7 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf`,
   `remove_entry` and `mv`.
 - `a.b << a.b.pop` appends to `a.b` as it was before the `pop`. Take the element first.
+- `alias_attribute` in a model raises: Rails includes a module into the class as it runs.
 - A block parameter after a nameless splat (`|*, last|`) isn't supported, and raises.
 - The VM keeps every atom, 1,048,576 at most. Compiling ActiveRecord, Action Pack and 50 models and
   controllers makes 119,000: it was 970,000 before methods shared the names of their temporaries and

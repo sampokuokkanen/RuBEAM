@@ -103,7 +103,15 @@ module ActiveRecord
         @checkout_timeout = @db_config.checkout_timeout || 5
         # each connection to :memory: is its own database: one, shared in turn
         # (ecto_sqlite3 does the same)
-        @max_connections = @db_config.database.to_s == ":memory:" ? 1 : (@db_config.max_connections || 5)
+        @max_connections = @db_config.database.to_s == ":memory:" ? 1 : configured_connections
+      end
+
+      # Rails' default of 5 is for a process that runs Ruby on one core. This one
+      # runs it on all of them, so there it's 5 for each.
+      def configured_connections # :nodoc:
+        set = @db_config.configuration_hash
+        return @db_config.max_connections || 5 if set.key?(:max_connections) || set.key?(:pool)
+        5 * __native__(:Server, :schedulers)
       end
 
       def key = @pool_config.key

@@ -2,8 +2,8 @@
 # Corundum's server against Puma and Falcon (CRuby with YJIT), on the same app.
 #   zsh bench/rails/servers.sh [corundum puma falcon]     (SECS=3 a measurement)
 # Puma and Falcon run N=8 processes, Puma with THREADS=3 each; Corundum is one
-# process. Database connections: 5 a process for Puma and Falcon (40 in all), 16
-# for Corundum (POOL): 5 for all its cores made requests wait for one another.
+# process. Database connections: 5 a process for Puma and Falcon, 5 a core for
+# Corundum, which are Rails' default and Corundum's (POOL=n sets another).
 # For each server:
 #   /posts, /posts/3   with 1, 32 and 256 connections
 #   /wait              50 ms of sleeping, 256 connections: how much waits at once
@@ -42,7 +42,7 @@ for s in $@; do
   # (ONLY=wait: just the measurements whose name has it)
   LOG=$(mktemp)
   case $s in
-    corundum) SEED=0 POOL=${POOL:-16} ${BIN:-./corundum} $I serve bench/rails/servers.ru -p 9378 -o 127.0.0.1 ;;
+    corundum) SEED=0 ${BIN:-./corundum} $I serve bench/rails/servers.ru -p 9378 -o 127.0.0.1 ;;
     puma) SEED=0 RACK_ENV=production ruby --yjit $I -S puma --no-config -e production -w $N -t ${THREADS:-3}:${THREADS:-3} -b tcp://127.0.0.1:9378 bench/rails/servers.ru ;;
     falcon) SEED=0 RACK_ENV=production ruby --yjit $I -r ./bench/rails/fibers -S falcon serve -b $U -n $N -c bench/rails/servers.ru ;;
   esac > $LOG 2>&1 </dev/null &

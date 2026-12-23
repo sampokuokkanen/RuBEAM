@@ -23,7 +23,15 @@ defmodule Corundum.Eval do
     # compiled at an earlier boot (see Corundum.Cache): its module is loaded
     case Corundum.Cache.eval_hit(main, ekey) do
       %{entries: entries} -> install(main, owner, entries)
-      nil -> compile_eval(env, owner, src, file, line, ekey)
+
+      # one process compiles it: others that need it now wait for that module
+      nil ->
+        Corundum.Native.Lock.with_lock({:eval, ekey}, fn ->
+          case Corundum.Cache.eval_hit(main, ekey) do
+            %{entries: entries} -> install(main, owner, entries)
+            nil -> compile_eval(env, owner, src, file, line, ekey)
+          end
+        end)
     end
   end
 

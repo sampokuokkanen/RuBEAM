@@ -350,7 +350,7 @@ defmodule Corundum.Native.SQLite do
   defp table do
     case :persistent_term.get({__MODULE__, :table}, nil) do
       nil ->
-        :global.trans({__MODULE__, :table}, fn ->
+        :global.trans({{__MODULE__, :table}, self()}, fn ->
           case :persistent_term.get({__MODULE__, :table}, nil) do
             nil ->
               me = self()
