@@ -229,16 +229,17 @@ defmodule Corundum.Compiler do
   # it's generated in parallel too, and compiled by the process that made it:
   # what the program is made of is read from persistent_term, not copied to
   # each. Returns the quoted modules when asked for (keep?), or nil.
+  # (module_definition: compiled, each class's definition is a module of its
+  # own, compiled, loaded and run to define the class)
+  @compiler_options [infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true, module_definition: :interpreted]
+
   defp compile_modules(stmts, ctx, env, file, keep?) do
     opts = Code.compiler_options()
     {:min_heap_size, heap} = :erlang.system_info(:min_heap_size)
     # no_warn_undefined: siblings compiled in parallel aren't loaded yet, and
     # each "undefined module" warning scans the whole code path for a hint
     # ignore_module_conflict: or each new module is first searched for on disk
-    Code.compiler_options(infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true,
-      # (compiled, each class's definition is a module of its own, compiled,
-      # loaded and run to define the class)
-      module_definition: :interpreted)
+    Code.compiler_options(@compiler_options)
 
     dump = System.get_env("CORUNDUM_DUMP_QUOTED")
     # the last compile's classes, by their code's hash (nil: not cached)
@@ -326,13 +327,13 @@ defmodule Corundum.Compiler do
   defp compile_heap(_, _), do: 2_000_000
 
   # Compiles a module, unless the program's last compile had one of the very same
-  # code: most of an edited program is as it was. The code is all a module
-  # depends on (and Corundum's build, in the cache's key), so there's nothing
-  # else to keep track of. -> {its code's hash, beams}
+  # code: most of an edited program is as it was, and most of any program when
+  # it's Corundum that changed. See Corundum.Cache.unit for what else a module
+  # depends on. -> {its code's hash, beams}
   defp compile_unit(m, file, nil), do: {nil, compile_one(m, file)}
 
   defp compile_unit(m, file, last) do
-    unit = :crypto.hash(:sha256, :erlang.term_to_binary({file, m}, [:deterministic]))
+    unit = Corundum.Cache.unit(m, file, @compiler_options)
     {unit, last[unit] || compile_one(m, file)}
   end
 

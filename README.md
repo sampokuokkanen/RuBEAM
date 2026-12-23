@@ -46,9 +46,19 @@ generated names (temporaries, throw tags, hidden methods) to be the same at each
 `Corundum.Fresh` makes them from the source line or the class they're in, never from a VM-wide
 counter. For `test/rails/views_basic.rb` (1,113 modules; load average 5-11, so not an idle machine):
 52 s from scratch, 21 s after an edit to `ActionDispatch::Response` (1 module compiled), 31 s after
-one to a helper that `ActionView::Base` includes (9 modules, one of them the biggest). A change to
-Corundum itself still compiles everything. An edit that makes a method name mutating changes the code
+one to a helper that `ActionView::Base` includes (9 modules, one of them the biggest). An edit that makes a method name mutating changes the code
 of every class calling that name. `CORUNDUM_TIME=1` says how many modules were as they were.
+
+A new build of Corundum does the same with the cache entry of the build before it: it generates all
+the code again, and compiles the classes for which it now generates something else. The hash covers
+what else a compiled class depends on: Corundum's structs, the compiler's options, Elixir and OTP. An
+Action Controller app (1,115 modules) after a change to the runtime alone: 15 s, 43 s from scratch
+(load average 10); the modules are byte for byte those of a compile from scratch. All 32 Rails
+scripts, 4 at a time: 227 s, 1,105 s from scratch (load average 33-47, their own). The methods the
+boot compiles (`class_eval` of text) are reused the same way.
+
+`CORUNDUM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
+to one needs no `mix escript.build`.
 
 What a boot compiles is kept in the entry as well: methods from source text (`class_eval`), and the
 module a route set compiles to. It's added when the program ends, or when its server starts listening.

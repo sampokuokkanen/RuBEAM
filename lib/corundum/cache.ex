@@ -20,14 +20,17 @@ defmodule Corundum.Cache do
   Compiler.compile_unit). Names in generated code are made for that
   (Corundum.Fresh).
 
-  The key covers the entry file, the load path, GEM_PATH and the Corundum build
-  (every Corundum module's md5), so a changed compiler never reuses an entry.
-  Entries live in $CORUNDUM_CACHE_DIR, else ~/.cache/corundum; the 40 most
-  recently used are kept.
+  An entry is named `<program>-<build>.cache`. The program is the entry file, the
+  load path and GEM_PATH; the build is every Corundum module's md5, Elixir and
+  OTP, so a changed compiler never reuses an entry. It generates the code again
+  and takes the modules whose code is the same from the program's entries of
+  other builds, as after an edit: `unit/3` says what else a module depends on.
+  Entries live in $CORUNDUM_CACHE_DIR, else ~/.cache/corundum; the @keep most
+  recently used are kept, of @builds builds for a program.
   CORUNDUM_NO_CACHE=1 turns the cache off.
   """
 
-  @version 3
+  @version 4
 
   def enabled?, do: System.get_env("CORUNDUM_NO_CACHE") in [nil, "", "0"]
 
@@ -40,23 +43,55 @@ defmodule Corundum.Cache do
 
   @doc "Cache key of a program: its entry (file path or -e source) and load path"
   def key(entry, load_path) do
-    :crypto.hash(:sha256, :erlang.term_to_binary({@version, build_id(), entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH")}))
-    |> Base.encode16(case: :lower)
-    |> binary_part(0, 24)
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH")}) <> "-" <> short(build_id())
   end
 
-  @doc "The main module name for a cached program (stable per key)"
-  def main_module(key), do: Module.concat([Corundum.Prog, "C" <> key])
+  defp short(term), do: :crypto.hash(:sha256, :erlang.term_to_binary(term)) |> Base.encode16(case: :lower) |> binary_part(0, 24)
+
+  defp program(key), do: key |> String.split("-") |> hd()
+
+  @doc """
+  The main module name for a cached program: every build's, or no class's code
+  (which names its modules) would be the same in two
+  """
+  def main_module(key), do: Module.concat([Corundum.Prog, "C" <> program(key)])
+
+  @doc """
+  The hash of a module's code and of all that what it compiles to depends on
+  besides: Corundum's structs, which Elixir expands in it, the compiler's
+  options, Elixir and OTP. The runtime isn't part of it: its functions are
+  called when the module runs, and its macros would need a `require`, which
+  generated code has none of (one that gets it needs that module's md5 here).
+  """
+  def unit(quoted, file, opts), do: :crypto.hash(:sha256, :erlang.term_to_binary({expanded(), file, opts, quoted}, [:deterministic]))
+
+  defp expanded do
+    with nil <- :persistent_term.get(:corundum_expanded, nil) do
+      structs = for m <- Enum.sort(modules()), Code.ensure_loaded?(m), function_exported?(m, :__struct__, 0), do: m.__struct__()
+      id = :crypto.hash(:sha256, :erlang.term_to_binary({toolchain(), structs}, [:deterministic]))
+      :persistent_term.put(:corundum_expanded, id)
+      id
+    end
+  end
+
+  defp toolchain do
+    _ = Application.load(:compiler)
+    {System.build_info(), :erlang.system_info(:system_version), Application.spec(:compiler, :vsn), System.get_env("ERL_COMPILER_OPTIONS")}
+  end
+
+  defp modules do
+    _ = Application.load(:corundum)
+
+    case :application.get_key(:corundum, :modules) do
+      {:ok, ms} -> ms
+      _ -> []
+    end
+  end
 
   defp build_id do
     case :persistent_term.get(:corundum_build_id, nil) do
       nil ->
-        _ = Application.load(:corundum)
-        mods = case :application.get_key(:corundum, :modules) do
-          {:ok, ms} -> ms
-          _ -> []
-        end
-        id = :crypto.hash(:md5, Enum.map(Enum.sort(mods), &(&1.module_info(:md5))))
+        id = :crypto.hash(:md5, :erlang.term_to_binary({Enum.map(Enum.sort(modules()), & &1.module_info(:md5)), toolchain(), Corundum.Native.on_disk()}))
         :persistent_term.put(:corundum_build_id, id)
         id
 
@@ -69,15 +104,16 @@ defmodule Corundum.Cache do
 
   @doc """
   Loads a cached program when every source file still matches.
-  Returns {:ok, main} or :miss, which leaves what can be used again of an entry
-  whose files changed for the compiler (:corundum_last_units).
+  Returns {:ok, main} or :miss, which leaves what can be used again of the
+  program's entries (its files changed, or another build made them) for the
+  compiler: :corundum_last_units, and eval_unit/2 for what the boot compiles.
   """
   def load(key) do
     Process.put(:corundum_last_units, %{})
 
     with {:ok, bin} <- File.read(path(key)),
          %{version: @version} = e <- safe_term(bin),
-         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end) || {:changed, e} do
+         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end) do
       Process.delete(:corundum_last_units)
       load_beams(e.beams ++ Enum.flat_map(Map.values(e.evals), & &1.beams))
 
@@ -96,15 +132,28 @@ defmodule Corundum.Cache do
       :erlang.garbage_collect()
       {:ok, main}
     else
-      {:changed, e} ->
-        beams = Map.new(e.beams)
-        Process.put(:corundum_last_units, Map.new(e.units, fn {unit, mods} -> {unit, Enum.map(mods, &{&1, Map.fetch!(beams, &1)})} end))
-        :miss
-
       _ ->
+        reusable(key)
         :miss
     end
   end
+
+  defp reusable(key) do
+    {units, evals} =
+      for p <- entries(program(key)), {:ok, bin} <- [File.read(p)], %{version: @version} = e <- [safe_term(bin)], reduce: {%{}, %{}} do
+        {units, evals} ->
+          beams = Map.new(e.beams)
+
+          {Map.merge(units, Map.new(e.units, fn {unit, mods} -> {unit, Enum.map(mods, &{&1, Map.fetch!(beams, &1)})} end)),
+           Map.merge(evals, for({_, %{unit: unit, beams: bs}} <- e.evals, into: %{}, do: {unit, bs}))}
+      end
+
+    Process.put(:corundum_last_units, units)
+    :persistent_term.put({:corundum_last_evals, main_module(key)}, evals)
+  end
+
+  @doc "The modules an earlier compile made of a module_eval's very same code, or nil"
+  def eval_unit(main, unit), do: :persistent_term.get({:corundum_last_evals, main}, %{})[unit]
 
   @doc """
   The program's compile context, or nil. Only code compiled at run time needs
@@ -220,12 +269,12 @@ defmodule Corundum.Cache do
   end
 
   @doc "Records a module_eval compiled now: for the rest of the run, and for later runs when the program is cached"
-  def eval_compiled(main, ekey, beams, entries) do
+  def eval_compiled(main, ekey, beams, entries, unit \\ nil) do
     :ets.insert(run_table(), {{main, ekey}, entries})
 
     if :persistent_term.get({:corundum_eval_cache, main}, nil) != nil do
       key = {:corundum_eval_new, main}
-      :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), ekey, %{beams: beams, entries: entries}))
+      :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), ekey, if(unit, do: %{beams: beams, entries: entries, unit: unit}, else: %{beams: beams, entries: entries})))
     end
   end
 
@@ -249,23 +298,26 @@ defmodule Corundum.Cache do
     tmp = path(key) <> ".#{System.unique_integer([:positive])}.tmp"
     File.write!(tmp, :erlang.term_to_binary(e, compressed: 1))
     File.rename!(tmp, path(key))
-    prune()
+    prune(key)
   rescue
     _ -> :ok
   end
 
-  # Each Corundum build keys its own entries, so old ones are dead weight:
-  # only the most recently used @keep stay
-  @keep 40
+  # Two builds of a program: the last one's modules are what a new build starts
+  # from, and comparing two builds goes back and forth. (Twice the Rails scripts
+  # fit in @keep: running them all with a new build finds the old one's.)
+  @builds 2
+  @keep 80
 
-  defp prune do
-    dir()
-    |> Path.join("*.cache")
-    |> Path.wildcard()
-    |> Enum.sort_by(&(-mtime(&1)))
-    |> Enum.drop(@keep)
-    |> Enum.each(&File.rm/1)
+  # (the entry just written is kept whatever the clock, which counts seconds, says)
+  defp prune(key) do
+    new = path(key)
+    old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
+    Enum.each(old ++ Enum.drop(entries("") -- [new | old], @keep - 1), &File.rm/1)
   end
+
+  # the most recently used first
+  defp entries(program), do: dir() |> Path.join(program <> "*.cache") |> Path.wildcard() |> Enum.sort_by(&(-mtime(&1)))
 
   defp mtime(p) do
     case File.stat(p, time: :posix) do
