@@ -41,6 +41,18 @@ defmodule Corundum.Fresh do
     "#{scope}_#{n}"
   end
 
+  @doc """
+  An id for a variable of the code being generated: unique in its class, as
+  id/0's, but without the class's hash, so the classes share their atoms (one
+  atom per name; with the hash, a program as big as a Rails app's ran out of
+  the VM's million).
+  """
+  def local do
+    {scope, n} = Process.get(@scope, {"0", 0})
+    Process.put(@scope, {scope, n + 1})
+    "_#{n}"
+  end
+
   @doc "Runs `fun`, which generates the code of `unit` (a class, an eval'd module)"
   def scoped(unit, fun) do
     # (not the name itself: an atom has 255 characters at most)

@@ -1939,7 +1939,7 @@ defmodule Corundum.Compiler do
   defp self_var, do: Macro.var(:rb_self, nil)
   defp blk_var, do: Macro.var(:rb_blk, nil)
   # (Macro.unique_var numbers its variables from the VM, differently each time)
-  defp tmp, do: Macro.var(:"t#{Corundum.Fresh.id()}", nil)
+  defp tmp, do: Macro.var(:"t#{Corundum.Fresh.local()}", nil)
 
   defp tup([a, b]), do: {a, b}
   defp tup(list), do: {:{}, [], list}
@@ -1998,13 +1998,13 @@ defmodule Corundum.Compiler do
   defp ivar_put_stmt(
          {:__block__, _,
           [
-            {:=, _, [{t, _, c} = tv, val]},
+            {:=, _, [{t, tm, c} = tv, val]},
             {:=, _, [{:rb_self, _, _}, {{:., _, [{:__aliases__, _, [:Corundum, :Holder]}, :put]}, _, [{:rb_self, _, _}, key, {t, _, c}]}]},
             {t, _, c}
           ]}
        )
        when is_atom(t) and is_atom(c) and is_atom(key) do
-    if plain_value?(val) or Process.get({:corundum_blind, t}), do: {tv, val, key}
+    if plain_value?(val) or tm[:corundum_blind], do: {tv, val, key}
   end
 
   defp ivar_put_stmt(_), do: nil
@@ -2942,12 +2942,16 @@ defmodule Corundum.Compiler do
 
     # a value that can't see the object's state lets the write wait for the
     # ones after it (merge_puts)
-    with {:__block__, _, [{:=, _, [{t, _, _}, _]}, {:=, _, [{:rb_self, _, _}, {{:., _, [_, :put]}, _, _}]} | _]} <- w,
-         true <- ctx.kind == :instance and not sees_self?(ctx, n["value"]) do
-      Process.put({:corundum_blind, t}, true)
-    end
+    # (marked on the variable: temporaries' names repeat from class to class)
+    case w do
+      {:__block__, bm, [{:=, am, [{t, vm, vc}, val]}, {:=, _, [{:rb_self, _, _}, {{:., _, [_, :put]}, _, _}]} = put | rest]} ->
+        if ctx.kind == :instance and not sees_self?(ctx, n["value"]),
+          do: {{:__block__, bm, [{:=, am, [{t, [corundum_blind: true] ++ vm, vc}, val]}, put | rest]}, ctx},
+          else: {w, ctx}
 
-    {w, ctx}
+      _ ->
+        {w, ctx}
+    end
   end
 
   defp node("instance_variable_operator_write_node", n, ctx) do
