@@ -11,6 +11,15 @@ module ActiveRecord
         value = __native__(:Record, :value_at, @attributes, index)
         :__corundum_fallback__ == value ? __rails_read_attribute_at!(index) : value
       end
+
+      # (and a read by name, as `id` and `[]` do: the same, its slot found in
+      # the set's indexes)
+      alias_method :__rails_read_attribute, :_read_attribute
+
+      def _read_attribute(attr_name) # :nodoc:
+        value = __native__(:Record, :value_named, @attributes, attr_name)
+        :__corundum_fallback__ == value ? __rails_read_attribute(attr_name) : value
+      end
     end
   end
 end

@@ -124,6 +124,17 @@ of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own incl
   Rails' way. A model whose own `init_internals` reads its attributes isn't seen. Loading 10 rows
   53 → 27 µs, one row 13.4 → 8.6 µs.
 
+  What was left per record was per class, done again for each row: the callback checks, the
+  template's key, the attribute builder, the attribute set's `initialize`. `_load_from_sql`
+  (patch in `active_record/querying.after.rb`) now does those once a load. With no block, no
+  inheritance column and no find or initialize callbacks, it builds the first row's attribute set
+  in Ruby. `Native.Record.build_rows` then makes every record from the template and a copy of that
+  set, each holding its own row (a result's rows all have the same width). Loading 10 rows
+  38-40 → 12.5-13 µs (CRuby 20); in `phases.rb`, `Post.order(:id).to_a` 135-138 → 114-117 µs,
+  rendering the index with its posts loaded 390-410 → 351-358, `/posts` 565-571 → 526-556,
+  `/posts/3` 462-479 → 446-458 (load average 4.7-14). `test/rails/ar_loading.rb` loads every
+  shape of result: columns reordered, missing or extra, STI, `after_find`, strict loading.
+
 - **Attributes read natively.** A generated reader (`def title = _read_attribute_at!(1)`) reads
   its slot through `Corundum.Native.Record.value_at` (patch in
   `active_record/attribute_methods/read.after.rb`). Rails casts the row's value on the first read
@@ -131,7 +142,17 @@ of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own incl
   which then went back into the record. For integer, string, float and boolean columns (types
   matched by exact class, whose cast from the database the native copies), the value is cast
   each time and nothing changes. Any other type, a set with attributes already built (after a
-  write), or a slot the row lacks goes through Rails. A first read 1.7 → 0.8 µs.
+  write), or a slot the row lacks goes through Rails. A first read 1.7 → 0.8 µs. A read by name
+  (`_read_attribute`: `id`, `record[:title]`, `to_param`) finds the slot in the set's indexes and
+  reads it the same way (`Native.Record.value_named`): `post.id` 538 → 294 ns (CRuby 198).
+  `post.title` still takes about 430 ns against CRuby's 134. A reader Rails defines at run time
+  isn't a function of the class's module: the call goes through the VM's undefined-function
+  handler (85 ns alone) and the method cache.
+
+- **`when SomeClass` is is_a?.** `case value when Type::Binary::Data` on a class with no `===`
+  of its own (`Runtime.case_eq`) is the builtin's `is_a?` after one cached lookup, not a call
+  that also looked for a class-level `method_missing` and dispatched through the builtins. That
+  was 6 a query, in `type_cast` and `serialize`.
 
 - **A query in one native call.** Rails' SQLite adapter ran a statement in about eight NIF calls,
   each on a dirty scheduler: `total_changes` before and after (two each), `reset!`, a step per

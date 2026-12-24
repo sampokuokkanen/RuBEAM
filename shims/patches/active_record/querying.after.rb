@@ -38,3 +38,42 @@ end
 class Object
   def __kept_query(_key, _columns, values) = yield(values).to_a
 end
+
+# Corundum: a load with no block, no inheritance column and no find or
+# initialize callbacks builds its records in one native call
+# (Corundum.Native.Record.build_rows): each is the class's template with a copy
+# of the first row's attribute set, holding its own row. What Rails does for
+# each row (the callback checks and the template's key in the patch of
+# instantiate_instance_of, the attribute set's initialize) is done once a load.
+module ActiveRecord
+  module Querying
+    alias_method :__rails_load_from_sql, :_load_from_sql
+
+    def _load_from_sql(result_set, &block) # :nodoc:
+      if block || result_set.empty? || result_set.includes_column?(inheritance_column) ||
+          !_find_callbacks.empty? || !_initialize_callbacks.empty?
+        return __rails_load_from_sql(result_set, &block)
+      end
+
+      payload = { record_count: result_set.length, class_name: name }
+      ActiveSupport::Notifications.instrumenter.instrument("instantiation.active_record", payload) do
+        builder = attributes_builder
+        rows, indexes = result_set.__corundum_laid_out(builder.indexes)
+        key = [primary_key, strict_loading_by_default, strict_loading_mode]
+        __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
+          rows.map { |row| instantiate_instance_of(self, row, indexes) }
+      end
+    end
+  end
+
+  class Result
+    def __corundum_laid_out(column_map) # :nodoc:
+      layout = RowLayout.new(@columns, column_map, @column_types)
+      [layout.__corundum_as_is? ? @rows : @rows.map { |row| layout.build(row) }, layout.indexes]
+    end
+
+    class RowLayout
+      def __corundum_as_is? = @shuffle_lut.nil? # :nodoc:
+    end
+  end
+end

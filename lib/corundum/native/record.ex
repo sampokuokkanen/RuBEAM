@@ -35,6 +35,26 @@ defmodule Corundum.Native.Record do
     end
   end
 
+  @doc """
+  The records of class c for `rows` (laid out for its attributes), from its
+  template for `key`, each with a copy of `set`, an attribute set built from
+  the first row, with that row swapped for its own: what `_load_from_sql` makes
+  for a load with no callbacks or block. nil when the class has no template yet.
+  """
+  def build_rows({:class, c}, key, rows, %Obj{class: "ActiveModel::LazyIndexedAttributeSet", ivars: siv} = set) when not is_map_key(siv, :__holder__) do
+    case :persistent_term.get({__MODULE__, c}, nil) do
+      {^key, proto, st} ->
+        for row <- Corundum.Values.to_list(Corundum.Runtime.unvec(rows)) do
+          %{proto | ivars: Holder.new(Map.put(st, :"@attributes", %{set | ivars: %{siv | "@row": row}}))}
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  def build_rows(_, _, _, _), do: nil
+
   # --- reading an attribute ------------------------------------------------
   # `record.title` reads slot 1 of its LazyIndexedAttributeSet: the value cast
   # earlier, or the row's value cast by the column's type, which Rails then
@@ -73,6 +93,26 @@ defmodule Corundum.Native.Record do
   end
 
   def value_at(_, _), do: @fallback
+
+  @doc "the value of attribute `name` (`_read_attribute`: `id`, `[]`), as value_at by its slot"
+  def value_named(%Obj{class: "ActiveModel::LazyIndexedAttributeSet", ivars: %{"@indexes": idx}} = set, name) when is_binary(name) do
+    case slot(idx, name) do
+      i when is_integer(i) -> value_at(set, i)
+      _ -> @fallback
+    end
+  end
+
+  def value_named(_, _), do: @fallback
+
+  defp slot({:hash, pairs}, name) do
+    case List.keyfind(pairs, name, 0) do
+      {_, i} -> i
+      nil -> nil
+    end
+  end
+
+  defp slot({:mhash, m, _}, name), do: Map.get(m, name)
+  defp slot(_, _), do: nil
 
   defp at(l, i) when is_list(l) do
     case Enum.drop(l, i) do
