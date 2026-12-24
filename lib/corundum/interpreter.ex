@@ -1089,7 +1089,18 @@ defmodule Corundum.Interpreter do
   def splat(v, _env), do: Values.to_list(v)
 
   @doc "is the method the object would run a private (or protected) one"
-  def private?(recv, name, program) do
+  def private?(recv, name, program), do: visibility(recv, name, program) != :public
+
+  @doc "how the object answers a call of name from outside: :public (or not at all), :private or :protected"
+  def visibility(_recv, name, _program) when name in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?), do: :private
+
+  def visibility({:class, c}, name, program) do
+    find_in_chain(c, program, fn k ->
+      (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public)
+    end) || :public
+  end
+
+  def visibility(recv, name, program) do
     main = program[:main]
 
     find_in_chain(Values.class_of(recv), program, fn k ->
@@ -1097,10 +1108,11 @@ defmodule Corundum.Interpreter do
         main != nil and Corundum.Runtime.dyn_private?(main, k.name, name) -> :private
         main != nil and is_map_key(Corundum.Runtime.dyn_table(main, k.name), name) -> :public
         is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0) ->
-          if(k.privates != nil and MapSet.member?(k.privates, name), do: :private, else: :public)
+          (k.privates != nil && k.privates[name]) || :public
+        k.privates != nil -> k.privates[name]
         true -> nil
       end
-    end) == :private
+    end) || :public
   end
 
   # `attr_accessor :x`'s x= (compiled inline at static call sites)

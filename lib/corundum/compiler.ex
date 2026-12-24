@@ -35,6 +35,8 @@ defmodule Corundum.Compiler do
               # methods added to builtin classes (`class String; def squish`):
               # call sites with these names skip the builtin fast paths
               ext_names: MapSet.new(),
+              # names private or protected in some class (hidden_names)
+              hidden: %{},
               module: nil,
               class: nil,
               kind: :main,
@@ -143,6 +145,7 @@ defmodule Corundum.Compiler do
       user_names: user_names(classes),
       other_names: other_names(classes),
       ext_names: ext_names(classes),
+      hidden: hidden_names(classes),
       mut: mut,
       ityping: %{ivars: ivars, effects: effects},
       consts: for(%{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c),
@@ -692,16 +695,16 @@ defmodule Corundum.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"]}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"]}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
 
   defp class_stmt(%{"type" => "def_node", "receiver" => nil, "name" => m} = d, info),
-    do: %{info | methods: Map.put(info.methods, m, d)}
+    do: %{info | methods: Map.put(info.methods, m, d), vis: Map.delete(info.vis, m)}
 
   defp class_stmt(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => m} = d, info),
-    do: %{info | smethods: Map.put(info.smethods, m, d)}
+    do: %{info | smethods: Map.put(info.smethods, m, d), svis: Map.delete(info.svis, m)}
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args} = n, info)
        when m in ["attr_reader", "attr_accessor"] do
@@ -715,19 +718,33 @@ defmodule Corundum.Compiler do
       end
 
     kind = if m == "attr_reader", do: :reader, else: :accessor
-    %{info | attrs: info.attrs ++ Enum.map(names, &{&1, kind})}
+    all = if kind == :accessor, do: names ++ Enum.map(names, &(&1 <> "=")), else: names
+    vis = if n["__private"], do: Map.merge(info.vis, Map.new(all, &{&1, n["__private"]})), else: Map.drop(info.vis, all)
+    %{info | attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)
        when m in ["private", "public", "protected", "private_class_method", "public_class_method", "ruby2_keywords"] do
-    Enum.reduce((args && args["arguments"]) || [], info, &class_stmt/2)
+    Enum.reduce((args && args["arguments"]) || [], info, fn
+      %{"type" => t} = a, info when t in ["symbol_node", "string_node"] ->
+        name = a["unescaped"] || a["value"]
+
+        case m do
+          "ruby2_keywords" -> info
+          "private_class_method" -> %{info | svis: Map.put(info.svis, name, :private)}
+          "public_class_method" -> %{info | svis: Map.put(info.svis, name, :public)}
+          _ -> %{info | vis: Map.put(info.vis, name, String.to_atom(m))}
+        end
+
+      a, info ->
+        class_stmt(a, info)
+    end)
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => [%{"name" => m}]}}, info)
        when m in ["Comparable", "Enumerable"],
        do: info
 
-  # `private :name` etc.: visibility isn't enforced by the compiler
   defp class_stmt(%{"type" => t}, info) when t in ["symbol_node", "string_node"], do: info
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m}, info)
@@ -827,8 +844,102 @@ defmodule Corundum.Compiler do
     |> MapSet.new()
   end
 
+  # name -> [{class, :private or :protected, the def's line}], for each class
+  # whose `name` (an instance method; {:s, name}: a class method) can't be called
+  # from outside. Calls of other names need no check, nor code for one.
+  @always_private ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?)
+  defp hidden_names(classes) do
+    ctx = %{classes: classes}
+
+    for {c, _} <- classes, infos = chain(ctx, c),
+        {kind, vis} <- [methods: :vis, smethods: :svis],
+        name <- infos |> Enum.flat_map(&own_hidden(&1, kind, vis)) |> Enum.uniq(),
+        {v, line} when v != :public <- [visibility(infos, kind, vis, name)] do
+      {if(kind == :methods, do: name, else: {:s, name}), {c, v, line}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp own_hidden(info, kind, vis) do
+    for({m, d} <- Map.fetch!(info, kind), def_visibility(kind, m, d) != :public, do: m) ++
+      for({m, v} <- Map.get(info, vis, %{}), v != :public, do: m)
+  end
+
+  defp def_visibility(:methods, m, _) when m in @always_private, do: :private
+  defp def_visibility(_, _, d), do: (is_map(d) && d["__private"]) || :public
+
+  defp visibility(infos, kind, vis, name) do
+    Enum.find_value(infos, {:public, nil}, fn info ->
+      d = Map.fetch!(info, kind)[name]
+
+      cond do
+        v = Map.get(info, vis, %{})[name] -> {v, d && d["line"]}
+        d != nil -> {def_visibility(kind, name, d), is_map(d) && d["line"]}
+        kind == :methods and List.keymember?(info.attrs, String.trim_trailing(name, "="), 0) -> {:public, nil}
+        true -> nil
+      end
+    end)
+  end
+
+  # The classes where a call of `name` on another object doesn't reach the
+  # method. (A protected one it does from a method of a class that has it.)
+  defp hidden(ctx, name) do
+    case ctx.hidden do
+      %{^name => [_ | _] = found} ->
+        kind = if is_binary(name), do: :instance, else: :class
+        ours = if ctx.kind == kind and ctx.class != nil, do: Enum.map(chain(ctx, ctx.class), & &1.name), else: []
+        lines = for {c, :protected, l} <- found, c in ours, do: l
+        for {c, v, l} <- found, v == :private or l not in lines, do: c
+
+      _ ->
+        []
+    end
+  end
+
+  # A call through the runtime of a name private somewhere: those classes'
+  # objects are turned away first. {clauses, for a case on the receiver}
+  defp hidden_clauses(ctx, name, aq, kw, bq, wrap \\ & &1) do
+    turned = fn r -> wrap.(quote(do: RT.hidden_call(env(), rb_self, unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))) end
+    r = Macro.var(:hidden_r, __MODULE__)
+
+    objects =
+      case hidden(ctx, name) do
+        [] -> []
+        cs -> ({pat, guard} = class_in(ctx, cs); quote(do: (unquote(pat) = unquote(r) when unquote(guard) -> unquote(turned.(r)))))
+      end
+
+    classes =
+      case hidden(ctx, {:s, name}) do
+        [] -> []
+        cs -> quote(do: ({:class, c} = unquote(r) when c in unquote(Enum.sort(cs)) -> unquote(turned.(r))))
+      end
+
+    objects ++ classes
+  end
+
+  defp guard_hidden(r, call, ctx, name, aq, kw, bq, wrap) do
+    case hidden_clauses(ctx, name, aq, kw, bq, wrap) do
+      [] -> call
+      clauses -> {:case, [], [r, [do: clauses ++ quote(do: (_ -> unquote(call)))]]}
+    end
+  end
+
   defp other_names(classes) do
     for {_, c} <- classes, n <- Map.keys(c.smethods) ++ for({a, k} <- c.attrs, k != :reader, do: a <> "="), into: MapSet.new(), do: n
+  end
+
+  # (`o.x = v` is v, whatever the method, or method_missing, answered)
+  defp setter_value(name, [_ | _] = aq, q) do
+    if String.ends_with?(name, "=") and name not in ~w(== != <= >= ===),
+      do: quote(do: (unquote(q); unquote(List.last(aq)))),
+      else: q
+  end
+
+  defp setter_value(_, _, q), do: q
+
+  defp visibilities(methods, vis) do
+    m = Map.merge(for({m, %{"__private" => v}} <- methods, into: %{}, do: {m, v}), vis)
+    if map_size(m) > 0, do: m
   end
 
   # Interpreter-compatible program table so the core library (is_a?, ===,
@@ -854,9 +965,8 @@ defmodule Corundum.Compiler do
           sparams: Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
-          privates: (case for({m, %{"__private" => true}} <- c.methods, into: MapSet.new(), do: m) do
-            s -> if MapSet.size(s) > 0, do: s
-          end),
+          privates: visibilities(c.methods, Map.get(c, :vis, %{})),
+          sprivates: visibilities(c.smethods, Map.get(c, :svis, %{})),
           # (a module's methods live in its includers: the names its body defines)
           own: Map.get(c, :publics) || for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),
           # a reopened builtin keeps its core includes (String: Comparable)
@@ -1060,9 +1170,9 @@ defmodule Corundum.Compiler do
   # the implementation. Call sites switch on the class and make *static* calls
   # (a dynamic `mod.fun()` costs an export-table lookup per call).
   @max_static 12
-  defp static_clauses(ctx, name, among, call_args) do
+  defp static_clauses(ctx, name, among, call_args, apart \\ []) do
     targets =
-      for c <- among, r = find_method(ctx, c, name), do: {c, r}
+      for c <- among -- apart, r = find_method(ctx, c, name), do: {c, r}
 
     if length(targets) <= @max_static do
       targets
@@ -3666,8 +3776,7 @@ defmodule Corundum.Compiler do
           name in Corundum.Interpreter.every_value() -> true
           true ->
             case find_method(ctx, k, name) do
-              {:method, info} -> not (match?(%{"__private" => true}, info.methods[name]) or (Map.get(info, :privates) != nil and MapSet.member?(info.privates, name)))
-              {:attr, info} -> not (Map.get(info, :privates) != nil and MapSet.member?(info.privates, name))
+              {_, _} -> elem(visibility(chain(ctx, k), :methods, :vis, name), 0) == :public
               nil -> Corundum.MethodTables.responds?(k, name) == true
             end
         end
@@ -5237,8 +5346,11 @@ defmodule Corundum.Compiler do
     generic = quote(do: RT.op(env(), unquote(op), unquote(a), unquote(b)))
 
     if MapSet.member?(ctx.user_names, op) do
+      apart = hidden(ctx, op)
+
       clauses =
-        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil]) ||
+        hidden_clauses(ctx, op, [b], nil, nil) ++
+        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil], apart) ||
            quote do
              %Corundum.Obj{mod: m} when m != nil -> RT.unquote(if(op in @core_names, do: :obj_core_call, else: :obj_call))(unquote(a), unquote(fname(op)), unquote(op), [unquote(b)], nil, nil, env())
            end) ++ quote(do: (_ -> unquote(generic)))
@@ -5303,7 +5415,8 @@ defmodule Corundum.Compiler do
   defp c_block_arg(%{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => s}} = b, ctx) do
     if b["__each"] == true and s =~ ~r/\A[a-z_]\w*\??\z/ and not Map.has_key?(ctx.mut, s),
       do: {sym_block(s, b["line"], ctx), nil, ctx},
-      else: {{:symproc, s}, nil, ctx}
+      # (private in some class: called as from here)
+      else: {if(is_map_key(ctx.hidden, s) and s =~ ~r/\A[a-z_]\w*\??\z/, do: sym_block(s, b["line"], ctx), else: {:symproc, s}), nil, ctx}
   end
 
   defp c_block_arg(%{"type" => "block_argument_node", "expression" => e}, ctx) do
@@ -5963,6 +6076,19 @@ defmodule Corundum.Compiler do
         {[], rq, aq, kw, bq, nil}
       end
 
+    hidden? =
+      recv != nil and recv["type"] != "self_node" and is_list(aq) and Enum.all?(m.inout, &(&1 >= -length(aq))) and
+        (hidden(ctx, name) != [] or is_map_key(ctx.hidden, {:s, name}))
+
+    # (the block is named inside the call: see above)
+    {broke_pre, rq, aq, kw, bq, blk_pre} =
+      if hidden? do
+        {o, {pre, aq, kw, _}, {blk_pre, [], nil, bq}} = {tmp(), once(aq, kw, nil), once([], nil, bq)}
+        {broke_pre ++ [quote(do: unquote(o) = unquote(rq)) | pre], o, aq, kw, bq, blk_pre}
+      else
+        {broke_pre, rq, aq, kw, bq, []}
+      end
+
     # `@h.fetch(k) { @h[k] = 1 }`: the block writes the receiver's variable, and
     # the call hands back what it was given, which mustn't undo that. So what it
     # was given is held, and only a receiver the call changed is stored
@@ -6064,6 +6190,11 @@ defmodule Corundum.Compiler do
               end
           end
       end
+
+    call =
+      if hidden?,
+        do: block(blk_pre ++ [guard_hidden(rq, call, ctx, name, aq, kw, bq, fn q -> quote(do: {unquote(setter_value(name, aq, q)), unquote(rq), unquote(Enum.map(m.inout, &Enum.at(aq, &1)))}) end)]),
+        else: call
 
     {ret, new} = {tmp(), tmp()}
     out_vars = Enum.map(m.inout, fn _ -> tmp() end)
@@ -6901,10 +7032,13 @@ defmodule Corundum.Compiler do
         call =
           case class_receiver(recv, ctx) do
             c when is_binary(c) ->
-              class_call(c, name, aq, kw, bq, ctx)
+              if c in hidden(ctx, {:s, name}),
+                do: quote(do: RT.hidden_call(env(), rb_self, unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))),
+                else: class_call(c, name, aq, kw, bq, ctx)
 
             nil ->
-              send_q(r, name, aq, kw, bq, ctx)
+              # (`self.x` reaches a private one)
+              send_q(r, name, aq, kw, bq, if(recv["type"] == "self_node", do: %{ctx | hidden: %{}}, else: ctx))
           end
 
         call =
@@ -7328,7 +7462,9 @@ defmodule Corundum.Compiler do
   # through the interpreter's method cache (about 100 ns a call).
   @max_class_static 64
   defp send_q(r, name, aq, kw, bq, ctx) do
-    case class_targets(ctx, name) do
+    apart = hidden(ctx, {:s, name})
+
+    case class_targets(ctx, name, false, apart) do
       [] ->
         send_q2(r, name, aq, kw, bq, ctx)
 
@@ -7352,12 +7488,12 @@ defmodule Corundum.Compiler do
   # passes (core_read, core_blank) rewrite their calls by matching them as
   # emitted, and the receiver of most of them isn't a class.
   @value_classes ~w(Array Hash String Integer Float Symbol Range NilClass Proc Regexp)
-  defp class_targets(ctx, name, mut_ok \\ false) do
+  defp class_targets(ctx, name, mut_ok \\ false, apart \\ []) do
     targets =
       if (not mut_ok and Map.has_key?(Corundum.Mutation.get(), name)) or
            Enum.any?(@value_classes, &Corundum.MethodTables.responds?(&1, name)),
         do: [],
-        else: for({c, _} <- ctx.classes, {:method, owner} <- [find_method(ctx, c, name, :smethods)], do: {owner.name, c})
+        else: for({c, _} <- ctx.classes, c not in apart, {:method, owner} <- [find_method(ctx, c, name, :smethods)], do: {owner.name, c})
 
     if length(targets) <= @max_class_static do
       targets
@@ -7369,10 +7505,24 @@ defmodule Corundum.Compiler do
   end
 
   defp send_q2(r, name, aq, kw, bq, ctx) do
+    apart = hidden(ctx, name)
+
+    cond do
+      apart == [] and not is_map_key(ctx.hidden, {:s, name}) ->
+        send_q3(r, name, aq, kw, bq, ctx, [], [])
+
+      true ->
+        {pre, aq, kw, bq} = once(aq, kw, bq)
+        block(pre ++ [send_q3(r, name, aq, kw, bq, ctx, apart, hidden_clauses(ctx, name, aq, kw, bq))])
+    end
+  end
+
+  # `apart`: the classes `turned` (hidden_clauses) turns away
+  defp send_q3(r, name, aq, kw, bq, ctx, apart, turned) do
     cond do
       MapSet.member?(ctx.user_names, name) ->
         inline =
-          case {aq, kw, bq, attr_classes(ctx, name)} do
+          case {aq, kw, bq, attr_classes(ctx, name) -- apart} do
             {[], nil, nil, [_ | _] = cs} ->
               {pat, guard} = class_in(ctx, cs, ivars: quote(do: iv))
 
@@ -7392,12 +7542,12 @@ defmodule Corundum.Compiler do
           end
 
         generic = fn aq, kw, bq -> quote(do: RT.unquote(via)(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
-        static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
+        static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq], apart)
 
         cond do
           static != nil ->
             {pre, aq, kw, bq} = once(aq, kw, bq)
-            static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq])
+            static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq], apart)
             # (the clauses are every compiled class with a method of this name,
             # attr_readers included, but not attr_writers)
             # (the name's atom and whether a core class has an extension of it are
@@ -7409,14 +7559,17 @@ defmodule Corundum.Compiler do
                 rest = if MapSet.member?(ctx.ext_names, name), do: :static_rest, else: :static_rest_plain
                 quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
               end
-            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ core_fallback(ctx, name, aq, kw, bq) ++ other]]}])
+            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ turned ++ core_fallback(ctx, name, aq, kw, bq) ++ other]]}])
 
-          inline != [] ->
-            {:case, [], [r, [do: inline ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
+          inline != [] or turned != [] ->
+            {:case, [], [r, [do: inline ++ turned ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
 
           true ->
             generic.(aq, kw, bq)
         end
+
+      turned != [] ->
+        {:case, [], [r, [do: turned ++ quote(do: (_ -> unquote(send_q3(r, name, aq, kw, bq, ctx, [], []))))]]}
 
       name == "class" and aq == [] and kw == nil and bq == nil ->
         other = quote(do: (_ -> RT.unquote(call_fun(ctx, name))(env(), unquote(r), :class, "class", [], nil, nil)))
@@ -7535,9 +7688,18 @@ defmodule Corundum.Compiler do
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     {bq, tag, ctx} = c_block_arg(n["block"], ctx)
     {pre, aq, kw, bq} = args_first(n, aq, kw, bq)
+    apart = if n["receiver"]["type"] == "self_node", do: [], else: hidden(ctx, n["name"])
+
+    {pre, rq, aq, kw, bq, blk_pre} =
+      if apart == [] do
+        {pre, rq, aq, kw, bq, []}
+      else
+        {o, {pre2, aq, kw, _}, {blk_pre, [], nil, bq}} = {tmp(), once(aq, kw, nil), once([], nil, bq)}
+        {pre ++ [quote(do: unquote(o) = unquote(rq)) | pre2], o, aq, kw, bq, blk_pre}
+      end
 
     mut =
-      case {aq, kw, bq, accessor_classes(ctx, n["name"])} do
+      case {aq, kw, bq, accessor_classes(ctx, n["name"]) -- apart} do
         # `o.y = v` where `y=` is an attr_accessor's: the ivar written here,
         # as RT.mutating does once it has looked the method up (~150 ns)
         {[vq], nil, nil, [_ | _] = cs} ->
@@ -7558,7 +7720,16 @@ defmodule Corundum.Compiler do
           end
 
         _ ->
-          with_break(quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq))), tag)
+          q = quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq)))
+          if apart == [], do: with_break(q, tag), else: q
+      end
+
+    mut =
+      if apart == [] do
+        mut
+      else
+        turned = fn q -> quote(do: {unquote(setter_value(n["name"], aq, q)), unquote(rq), :same}) end
+        with_break(block(blk_pre ++ [guard_hidden(rq, mut, ctx, n["name"], aq, kw, bq, turned)]), tag)
       end
 
     ret = tmp()

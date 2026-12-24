@@ -1173,6 +1173,14 @@ defmodule Corundum.Runtime do
   # `obj.public_send(m, …)` on an object whose class has no `send` of its own:
   # the named method, without first looking `send` up as a method of the
   # program's, then as method_missing, then as a builtin (430 ns a call)
+  def mutating(env, recv, "public_send", [meth | rest] = args, kw, blk) when is_binary(meth) or (tuple_size(meth) == 2 and elem(meth, 0) == :sym) do
+    name = if is_binary(meth), do: meth, else: elem(meth, 1)
+
+    if public?(env, recv, name),
+      do: mutating(env, recv, "__send__", args, kw, blk),
+      else: {hidden_call(env, nil, recv, name, rest, kw, blk), recv, :same}
+  end
+
   @sends %{"send" => :rb_send, "public_send" => :rb_public_send, "__send__" => :rb___send__}
   def mutating(env, %Obj{mod: m} = recv, s, [meth | rest], kw, blk)
       when m != nil and is_map_key(@sends, s) and (is_binary(meth) or (tuple_size(meth) == 2 and elem(meth, 0) == :sym)) do
@@ -1196,6 +1204,57 @@ defmodule Corundum.Runtime do
   end
 
   def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil, do: mutating_named(env, recv, name, args, kw, blk)
+
+  # (kept like send_named's answer, for the methods compiled with the program)
+  defp public?(env, %Obj{mod: m} = recv, name) when m != nil do
+    case :erlang.get({:corundum_public, m, name}) do
+      true ->
+        true
+
+      _ ->
+        pub? = I.visibility(recv, name, env.program) == :public
+        if pub? and match?({:compiled, _, _, _}, I.user_method(recv, name, env.program, true)), do: :erlang.put({:corundum_public, m, name}, true)
+        pub?
+    end
+  end
+
+  defp public?(env, recv, name), do: I.visibility(recv, name, env.program) == :public
+
+  @doc """
+  A call from outside of a method that's private or protected in the receiver's
+  class (`me`: the caller's self): what method_missing answers, or a NoMethodError
+  """
+  def hidden_call(env, me, recv, name, args, kw, blk) do
+    vis = I.visibility(recv, name, env.program)
+
+    cond do
+      vis == :public or (vis == :protected and kin?(env, me, recv, name)) ->
+        call(env, recv, name, args, kw, blk)
+
+      I.user_method(recv, "method_missing", env.program, true) != nil ->
+        call(env, recv, "method_missing", [{:sym, name} | args], kw, blk)
+
+      true ->
+        whose = case recv do {:class, c} -> "class #{c}"; _ -> "an instance of #{Values.class_of(recv)}" end
+        Corundum.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' called for #{whose}")
+    end
+  end
+
+  # may `me` call the receiver's protected method: is it of the class that defines it
+  defp kin?(_env, nil, _recv, _name), do: false
+
+  defp kin?(env, {:class, a}, {:class, b}, name) do
+    at = fn k -> if(is_map_key(k.smethods, name), do: env.program[:def_lines][{k.mod, :s, name}] || k.name) end
+    wanted = I.find_in_chain(b, env.program, at)
+    wanted != nil and I.find_in_chain(a, env.program, &(at.(&1) == wanted)) == true
+  end
+
+  defp kin?(env, me, recv, name) do
+    has = fn k -> if(is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0), do: {k.mod, name}) end
+    at = fn k -> (h = has.(k)) && (env.program[:def_lines][{elem(h, 0), :i, name}] || h) end
+    wanted = I.find_in_chain(Values.class_of(recv), env.program, at)
+    wanted != nil and I.find_in_chain(Values.class_of(me), env.program, &(at.(&1) == wanted)) == true
+  end
 
   # a compiled method found once per process for a class and name: it can't be
   # replaced at run time (check_override! raises), so the answer stays good

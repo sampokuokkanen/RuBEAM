@@ -27,7 +27,7 @@ defmodule Corundum.Compiler.Structs do
 
       {fields, kw?, block_body} ->
         line = cw["line"]
-        own = run(body_list(block_body))
+        own = run(body_list(block_body)) |> Corundum.Lower.mark_private()
         %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => nil,
           "body" => %{"type" => "statements_node", "line" => line, "body" => members(cw["name"], fields, kw?, own, line)}}
     end
@@ -40,7 +40,7 @@ defmodule Corundum.Compiler.Structs do
 
       {fields, kw?, _} ->
         line = c["line"]
-        own = run(body_list(c["body"]))
+        own = run(body_list(c["body"])) |> Corundum.Lower.mark_private()
         name = c["name"] || last_name(c["constant_path"])
         %{c | "superclass" => nil, "body" => %{"type" => "statements_node", "line" => line, "body" => members(name, fields, kw?, own, line)}}
     end

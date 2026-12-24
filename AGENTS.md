@@ -130,8 +130,6 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 
 ## Known problems
 
-- A bare `private` later in the same reopening of a class, in a patch, makes the earlier methods
-  of that reopening private. Put private methods in a separate reopening.
 - `super` from a method eval'd at run time doesn't match the compiled calling convention.
   `shims/patches/action_view/layouts.after.rb` avoids it for layouts.
 

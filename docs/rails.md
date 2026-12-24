@@ -281,9 +281,7 @@ view method that calls the controller, and so do the flash types (`alert`, `noti
 
 The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`), so what a
 controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
-from `class_eval`'d text keep the visibility the text gives them (`private def x`), as far as
-visibility goes here: private methods aren't listed, answered for, or actions, but calling one
-doesn't raise.
+from `class_eval`'d text keep the visibility the text gives them (`private def x`).
 
 Sessions are kept in cookies, encrypted (`ActionDispatch::Session::CookieStore`), and CRuby and
 Corundum read each other's: `test/rails/sessions_cookies.rb` has a session CRuby wrote. `env` is a

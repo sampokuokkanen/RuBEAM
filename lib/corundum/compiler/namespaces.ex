@@ -1076,7 +1076,8 @@ defmodule Corundum.Compiler.Namespaces do
       Enum.reduce(stmts, {[], []}, fn st, {defs, hoisted} ->
         case st do
           %{"type" => "def_node", "receiver" => nil} = d ->
-            fun = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+            # (module_function's copy is public, whatever the method is)
+            fun = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}} |> Map.delete("__private")
             mixin = Map.put(d, "__mixin", true)
 
             cond do
@@ -1111,7 +1112,7 @@ defmodule Corundum.Compiler.Namespaces do
             added =
               Enum.flat_map(args, fn
                 %{"type" => "def_node", "receiver" => nil} = d ->
-                  fun = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+                  fun = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}} |> Map.delete("__private")
 
                   cond do
                     module_wide? -> [fun]
@@ -1133,7 +1134,7 @@ defmodule Corundum.Compiler.Namespaces do
           # attr_reader & co. in a mixin: instance methods for the including class
           %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => names}} = at
           when k in ~w(attr_accessor attr_reader attr_writer) ->
-            generated = attr_defs(k, names, at["line"], nil)
+            generated = attr_defs(k, names, at["line"], nil) |> Enum.map(&if(at["__private"], do: Map.put(&1, "__private", at["__private"]), else: &1))
 
             generated =
               if module_wide?,
@@ -1478,7 +1479,7 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "constant_write_node"} = cw, {ds, cs} -> {ds, cs ++ [Map.merge(cw, %{"name" => full <> "::" <> cw["name"], "__lex" => lex})]}
         %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => names}} = at, {ds, cs}
         when k in ~w(attr_accessor attr_reader attr_writer) ->
-          {ds ++ singleton_attrs(k, names, at["line"]), cs}
+          {ds ++ Enum.map(singleton_attrs(k, names, at["line"]), &if(at["__private"], do: Map.put(&1, "__private", at["__private"]), else: &1)), cs}
 
         # visibility and CRuby-only hints
         %{"type" => "call_node", "receiver" => nil, "name" => k}, acc
@@ -1656,6 +1657,11 @@ defmodule Corundum.Compiler.Namespaces do
               _ ->
                 {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
             end
+
+          # (`private def x`)
+          {%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => [%{"type" => "def_node", "receiver" => nil} = d]}}, nil}
+          when v in ["private", "protected"] ->
+            {[st | out], Map.put(cur, key.(d), d)}
 
           {_, nil} ->
             {[st | out], cur}
