@@ -238,6 +238,18 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `Post.where(title: t).order(:id).to_a` 339 → 280 µs; the bench pages don't change (`/posts` hits
   the SQL kept by tree, `/posts/3` Rails' statement cache).
 
+  It also writes SQL given with values, `where("votes > ? AND id IN (?)", 1, ids)` and with names, and
+  the SQL of statements that aren't prepared, which `to_sql` always asks for: the native gives the text
+  around each bind, Ruby quotes the values. `Post.all.to_sql` 68 → 47 µs, `where("x = ?", v)` run for one
+  row 274 → 227 µs (CRuby 157, with YJIT 117; load average 13-26).
+
+- **JSON of core values natively.** A JSON column's Hash was copied by `as_json` and again by `jsonify`
+  before it was written, 4.2 µs for two short strings. A value that is all Hashes, Arrays, Strings,
+  numbers, booleans and nil is checked, written and escaped in one call
+  (`shims/patches/active_support/json/encoding.after.rb`); one with any other object goes Rails' way.
+  Serializing the Hash 4.2 → 0.76 µs (CRuby 0.26), `ActiveSupport::JSON.encode` 3.3 → 0.9 µs, writing a
+  JSON attribute and reading it back 8.3 → 4.3 µs (CRuby 1.8; load average 13-26).
+
 - **Records built from a template.** A record a query loads differs from the others of its class
   only in `@attributes`: everything `init_with_attributes` sets besides comes from the class.
   `instantiate_instance_of` (patch) builds the first one as Rails does, keeps its state as the

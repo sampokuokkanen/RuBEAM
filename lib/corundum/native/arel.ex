@@ -33,6 +33,38 @@ defmodule Corundum.Native.Arel do
     end
   end
 
+  @doc """
+  For statements that aren't prepared (`to_sql`): [the SQL's text around each
+  bind, binds, retryable], or :fallback. Ruby quotes the binds' values, and
+  `fill` puts them in.
+  """
+  def compile_parts(node) do
+    st = %{binds: [], preparable: true, retryable: true, unprepared: true}
+
+    try do
+      {io, st} = visit(node, st)
+      [parts(io), Enum.reverse(st.binds), st.retryable]
+    catch
+      :fallback -> @fallback
+    end
+  end
+
+  # the iodata with a :bind for each bind -> the strings between them
+  defp parts(io) do
+    {cur, done} = parts(io, [], [])
+    Enum.reverse([IO.iodata_to_binary(cur) | done])
+  end
+
+  defp parts([], cur, done), do: {cur, done}
+  defp parts([h | t], cur, done), do: ({cur, done} = parts(h, cur, done); parts(t, cur, done))
+  defp parts(:bind, cur, done), do: {[], [IO.iodata_to_binary(cur) | done]}
+  defp parts(x, cur, done), do: {[cur, x], done}
+
+  @doc "the parts with a quoted value after each but the last"
+  def fill(parts, quoted), do: parts |> fill_io(quoted) |> IO.iodata_to_binary()
+  defp fill_io([p | ps], [q | qs]), do: [p, q | fill_io(ps, qs)]
+  defp fill_io([p], []), do: [p]
+
   defp fallback, do: throw(:fallback)
 
   # (an unset ivar reads as nil, as in Ruby; a holder's are elsewhere)
@@ -94,6 +126,18 @@ defmodule Corundum.Native.Arel do
   defp node("Arel::Nodes::SqlLiteral", o, st) do
     retry = st.retryable && iv(o, :"@retryable")
     {iv(o, :__value__), %{st | preparable: false, retryable: retry}}
+  end
+
+  # `where("votes > ? AND id IN (?)", 1, [2, 3])`, and with names
+  defp node("Arel::Nodes::BoundSqlLiteral", o, st) do
+    sql = iv(o, :"@sql_with_placeholders")
+    if not is_binary(sql), do: fallback()
+    st = %{st | retryable: false}
+
+    case iv(o, :"@positional_binds") do
+      nil -> named(sql, iv(o, :"@named_binds"), st)
+      binds -> positional(:binary.split(sql, "?", [:global]), binds, [], st)
+    end
   end
 
   defp node("Arel::Nodes::BindParam", o, st), do: bind(iv(o, :"@value"), st)
@@ -168,6 +212,44 @@ defmodule Corundum.Native.Arel do
 
   defp node(_c, _o, _st), do: fallback()
 
+  defp positional([sql], _, acc, st), do: {[acc, sql], st}
+
+  defp positional([sql | rest], [v | binds], acc, st) do
+    {io, st} = bound(v, st)
+    positional(rest, binds, [acc, sql, io], st)
+  end
+
+  defp positional(_, _, _, _), do: fallback()
+
+  defp named(sql, {:hash, binds}, st) do
+    ~r/:(?<!::)([a-zA-Z]\w*)|([^:]+|.)/
+    |> Regex.scan(sql)
+    |> Enum.reduce({[], st}, fn
+      [_, _, text], {acc, st} ->
+        {[acc, text], st}
+
+      [_, name], {acc, st} ->
+        case List.keyfind(binds, {:sym, name}, 0) do
+          {_, v} -> ({io, st} = bound(v, st); {[acc, io], st})
+          nil -> fallback()
+        end
+    end)
+  end
+
+  defp named(_, _, _), do: fallback()
+
+  # a value given with SQL (the visitor's `new_bind`). An object is a bind only
+  # if it's surely no Arel node.
+  @values ~w(ActiveSupport::TimeWithZone Time Date DateTime BigDecimal ActiveSupport::SafeBuffer)
+  defp bound([], st), do: {"NULL", st}
+  defp bound(l, st) when is_list(l), do: l |> Enum.map_intersperse(:comma, & &1) |> Enum.reduce({[], st}, fn :comma, {acc, st} -> {[acc, ", "], st}; v, {acc, st} -> ({io, st} = scalar(v, st); {[acc, io], st}) end)
+  defp bound(v, st), do: scalar(v, st)
+
+  defp scalar(%Obj{class: "Arel::" <> _} = o, st), do: visit(o, st)
+  defp scalar(%Obj{class: c} = o, st), do: if(c in @values, do: bind(o, st), else: fallback())
+  defp scalar(l, _) when is_list(l), do: fallback()
+  defp scalar(v, st), do: bind(v, st)
+
   defp select_core(%Obj{class: "Arel::Nodes::SelectCore"} = o, st) do
     for k <- [:"@optimizer_hints", :"@comment"], iv(o, k) != nil, do: fallback()
     if iv(o, :"@windows") != [], do: fallback()
@@ -200,6 +282,7 @@ defmodule Corundum.Native.Arel do
 
   # Rails checks a bind's nil? and unboundable? where it's compared; the
   # caller checks every bind for both, and falls back if any is.
+  defp bind(v, %{unprepared: true} = st), do: {:bind, %{st | binds: [v | st.binds]}}
   defp bind(v, st), do: {"?", %{st | binds: [v | st.binds]}}
 
   defp infix(o, op, st) do

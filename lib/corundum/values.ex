@@ -13,7 +13,7 @@ defmodule Corundum.Klass do
   # extends: modules the class itself extends (`extend M`, `extend self`)
   # own: names of the instance methods the class body itself defines (not
   # copied from a module), for instance_methods(false)
-  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], extends: [], own: nil, privates: nil, params: %{}, sparams: %{}, module?: false]
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], extends: [], own: nil, privates: nil, sprivates: nil, params: %{}, sparams: %{}, module?: false]
 end
 
 defmodule Corundum.Method do
