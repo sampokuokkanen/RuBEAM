@@ -22,23 +22,27 @@ defmodule Corundum.Native.Cable do
   # (as many as are waiting are sent at once, up to this)
   @batch 64
 
+  # how long after an event what it left behind is looked for, ms
+  @tidy_after 3000
+
   alias Corundum.Interpreter
+  alias Corundum.Native.Heartbeat
 
   # --- the server's side ---------------------------------------------------
 
-  @doc "The registry, for as long as the calling process (a server) lives."
+  @doc "The registry and the heartbeat, for as long as the calling process (a server) lives."
   def start do
     case Registry.start_link(keys: :duplicate, name: @registry, partitions: System.schedulers_online()) do
-      {:ok, pid} -> pid
+      {:ok, pid} -> {pid, Heartbeat.start()}
       {:error, {:already_started, _}} -> nil
     end
   end
 
   def stop(nil), do: :ok
-  def stop(pid), do: Supervisor.stop(pid)
+  def stop({registry, heartbeat}), do: (Heartbeat.stop(heartbeat); Supervisor.stop(registry))
 
   @doc "This process runs a request that may become a WebSocket."
-  def upgrading, do: PD.put(@key, %{handler: nil, protocol: nil, open: false, out: [], jobs: :queue.new(), busy: false, close: nil, kept: 0, streams: %{}, timers: %{}})
+  def upgrading, do: PD.put(@key, %{handler: nil, protocol: nil, open: false, out: [], jobs: :queue.new(), busy: false, close: nil, kept: 0, streams: %{}, timers: %{}, beats: nil, socket: nil, tidying: false})
 
   @doc "What `accept` was given while the request ran: the WebSocket's protocol, or :no"
   def accepted do
@@ -91,10 +95,15 @@ defmodule Corundum.Native.Cable do
   def cancel(ref), do: update(fn st -> %{st | timers: Map.delete(st.timers, ref)} end)
 
   @doc """
-  Send Action Cable's ping every so many seconds, without running Ruby for it:
-  most of what a quiet connection does.
+  Send Action Cable's ping every so many seconds, without running Ruby or waking
+  this process for it (Corundum.Native.Heartbeat): all a quiet connection does.
   """
-  def heartbeat(seconds), do: (timer(seconds, :ping); nil)
+  def heartbeat(seconds) do
+    update(fn st -> beating(%{st | beats: max(1, round(seconds * 1000))}) end)
+  end
+
+  defp beating(%{open: true, beats: ms, socket: port} = st) when ms != nil, do: (Heartbeat.add(port, ms); st)
+  defp beating(st), do: st
 
   @doc "deliver.(payload, json, decoded) for each broadcast to the stream"
   def subscribe(stream, deliver) do
@@ -137,35 +146,47 @@ defmodule Corundum.Native.Cable do
   @impl WebSock
   def init(_) do
     Registry.register(@registry, @everyone, nil)
-    small_buffer()
+    port = socket()
+    small_buffer(port)
     st = PD.get(@key)
     for {ref, {ms, _}} <- st.timers, do: Process.send_after(self(), {__MODULE__, :timer, ref}, ms)
-    PD.put(@key, %{st | open: true})
+    PD.put(@key, beating(%{st | open: true, socket: port}))
     event("open", [])
+    tidy_later()
     reply()
+  end
+
+  defp socket do
+    {:links, links} = Process.info(self(), :links)
+    Enum.find(links, &(is_port(&1) and Port.info(&1, :name) == {:name, ~c"tcp_inet"}))
   end
 
   # The VM keeps a receive buffer for each socket it waits on: 9 KB, two thirds of
   # what the rest of a quiet connection takes. What a browser sends is small, and
   # a bigger message comes in more pieces.
-  defp small_buffer do
-    {:links, links} = Process.info(self(), :links)
-    for port <- links, is_port(port), do: :inet.setopts(port, buffer: 1024)
+  defp small_buffer(port), do: :inet.setopts(port, buffer: 1024)
+
+  @impl WebSock
+  def handle_in({data, opcode: _}, _), do: (event("message", [data]); tidy(2); tidy_later(); reply())
+
+  @impl WebSock
+  def handle_info({__MODULE__, :tidy}, _) do
+    PD.put(@key, %{PD.get(@key) | tidying: false})
+    tidy(1)
+    {:ok, nil}
   end
 
-  @impl WebSock
-  def handle_in({data, opcode: _}, _), do: (event("message", [data]); tidy(2); reply())
-
-  @impl WebSock
   def handle_info(msg, _) do
     heard(msg)
     waiting(@batch)
     tidy(2)
+    tidy_later()
     reply()
   end
 
   @impl WebSock
   def terminate(reason, _) do
+    unbeat()
     {code, text} =
       case reason do
         {:remote, code} when is_integer(code) -> {code, ""}
@@ -201,8 +222,7 @@ defmodule Corundum.Native.Cable do
   defp heard({__MODULE__, :timer, ref}) do
     with {ms, task} <- PD.get(@key).timers[ref] do
       Process.send_after(self(), {__MODULE__, :timer, ref}, ms)
-      tidy(1)
-      if task == :ping, do: push("text", ~s({"type":"ping","message":#{System.os_time(:second)}})), else: run(task, [])
+      run(task, [])
     end
   end
 
@@ -210,7 +230,7 @@ defmodule Corundum.Native.Cable do
 
   # What events leave behind (each broadcast's payload, the records an action
   # loaded: Corundum.Holder.sweep) goes once there's as much of it as of what
-  # stays, and at the next heartbeat, so a quiet connection keeps none.
+  # stays, and once a few seconds later, so a quiet connection keeps none.
   defp tidy(times) do
     st = PD.get(@key)
 
@@ -218,6 +238,19 @@ defmodule Corundum.Native.Cable do
       Corundum.Holder.sweep()
       PD.put(@key, %{PD.get(@key) | kept: length(:erlang.get_keys())})
     end
+  end
+
+  defp tidy_later do
+    st = PD.get(@key)
+
+    if not st.tidying and length(:erlang.get_keys()) > st.kept do
+      Process.send_after(self(), {__MODULE__, :tidy}, @tidy_after)
+      PD.put(@key, %{st | tidying: true})
+    end
+  end
+
+  defp unbeat do
+    with %{beats: ms, socket: port} when ms != nil and port != nil <- PD.get(@key), do: Heartbeat.remove(port)
   end
 
   defp reply do
@@ -228,7 +261,8 @@ defmodule Corundum.Native.Cable do
       {[], nil} -> {:ok, nil}
       {[one], nil} -> {:push, one, nil}
       {all, nil} -> {:push, all, nil}
-      {all, {code, reason}} -> {:stop, :normal, {code, reason}, all, nil}
+      # (nothing may follow the frame that closes)
+      {all, {code, reason}} -> unbeat(); {:stop, :normal, {code, reason}, all, nil}
     end
   end
 

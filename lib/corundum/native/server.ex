@@ -34,7 +34,7 @@ defmodule Corundum.Native.Server do
       # (Rack::Deflater's to do, as under Puma)
       http_options: [compress: false],
       # (a connection quiet for this long gives back the memory it isn't using. An
-      # idle WebSocket's process is 14 KB so, and up to 90 between a heartbeat and
+      # idle WebSocket's process is 14 KB so, and up to 90 between an event and
       # then: at 1000 ms that was a third of the time)
       thousand_island_options: [transport_options: [backlog: 1024], genserver_options: [hibernate_after: 100]]
     ]
