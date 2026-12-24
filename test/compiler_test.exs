@@ -256,6 +256,11 @@ defmodule CompilerTest do
            """) == "20\n[10, 20, 30, 40]\n100\n\"[10, 20, 30, 40]\"\n6\n2\n"
   end
 
+  test "a require that runs later, of a file Corundum supplies itself, is of one that's loaded" do
+    {out, err} = run_source(~s|require "stringio"\ncase ENV["NO_SUCH"]\nwhen "a" then 1\nelse\n  require "stringio"\n  puts StringIO.new("x").read\nend\n|)
+    assert {out, err} == {"x\n", ""}
+  end
+
   test "require/require_relative load once at compile time; modules are namespaces" do
     out =
       capture_io(fn ->

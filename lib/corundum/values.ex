@@ -217,6 +217,9 @@ defmodule Corundum.Values do
     end
   end
 
+  @doc "RUBY_ENGINE"
+  def engine, do: "corundum"
+
   # Corundum follows Ruby 4.0's language and core library
   @globals %{"RUBY_VERSION" => "4.0.0", "RUBY_ENGINE" => "corundum", "RUBY_ENGINE_VERSION" => "0.1.0",
              "RUBY_PLATFORM" => "beam", "RUBY_DESCRIPTION" => "corundum 0.1.0 (Ruby 4.0.0 compatible) [beam]", "RUBY_PATCHLEVEL" => 0, "RUBY_RELEASE_DATE" => "2025-12-25",

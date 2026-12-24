@@ -44,6 +44,8 @@ defmodule Corundum.Loader do
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
+    # (for loaded?: a shim has no path)
+    Process.put(:corundum_files, for("shim:" <> _ = k <- seen, into: files(), do: {k, true}))
     stmts = if MapSet.member?(seen, "corundum/views"), do: stmts ++ [Process.delete(:corundum_views_base) | Corundum.Views.helpers(stmts)], else: stmts
     stmts = Corundum.KeptQueries.run(stmts)
     ast
@@ -236,8 +238,12 @@ defmodule Corundum.Loader do
 
   @doc "Is a feature (`require`'s name: \"active_support/all\") one of the program's files?"
   def loaded?(name) do
-    suffix = "/" <> String.replace_suffix(name, ".rb", "") <> ".rb"
-    not String.starts_with?(name, ".") and Enum.any?(Map.values(files()), &(is_binary(&1) and String.ends_with?(&1, suffix)))
+    base = String.replace_suffix(name, ".rb", "")
+    suffix = "/" <> base <> ".rb"
+
+    # (one of shims/: under the name it's required by)
+    is_map_key(files(), "shim:" <> base) or
+      (not String.starts_with?(name, ".") and Enum.any?(Map.values(files()), &(is_binary(&1) and String.ends_with?(&1, suffix))))
   end
 
   @doc "The gem file a file of decode_line names (a patch's appended code has its own name)"

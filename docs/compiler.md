@@ -150,6 +150,11 @@ from their callers, so that `Type::Integer#deserialize(value)` can see what `val
 - `Struct.new(:a, :b, keyword_init:)`, `Forwardable` (`def_delegators`), `class X < Hash`/`Array`/`String`,
   `instance_eval`/`instance_exec` DSL blocks and static `defined?` are expanded at compile time.
 
+**Code for one engine.** `if RUBY_ENGINE == "corundum"` (or `!=`, `unless`, `elsif`, a modifier)
+is decided by the parser, which leaves the branch that counts in its place. So a class, a `require` or
+a test can be there for Corundum alone, or for CRuby alone, and the other branch need not compile. A
+branch that sets a local variable stays an `if`, as the variable is nil after it.
+
 ## The parser
 
 The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against

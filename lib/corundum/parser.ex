@@ -36,12 +36,62 @@ defmodule Corundum.Parser do
       unless match?({:eof, _, _, _}, peek(st)), do: fail(st, "unexpected #{describe(peek(st))}")
       stmts = Corundum.Frozen.mark(stmts, src)
       first = with([h | _] <- stmts, do: h["line"], else: (_ -> 1 + off))
-      node("program_node", first, %{"statements" => statements_node(stmts, first)})
+      program = node("program_node", first, %{"statements" => statements_node(stmts, first)})
+      if String.contains?(src, "RUBY_ENGINE"), do: engine(program), else: program
     rescue
       e in [Lexer.Error, PError] ->
         reraise SyntaxError, [message: "#{label}:#{e.line - off}: syntax error: #{e.message}"], __STACKTRACE__
     end
   end
+
+  # `if RUBY_ENGINE == "corundum"` around statements: the branch that counts, in
+  # its place. What's said for one engine is often what an `if` can't hold here (a
+  # class, a require), and the other's what couldn't be compiled.
+  defp engine(l) when is_list(l) do
+    Enum.flat_map(l, fn
+      %{"type" => t} = n when t in ["if_node", "unless_node"] ->
+        case engine_branch(n) do
+          {:ok, stmts} -> engine(stmts)
+          nil -> [engine(n)]
+        end
+
+      n ->
+        [engine(n)]
+    end)
+  end
+
+  defp engine(%{"type" => "statements_node", "body" => [_ | _] = b, "line" => l} = n) do
+    case engine(b) do
+      [] -> %{n | "body" => [node("nil_node", l, %{})]}
+      b -> %{n | "body" => b}
+    end
+  end
+
+  # (a list elsewhere, arguments say, is no place for statements)
+  defp engine(%{} = n), do: Map.new(n, fn {k, v} -> {k, if(is_list(v), do: Enum.map(v, &if(is_map(&1), do: engine(&1), else: &1)), else: if(is_map(v), do: engine(v), else: v))} end)
+
+  defp engine_branch(%{"predicate" => %{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_ENGINE"},
+                                        "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}}} = n) when op in ["==", "!="] do
+    yes? = (name == Corundum.Values.engine()) == (op == "==")
+    other = n["subsequent"] || n["else_clause"]
+    {taken, left} = if yes? == (n["type"] == "if_node"), do: {n["statements"], other}, else: {other, n["statements"]}
+
+    # (a variable set in the other branch is nil after it, so that `if` stays)
+    if sets_local?(left), do: nil, else: {:ok, engine_stmts(taken)}
+  end
+
+  defp engine_branch(_), do: nil
+
+  defp engine_stmts(nil), do: []
+  defp engine_stmts(%{"type" => "statements_node", "body" => b}), do: b
+  defp engine_stmts(%{"type" => "else_node", "statements" => s}), do: engine_stmts(s)
+  defp engine_stmts(%{"type" => "if_node"} = elsif), do: [elsif]
+
+  defp sets_local?(%{"type" => t}) when t in ["class_node", "module_node", "def_node", "singleton_class_node"], do: false
+  defp sets_local?(%{"type" => "local_variable_" <> k}) when k != "read_node", do: true
+  defp sets_local?(%{} = n), do: Enum.any?(n, fn {_, v} -> sets_local?(v) end)
+  defp sets_local?(l) when is_list(l), do: Enum.any?(l, &sets_local?/1)
+  defp sets_local?(_), do: false
 
   # `#: (Integer, Integer) -> Integer` comments (rbs-inline style) directly above a
   # def become its "signature". They're comments, so annotated code is still Ruby.
