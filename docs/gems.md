@@ -22,9 +22,9 @@ corundum serve [config.ru] [-p 9292] [-o 0.0.0.0]
 
 `serve` turns `config.ru` into a `Rack::Builder` block at compile time (no `eval`) and runs it on
 `Corundum::Server` (`require "corundum/server"`; also `Rackup::Handler::Corundum`). The server is
-pure OTP (`lib/corundum/native/server.ex`): a `gen_tcp` acceptor per scheduler, a BEAM process per
-connection, HTTP/1.1 keep-alive (and HTTP/1.0's `Connection: keep-alive`, answered in kind, as `ab -k` needs) and chunked request bodies, parsed by the VM's `http_bin` packet
-mode. Because values are immutable, connections share nothing and need no locks. Each request runs
+[Bandit](https://github.com/mtrudel/bandit), Phoenix's own, with the app as its Plug (`lib/corundum/native/server.ex`):
+a BEAM process per connection and one per request, HTTP/1.1 and HTTP/2 without TLS. A request body can be
+64 MB (then 413). Nothing is compressed unless the app does it (`Rack::Deflater`), as under Puma. Because values are immutable, connections share nothing and need no locks. Each request runs
 the app on its own copy, so state an app object keeps in ivars **doesn't carry over between
 requests**. Constants and class-level state do.
 

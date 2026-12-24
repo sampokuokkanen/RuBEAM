@@ -15,7 +15,7 @@ defmodule Corundum.MixProject do
   # exqlite: its low-level Exqlite.Sqlite3 NIF backs the sqlite3 gem shim
   # (ActiveRecord's SQLite adapter); the bundled SQLite amalgamation is
   # compiled with it
-  defp deps, do: [{:exqlite, "~> 0.44.0"}]
+  defp deps, do: [{:exqlite, "~> 0.44.0"}, {:bandit, "~> 1.16.0"}]
 
   # xmerl (OTP, no download) backs the Nokogiri shim
   def application, do: [extra_applications: [:logger, :xmerl]]
