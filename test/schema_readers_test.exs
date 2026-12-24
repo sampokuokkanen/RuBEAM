@@ -21,6 +21,29 @@ defmodule Corundum.SchemaReadersTest do
     assert t["legacy_items"] == ~w(id label)
   end
 
+  @tag :tmp_dir
+  test "reads each table's columns from a schema.rb", %{tmp_dir: dir} do
+    path = Path.join(dir, "schema.rb")
+
+    File.write!(path, """
+    ActiveRecord::Schema[8.2].define(version: 2026_12_05_120000) do
+      create_table "posts", force: :cascade do |t|
+        t.string "title", default: "x", null: false
+        t.column "kind", "enum"
+        t.index ["title"], name: "index_posts_on_title"
+        t.index "lower(title)", name: "by_lower_title"
+        t.check_constraint "votes >= 0", name: "positive"
+      end
+      create_table "only", id: false, force: :cascade do |t|
+        t.bigint "post_id"
+      end
+      add_foreign_key "only", "posts"
+    end
+    """)
+
+    assert R.tables(path) == %{"posts" => ~w(title kind), "only" => ~w(post_id)}
+  end
+
   test "readers for models whose table follows from the source" do
     src = """
     class ApplicationRecord < ActiveRecord::Base

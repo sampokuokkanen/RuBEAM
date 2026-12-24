@@ -203,14 +203,18 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   from run to run. The compiler (`Corundum.KeptQueries`) passes the values and, in a block, the chain
   to `__kept_query` (`shims/patches/active_record/querying.after.rb`), which keeps the statement in
   the model's own statement cache, as `Post.find` does: later runs bind the values and build no
-  relation or Arel tree. It takes the application's chains on a constant that end in `to_a`, of
-  `where(column: value)`, `order` by literal symbols and `limit` with a literal number. The chain
+  relation or Arel tree. It takes the application's chains on a constant that end in `to_a`,
+  `first`, `exists?` or `count`, of `where(column: value)`, `order` by literal symbols, `limit` with a
+  literal number (before `to_a`) and the model's scopes that take nothing and hold literals only
+  (`scope :live, -> { where(live: true) }`). The chain
   runs as written when the SQL depends on more than the values: a default scope or `scoping`, a value
   that isn't a number, string, symbol or boolean (nil, an array, a range, a record), a key that isn't
   a column, encrypted attributes, or a model with its own `where`, `order`, `limit` or `all`. A gem
   that changes those methods on `ActiveRecord::Relation` isn't seen. Not yet: a relation loaded later
   (`@posts = Post.order(:id)`). `Post.where(id: 3).to_a` 213 → 155 µs, `Post.order(:id).to_a` 220 →
-  176 µs, `/posts` 770 → 700 µs, each in a fresh process (load average 4-10).
+  176 µs, `/posts` 770 → 700 µs, each in a fresh process (load average 4-10). `Post.first` 146 → 81 µs,
+  `Post.where(status: "draft")` with `.first` 182 → 89, `.exists?` 190 → 74 and `.count` 202 → 92, a
+  scope's `.first` 188 → 90 (CRuby 77, 93, 78, 93 and 94, with YJIT 29-48; load average 5).
   `test/rails/ar_kept.rb` compares the queries sent with CRuby's. Without prepared statements
   (`disable_prepared_statements`, which query log tags turn on in a Rails app) the statement is built
   from parts by `StatementCache::PartialQueryCollector`, a holder for the same reason as Arel's

@@ -22,9 +22,18 @@ class Author < ActiveRecord::Base; end
 
 class Post < ActiveRecord::Base
   belongs_to :author, optional: true
+  scope :lively, -> { where(live: true).order(votes: :desc) }
+  scope :odd, -> { where.not(title: ["t0", "t2"]).where("votes < 9") }
+  scope :untitled, -> { where(title: nil) }
+  scope :over, -> { where("votes > ?", Floor.votes) }
+  scope :two, -> { limit(2) }
 end
 
 class Special < Post; end
+
+class Post
+  scope :dead, -> { where(live: false) }
+end
 
 class Popular < ActiveRecord::Base
   self.table_name = "posts"
@@ -76,6 +85,47 @@ show("two wheres") { Post.where(title: "t1").where(votes: 4).to_a }
 show("subclass") { Special.order(:id).to_a }
 show("subclass where") { Special.where(title: "t1").to_a }
 show("no column") { Post.where(nope: 1).to_a }
+
+# first, exists? and count
+def one(label)
+  r = yield
+  puts "#{label}: #{r.respond_to?(:title) ? "#{r.class} #{r.id}" : r.inspect}"
+rescue => e
+  puts "#{label}: #{e.class}"
+end
+
+2.times do |i|
+  one("first") { Post.first }
+  one("where first") { Post.where(title: "t#{i}").first }
+  one("order first") { Post.where(live: true).order(votes: :desc).first }
+  one("no first") { Post.where(title: "none").first }
+  one("exists?") { Post.exists? }
+  one("where exists?") { Post.where(votes: i * 50).exists? }
+  one("order exists?") { Post.where(votes: i).order(:id).exists? }
+  one("count") { Post.count }
+  one("where count") { Post.where(title: "t#{i}", live: true).order(:id).count }
+  one("nil count") { Post.where(title: nil).count }
+  one("too big") { [Post.where(votes: 2**70).count, Post.where(votes: 2**70).first, Post.where(votes: 2**70).exists?] }
+  one("no column") { Post.where(nope: 1).count }
+  one("subclass") { [Special.count, Special.first.id, Special.where(votes: 1).exists?] }
+  one("limit") { [Post.order(:id).limit(2).count, Post.limit(1).exists?, Post.limit(1).first.id] }
+  Floor.votes = i + 2
+  show("scope") { Post.lively.to_a }
+  show("scope and where") { Post.where(title: "t1").lively.to_a }
+  show("scope with not") { Post.odd.order(:id).to_a }
+  show("scope of code") { Post.over.to_a }
+  show("scope with a limit") { Post.order(:id).two.to_a }
+  one("scope with a limit, ends") { [Post.two.count, Post.two.first.id, Post.two.exists?] }
+  one("scope of a class reopened") { [Post.dead.count, Post.dead.order(:id).first.id, Post.where(title: "t1").dead.exists?] }
+  one("scope ends") { [Post.lively.count, Post.lively.first.id, Post.odd.exists?, Post.untitled.count] }
+  one("default scope ends") { [Popular.count, Popular.first.id, Popular.where(votes: 1).exists?] }
+  one("own where") { [Tenant.where(live: true).count, Tenant.where(live: true).exists?] }
+end
+p [3, 4].first, [[5, 6]].count
+module Tally
+  def self.where(x) = [x, x]
+end
+p Tally.where(a: 1).first, Tally.where(a: 1).count
 
 # scopes in force
 2.times { show("default scope") { Popular.order(:id).to_a } }
