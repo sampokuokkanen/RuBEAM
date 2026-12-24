@@ -944,8 +944,12 @@ defmodule Corundum.Runtime do
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   # a Hash subclass that defines `default` answers a missing key with it
+  # (what the lookup found is called: I.call would look it up again)
   defp hash_default(env, s, k) do
-    if I.user_method(s, "default", env.program, true) != nil, do: I.call(s, "default", [k], nil, nil, env)
+    case I.user_method(s, "default", env.program, true) do
+      nil -> nil
+      m -> I.invoke_value(m, s, [k], nil, nil, env)
+    end
   end
 
   defp value_super_general(env, s, name, args, kw, blk) do

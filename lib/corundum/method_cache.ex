@@ -16,7 +16,8 @@ defmodule Corundum.MethodCache do
   again. The table is also published as one persistent term, read without
   copying: after a lookup adds a row, the table's owner publishes it again
   (at most every half second, and only while rows are being added, which is
-  while the program warms up; a put makes the VM scan every process).
+  while the program warms up; a put makes the VM scan every process). A
+  lookup reads that first, and the process's own copy only for what it lacks.
   """
 
   alias Corundum.Runtime
@@ -37,15 +38,16 @@ defmodule Corundum.MethodCache do
     v = :counters.get(c, 1)
     k = {program.main, key}
 
-    # (this process's copy first: a lookup in the process dictionary costs a
-    # fraction of one in the shared table, which copies the row out)
-    case PD.get(k) do
-      {^v, found} ->
-        found
+    # (the published snapshot first: it's read without copying, and in a
+    # request's new process the process's own copy nearly always misses, a
+    # second hash of the key for nothing)
+    case :persistent_term.get(@snap, nil) do
+      {^v, %{^k => found}} ->
+        resolve(found, program, name, find)
 
       _ ->
-        case :persistent_term.get(@snap, nil) do
-          {^v, %{^k => found}} -> resolve(found, program, name, find)
+        case PD.get(k) do
+          {^v, found} -> found
           _ -> shared(t, k, v, program, name, find)
         end
     end
