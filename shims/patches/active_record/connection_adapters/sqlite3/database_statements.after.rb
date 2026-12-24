@@ -57,9 +57,15 @@ module ActiveRecord
   module ConnectionAdapters
     module SQLite3
       module DatabaseStatements
+        # Can a statement skip QueryIntent: connected, and nothing set that looks
+        # at every query on its way?
+        def __direct?
+          prepared_statements && @raw_connection && !@needs_reconnect && !@raw_connection.closed? &&
+            !ActiveRecord.query_transformers&.any? && !ActiveRecord.db_warnings_action
+        end
+
         def __direct_select(arel, name, binds, preparable, allow_retry)
-          return nil unless prepared_statements && @raw_connection && !@needs_reconnect && !@raw_connection.closed?
-          return nil if ActiveRecord.query_transformers&.any? || ActiveRecord.db_warnings_action || ActiveRecord.shuffle_unordered_selects
+          return nil if !__direct? || ActiveRecord.shuffle_unordered_selects
 
           if arel.is_a?(String)
             sql = arel
@@ -94,6 +100,67 @@ module ActiveRecord
           ActiveRecord::Result.empty
         end
 
+        # A new record's INSERT: what RETURNING gave, or nil when Rails' own way
+        # has to do it. `values` are the record's attributes by column. The SQL
+        # follows from the table and the names, so Rails builds it once for each.
+        def __direct_insert(table, values, name, returning)
+          return nil if values.empty? || !returning.is_a?(Array) || returning.empty? || values.size > bind_params_length
+          return nil if !__direct? || preventing_writes?
+          binds = values.values
+          return nil unless binds.all?(ActiveModel::Attribute)
+
+          key = [self.class, table.name, values.keys, returning]
+          sql = __native__(:Memo, :get, :insert, key)
+          if sql == :__missing__
+            manager = Arel::InsertManager.new(table)
+            manager.insert(values.transform_keys { |column| table[column] })
+            manager.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
+            sql, bound = to_sql_and_binds(manager)
+            # (only as long as the values are bound as they are here)
+            return nil unless bound == binds
+            __native__(:Memo, :put, :insert, key, sql)
+          end
+
+          __dirty_query_cache
+          # (a value that can't be cast raises before the transaction begins)
+          casted = type_casted_binds(binds)
+          materialize_transactions
+          payload = {
+            sql: sql, name: name, binds: binds, type_casted_binds: casted, async: false, allow_retry: false,
+            connection: self, transaction: current_transaction.user_transaction.presence, affected_rows: 0, row_count: 0
+          }
+          result = nil
+          begin
+            instrumenter.instrument("sql.active_record", payload) do |pl|
+              result = __run_select(sql, binds, casted, true)
+              pl[:affected_rows] = result.affected_rows
+              pl[:row_count] = result.length
+            end
+          ensure
+            dirty_current_transaction
+          end
+          result.rows.first
+        end
+
+        # BEGIN, COMMIT and the like
+        def query_command(sql, name = nil, allow_retry: false, materialize_transactions: true)
+          return super if materialize_transactions || name != "TRANSACTION" || !__direct?
+
+          payload = {
+            sql: sql, name: name, binds: [], type_casted_binds: [], async: false, allow_retry: allow_retry,
+            connection: self, transaction: current_transaction.user_transaction.presence, affected_rows: 0, row_count: 0
+          }
+          instrumenter.instrument("sql.active_record", payload) do
+            begin
+              __native__(:SQLite, :command, @raw_connection.__handle, sql) || @raw_connection.execute(sql)
+              verified!
+            rescue => error
+              raise __failed(error, sql, [])
+            end
+          end
+          nil
+        end
+
         private
           # SQL without bound values is kept by its tree, as QueryIntent keeps it
           def __select_sql(arel, binds, preparable, allow_retry)
@@ -121,17 +188,18 @@ module ActiveRecord
             begin
               ran = __native__(:SQLite, :run, @raw_connection.__handle, stmt.__stmt, casted, sql)
               if ran
-                cols, rows, _ = ran
+                cols, rows, affected = ran
               else
                 # (a bind the native doesn't take, such as a Blob)
                 stmt.reset!
                 stmt.bind_params(casted)
                 cols, rows = stmt.columns, stmt.to_a
+                affected = sql.start_with?("INSERT") ? @raw_connection.changes : 0
               end
               map = type_map
               declared = stmt.types
               types = declared.none? ? Array.new(declared.size, map.lookup(nil)) : declared.map { |t| map.lookup(t) }
-              result = ActiveRecord::Result.new(cols, rows, types, affected_rows: 0)
+              result = ActiveRecord::Result.new(cols, rows, types, affected_rows: affected)
             ensure
               stmt.close unless keep
             end
@@ -140,10 +208,14 @@ module ActiveRecord
           rescue ::RangeError
             raise
           rescue => error
+            raise __failed(error, sql, binds)
+          end
+
+          def __failed(error, sql, binds)
             translated = translate_exception_class(error, sql, binds)
             invalidate_transaction(translated)
             downgrade_connection_after_error(translated)
-            raise translated
+            translated
           end
       end
     end

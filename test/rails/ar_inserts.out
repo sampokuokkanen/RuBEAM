@@ -1,0 +1,95 @@
+plain
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "n", "created_at", "updated_at") VALUES (?, ?, ?, ?) RETURNING "id" ["a0", 0, "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [1, "new", "created 1", true, Time]
+plain
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "n", "created_at", "updated_at") VALUES (?, ?, ?, ?) RETURNING "id" ["a1", 1, "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [2, "new", "created 2", true, Time]
+json, binary
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "data", "info", "created_at", "updated_at") VALUES (?, ?, ?, ?, ?) RETURNING "id" ["j", "\xFF\x00", "{\"k\":[1,null]}", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  Mark Load: SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [3, 1] rows 1 affected 0 retry
+  => [{"k" => [1, nil]}, [255, 0]]
+own id
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("id", "name", "created_at", "updated_at") VALUES (?, ?, ?, ?) RETURNING "id" [77, "own", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => 77
+string id
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Code Create: INSERT INTO "codes" ("id", "label") VALUES (?, ?) RETURNING "id" ["x1", "l"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => "x1"
+no primary key
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Pair Create: INSERT INTO "pairs" ("a", "b") VALUES (?, ?) [1, 2] rows 0 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => {"a" => 1, "b" => 2}
+no values
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Bare Create: INSERT INTO "bare" DEFAULT VALUES RETURNING "id" [] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => 1
+not unique
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["a0", "<time>", "<time>"] rows 0 affected 0 ActiveRecord::RecordNotUnique
+  TRANSACTION: ROLLBACK TRANSACTION [] rows 0 affected 0 retry
+  => ActiveRecord::RecordNotUnique: SQLite3::ConstraintException: UNIQUE constraint failed: marks.name
+null
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("created_at", "updated_at") VALUES (?, ?) RETURNING "id" ["<time>", "<time>"] rows 0 affected 0 ActiveRecord::NotNullViolation
+  TRANSACTION: ROLLBACK TRANSACTION [] rows 0 affected 0 retry
+  => ActiveRecord::NotNullViolation: SQLite3::ConstraintException: NOT NULL constraint failed: marks.name
+out of range
+  => ActiveModel::RangeError: 1099511627776 is out of range for ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer with limit 4 bytes
+nested
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["outer", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: SAVEPOINT active_record_1 [] rows 0 affected 0
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["inner", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: ROLLBACK TO SAVEPOINT active_record_1 [] rows 0 affected 0
+  Mark Pluck: SELECT "marks"."name" FROM "marks" WHERE "marks"."name" IN (?, ?) ["outer", "inner"] rows 1 affected 0 retry
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [true, ["outer"]]
+rolled back
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["gone", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: ROLLBACK TRANSACTION [] rows 0 affected 0 retry
+  Mark Exists?: SELECT 1 AS one FROM "marks" WHERE "marks"."name" = ? LIMIT ? ["gone", 1] rows 0 affected 0 retry
+  => false
+caught in a transaction
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["a0", "<time>", "<time>"] rows 0 affected 0 ActiveRecord::RecordNotUnique
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["after", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => true
+read only
+  => ActiveRecord::ReadOnlyError: Write query attempted while in readonly mode: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id"
+query cache
+  Mark Count: SELECT COUNT(*) FROM "marks" [] rows 1 affected 0 retry
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["counted", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  Mark Count: SELECT COUNT(*) FROM "marks" [] rows 1 affected 0 retry
+  => 1
+unprepared
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "n", "created_at", "updated_at") VALUES ('raw', 5, <time>, <time>) RETURNING "id" [] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  Mark Maximum: SELECT MAX("marks"."id") FROM "marks" [] rows 1 affected 0 retry
+  => true
+save twice
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Create: INSERT INTO "marks" ("name", "created_at", "updated_at") VALUES (?, ?, ?) RETURNING "id" ["twice", "<time>", "<time>"] rows 1 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  TRANSACTION: BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  Mark Update: UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [3, "<time>", 82] rows 0 affected 1
+  TRANSACTION: COMMIT TRANSACTION [] rows 0 affected 0 retry
+  Mark Load: SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [82, 1] rows 1 affected 0 retry
+  => [true, true, true, 3]
+  Mark Pluck: SELECT "marks"."name", "marks"."n" FROM "marks" ORDER BY "marks"."id" ASC [] rows 9 affected 0 retry
+[["a0", 0], ["a1", 1], ["j", nil], ["own", nil], ["outer", nil], ["after", nil], ["counted", nil], ["raw", 5], ["twice", 3]]

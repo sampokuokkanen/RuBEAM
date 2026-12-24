@@ -90,10 +90,20 @@ long as the connection's `timeout` (2 s if it has none), and get the same `datab
 | 1 | 896 | 958 | 963 | 5,129 |
 | 32 | 1,155 | 2,025 | 2,003 | 5,164 |
 
-So a write is still far slower than on CRuby: `create!` in a new process takes 507-591 µs against 108-127
-(load average 9-13). SQLite's part is about 30 µs. The rest has no one cause: an insert makes some 3,200
-calls of compiled Ruby and 10,000 calls in all, none of them more than 6% of the time. Reads were like
-that before `select_all` had a direct path (`__direct_select`); inserts have none yet.
+A record's INSERT has a direct path, as reads do (`__direct_insert`): its SQL follows from the table and the
+names of the columns set, so Rails builds it once for each combination and only the values are bound after
+that. `BEGIN`, `COMMIT` and `ROLLBACK` skip `QueryIntent` too. The events, their payload and the errors are
+Rails' (`test/rails/ar_inserts.rb`). An insert without a primary key to return or without values, one
+with prepared statements off, and any insert while query transformers or `db_warnings_action` are set go Rails' way.
+In a new process, µs, over four alternated runs (load average 9-13; CRuby once, at the same load):
+
+| | before | now | CRuby |
+|---|---:|---:|---:|
+| `create!` | 631-734 | 366-459 | 254 |
+| `create!` in an open transaction | 356-368 | 222-230 | 133 |
+
+SQLite's part is about 30 µs. The rest is validation, callbacks and the transaction's bookkeeping, with no
+one cause.
 
 `insert_all` of one row took 24 ms and takes 0.22-0.4 (CRuby: 0.09). It passes `model.inheritance_column` to
 a call that might have changed it by its name, so it was stored back through `inheritance_column=`, which
