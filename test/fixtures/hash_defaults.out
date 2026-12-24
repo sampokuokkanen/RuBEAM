@@ -1,0 +1,46 @@
+nil
+"dflt :y"
+"dflt :y"
+"dflt nil"
+"dflt 3"
+nil
+false
+1
+"dflt 1"
+"mod 2"
+"priv 3"
+nil
+[nil, 5]
+[nil, "dflt :z"]
+"dflt :z"
+[nil, "dflt :q"]
+"dflt :s"
+[[:x, nil]]
+"dflt :y"
+7
+1
+nil
+"dflt :a"
+5
+"abab"
+[5, :a]
+"run :a"
+"run :b"
+[1, 5]
+5
+[1, 5]
+5
+5
+1
+nil
+{in: 1}
+[[1], [2]]
+3
+[4]
+[5]
+nil
+[nil]
+nil
+nil
+[String, 1]
+[String, "a"] [Integer, 2]
