@@ -5879,6 +5879,16 @@ defmodule Corundum.Compiler do
         {[], rq, aq, kw, bq, nil}
       end
 
+    # `@h.fetch(k) { @h[k] = 1 }`: the block writes the receiver's variable, and
+    # the call hands back what it was given, which mustn't undo that. So what it
+    # was given is held, and only a receiver the call changed is stored
+    {broke_pre, rq, given} =
+      cond do
+        not block_writes?(recv, n["block"]) -> {broke_pre, rq, nil}
+        broke != nil -> {broke_pre, rq, rq}
+        true -> (g = tmp(); {broke_pre ++ [quote(do: unquote(g) = unquote(rq))], g, g})
+      end
+
     call =
       cond do
         # in a reopened builtin (Object, Kernel…) self may be a raw value (1, "x"):
@@ -5986,8 +5996,10 @@ defmodule Corundum.Compiler do
         case recv do
           %{"type" => "local_variable_read_node", "name" => l} ->
             if MapSet.member?(ctx.captured, l),
-              do: [quote(do: if(unquote(new) !== unquote(v(l)), do: RT.captured_error(unquote(l))))],
-              else: [quote(do: unquote(v(l)) = unquote(revec(l, new, ctx)))]
+              do: [quote(do: if(unquote(new) !== unquote(given || v(l)), do: RT.captured_error(unquote(l))))],
+              else: [if(given,
+                do: quote(do: unquote(v(l)) = if(unquote(new) === unquote(given), do: unquote(v(l)), else: unquote(revec(l, new, ctx)))),
+                else: quote(do: unquote(v(l)) = unquote(revec(l, new, ctx))))]
 
           # where ivars can't be assigned, only a call that really changed the
           # value is an error: the by-name guess (`sort_by` mutates in some
@@ -5995,10 +6007,10 @@ defmodule Corundum.Compiler do
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [unless_holder(new, cur, elem(set_ivar(iv, new, ctx), 0))]
+              [unless_holder(new, given || cur, elem(set_ivar(iv, new, ctx), 0))]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
+              [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(given || cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
             end
 
           r when r == nil or :erlang.map_get("type", r) == "self_node" ->
@@ -6106,6 +6118,10 @@ defmodule Corundum.Compiler do
       nil -> {done, ctx}
     end
   end
+
+  defp block_writes?(%{"type" => "local_variable_read_node", "name" => l}, %{"type" => "block_node"} = b), do: MapSet.member?(assigned(b), l)
+  defp block_writes?(%{"type" => "instance_variable_read_node"}, %{"type" => "block_node"} = b), do: MapSet.member?(assigned(b), "__self__")
+  defp block_writes?(_, _), do: false
 
   # `build_joins(arel.join_sources)`: a changed argument goes back through the
   # reader, like a receiver
