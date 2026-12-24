@@ -90,8 +90,17 @@ long as the connection's `timeout` (2 s if it has none), and get the same `datab
 | 1 | 896 | 958 | 963 | 5,129 |
 | 32 | 1,155 | 2,025 | 2,003 | 5,164 |
 
-So a write is still far slower than on CRuby (`create!` 487 µs against 84, in one process), which isn't
-explained yet.
+So a write is still far slower than on CRuby: `create!` in a new process takes 507-591 µs against 108-127
+(load average 9-13). SQLite's part is about 30 µs. The rest has no one cause: an insert makes some 3,200
+calls of compiled Ruby and 10,000 calls in all, none of them more than 6% of the time. Reads were like
+that before `select_all` had a direct path (`__direct_select`); inserts have none yet.
+
+`insert_all` of one row took 24 ms and takes 0.22-0.4 (CRuby: 0.09). It passes `model.inheritance_column` to
+a call that might have changed it by its name, so it was stored back through `inheritance_column=`, which
+makes the model load its schema again. A class's writer is now called only when the value changed
+(`Runtime.unchanged?`). The schema cache also forgot primary keys and indexes at once: `@h.fetch(k) { @h[k] = v }`
+lost what the block wrote when some class's `fetch` changes its receiver (`Compiler.block_writes?`). And what
+one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 ## Queries and records
 

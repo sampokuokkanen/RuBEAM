@@ -61,6 +61,9 @@ In `User.first.post.touch`, where `touch` changes the post, the post goes back t
 What the chain starts with is evaluated once and kept for that (`Compiler.hold_receiver`). It's read
 again only when the call's own block or arguments change the variable it starts from.
 
+A block may change the variable its call is made on (`@h.fetch(k) { @h[k] = v }`): what the block wrote stays,
+unless the call itself changed the receiver, whose value then wins.
+
 `dup` and `clone` of an object run its class's `initialize_dup` or `initialize_clone`, then
 `initialize_copy`, on the copy, as in Ruby. A class without them pays only the lookup; a record, which has seven, takes 56-161 µs to `dup`.
 

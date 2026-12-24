@@ -1371,12 +1371,12 @@ defmodule Corundum.Runtime do
         {nil, outer, :same}
 
       I.user_method(outer, r <> "=", env.program, true) != nil ->
-        I.call(outer, r <> "=", [new], nil, nil, env)
+        if not unchanged?(outer, r, new, kind, env), do: I.call(outer, r <> "=", [new], nil, nil, env)
         {nil, outer, :same}
 
       # a delegated reader's hidden writer (Lower.delegate_defs)
       I.user_method(outer, "__back_" <> r <> "=", env.program, true) != nil ->
-        I.call(outer, "__back_" <> r <> "=", [new], nil, nil, env)
+        if not unchanged?(outer, r, new, kind, env), do: I.call(outer, "__back_" <> r <> "=", [new], nil, nil, env)
         {nil, outer, :same}
 
       :persistent_term.get({:corundum_civar, env.program.main, c, String.to_atom("@" <> r)}, :__corundum_undef__) != :__corundum_undef__ ->
@@ -1393,6 +1393,12 @@ defmodule Corundum.Runtime do
 
   def write_through(_env, outer, _r, _new, :maybe, _m), do: {nil, outer, :same}
   def write_through(_env, _outer, _r, _new, _kind, m), do: temp_mutation_error(m)
+
+  # What the reader answers is what would be stored: asked, as the ivar behind it
+  # may have another name. (`x.except(@model.inheritance_column)` reset the
+  # model's schema through `inheritance_column=`, each time.)
+  defp unchanged?(outer, r, new, kind, env),
+    do: kind == :maybe and I.user_method(outer, r, env.program, true) != nil and I.call(outer, r, [], nil, nil, env) === new
 
   defp memo_ivar(memo, %Obj{class: c}, r, env) do
     Corundum.MethodCache.static(env.program, {:memo_ivar, c, r}, fn ->

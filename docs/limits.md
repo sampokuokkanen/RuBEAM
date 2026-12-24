@@ -18,6 +18,7 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf`,
   `remove_entry` and `mv`.
 - `a.b << a.b.pop` appends to `a.b` as it was before the `pop`. Take the element first.
+- What a block changed is lost when it then raises, and the caller rescues that.
 - A record made in one thread can't be read in another (`undefined method 'fetch_value!' for nil`):
   its attributes stay in the process that made it. Pass its id.
 - A file whose first mention of an autoloaded class (`ActiveRecord::Base`) is inside a method it then
