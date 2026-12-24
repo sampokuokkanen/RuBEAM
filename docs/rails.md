@@ -340,6 +340,11 @@ What the storage models brought out in ActiveRecord itself, each checked against
   (`ar_commit_callbacks`). A direct `set_callback(:commit, :after, on: …)` still loses its `on:`.
 - `includes` and `preload` for every kind of association make CRuby's queries (`ar_preload`). An
   association's scope (`has_one :last_post, -> { order(id: :desc) }`) was ignored when preloading.
+- `eager_load`, and `includes` with a condition on the joined table, make CRuby's queries and records
+  (`ar_eager_load`): nested, through, scoped and self joins. Rails adds to records their parents already
+  hold; here each parent's rows are gathered first and its children built from theirs.
+- A join of an association with a scope (`has_many :hits, -> { where(votes: 5..) }`) left the scope out:
+  Rails merges it with an `inject` whose result it drops.
 - Associations and preloaders are `Corundum::Holder`s, so a new record given to a `belongs_to` is
   saved with its owner.
 
