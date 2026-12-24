@@ -1828,6 +1828,16 @@ defmodule Corundum.Runtime do
   def other_is_a?(%Obj{} = v, c, env), do: Values.is_a?(v, c, env.program)
   def other_is_a?(_, _, _), do: false
 
+  # (`when Type::Binary::Data`: a class without a `===` of its own is the
+  # builtin's is_a?, without the class-level method_missing check and the
+  # builtin dispatch: 6 a query, in type_cast and serialize)
+  def case_eq(%{program: %{main: _} = p} = env, {:class, c} = pat, v) do
+    case I.user_method(pat, "===", p, false) do
+      nil -> Values.is_a?(v, c, p)
+      m -> Values.truthy(I.invoke_value(m, pat, [v], nil, nil, env))
+    end
+  end
+
   def case_eq(env, pat, v), do: Values.truthy(call(env, pat, "===", [v], nil, nil))
 
   def exc_match?(env, exc, classes), do: Enum.any?(classes, &Values.is_a?(exc, &1, env.program))
