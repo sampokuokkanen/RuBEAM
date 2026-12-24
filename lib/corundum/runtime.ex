@@ -892,10 +892,10 @@ defmodule Corundum.Runtime do
     end
   end
 
-  def obj_builtin(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = r, "[]", [k], nil, blk) do
+  def obj_builtin(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = r, "[]", [k], nil, _blk) do
     case List.keyfind(p, k, 0) do
       {_, v} -> v
-      nil -> Builtins.call(r, "[]", [k], blk, env)
+      nil -> hash_default(env, r, k)
     end
   end
 
@@ -1009,11 +1009,13 @@ defmodule Corundum.Runtime do
     end
   end
 
-  # a Hash subclass that defines `default` answers a missing key with it
+  @doc false
+  # a Hash subclass that defines `default` answers a missing key with it, others
+  # with the hash's own
   # (what the lookup found is called: I.call would look it up again)
-  defp hash_default(env, s, k) do
+  def hash_default(env, %Obj{ivars: %{__value__: h}} = s, k) do
     case I.user_method(s, "default", env.program, true) do
-      nil -> nil
+      nil -> if elem(h, 0) == :dhash, do: Builtins.call(h, :"[]", "[]", [k], nil, env)
       m -> I.invoke_value(m, s, [k], nil, nil, env)
     end
   end
