@@ -21,3 +21,21 @@ module ActiveRecord
     end
   end
 end
+
+# Corundum: a create's INSERT goes to the adapter without an Arel tree and a
+# QueryIntent, when it can (see __direct_insert in sqlite3/database_statements)
+module ActiveRecord
+  module Persistence
+    module ClassMethods
+      alias_method :__rails_insert_record, :_insert_record
+
+      def _insert_record(connection, values, returning)
+        if connection.respond_to?(:__direct_insert) && !prefetch_primary_key?
+          row = connection.__direct_insert(arel_table, values, "#{self} Create", returning)
+          return row if row
+        end
+        __rails_insert_record(connection, values, returning)
+      end
+    end
+  end
+end
