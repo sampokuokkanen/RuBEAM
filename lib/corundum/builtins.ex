@@ -30,6 +30,11 @@ defmodule Corundum.Builtins do
   defp times(s, n), do: :binary.copy(s, n)
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
+
+  # what flat_map adds for a block's answer: only an array is taken apart
+  # (Array() also takes nil, a hash and a range apart)
+  defp flat_part(%Corundum.Obj{ivars: %{__value__: l}}, _env) when is_list(l), do: l
+  defp flat_part(v, env), do: ary(v, env) || [v]
   defp yield2(f, x, y, _env) when is_function(f, 1), do: f.([x, y])
   defp yield2(blk, x, y, env), do: I.call_block(blk, [x, y], env)
   defp sorter(env), do: fn a, b -> I.compare(a, b, env) <= 0 end
@@ -1180,7 +1185,7 @@ defmodule Corundum.Builtins do
       "find" -> pairs |> Enum.find(&t?(I.call_block(blk, &1, env))) |> then(&(&1 && hd(&1)))
       "find_index" -> pairs |> Enum.find(&t?(I.call_block(blk, &1, env))) |> then(&(&1 && List.last(&1)))
       "filter_map" -> pairs |> Enum.map(&I.call_block(blk, &1, env)) |> Enum.filter(&t?/1)
-      "flat_map" -> pairs |> Enum.flat_map(&List.wrap(I.call_block(blk, &1, env)))
+      "flat_map" -> pairs |> Enum.flat_map(&flat_part(I.call_block(blk, &1, env), env))
       "count" -> Enum.count(pairs, &t?(I.call_block(blk, &1, env)))
       "sum" -> pairs |> Enum.map(&I.call_block(blk, &1, env)) |> Enum.sum()
       "partition" -> pairs |> Enum.split_with(&t?(I.call_block(blk, &1, env))) |> then(fn {x, y} -> [pick.(x), pick.(y)] end)
@@ -2437,7 +2442,7 @@ defmodule Corundum.Builtins do
   defp arr(a, n__m, n, [], nil, _) when n__m in [:select, :filter, :reject, :filter_map, :flat_map, :find, :partition, :group_by, :min_by, :max_by, :sort_by],
     do: {:enum, a, n}
   defp arr(a, n__m, _n, [], blk, env) when n__m in [:map, :collect], do: Enum.map(a, &yield1(blk, &1, env))
-  defp arr(a, :flat_map, _, [], blk, env), do: Enum.flat_map(a, &Values.to_list(yield1(blk, &1, env)))
+  defp arr(a, :flat_map, _, [], blk, env), do: Enum.flat_map(a, &flat_part(yield1(blk, &1, env), env))
   defp arr(a, n__m, _n, [], blk, env) when n__m in [:select, :filter, :find_all], do: Enum.filter(a, &t?(yield1(blk, &1, env)))
   defp arr(a, :reject, _, [], blk, env), do: Enum.reject(a, &t?(yield1(blk, &1, env)))
 

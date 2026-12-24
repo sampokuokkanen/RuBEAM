@@ -564,7 +564,27 @@ defmodule Corundum.Lexer do
     scan_code(rest, line, d, [lit | acc])
   end
 
+  # (a regexp's quotes and braces: `#{s.gsub(/'[^']*'/, "")}`. After a value, `/` divides)
+  defp scan_code("/" <> rest, line, d, acc) do
+    with true <- regexp_here?(acc), {lit, rest} <- raw_regexp(rest, ["/"]) do
+      scan_code(rest, line, d, [lit | acc])
+    else
+      _ -> scan_code(rest, line, d, ["/" | acc])
+    end
+  end
+
   defp scan_code(<<c::utf8, rest::binary>>, line, d, acc), do: scan_code(rest, line, d, [<<c::utf8>> | acc])
+
+  defp regexp_here?([c | acc]) when c in [" ", "\t", "\n"], do: regexp_here?(acc)
+  defp regexp_here?([]), do: true
+  defp regexp_here?([c | _]), do: c in ["(", ",", "=", "~", "!", "|", "&", "{", "[", ";", "?", ":"]
+
+  # up to the closing slash, on this line (nil: there's none, so it was no regexp).
+  # An unescaped slash closes it inside `[…]` too, as in CRuby.
+  defp raw_regexp(<<"\\", c::utf8, rest::binary>>, acc), do: raw_regexp(rest, [<<"\\", c::utf8>> | acc])
+  defp raw_regexp("/" <> rest, acc), do: {IO.iodata_to_binary(Enum.reverse(["/" | acc])), rest}
+  defp raw_regexp(<<c::utf8, rest::binary>>, acc) when c != ?\n, do: raw_regexp(rest, [<<c::utf8>> | acc])
+  defp raw_regexp(_, _), do: nil
 
   defp raw_string("", _q, acc), do: {IO.iodata_to_binary(Enum.reverse(acc)), ""}
   defp raw_string(<<"\\", c::utf8, rest::binary>>, q, acc), do: raw_string(rest, q, [<<"\\", c::utf8>> | acc])

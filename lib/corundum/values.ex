@@ -402,7 +402,8 @@ defmodule Corundum.Values do
   end
   def h_from_lists(lists), do: Enum.reduce(lists, [], fn [k, v], acc -> h_put(acc, k, v) end)
 
-  def to_list(%Corundum.Obj{ivars: %{__value__: v}}), do: to_list(v)
+  # (a String subclass stays what it is: Rails' SqlLiteral)
+  def to_list(%Corundum.Obj{ivars: %{__value__: v}} = o), do: if(is_binary(v), do: [o], else: to_list(v))
   def to_list(v) when is_list(v), do: v
   def to_list(nil), do: []
   def to_list({:hash, pairs}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
