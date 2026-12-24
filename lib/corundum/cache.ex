@@ -175,16 +175,21 @@ defmodule Corundum.Cache do
   # Preparing a module (the costly part of loading) runs in parallel, then a
   # batch is committed at once: ~5x faster than load_binary one by one through
   # the code server. (Not all in one batch: what preparing takes is freed, but
-  # the process stays as big as it was at its peak: 700 MB for a Rails app)
+  # the process stays as big as it was at its peak: 700 MB for a Rails app.
+  # CORUNDUM_LOW_MEMORY=1 loads fewer at a time, so it peaks lower and boots later.)
   @batch 64
+  @low_memory {8, 4}
 
-  def load_beams(beams), do: beams |> Enum.chunk_every(@batch) |> Enum.each(&load_batch/1)
+  def load_beams(beams) do
+    {batch, loaders} = if System.get_env("CORUNDUM_LOW_MEMORY") in [nil, "", "0"], do: {@batch, System.schedulers_online()}, else: @low_memory
+    beams |> Enum.chunk_every(batch) |> Enum.each(&load_batch(&1, loaders))
+  end
 
-  defp load_batch(beams) do
+  defp load_batch(beams, loaders) do
     prepared =
       beams
       |> Task.async_stream(fn {m, b} -> :erlang.prepare_loading(m, b) end,
-        max_concurrency: System.schedulers_online(), ordered: true, timeout: :infinity)
+        max_concurrency: loaders, ordered: true, timeout: :infinity)
       |> Enum.map(fn {:ok, p} -> p end)
 
     if Enum.any?(prepared, &match?({:error, _}, &1)) or :erlang.finish_loading(prepared) != :ok do

@@ -74,6 +74,17 @@ requests/s, load average 10-16:
 
 `ERL_FLAGS="+sbwt medium"` turns it back on.
 
+**`CORUNDUM_LOW_MEMORY=1`** loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
+takes is freed, but the process stays about as big as it was at its peak. The bench app's server, three
+alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
+
+| | without | with |
+|---|---:|---:|
+| memory when ready, MB | 517-592 | 398-406 |
+| memory after the load, MB | 660-662 | 538 |
+| boot, s | 2.5-2.6 | 3.3-3.4 |
+| requests/s | 8,199-8,320 | 7,968-8,176 |
+
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
