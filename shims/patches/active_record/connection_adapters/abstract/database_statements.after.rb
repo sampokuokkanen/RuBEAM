@@ -30,16 +30,25 @@ end
 # took 40 µs of a 300 µs query here. The native knows the common nodes and
 # answers :fallback for the rest, and for a bind that is nil or unboundable
 # (Rails' visitor writes IS NULL or 1=0 for those), so Rails' visitor does it.
+# Without prepared statements (`to_sql` always) the binds' values go in quoted.
 module ActiveRecord
   module ConnectionAdapters
     module DatabaseStatements
       alias_method :__rails_to_sql_and_binds, :to_sql_and_binds
 
       def to_sql_and_binds(arel_or_sql, binds = [], preparable = nil, allow_retry = false) # :nodoc:
-        if binds.empty? && prepared_statements && visitor.instance_of?(Arel::Visitors::SQLite)
+        if binds.empty? && visitor.instance_of?(Arel::Visitors::SQLite)
           node = arel_or_sql.respond_to?(:ast) ? arel_or_sql.ast : arel_or_sql
-          found = __native__(:Arel, :compile, node)
-          if found != :fallback
+          found = __native__(:Arel, prepared_statements ? :compile : :compile_parts, node)
+          if found == :fallback
+            # (Rails' visitor, below)
+          elsif !prepared_statements
+            parts, found_binds, retryable = found
+            if found_binds.none? { |b| b.nil? || (b.respond_to?(:unboundable?) && b.unboundable?) }
+              quoted = found_binds.map { |b| quote(b.respond_to?(:value_for_database) ? b.value_for_database : b) }
+              return [__native__(:Arel, :fill, parts, quoted).freeze, binds, preparable, retryable]
+            end
+          else
             sql, found_binds, found_preparable, retryable = found
             if found_binds.length <= bind_params_length && found_binds.none? { |b| b.nil? || (b.respond_to?(:unboundable?) && b.unboundable?) }
               return [sql.freeze, found_binds, found_preparable, retryable]

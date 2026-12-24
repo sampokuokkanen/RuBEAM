@@ -76,6 +76,45 @@ defmodule Corundum.Native.JSON do
       else: IO.iodata_to_binary(enc(v))
   end
 
+  @fallback {:sym, "fallback"}
+
+  @doc """
+  What ActiveSupport's encoder makes of a value that is all core values (keys
+  Strings and Symbols), escaped for HTML and JavaScript as asked; :fallback for
+  any other (an object has its `as_json`).
+  """
+  def encode_plain(v, html?, js?) do
+    if plain?(v) do
+      json = IO.iodata_to_binary(enc(v))
+      if (html? or js?) and escapes?(json, html?, js?), do: IO.iodata_to_binary(escaped(json, html?, js?, [])), else: json
+    else
+      @fallback
+    end
+  end
+
+  defp plain?(v) when is_binary(v) or is_integer(v) or is_float(v) or is_boolean(v) or v == nil, do: true
+  defp plain?({:sym, _}), do: true
+  defp plain?(l) when is_list(l), do: Enum.all?(l, &plain?/1)
+  defp plain?({:hash, p}), do: Enum.all?(p, fn {k, v} -> (is_binary(k) or match?({:sym, _}, k)) and plain?(v) end)
+  defp plain?({:dhash, p, _}), do: plain?({:hash, p})
+  defp plain?({:mhash, _, _} = h), do: plain?(Corundum.Values.hn(h))
+  defp plain?(%Obj{class: c, ivars: %{__value__: v}}) when c in ["ActiveSupport::SafeBuffer", "ActiveSupport::HashWithIndifferentAccess"], do: plain?(v)
+  defp plain?(_), do: false
+
+  # (U+2028 and U+2029 are E2 80 A8 and E2 80 A9)
+  defp escapes?(<<c, _::binary>>, true, _) when c in [?<, ?>, ?&], do: true
+  defp escapes?(<<0xE2, 0x80, c, _::binary>>, _, true) when c in [0xA8, 0xA9], do: true
+  defp escapes?(<<_, r::binary>>, html?, js?), do: escapes?(r, html?, js?)
+  defp escapes?(<<>>, _, _), do: false
+
+  defp escaped(<<?<, r::binary>>, true, js?, acc), do: escaped(r, true, js?, [acc, "\\u003c"])
+  defp escaped(<<?>, r::binary>>, true, js?, acc), do: escaped(r, true, js?, [acc, "\\u003e"])
+  defp escaped(<<?&, r::binary>>, true, js?, acc), do: escaped(r, true, js?, [acc, "\\u0026"])
+  defp escaped(<<0xE2, 0x80, 0xA8, r::binary>>, html?, true, acc), do: escaped(r, html?, true, [acc, "\\u2028"])
+  defp escaped(<<0xE2, 0x80, 0xA9, r::binary>>, html?, true, acc), do: escaped(r, html?, true, [acc, "\\u2029"])
+  defp escaped(<<c, r::binary>>, html?, js?, acc), do: escaped(r, html?, js?, [acc, c])
+  defp escaped(<<>>, _, _, acc), do: acc
+
   defp enc(nil), do: "null"
   defp enc(true), do: "true"
   defp enc(false), do: "false"
@@ -89,6 +128,8 @@ defmodule Corundum.Native.JSON do
   defp enc({:dhash, pairs, _}), do: enc({:hash, pairs})
   defp enc({:mhash, _, _} = h), do: enc(Corundum.Values.hn(h))
   defp enc(%Obj{class: "JSON::Fragment", ivars: %{"@json": j}}), do: j
+  # (a String or Hash of a class of its own: SafeBuffer, HashWithIndifferentAccess)
+  defp enc(%Obj{ivars: %{__value__: v}}), do: enc(v)
   defp enc(other), do: str(inspect(other))
 
   defp pretty(l, d) when is_list(l) and l != [] do
@@ -139,8 +180,11 @@ defmodule Corundum.Native.JSON do
   # the json gem's default escaping: ", \, control characters; UTF-8 kept as is
   defp str(s) do
     unless String.valid?(s), do: RubyError.raise!("JSON::GeneratorError", "source sequence is illegal/malformed utf-8")
-    [?", esc(s, []), ?"]
+    [?", if(as_is?(s), do: s, else: esc(s, [])), ?"]
   end
+
+  defp as_is?(<<c, r::binary>>) when c >= 0x20 and c != ?" and c != ?\\, do: as_is?(r)
+  defp as_is?(r), do: r == <<>>
 
   defp esc(<<>>, acc), do: Enum.reverse(acc)
   defp esc(<<?", r::binary>>, acc), do: esc(r, ["\\\"" | acc])

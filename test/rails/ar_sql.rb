@@ -31,6 +31,7 @@ def show(rel)
   sql, binds, preparable, retry_ = rel.with_connection { |c| c.to_sql_and_binds(rel.arel) }
   puts sql
   puts "  #{binds.map { |b| b.respond_to?(:value_for_database) ? b.value_for_database.inspect : b.inspect }.join(", ")} #{preparable.inspect} #{retry_.inspect}"
+  puts "  #{rel.to_sql}" unless rel.eager_loading? # (not on Corundum yet)
 rescue => e
   puts "#{e.class}: #{e.message}"
 end
@@ -48,6 +49,15 @@ show Post.where(votes: 1..5)
 show Post.where(votes: 3..)
 show Post.where("votes > ?", 2)
 show Post.where("votes > 1")
+show Post.where("votes > ? AND id IN (?)", 2, [1, 2])
+show Post.where("id IN (?)", [])
+show Post.where("title = ? OR title IS NULL", nil)
+show Post.where("votes > :v AND title != :t AND votes < :v + 9", v: 2, t: "it's")
+show Post.where("title = :t AND votes::text = '1'", t: "x")
+show Post.where("title = ?", :sym).where("votes = ?", 1.5).where("1 = ?", true)
+show Post.where("title > ? AND title < ?", Time.utc(2026, 1, 2, 3, 4, 5.5), Date.new(2026, 1, 2))
+show Post.where("id IN (?)", Post.where(votes: 1).select(:id))
+show Post.where(title: "it's ? a \\ test").where("votes = ?", 1)
 show Post.where(id: [1, 2, 3])
 show Post.where(id: [])
 show Post.where(id: 2**70)
