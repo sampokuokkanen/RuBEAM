@@ -1,79 +1,142 @@
 SELECT "posts".* FROM "posts"
    true true
+  SELECT "posts".* FROM "posts"
 SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
    true true
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."id" ASC
 SELECT "posts".* FROM "posts" ORDER BY "posts"."id" DESC, "posts"."title" ASC
    true true
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."id" DESC, "posts"."title" ASC
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = ?
   3 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 3
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = ? LIMIT ?
   3, 1 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 3 LIMIT 1
 SELECT "posts".* FROM "posts" WHERE "posts"."title" = ? AND "posts"."votes" = ? ORDER BY "posts"."votes" ASC
   "a", 2 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" = 'a' AND "posts"."votes" = 2 ORDER BY "posts"."votes" ASC
 SELECT "posts".* FROM "posts" WHERE "posts"."title" IS NULL
    true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" IS NULL
 SELECT "posts".* FROM "posts" WHERE "posts"."title" IS NOT NULL
    true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" IS NOT NULL
 SELECT "posts".* FROM "posts" WHERE "posts"."votes" != ?
   4 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."votes" != 4
 SELECT "posts".* FROM "posts" WHERE "posts"."votes" BETWEEN ? AND ?
   1, 5 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."votes" BETWEEN 1 AND 5
 SELECT "posts".* FROM "posts" WHERE "posts"."votes" >= ?
   3 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."votes" >= 3
 SELECT "posts".* FROM "posts" WHERE (votes > ?)
   2 true false
+  SELECT "posts".* FROM "posts" WHERE (votes > 2)
 SELECT "posts".* FROM "posts" WHERE (votes > 1)
    false false
+  SELECT "posts".* FROM "posts" WHERE (votes > 1)
+SELECT "posts".* FROM "posts" WHERE (votes > ? AND id IN (?, ?))
+  2, 1, 2 true false
+  SELECT "posts".* FROM "posts" WHERE (votes > 2 AND id IN (1, 2))
+SELECT "posts".* FROM "posts" WHERE (id IN (?))
+  nil true false
+  SELECT "posts".* FROM "posts" WHERE (id IN (NULL))
+SELECT "posts".* FROM "posts" WHERE (title = ? OR title IS NULL)
+  nil true false
+  SELECT "posts".* FROM "posts" WHERE (title = NULL OR title IS NULL)
+SELECT "posts".* FROM "posts" WHERE (votes > ? AND title != ? AND votes < ? + 9)
+  2, "it's", 2 true false
+  SELECT "posts".* FROM "posts" WHERE (votes > 2 AND title != 'it''s' AND votes < 2 + 9)
+SELECT "posts".* FROM "posts" WHERE (title = ? AND votes::text = '1')
+  "x" true false
+  SELECT "posts".* FROM "posts" WHERE (title = 'x' AND votes::text = '1')
+SELECT "posts".* FROM "posts" WHERE (title = ?) AND (votes = ?) AND (1 = ?)
+  :sym, 1.5, true true false
+  SELECT "posts".* FROM "posts" WHERE (title = 'sym') AND (votes = 1.5) AND (1 = TRUE)
+SELECT "posts".* FROM "posts" WHERE (title > ? AND title < ?)
+  2026-01-02 03:04:05.5 UTC, Fri, 02 Jan 2026 true false
+  SELECT "posts".* FROM "posts" WHERE (title > '2026-01-02 03:04:05.500000' AND title < '2026-01-02')
+SELECT "posts".* FROM "posts" WHERE (id IN (SELECT "posts"."id" FROM "posts" WHERE "posts"."votes" = 1))
+   false false
+  SELECT "posts".* FROM "posts" WHERE (id IN (SELECT "posts"."id" FROM "posts" WHERE "posts"."votes" = 1))
+SELECT "posts".* FROM "posts" WHERE "posts"."title" = ? AND (votes = ?)
+  "it's ? a \\ test", 1 true false
+  SELECT "posts".* FROM "posts" WHERE "posts"."title" = 'it''s ? a \ test' AND (votes = 1)
 SELECT "posts".* FROM "posts" WHERE "posts"."id" IN (?, ?, ?)
   1, 2, 3 false true
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" IN (1, 2, 3)
 SELECT "posts".* FROM "posts" WHERE 1=0
    false true
+  SELECT "posts".* FROM "posts" WHERE 1=0
 SELECT "posts".* FROM "posts" WHERE 1=0
    true true
+  SELECT "posts".* FROM "posts" WHERE 1=0
 SELECT DISTINCT "posts"."id", "posts"."title" FROM "posts"
    true true
+  SELECT DISTINCT "posts"."id", "posts"."title" FROM "posts"
 SELECT count(*) AS n FROM "posts"
    false false
+  SELECT count(*) AS n FROM "posts"
 SELECT "posts"."author_id" FROM "posts" GROUP BY "posts"."author_id" HAVING (count(*) > 1)
    false false
+  SELECT "posts"."author_id" FROM "posts" GROUP BY "posts"."author_id" HAVING (count(*) > 1)
 SELECT "posts".* FROM "posts" LIMIT ? OFFSET ?
   5, 10 true true
+  SELECT "posts".* FROM "posts" LIMIT 5 OFFSET 10
 SELECT "posts".* FROM "posts" LIMIT -1 OFFSET ?
   10 true true
+  SELECT "posts".* FROM "posts" LIMIT -1 OFFSET 10
 SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."name" = ?
   "x" true true
+  SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."name" = 'x'
 SELECT "posts".* FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id"
    true true
+  SELECT "posts".* FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id"
 SELECT "posts".* FROM "posts"
    true true
 SELECT DISTINCT "authors".* FROM "authors" INNER JOIN "posts" ON "posts"."author_id" = "authors"."id"
    true true
+  SELECT DISTINCT "authors".* FROM "authors" INNER JOIN "posts" ON "posts"."author_id" = "authors"."id"
 SELECT "posts".* FROM "posts" WHERE ("posts"."title" = ? OR "posts"."votes" = ?)
   "a", 1 true true
+  SELECT "posts".* FROM "posts" WHERE ("posts"."title" = 'a' OR "posts"."votes" = 1)
 SELECT "posts".* FROM "posts" WHERE "posts"."votes" > 3
    true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."votes" > 3
 SELECT "posts".* FROM "posts" WHERE "posts"."votes" <= 3 AND "posts"."title" != 'x'
    true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."votes" <= 3 AND "posts"."title" != 'x'
 SELECT "posts".* FROM "posts" 
    true true
+  SELECT "posts".* FROM "posts" 
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = ?
   1 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."id" = 1
 SELECT "posts".* FROM posts
    false false
+  SELECT "posts".* FROM posts
 SELECT "posts".* FROM "posts" WHERE "posts"."author_id" IN (SELECT "authors"."id" FROM "authors" WHERE "authors"."name" = ?)
   "x" true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."author_id" IN (SELECT "authors"."id" FROM "authors" WHERE "authors"."name" = 'x')
 SELECT "posts".* FROM "posts" ORDER BY "posts"."title" DESC
    true true
+  SELECT "posts".* FROM "posts" ORDER BY "posts"."title" DESC
 SELECT "authors".* FROM "authors" WHERE "authors"."name" = ? LIMIT ?
   "z", 1 true true
+  SELECT "authors".* FROM "authors" WHERE "authors"."name" = 'z' LIMIT 1
 1
 false
 SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ?
   1 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1
 SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ? AND "posts"."votes" = ?
   1, 0 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1 AND "posts"."votes" = 0
 SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = ?
   1 true true
+  SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1
 SELECT "posts".* FROM "posts" WHERE "posts"."id" = 1
 0
 0
