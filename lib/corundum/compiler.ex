@@ -781,7 +781,8 @@ defmodule Corundum.Compiler do
       (for {c, %{methods: ms}} <- classes, {m, d} <- ms, Values.builtin?(c) or m == "equal?", do: {c, m, d}) ++
         for({c, %{smethods: ms}} <- classes, {m, d} <- ms, do: {Corundum.Runtime.singleton_key(c), m, d})
 
-    for {c, m, d} <- defs, is_map(d) and d["__copied"] != true do
+    # (but one a program includes into Object comes before Kernel's)
+    for {c, m, d} <- defs, is_map(d) and (d["__copied"] != true or c == "Object") do
       if Corundum.Sealed.sealed?(c, m), do: Process.put(:corundum_err_line, d["line"])
       Corundum.Sealed.check!(c, m)
     end
@@ -5079,8 +5080,9 @@ defmodule Corundum.Compiler do
 
                   # `raise` written in the rescue body: the handled exception is its cause
                   {rb, _} = c_seq(caused_raises(r["statements"], exc), rctx, false)
+                  body = wrap.(block(ref ++ [rb]))
 
-                  {:->, [], [[quote(do: RT.exc_match?(env(), unquote(exc), unquote(classes)))], wrap.(block(ref ++ [rb]))]}
+                  {:->, [], [[quote(do: RT.exc_match?(env(), unquote(exc), unquote(classes)))], if(calls?(r["statements"]), do: handling(exc, body), else: body)]}
                 end)
 
               fallback = {:->, [], [[true], quote(do: reraise(unquote(err), __STACKTRACE__))]}
@@ -5123,6 +5125,31 @@ defmodule Corundum.Compiler do
 
       {q, ctx}
   end
+
+  # A rescue clause that calls something: what's raised while it runs, however
+  # deep, has the handled exception as its cause. (Paid for once something has
+  # been rescued: a method that raises nothing runs none of this.)
+  defp handling(exc, body) do
+    was = tmp()
+
+    quote do
+      unquote(was) = Corundum.Builtins.handle(unquote(exc))
+
+      try do
+        unquote(body)
+      catch
+        :error, e -> :erlang.raise(:error, Corundum.Builtins.caused(Exception.normalize(:error, e, __STACKTRACE__), unquote(exc)), __STACKTRACE__)
+      after
+        Corundum.Builtins.handled(unquote(was))
+      end
+    end
+  end
+
+  defp calls?(%{"type" => t}) when t in ~w(call_node super_node forwarding_super_node yield_node), do: true
+  defp calls?(%{"type" => t}) when t in ~w(def_node lambda_node), do: false
+  defp calls?(%{} = m), do: Enum.any?(m, fn {_, v} -> calls?(v) end)
+  defp calls?(l) when is_list(l), do: Enum.any?(l, &calls?/1)
+  defp calls?(_), do: false
 
   defp body_with_cleanup(body, slot) do
     r = tmp()

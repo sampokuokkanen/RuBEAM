@@ -450,6 +450,24 @@ defmodule CompilerTest do
   end
 
   for {how, src} <- [
+        def: "class Object\n  def nil? = true\nend",
+        kernel: "module Kernel\n  def is_a?(k) = true\nend",
+        comparable: "module Comparable\n  def <(o) = true\nend",
+        include: "module M\n  def frozen? = false\nend\nclass Object\n  include M\nend",
+        define_method: "Object.define_method(:tap) { 1 }"
+      ] do
+    test "what core classes inherit can't be redefined for them: #{how}" do
+      {_, err} = run_source(unquote(src) <> "\np 1\n")
+      assert err =~ ~r/can't redefine \w+#\S+: core classes inherit it.*\(RuntimeError\)/
+    end
+  end
+
+  test "a class of the program's own can define what every object has" do
+    {out, _} = run_source("module M\n  def inspect = \"m\"\nend\nclass A\n  include M\n  def nil? = true\n  def ==(o) = true\nend\nclass Object\n  def shout = 1\nend\np A.new, A.new.nil?, A.new == 2, 1.shout\n")
+    assert out == "m\ntrue\ntrue\n1\n"
+  end
+
+  for {how, src} <- [
         def: "class Foo\n  def self.==(o) = true\nend",
         define_singleton_method: "class Foo; end\nFoo.define_singleton_method(:equal?) { |o| true }",
         module: "class Module\n  def !=(o) = true\nend",
