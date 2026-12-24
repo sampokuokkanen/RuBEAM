@@ -108,6 +108,19 @@ defmodule Corundum.Compiler do
     main = main || Module.concat([Corundum.Prog, "P#{System.unique_integer([:positive])}"])
     stmts = Corundum.Timing.phase("namespaces", fn -> Namespaces.flatten(body_list(ast["statements"])) |> self_mutators() end)
     {classes, top} = collect(stmts, main)
+
+    # attribute readers compiled from the schema cache (Corundum.SchemaReaders):
+    # the program again, with each model reopened to add them
+    {stmts, classes, top} =
+      case schema_readers(file, stmts, classes) do
+        nil ->
+          {stmts, classes, top}
+
+        src ->
+          stmts = Namespaces.flatten(body_list(ast["statements"]) ++ body_list(Corundum.Parser.parse_string!(src, "(schema cache)")["statements"])) |> self_mutators()
+          {classes, top} = collect(stmts, main)
+          {stmts, classes, top}
+      end
     Corundum.Mutation.put_defined(defined_names(classes, top))
     stmts = self_bangs(stmts)
     {classes, top} = collect(stmts, main)
@@ -759,6 +772,50 @@ defmodule Corundum.Compiler do
 
   defp ext_names(classes) do
     for {name, c} <- classes, Corundum.Values.builtin?(name), {m, _} <- c.methods, into: MapSet.new(), do: m
+  end
+
+  defp schema_readers(file, stmts, classes) do
+    with path when path != nil <- Corundum.SchemaReaders.path(file) do
+      # (a changed cache compiles the program again: Corundum.Cache.store)
+      Process.put(:corundum_extra_sources, [path])
+      src = Corundum.SchemaReaders.source(classes, stmts, Corundum.SchemaReaders.tables(path), &chain_defines?(classes, &1, &2))
+      if System.get_env("CORUNDUM_DEBUG_SCHEMA"), do: IO.puts(:stderr, "[schema readers] #{path}\n#{src}")
+      src
+    end
+  end
+
+  # Object's methods a column may share: the builtin is compiled in, so the
+  # column keeps Rails' reader
+  @object_names ~w(class hash display method methods send object_id freeze frozen? dup clone inspect to_s format type
+                   then tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
+                   puts p system exit raise fail catch throw loop lambda proc binding caller require load trap)
+
+  # how a model gets a method named n at compile time: :own (its own body
+  # alone: Rails' reader is its `super`), true (anything else: no reader is
+  # compiled) or false
+  defp chain_defines?(_classes, _c, n) when n in @object_names, do: true
+
+  defp chain_defines?(classes, c, n) do
+    k = classes[c]
+
+    cond do
+      k == nil -> false
+      List.keymember?(k.attrs, n, 0) -> true
+      Enum.any?(k.includes, &(classes[&1] && Map.has_key?(classes[&1].methods, n))) -> true
+      inherits?(classes, k.sup, n) -> true
+      match?(%{^n => %{"__copied" => true}}, k.methods) -> true
+      Map.has_key?(k.methods, n) -> :own
+      true -> false
+    end
+  end
+
+  defp inherits?(_classes, nil, _n), do: false
+
+  defp inherits?(classes, c, n) do
+    case classes[c] do
+      nil -> false
+      k -> Map.has_key?(k.methods, n) or List.keymember?(k.attrs, n, 0) or inherits?(classes, k.sup, n)
+    end
   end
 
   defp user_names(classes) do
@@ -7915,10 +7972,19 @@ defmodule Corundum.Compiler do
                  r
                ]), ctx}
             else
-              {quote(do: RT.obj_builtin(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}
+              # (a method defined at run time above this one, as in a module
+              # included at run time: Rails' generated attribute methods)
+              {r, s2} = {tmp(), tmp()}
+              upd = if ctx.mut?, do: quote(do: rb_self = unquote(s2)), else: quote(do: _ = unquote(s2))
+
+              {block([
+                 quote(do: {unquote(r), unquote(s2)} = RT.super_dyn_mut(env(), rb_self, unquote(info.name), unquote(name), unquote(aq), unquote(kw), unquote(bq))),
+                 upd,
+                 r
+               ]), ctx}
             end
 
-          nil -> {quote(do: RT.obj_builtin(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}
+          nil -> {quote(do: RT.super_dyn(env(), rb_self, unquote(info.name), unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}
         end
     end
   end

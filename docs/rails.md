@@ -183,6 +183,41 @@ each use, and keeps only the forced changes (`test/rails/ar_dirty.rb`). `/posts`
 best of four alternating rounds. Finding and updating a record went from 782-983 to 1025-1097 µs: it
 now reads the old `updated_at` and writes the new one, which it used to leave out (load average 7-15).
 
+**Readers from the schema cache.** With a schema cache (`bin/rails db:schema:cache:dump` writes
+`db/schema_cache.yml`), each model's attribute readers are compiled with the program
+(`Corundum.SchemaReaders`). The cache is `db/schema_cache.yml` beside the entry file (a Rails app's
+root), or the file `CORUNDUM_SCHEMA_CACHE` names; a changed cache compiles the program again. A
+model's table is what its source says (`self.table_name = "…"`) or Rails' rule from its name (the
+default English inflections, ported and compared with ActiveSupport's); an abstract class, an STI
+subclass, a nested model or one with a table prefix or suffix gets none. A column gets a reader
+unless a class or module in the model's compiled ancestry has a method of that name (`id`, a
+concern's `title`). The reader is
+
+```ruby
+def title
+  v = __native__(:Record, :column, self, 0)   # the 0th of the compiled readers
+  :__corundum_fallback__ == v ? _read_attribute!("title") : v
+end
+```
+
+It answers once Rails has made its own readers for the model: `define_attribute_methods` registers
+the columns with their slots and types (`shims/patches/active_record/attribute_methods.rb`), and
+raises if a compiled column isn't one of the model's attributes (a stale cache, or a table the rule
+got wrong), saying to dump the cache again or set `self.table_name`. A method of the same name that
+the class or a module gets at run time (`Post.define_method(:title)`), before or after that, is
+called instead. A column in `self.ignored_columns = […]` gets no reader; a model that computes its
+`ignored_columns` or `only_columns` gets none at all. `reset_column_information` unregisters them until they're made again. A value
+the native read can't give (a type it doesn't cast, a set with attributes built) is read as Rails'
+generated reader reads it, by name. A column the model's own method reads with `super`
+(`def title = super.titleize`) gets its reader in a module the model includes
+(`Post::CorundumColumnReaders`), behind the model's method, as Rails' generated module is.
+`test/rails/ar_schema_readers.rb` compares readers, overrides in the model and in a concern,
+`alias_attribute`, `select` of some columns, STI and `reset_column_information` with CRuby.
+
+Rails reads the cache too, when it exists: the YAML shim revives `!ruby/object:` tags as Psych does
+(`allocate`, then `init_with` with the mapping, or an ivar for each key). Before, an app with a
+schema cache failed at its first query.
+
 A method made at run time (`define_method`, a `class_eval` string, `delegate`) can't replace one
 the class inherits compiled: its objects call their module's functions directly. That raises at
 boot, naming the class and method; the fix is to define it in the class's source, in a patch.

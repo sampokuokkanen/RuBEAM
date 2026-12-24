@@ -681,6 +681,7 @@ defmodule Corundum.Runtime do
     names = :persistent_term.get({:corundum_dyn_names, main}, %{})
     if not is_map_key(names, name), do: :persistent_term.put({:corundum_dyn_names, main}, Map.put(names, name, true))
     put_dyn_private(main, c, name, false)
+    Corundum.Native.Record.method_defined(main, name)
     Corundum.MethodCache.changed()
     {:sym, name}
   end
@@ -942,6 +943,64 @@ defmodule Corundum.Runtime do
   def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk), do: value_super_general(env, s, name, args, kw, blk)
 
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
+
+  @doc """
+  `super` from a compiled method of `owner` with no compiled method above it:
+  a method defined at run time after `owner` in the receiver's ancestors (a
+  module included at run time, as Rails' generated attribute methods are),
+  else the builtin one.
+  """
+  def super_dyn(env, s, owner, name, args, kw, blk) do
+    case dyn_after(env, s, owner, name) do
+      nil -> obj_builtin(env, s, name, args, kw, blk)
+      e -> call_dyn(env, s, e, args, kw, blk)
+    end
+  end
+
+  @doc "super_dyn from a method that may change self: {value, self}"
+  def super_dyn_mut(env, s, owner, name, args, kw, blk) do
+    case dyn_after(env, s, owner, name) do
+      nil ->
+        {obj_builtin(env, s, name, args, kw, blk), s}
+
+      e ->
+        {v, new, _} = mutating_dyn(env, s, e, args, kw, blk)
+        {v, new}
+    end
+  end
+
+  defp dyn_after(%{program: %{main: main} = program}, s, owner, name) do
+    if is_map_key(:persistent_term.get({:corundum_dyn_names, main}, %{}), name) do
+      chain = full_ancestors(main, program, Values.class_of(s))
+
+      case Enum.drop_while(chain, &(&1 != owner)) do
+        [_ | after_owner] ->
+          Enum.find_value(after_owner, fn c ->
+            case dyn_table(main, c) do
+              %{^name => e} -> e
+              _ -> nil
+            end
+          end)
+
+        [] ->
+          nil
+      end
+    end
+  end
+
+  defp dyn_after(_env, _s, _owner, _name), do: nil
+
+  # a class's ancestors with the modules included at run time: after the ones
+  # its source includes (Rails includes its generated modules first, from
+  # `inherited`, so they come last of the class's modules)
+  defp full_ancestors(_main, _program, nil), do: []
+
+  defp full_ancestors(main, program, c) do
+    case program.classes do
+      %{^c => %Corundum.Klass{superclass: sup, includes: inc}} -> [c | inc] ++ dyn_includes(main, c) ++ full_ancestors(main, program, sup)
+      _ -> [c | dyn_includes(main, c)]
+    end
+  end
 
   # a Hash subclass that defines `default` answers a missing key with it
   defp hash_default(env, s, k) do
