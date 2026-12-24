@@ -350,17 +350,49 @@ defmodule Corundum.Values do
   def h_get(pairs, k) do
     case List.keyfind(pairs, k, 0) do
       {_, v} -> {:ok, v}
-      nil -> :error
+      nil -> own_get(pairs, k)
     end
   end
 
-  def h_put(pairs, k, v) do
-    if List.keymember?(pairs, k, 0),
-      do: List.keyreplace(pairs, k, 0, {k, v}),
-      else: pairs ++ [{k, v}]
+  # (a key that isn't there as it is: one that's eql? to it, by its own eql?)
+  defp own_get(pairs, k) when is_struct(k, Corundum.Obj) or is_list(k) do
+    case own_key(pairs, k) do
+      {:ok, k1} -> {:ok, elem(List.keyfind(pairs, k1, 0), 1)}
+      :error -> :error
+    end
   end
 
-  def h_delete(pairs, k), do: List.keydelete(pairs, k, 0)
+  defp own_get(_, _), do: :error
+  defp own_key(pairs, k), do: if(Corundum.Equal.own?(k), do: Corundum.Equal.find(Enum.map(pairs, &elem(&1, 0)), k), else: :error)
+
+  @doc "List.keyfind by Ruby's eql?"
+  def h_find(pairs, k) do
+    with nil <- List.keyfind(pairs, k, 0),
+         {:ok, v} <- own_get(pairs, k),
+         do: {k, v},
+         else: (:error -> nil; pair -> pair)
+  end
+
+  def h_key?(pairs, k), do: List.keymember?(pairs, k, 0) or own_get(pairs, k) != :error
+
+  def h_put(pairs, k, v) do
+    if List.keymember?(pairs, k, 0) do
+      List.keyreplace(pairs, k, 0, {k, v})
+    else
+      # (the key that's there stays, as in Ruby)
+      case if(is_struct(k, Corundum.Obj) or is_list(k), do: own_key(pairs, k), else: :error) do
+        {:ok, k1} -> List.keyreplace(pairs, k1, 0, {k1, v})
+        :error -> pairs ++ [{k, v}]
+      end
+    end
+  end
+
+  def h_delete(pairs, k) do
+    case List.keymember?(pairs, k, 0) or own_key(pairs, k) do
+      {:ok, k1} -> List.keydelete(pairs, k1, 0)
+      _ -> List.keydelete(pairs, k, 0)
+    end
+  end
 
   # --- large hashes ---
   # A pair list costs a scan per read and a copy per write: a Rack env of 60
@@ -373,6 +405,9 @@ defmodule Corundum.Values do
   def big, do: @big
 
   @doc "a large hash as {:hash, pairs}: the form every Hash method takes"
+  # (`compare_by_identity`: a map whatever its size, {:mhash, map, {:id, keys}},
+  # whose keys are the same only with the same contents: no eql? is asked)
+  def hn({:mhash, m, {:id, rev}}), do: {:hash, mh_pairs(m, rev)}
   def hn({:mhash, m, rev}), do: {:hash, mh_pairs(m, rev)}
   def hn(h), do: h
 
@@ -385,6 +420,23 @@ defmodule Corundum.Values do
 
   def mh(h), do: h
 
+  def identity({:hash, p}) do
+    {:mhash, m, rev} = mh_from(p)
+    {:mhash, m, {:id, rev}}
+  end
+
+  def identity({:mhash, m, rev}) when is_list(rev), do: {:mhash, m, {:id, rev}}
+  def identity(h), do: h
+
+  @doc "a large hash's value: {:ok, v} or :error"
+  def mh_get({:mhash, m, rev}, k) do
+    case m do
+      %{^k => v} -> {:ok, v}
+      _ when is_list(rev) and (is_struct(k, Corundum.Obj) or is_list(k)) -> with({:ok, k1} <- Corundum.Equal.find(rev, k), do: {:ok, :erlang.map_get(k1, m)})
+      _ -> :error
+    end
+  end
+
   def mh_from(p) do
     {m, rev} =
       List.foldl(p, {%{}, []}, fn {k, v}, {m, rev} ->
@@ -394,16 +446,30 @@ defmodule Corundum.Values do
     {:mhash, m, rev}
   end
 
+  def mh_put({:mhash, m, {:id, rev}}, k, v), do: {:mhash, Map.put(m, k, v), {:id, if(is_map_key(m, k), do: rev, else: [k | rev])}}
+
   def mh_put({:mhash, m, rev}, k, v) do
-    if is_map_key(m, k), do: {:mhash, Map.put(m, k, v), rev}, else: {:mhash, Map.put(m, k, v), [k | rev]}
+    case is_map_key(m, k) or ((is_struct(k, Corundum.Obj) or is_list(k)) and Corundum.Equal.find(rev, k)) do
+      true -> {:mhash, Map.put(m, k, v), rev}
+      {:ok, k1} -> {:mhash, Map.put(m, k1, v), rev}
+      _ -> {:mhash, Map.put(m, k, v), [k | rev]}
+    end
+  end
+
+  def mh_delete({:mhash, m, {:id, rev}} = h, k) do
+    case m do
+      %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), {:id, :lists.delete(k, rev)}}}
+      _ -> {:error, h}
+    end
   end
 
   def mh_delete({:mhash, m, rev} = h, k) do
     case m do
       %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), :lists.delete(k, rev)}}
-      _ -> {:error, h}
+      _ -> with({:ok, k1} <- Corundum.Equal.find(rev, k), do: mh_delete(h, k1), else: (_ -> {:error, h}))
     end
   end
+
   def h_from_lists(lists), do: Enum.reduce(lists, [], fn [k, v], acc -> h_put(acc, k, v) end)
 
   # (a String subclass stays what it is: Rails' SqlLiteral)
