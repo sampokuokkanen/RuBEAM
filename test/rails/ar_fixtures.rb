@@ -33,4 +33,8 @@ b = Book.find_by(title: "First")
 p b.id == ActiveRecord::FixtureSet.identify("first"), b.pages, b.author.name, b.tags
 p Book.where(author_id: 7).pluck(:title, :pages)
 
+
+# (grouped calculations, over the fixtures' rows)
+p Book.group(:pages).count, Book.group(:author_id, :pages).count.size, Book.group(:title).sum(:pages).values, Author.joins(:books).group(:name).count
+p Book.group(:author).count.transform_keys(&:name)
 FileUtils.rm_rf(dir)
