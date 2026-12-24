@@ -18,6 +18,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf`,
   `remove_entry` and `mv`.
 - `a.b << a.b.pop` appends to `a.b` as it was before the `pop`. Take the element first.
+- `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One
+  raised in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
 - What a block changed is lost when it then raises, and the caller rescues that.
 - A record made in one thread can't be read in another (`undefined method 'fetch_value!' for nil`):
   its attributes stay in the process that made it. Pass its id.

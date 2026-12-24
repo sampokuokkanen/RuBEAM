@@ -49,22 +49,43 @@ defmodule Corundum.Builtins do
 
   @doc "An exception raised while another is being rescued gets it as its cause (Ruby's Exception#cause)"
   def with_cause(%Obj{ivars: iv} = exc) do
-    case PD.get(:corundum_rescuing) do
-      %Obj{} = c when c !== exc and not is_map_key(iv, :__cause) -> %{exc | ivars: Map.put(iv, :__cause, c)}
-      _ -> exc
-    end
+    if is_map_key(iv, :__cause), do: exc, else: put_cause(exc, PD.get(:corundum_rescuing))
   end
 
   def with_cause(exc), do: exc
 
+  # (not in a circle: `raise e.cause`)
+  defp put_cause(%Obj{ivars: iv} = exc, %Obj{} = cause), do: if(in_causes?(exc, cause), do: exc, else: %{exc | ivars: Map.put(iv, :__cause, cause)})
+  defp put_cause(exc, _), do: exc
+
+  defp in_causes?(exc, %Obj{ivars: iv} = cause), do: cause === exc or in_causes?(exc, Map.get(iv, :__cause))
+  defp in_causes?(_, _), do: false
+
+  @doc "A compiled rescue clause starts to handle `exc`: what to give `handled` when it's done"
+  def handle(exc), do: PD.put(:corundum_rescuing, exc)
+
+  def handled(nil), do: PD.delete(:corundum_rescuing)
+  def handled(was), do: PD.put(:corundum_rescuing, was)
+
+  @doc "An error on its way out of a rescue clause, one the runtime raised too, with the exception it handled as its cause"
+  def caused(%RubyError{value: %Obj{ivars: iv} = v} = e, exc) when not is_map_key(iv, :__cause), do: %{e | value: put_cause(v, exc)}
+  def caused(%RubyError{} = e, _exc), do: e
+
+  def caused(e, exc) do
+    case I.to_exception(e) do
+      %Obj{} = v -> caused(%RubyError{value: v}, exc)
+      _ -> e
+    end
+  end
+
   @doc "Runs a rescue clause's body with `exc` as the exception being handled"
   def rescuing(exc, fun) do
-    prev = PD.put(:corundum_rescuing, exc)
+    prev = handle(exc)
 
     try do
       fun.()
     after
-      if prev == nil, do: PD.delete(:corundum_rescuing), else: PD.put(:corundum_rescuing, prev)
+      handled(prev)
     end
   end
 
@@ -116,7 +137,7 @@ defmodule Corundum.Builtins do
   rescue
     e in RubyError ->
       %Obj{ivars: iv} = v = e.value
-      v = if v !== cause and not is_map_key(iv, :__cause), do: %{v | ivars: Map.put(iv, :__cause, cause)}, else: v
+      v = if is_map_key(iv, :__cause), do: v, else: put_cause(v, cause)
       reraise %{e | value: v}, __STACKTRACE__
   end
 
