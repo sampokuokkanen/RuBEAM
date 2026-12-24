@@ -239,7 +239,7 @@ defmodule Corundum.Runtime do
 
   def obj_value_mcall({:hash, p} = r, _fun, :"[]", _, [k] = args, nil, nil, pos, _mut?, _env) do
     v =
-      case List.keyfind(p, k, 0) do
+      case Values.h_find(p, k) do
         {_, v} -> v
         nil -> nil
       end
@@ -248,16 +248,16 @@ defmodule Corundum.Runtime do
   end
 
   def obj_value_mcall({:hash, p} = r, _fun, ma, _, [k] = args, nil, nil, pos, _mut?, _env) when ma in [:key?, :has_key?, :include?, :member?],
-    do: {List.keymember?(p, k, 0), r, outs(pos, args)}
+    do: {Values.h_key?(p, k), r, outs(pos, args)}
 
   def obj_value_mcall({:hash, p} = r, _fun, ma, _, [], nil, nil, pos, _mut?, _env) when ma in [:size, :length], do: {length(p), r, outs(pos, [])}
   def obj_value_mcall({:hash, p} = r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env), do: {p == [], r, outs(pos, [])}
 
-  def obj_value_mcall({:mhash, m, _} = r, _fun, :"[]", _, [k] = args, nil, nil, pos, _mut?, _env),
-    do: {(case m do %{^k => v} -> v; _ -> nil end), r, outs(pos, args)}
+  def obj_value_mcall({:mhash, _, _} = r, _fun, :"[]", _, [k] = args, nil, nil, pos, _mut?, _env),
+    do: {(case Values.mh_get(r, k) do {:ok, v} -> v; _ -> nil end), r, outs(pos, args)}
 
-  def obj_value_mcall({:mhash, m, _} = r, _fun, ma, _, [k] = args, nil, nil, pos, _mut?, _env) when ma in [:key?, :has_key?, :include?, :member?],
-    do: {is_map_key(m, k), r, outs(pos, args)}
+  def obj_value_mcall({:mhash, _, _} = r, _fun, ma, _, [k] = args, nil, nil, pos, _mut?, _env) when ma in [:key?, :has_key?, :include?, :member?],
+    do: {Values.mh_get(r, k) != :error, r, outs(pos, args)}
 
   def obj_value_mcall(r, _fun, :"[]", _, [i] = args, nil, nil, pos, _mut?, _env) when is_list(r) and is_integer(i),
     do: {list_at(r, i), r, outs(pos, args)}
@@ -886,14 +886,14 @@ defmodule Corundum.Runtime do
 
   # (Hash#[] of a plain Hash subclass: a miss asks the class's own `default`)
   def obj_builtin(env, %Obj{ivars: %{__value__: {:hash, p}}} = r, "[]", [k], nil, _blk) do
-    case List.keyfind(p, k, 0) do
+    case Values.h_find(p, k) do
       {_, v} -> v
       nil -> hash_default(env, r, k)
     end
   end
 
   def obj_builtin(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = r, "[]", [k], nil, _blk) do
-    case List.keyfind(p, k, 0) do
+    case Values.h_find(p, k) do
       {_, v} -> v
       nil -> hash_default(env, r, k)
     end
@@ -914,25 +914,25 @@ defmodule Corundum.Runtime do
       when name in ["[]", "fetch", "key?", "has_key?", "include?", "member?"] and (blk == nil or name != "fetch") do
     case {name, args} do
       {"[]", [k]} ->
-        case List.keyfind(p, k, 0) do
+        case Values.h_find(p, k) do
           {_, v} -> {v, s}
           nil -> {hash_default(env, s, k), s}
         end
 
       {"fetch", [k]} ->
-        case List.keyfind(p, k, 0) do
+        case Values.h_find(p, k) do
           {_, v} -> {v, s}
           nil -> {obj_builtin(env, s, name, args, nil, blk), s}
         end
 
       {"fetch", [k, d]} ->
-        case List.keyfind(p, k, 0) do
+        case Values.h_find(p, k) do
           {_, v} -> {v, s}
           nil -> {d, s}
         end
 
       {_, [k]} when name != "[]" and name != "fetch" ->
-        {List.keymember?(p, k, 0), s}
+        {Values.h_key?(p, k), s}
 
       _ ->
         value_super_general(env, s, name, args, nil, blk)
@@ -941,7 +941,7 @@ defmodule Corundum.Runtime do
 
   # (a Hash with a default, InheritableOptions': a key it has needs no default)
   def value_super(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = s, "[]", [k], nil, blk) do
-    case List.keyfind(p, k, 0) do
+    case Values.h_find(p, k) do
       {_, v} -> {v, s}
       nil -> value_super_general(env, s, "[]", [k], nil, blk)
     end
@@ -1814,17 +1814,17 @@ defmodule Corundum.Runtime do
   defp const_hash_read(m, :fetch, [k]) when is_map(m), do: (case m do %{^k => v} -> {:ok, v}; _ -> :raise end)
   defp const_hash_read(m, :fetch, [k, d]) when is_map(m), do: {:ok, Map.get(m, k, d)}
   defp const_hash_read(m, q, [k]) when is_map(m) and q in [:key?, :has_key?, :include?, :member?], do: {:ok, is_map_key(m, k)}
-  defp const_hash_read(p, :"[]", [k]), do: {:ok, (case List.keyfind(p, k, 0) do {_, v} -> v; nil -> nil end)}
-  defp const_hash_read(p, :fetch, [k]), do: (case List.keyfind(p, k, 0) do {_, v} -> {:ok, v}; nil -> :raise end)
-  defp const_hash_read(p, :fetch, [k, d]), do: {:ok, (case List.keyfind(p, k, 0) do {_, v} -> v; nil -> d end)}
-  defp const_hash_read(p, q, [k]) when q in [:key?, :has_key?, :include?, :member?], do: {:ok, List.keymember?(p, k, 0)}
+  defp const_hash_read(p, :"[]", [k]), do: {:ok, (case Values.h_find(p, k) do {_, v} -> v; nil -> nil end)}
+  defp const_hash_read(p, :fetch, [k]), do: (case Values.h_find(p, k) do {_, v} -> {:ok, v}; nil -> :raise end)
+  defp const_hash_read(p, :fetch, [k, d]), do: {:ok, (case Values.h_find(p, k) do {_, v} -> v; nil -> d end)}
+  defp const_hash_read(p, q, [k]) when q in [:key?, :has_key?, :include?, :member?], do: {:ok, Values.h_key?(p, k)}
   defp const_hash_read(_, _, _), do: :other
 
   @doc "`CONST[key]` of a constant that is a Hash with no default (its pairs)"
   def const_aref(main, name, pairs, k) do
     case :persistent_term.get({main, :hidx, name}, nil) do
       nil ->
-        case List.keyfind(pairs, k, 0) do
+        case Values.h_find(pairs, k) do
           {_, v} -> v
           nil -> nil
         end

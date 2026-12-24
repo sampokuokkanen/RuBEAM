@@ -82,7 +82,7 @@ defmodule Corundum.Compiler do
 
   @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
              require require_relative load gem)
-  @mutators ~w(__extend instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert fill setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
+  @mutators ~w(__extend compare_by_identity instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert fill setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(gem __corundum_undef __corundum_undef? __corundum_ca puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
@@ -6390,6 +6390,20 @@ defmodule Corundum.Compiler do
     {block(pre ++ [quote(do: unquote(r) = unquote(rq)), {:case, [], [r, [do: direct ++ core ++ other]]}]), ctx}
   end
 
+  # A key that isn't in the hash as it is, looked up inline: an object (or an
+  # Array, which may hold one) may have its own eql?, which the library asks
+  defp own_miss(k, other, h, name, args) do
+    if const_q?(k) do
+      other
+    else
+      quote do
+        if is_map(unquote(k)) or is_list(unquote(k)),
+          do: Corundum.Builtins.call(unquote(h), unquote(String.to_atom(name)), unquote(name), unquote(args), nil, env()),
+          else: unquote(other)
+      end
+    end
+  end
+
   # a typed core receiver's read, inline where core_read would inline it
   defp core_typed("Array", "[]", x, [k], nil, _), do: quote(do: (if is_integer(unquote(k)), do: RT.list_at(unquote(x), unquote(k)), else: Corundum.Builtins.call(unquote(x), :"[]", "[]", [unquote(k)], nil, env())))
   defp core_typed("Hash", "[]", x, [k], nil, cargs) do
@@ -6398,11 +6412,14 @@ defmodule Corundum.Compiler do
         {:hash, p} ->
           case List.keyfind(p, unquote(k), 0) do
             {_, v} -> v
-            nil -> nil
+            nil -> unquote(own_miss(k, nil, x, "[]", [k]))
           end
 
         {:mhash, m, _} ->
-          :maps.get(unquote(k), m, nil)
+          case :maps.find(unquote(k), m) do
+            {:ok, v} -> v
+            :error -> unquote(own_miss(k, nil, x, "[]", [k]))
+          end
 
         _ ->
           Corundum.Builtins.call(unquote(x), :"[]", "[]", unquote(cargs), nil, env())
@@ -6422,13 +6439,13 @@ defmodule Corundum.Compiler do
         {:hash, p} ->
           case List.keyfind(p, unquote(k), 0) do
             {_, v} -> v
-            nil -> unquote(d)
+            nil -> unquote(own_miss(k, d, x, "fetch", cargs))
           end
 
         {:mhash, m, _} ->
           case :maps.find(unquote(k), m) do
             {:ok, v} -> v
-            :error -> unquote(d)
+            :error -> unquote(own_miss(k, d, x, "fetch", cargs))
           end
 
         _ ->
@@ -6440,8 +6457,8 @@ defmodule Corundum.Compiler do
   defp core_typed("Hash", n, x, [k], nil, _) when n in ["key?", "has_key?", "include?", "member?"] do
     quote do
       case unquote(x) do
-        {:hash, p} -> List.keymember?(p, unquote(k), 0)
-        {:mhash, m, _} -> is_map_key(m, unquote(k))
+        {:hash, p} -> List.keymember?(p, unquote(k), 0) or unquote(own_miss(k, false, x, n, [k]))
+        {:mhash, m, _} -> is_map_key(m, unquote(k)) or unquote(own_miss(k, false, x, n, [k]))
         _ -> Corundum.Builtins.call(unquote(x), unquote(String.to_atom(n)), unquote(n), [unquote(k)], nil, env())
       end
     end
@@ -6502,14 +6519,18 @@ defmodule Corundum.Compiler do
                   quote do
                     case List.keyfind(unquote(p), unquote(k), 0) do
                       {_, v} -> v
-                      nil -> nil
+                      nil -> unquote(own_miss(k, nil, {:hash, p}, "[]", [k]))
                     end
                   end
               end
 
             quote do
               {:hash, unquote(p)} -> {unquote(look), unquote_splicing(kept)}
-              {:mhash, unquote(mm), _} -> {:maps.get(unquote(k), unquote(mm), nil), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} = h ->
+                {case :maps.find(unquote(k), unquote(mm)) do
+                   {:ok, v} -> v
+                   :error -> unquote(own_miss(k, nil, quote(do: h), "[]", [k]))
+                 end, unquote_splicing(kept)}
 
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_at(unquote(l), unquote(k)), unquote_splicing(kept)}
             end
@@ -6527,13 +6548,13 @@ defmodule Corundum.Compiler do
               {:hash, unquote(p)} ->
                 {case List.keyfind(unquote(p), unquote(k), 0) do
                    {_, v} -> v
-                   nil -> unquote(d)
+                   nil -> unquote(own_miss(k, d, {:hash, p}, "fetch", [k, d]))
                  end, unquote_splicing(kept)}
 
-              {:mhash, unquote(mm), _} ->
+              {:mhash, unquote(mm), _} = h ->
                 {case :maps.find(unquote(k), unquote(mm)) do
                    {:ok, v} -> v
-                   :error -> unquote(d)
+                   :error -> unquote(own_miss(k, d, quote(do: h), "fetch", [k, d]))
                  end, unquote_splicing(kept)}
 
               unquote(l) when is_list(unquote(l)) and is_integer(unquote(k)) -> {RT.list_fetch(unquote(l), unquote(k), unquote(d)), unquote_splicing(kept)}
@@ -6546,10 +6567,10 @@ defmodule Corundum.Compiler do
               unquote(l) when is_list(unquote(l)) -> {unquote(l) == [], unquote_splicing(kept)}
             end
 
-          {_, [k]} ->
+          {n, [k]} ->
             quote do
-              {:hash, unquote(p)} -> {List.keymember?(unquote(p), unquote(k), 0), unquote_splicing(kept)}
-              {:mhash, unquote(mm), _} -> {is_map_key(unquote(mm), unquote(k)), unquote_splicing(kept)}
+              {:hash, unquote(p)} -> {List.keymember?(unquote(p), unquote(k), 0) or unquote(own_miss(k, false, {:hash, p}, n, [k])), unquote_splicing(kept)}
+              {:mhash, unquote(mm), _} = h -> {is_map_key(unquote(mm), unquote(k)) or unquote(own_miss(k, false, quote(do: h), n, [k])), unquote_splicing(kept)}
             end
         end
 

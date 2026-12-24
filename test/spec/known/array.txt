@@ -4,10 +4,7 @@ fails	array/allocate	Array.allocate returns a fully-formed instance of Array
 fails	array/append	Array#<< raises a FrozenError on a frozen array
 design	array/append	Array#<< returns self to allow chaining
 fails	array/append	Array#append is an alias of Array#push
-fails	array/assoc	Array#assoc calls == on first element of each array
 runner	array/assoc	Array#assoc calls to_ary on non-array elements
-fails	array/assoc	Array#assoc ignores any non-Array elements
-fails	array/assoc	Array#assoc returns the first array whose 1st item is == obj or nil
 fails	array/bsearch	Array#bsearch (:bsearch) when no block is given returned Enumerator size returns nil
 fails	array/bsearch	Array#bsearch returns an Enumerator when not passed a block
 fails	array/bsearch	Array#bsearch with a block returning negative, zero, positive numbers accepts (+/-)Float::INFINITY from the block
@@ -42,8 +39,6 @@ fails	array/delete_if	Array#delete_if (:delete_if) when no block is given return
 fails	array/detect	Array#detect is an alias of Array#find
 fails	array/difference	Array#difference (:difference) does not call #hash for small arrays
 fails	array/difference	Array#difference (:difference) does not call to_ary on array subclasses
-fails	array/difference	Array#difference (:difference) doesn't remove an item with the same hash but not #eql?
-fails	array/difference	Array#difference (:difference) removes an item identified as equivalent via #hash and #eql?
 fails	array/difference	Array#difference (:difference) uses #hash when both arrays exceed the small array limit
 design	array/difference	Array#difference returns a copy when called without any parameter
 runner	array/dig	Array#dig calls #dig on the result of #at with the remaining arguments
@@ -103,8 +98,6 @@ runner	array/equal_value	Array#== (:==) does not call #to_ary on Array subclasse
 fails	array/equal_value	Array#== (:==) handles well recursive arrays
 fails	array/equal_value	Array#== (:==) ignores array class differences
 runner	array/equal_value	Array#== compares with an equivalent Array-like object using #to_ary
-fails	array/equal_value	Array#== returns false if any corresponding elements are not #==
-fails	array/equal_value	Array#== returns true if corresponding elements are #==
 runner	array/fetch	Array#fetch gives precedence to the default block over the default argument
 design	array/fetch	Array#fetch passes the original index argument object to the block, not the converted Integer
 fails	array/fetch	Array#fetch raises an IndexError if there is no element at index
@@ -145,7 +138,6 @@ fails	array/frozen	Array#frozen? returns true if array is frozen
 design	array/hash	Array#hash calls to_int on result of calling hash on each element
 fails	array/hash	Array#hash returns the same hash for equal recursive arrays
 fails	array/hash	Array#hash returns the same hash for equal recursive arrays through hashes
-fails	array/include	Array#include? calls == on elements from left to right until success
 design	array/include	Array#include? determines presence by using element == obj
 fails	array/index	Array#index is an alias of Array#find_index
 fails	array/initialize	Array#initialize calls #to_ary to convert the value to an array, even if it's private
@@ -179,14 +171,11 @@ fails	array/inspect	Array#inspect does not call #to_str on the object returned f
 fails	array/inspect	Array#inspect represents a recursive element with '[...]'
 fails	array/inspect	Array#inspect with encoding does not raise if inspected result is not default external encoding
 fails	array/inspect	Array#inspect with encoding use US-ASCII encoding if the default external encoding is not ascii compatible
-fails	array/intersect	Array#intersect? determines equivalence between elements in the sense of eql?
 fails	array/intersect	Array#intersect? does not call to_ary on array subclasses
-fails	array/intersection	Array#& (:&) determines equivalence between elements in the sense of eql?
 fails	array/intersection	Array#& (:&) does not call #hash for small arrays
 fails	array/intersection	Array#& (:&) does not call to_ary on array subclasses
 fails	array/intersection	Array#& (:&) properly handles recursive arrays
 fails	array/intersection	Array#& (:&) uses #hash unless both arrays are within the small array limit
-fails	array/intersection	Array#intersection (:intersection) determines equivalence between elements in the sense of eql?
 fails	array/intersection	Array#intersection (:intersection) does not call #hash for small arrays
 fails	array/intersection	Array#intersection (:intersection) does not call to_ary on array subclasses
 fails	array/intersection	Array#intersection (:intersection) properly handles recursive arrays
@@ -222,8 +211,6 @@ fails	array/minmax	Array#minmax (:minmax) returns [nil, nil] for an empty Enumer
 fails	array/minmax	Array#minmax (:minmax) returns the minimum when using a block rule
 fails	array/minus	Array#- (:-) does not call #hash for small arrays
 fails	array/minus	Array#- (:-) does not call to_ary on array subclasses
-fails	array/minus	Array#- (:-) doesn't remove an item with the same hash but not #eql?
-fails	array/minus	Array#- (:-) removes an item identified as equivalent via #hash and #eql?
 fails	array/minus	Array#- (:-) uses #hash when both arrays exceed the small array limit
 design	array/multiply	Array#* converts the passed argument to a String rather than an Integer
 fails	array/multiply	Array#* tries to convert the passed argument to a String using #to_str
@@ -263,8 +250,6 @@ fails	array/push	Array#push raises a FrozenError on a frozen array
 design	array/rassoc	Array#rassoc calls elem == obj on the second element of each contained array
 runner	array/rassoc	Array#rassoc calls to_ary on non-array elements
 design	array/rassoc	Array#rassoc does not check the last element in each contained but specifically the second
-fails	array/rassoc	Array#rassoc properly handles recursive arrays
-fails	array/rassoc	Array#rassoc returns the first contained array whose second element is == object
 fails	array/reject	Array#reject (:reject) returns an Enumerator if no block given
 fails	array/reject	Array#reject (:reject) tolerates increasing an array size during iteration
 fails	array/reject	Array#reject does not retain instance variables
@@ -301,7 +286,6 @@ runner	array/rindex	Array#rindex ignores the block if there is an argument
 fails	array/rindex	Array#rindex properly handles empty recursive arrays
 fails	array/rindex	Array#rindex properly handles recursive arrays
 fails	array/rindex	Array#rindex rechecks the array size during iteration
-fails	array/rindex	Array#rindex returns the first index backwards from the end where element == to object
 fails	array/rindex	Array#rindex tolerates increasing an array size during iteration
 design	array/rotate	Array#rotate does not return self
 fails	array/rotate	Array#rotate with an argument n raises a TypeError if not passed an integer-like argument
@@ -373,12 +357,10 @@ fails	array/transpose	Array#transpose properly handles recursive arrays
 fails	array/transpose	Array#transpose raises a TypeError if the passed Argument does not respond to #to_ary
 fails	array/transpose	Array#transpose tries to convert the passed argument to an Array using #to_ary
 fails	array/try_convert	Array.try_convert sends #to_ary to the argument and raises TypeError if it's not a kind of Array
-fails	array/union	Array#union (:union) acts as if using an intermediate hash to collect values
 fails	array/union	Array#union (:union) does not call #hash for small arrays
 fails	array/union	Array#union (:union) does not call to_ary on array subclasses
 fails	array/union	Array#union (:union) properly handles recursive arrays
 fails	array/union	Array#union (:union) uses #hash when the combined size exceeds the small array limit
-fails	array/union	Array#| (:|) acts as if using an intermediate hash to collect values
 fails	array/union	Array#| (:|) does not call #hash for small arrays
 fails	array/union	Array#| (:|) does not call to_ary on array subclasses
 fails	array/union	Array#| (:|) properly handles recursive arrays
