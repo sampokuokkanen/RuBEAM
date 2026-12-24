@@ -709,6 +709,17 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   0.5–0.7% fewer reductions per request. Class methods' and `attr_writer`s' names, which the
   clauses don't cover, keep the lookup.
 
+- **The method cache's snapshot first.** A request makes about 100 lookups that only the class
+  table answers (a Hash subclass's own `default`, `method_missing` checks, `frozen?` or
+  `object_id` on an object, `.new` and `.name` on a class), about 60 different ones on `/posts`.
+  Each asked the process's own copy before the snapshot every process shares, and a request's
+  new process nearly always missed there: hashing a key of two class and method names cost
+  about 60 ns of a 310 ns lookup. The snapshot comes first now (310 → 240 ns, timed in the app),
+  and a Hash subclass's `default` is called as found instead of looked up again to call it.
+  `/posts` 505–515 → 487–494 µs, `/posts/3` 423–434 → 413–418 µs (`phases.rb`, best of
+  8×1000, four alternated rounds, load average 4–11). What's left of a lookup is the snapshot's
+  map itself: about 80 ns even with atom keys, so fewer lookups is what would save more.
+
 - **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
   name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
   time for `/posts`.
