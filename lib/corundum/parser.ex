@@ -621,7 +621,7 @@ defmodule Corundum.Parser do
        do: true
 
   defp starts_expr?({:kw, k, _, _}),
-    do: k in ~w(nil true false self not defined? if unless while until case begin def yield super class module)
+    do: k in ~w(nil true false self not defined? if unless while until case begin def yield super class module __FILE__ __LINE__)
 
   defp starts_expr?({:op, o, _, _}), do: o in ["(", "[", "{", "-", "+", "!", "~", "->", "::", "*", "&", "**"]
   defp starts_expr?(_), do: false
@@ -634,7 +634,7 @@ defmodule Corundum.Parser do
         true
 
       [{:kw, k, _, true} | _] ->
-        k in ~w(nil true false self not def defined? super yield)
+        k in ~w(nil true false self not def defined? super yield __FILE__ __LINE__)
 
       [{:op, o, _, true} | _] when o in ["[", "(", "!", "->", "~", "::"] ->
         true

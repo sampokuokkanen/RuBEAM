@@ -832,6 +832,15 @@ defmodule Corundum.Builtins do
 
   defp ary(_, _), do: nil
 
+  # Hash's methods that read keys as its own `[]` does (not a subclass's)
+  defp read_keys(h, :values_at, ks, env), do: Enum.map(ks, &call(h, :"[]", "[]", [&1], nil, env))
+  defp read_keys(h, :to_proc, [], env), do: fn [k | _] -> call(h, :"[]", "[]", [k], nil, env) end
+
+  defp read_keys(h, :dig, [k | rest], env) do
+    v = call(h, :"[]", "[]", [k], nil, env)
+    if rest == [] or v == nil, do: v, else: I.call(v, "dig", rest, nil, nil, env)
+  end
+
   defp dhash_default(_h, {:value, v}, _k, _env), do: v
   defp dhash_default(h, {:block, blk}, k, env), do: I.call_block(blk, [h, k], env)
 
@@ -1198,6 +1207,21 @@ defmodule Corundum.Builtins do
   def call({:enum, a, _kind}, n__m, _n, [], blk, _env) when n__m in [:to_a, :entries, :force] and blk == nil, do: a
   def call({:enum, a, _}, name__m, name, args, blk, env), do: arr(a, name__m, name, args, blk, env)
 
+  # (an instance of a Hash subclass: a key it hasn't is its `default`'s to answer)
+  def call(%Obj{ivars: %{__value__: h}} = r, :"[]", _, [k], _, env) when is_tuple(h) and elem(h, 0) in [:hash, :dhash] do
+    case List.keyfind(elem(h, 1), k, 0) do
+      {_, v} -> v
+      nil -> Corundum.Runtime.hash_default(env, r, k)
+    end
+  end
+
+  def call(%Obj{ivars: %{__value__: h}} = r, name__m, _, args, nil, env)
+      when is_tuple(h) and elem(h, 0) in [:hash, :dhash] and (name__m == :values_at or (name__m == :dig and args != []) or (name__m == :to_proc and args == [])),
+      do: read_keys(r, name__m, args, env)
+
+  def call({:dhash, _, _} = r, name__m, _, args, nil, env) when name__m == :values_at or (name__m == :dig and args != []) or (name__m == :to_proc and args == []),
+    do: read_keys(r, name__m, args, env)
+
   def call({:dhash, p, d} = h, :"[]", _, [k], _, env) do
     case Values.h_get(p, k) do
       {:ok, v} -> v
@@ -1206,7 +1230,7 @@ defmodule Corundum.Builtins do
   end
 
   def call({:dhash, _, {:value, v}}, :default, _, [], _, _), do: v
-  def call({:dhash, _, {:value, _}}, :default, _, [_], _, _), do: nil
+  def call({:dhash, _, {:value, v}}, :default, _, [_], _, _), do: v
   def call({:dhash, _, {:block, _}}, :default, _, [], _, _), do: nil
   def call({:dhash, _, {:block, b}} = h, :default, _, [k], _, env), do: I.call_block(b, [h, k], env)
   def call({:dhash, _, {:block, b}}, :default_proc, _, [], _, _), do: b

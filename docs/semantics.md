@@ -68,7 +68,9 @@ unless the call itself changed the receiver, whose value then wins.
 `initialize_copy`, on the copy, as in Ruby. A class without them pays only the lookup; a record, which has seven, takes 56-161 µs to `dup`.
 
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
-**without storing it**, because reads never mutate. `h[k] << x` does store.
+**without storing it**, because reads never mutate. `h[k] << x` does store. The same goes for a `default`
+method of a Hash subclass, which `[]`, `values_at`, `dig` and `to_proc` ask for a missing key: what it
+writes to the hash is lost, so a class that remembers its answers defines `[]`.
 
 ## Hashes: pairs, and a map once large
 
