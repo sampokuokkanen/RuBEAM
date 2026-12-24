@@ -20,7 +20,17 @@ defmodule Corundum.Cache do
   Compiler.compile_unit). Names in generated code are made for that
   (Corundum.Fresh).
 
-  An entry is named `<program>-<build>.cache`. The program is the entry file, the
+  An entry is an index, `<program>-<build>.cache`, and a directory of its
+  modules, `<program>-<build>.<unique>.d`, a compressed `.beam` file for each.
+  The directory is on the code path, so the VM loads a module when something
+  first calls it: a Rails app calls 270 of its 2,000 modules in a boot and two
+  pages. CORUNDUM_EAGER_LOAD=1 loads them all before the program starts.
+
+  So a running program needs its directory for as long as it runs. One is never
+  changed (a new compile makes another; what a boot compiled is added to it), and
+  isn't deleted while a process it's marked by is alive (`mark`).
+
+  The program is the entry file, the
   load path and GEM_PATH; the build is every Corundum module's md5, Elixir and
   OTP, so a changed compiler never reuses an entry. It generates the code again
   and takes the modules whose code is the same from the program's entries of
@@ -30,7 +40,9 @@ defmodule Corundum.Cache do
   CORUNDUM_NO_CACHE=1 turns the cache off.
   """
 
-  @version 4
+  @version 5
+  # the compile context's file, in an entry's directory
+  @ctx "ctx"
 
   def enabled?, do: System.get_env("CORUNDUM_NO_CACHE") in [nil, "", "0"]
 
@@ -104,7 +116,7 @@ defmodule Corundum.Cache do
   defp path(key), do: Path.join(dir(), key <> ".cache")
 
   @doc """
-  Loads a cached program when every source file still matches.
+  Readies a cached program when every source file still matches.
   Returns {:ok, main} or :miss, which leaves what can be used again of the
   program's entries (its files changed, or another build made them) for the
   compiler: :corundum_last_units, and eval_unit/2 for what the boot compiles.
@@ -112,15 +124,20 @@ defmodule Corundum.Cache do
   def load(key) do
     Process.put(:corundum_last_units, %{})
 
-    with {:ok, bin} <- File.read(path(key)),
-         %{version: @version} = e <- safe_term(bin),
-         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end) do
+    with %{version: @version} = e <- index(path(key)),
+         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end),
+         d = Path.join(dir(), e.dir),
+         :ok <- mark(d),
+         # (again: it may have been pruned before it was marked)
+         true <- File.exists?(Path.join(d, @ctx)),
+         beams when beams != nil <- read(d, now(e.mods ++ Enum.flat_map(Map.values(e.evals), & &1.mods))) do
       Process.delete(:corundum_last_units)
-      load_beams(e.beams ++ Enum.flat_map(Map.values(e.evals), & &1.beams))
+      load_beams(beams)
+      on_path(e.main, d)
 
       :persistent_term.put(:corundum_files, e.file_table)
       # (decoded when something asks: see ctx/1)
-      :persistent_term.put({:corundum_ctx_packed, e.main}, e.ctx)
+      :persistent_term.put({:corundum_ctx_packed, e.main}, Path.join(d, @ctx))
       :persistent_term.put({:corundum_own_methods, e.main}, e.own_methods)
       :persistent_term.put({:corundum_memo_readers, e.main}, e.memo)
       :persistent_term.put({:corundum_eval_cache, e.main}, e.evals)
@@ -139,35 +156,160 @@ defmodule Corundum.Cache do
     end
   end
 
+  # What's loaded before the program starts: a module with a file of another name,
+  # which the VM wouldn't find by its own, and one that's loaded already, an
+  # earlier run's in this VM.
+  defp now(mods) do
+    all? = eager?()
+    Enum.filter(mods, fn {m, file} -> all? or file != file_name(m) or :erlang.module_loaded(m) end)
+  end
+
+  # (the profiler counts the calls of the modules that are loaded)
+  defp eager?, do: System.get_env("CORUNDUM_EAGER_LOAD") not in [nil, "", "0"] or System.get_env("CORUNDUM_PROFILE") != nil
+
+  # (this VM's last run of the program had another directory)
+  defp on_path(main, d) do
+    key = {:corundum_code_dir, main}
+    if was = :persistent_term.get(key, nil), do: :code.del_path(String.to_charlist(was))
+    true = :code.add_patha(String.to_charlist(d))
+    :persistent_term.put(key, d)
+  end
+
   defp reusable(key) do
     {units, evals} =
-      for p <- entries(program(key)), {:ok, bin} <- [File.read(p)], %{version: @version} = e <- [safe_term(bin)], reduce: {%{}, %{}} do
+      for p <- entries(program(key)), %{version: @version} = e <- [index(p)], d = Path.join(dir(), e.dir), mark(d) == :ok, reduce: {%{}, %{}} do
         {units, evals} ->
-          beams = Map.new(e.beams)
+          files = Map.new(e.mods)
 
-          {Map.merge(units, Map.new(e.units, fn {unit, mods} -> {unit, Enum.map(mods, &{&1, Map.fetch!(beams, &1)})} end)),
-           Map.merge(evals, for({_, %{unit: unit, beams: bs}} <- e.evals, into: %{}, do: {unit, bs}))}
+          {Map.merge(units, Map.new(e.units, fn {unit, mods} -> {unit, {d, Enum.map(mods, &{&1, Map.fetch!(files, &1)})}} end)),
+           Map.merge(evals, for({_, %{unit: unit, mods: mods}} <- e.evals, into: %{}, do: {unit, {d, mods}}))}
       end
 
     Process.put(:corundum_last_units, units)
     :persistent_term.put({:corundum_last_evals, main_module(key)}, evals)
   end
 
+  @doc "The modules an earlier compile made of a unit, from :corundum_last_units; or nil"
+  def unit_beams(units, unit) do
+    with {d, mods} <- units[unit], do: read(d, mods)
+  end
+
   @doc "The modules an earlier compile made of a module_eval's very same code, or nil"
-  def eval_unit(main, unit), do: :persistent_term.get({:corundum_last_evals, main}, %{})[unit]
+  def eval_unit(main, unit), do: unit_beams(:persistent_term.get({:corundum_last_evals, main}, %{}), unit)
+
+  # --- an entry's directory --------------------------------------------------
+  # nil when one is missing
+  defp read(d, mods) do
+    beams =
+      mods
+      |> Task.async_stream(fn {m, file} -> {m, File.read(Path.join(d, file))} end, max_concurrency: System.schedulers_online(), ordered: true, timeout: :infinity)
+      |> Enum.map(fn {:ok, {m, {:ok, bin}}} -> {m, :zlib.gunzip(bin)}; _ -> nil end)
+
+    if nil not in beams, do: beams
+  end
+
+  defp file_name(m), do: "#{m}.beam"
+
+  # Writes modules to a directory; [{module, its file}]. The VM looks for one in
+  # `<name>.beam`: a name that can't be a file's, or is another's but for its
+  # case (the same file on a Mac), gets a file of another name.
+  defp write_beams(d, beams) do
+    there = for f <- File.ls!(d), into: MapSet.new(), do: String.downcase(f)
+
+    {named, _} =
+      Enum.map_reduce(beams, there, fn {m, b}, there ->
+        name = file_name(m)
+        low = String.downcase(name)
+        ok? = byte_size(name) <= 255 and not String.contains?(name, ["/", "\0"]) and low not in there
+        file = if ok?, do: name, else: "other-" <> (:crypto.hash(:sha256, name) |> Base.encode16(case: :lower) |> binary_part(0, 32))
+        {{m, file, b}, MapSet.put(there, low)}
+      end)
+
+    named
+    |> Task.async_stream(fn {m, file, b} ->
+      put_file(Path.join(d, file), :zlib.gzip(strip(b)))
+      {m, file}
+    end, max_concurrency: System.schedulers_online(), ordered: true, timeout: :infinity)
+    |> Enum.map(fn {:ok, x} -> x end)
+  end
+
+  # (what Elixir's type checker and docs read of a module, a tenth of its size)
+  defp strip(beam) do
+    {:ok, _, chunks} = :beam_lib.all_chunks(beam)
+    {:ok, out} = :beam_lib.build_module(for {k, _} = c <- chunks, k not in [~c"ExCk", ~c"Docs"], do: c)
+    out
+  end
+
+  defp put_file(path, data) do
+    tmp = path |> Path.dirname() |> Path.join("tmp-#{System.pid()}-#{System.unique_integer([:positive])}")
+    File.write!(tmp, data)
+    File.rename!(tmp, path)
+  end
+
+  # `<directory>/running/<host>.<n>`: OS process n runs a program from it. (The
+  # host: containers may share a cache, and each one's first process is 1.)
+  defp mark(d) do
+    dir = Path.join(d, "running")
+    _ = File.mkdir(dir)
+    # (a server stopped by a signal leaves its mark)
+    if length(ls(dir)) > 20, do: running(d)
+    File.write(Path.join(dir, me()), "")
+  end
+
+  defp me, do: "#{host()}.#{System.pid()}"
+
+  defp host do
+    {:ok, h} = :inet.gethostname()
+    :crypto.hash(:sha256, h) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+  end
+
+  @doc "The program has run: its directory may be deleted"
+  def done(main) do
+    if d = :persistent_term.get({:corundum_code_dir, main}, nil), do: File.rm(Path.join([d, "running", me()]))
+    :ok
+  end
+
+  # The other processes that run from a directory. The marks of those that are
+  # gone are deleted: on this host, those `ps` doesn't know; of another, those a
+  # week old.
+  defp running(d) do
+    dir = Path.join(d, "running")
+    {here, other} = dir |> ls() |> List.delete(me()) |> Enum.split_with(&String.starts_with?(&1, host() <> "."))
+    alive = alive(here) ++ Enum.filter(other, &(System.os_time(:second) - mtime(Path.join(dir, &1)) < 7 * 86400))
+    for m <- (here ++ other) -- alive, do: File.rm(Path.join(dir, m))
+    alive
+  end
+
+  defp alive([]), do: []
+
+  # (this process is asked for too: a ps that doesn't find it can't tell)
+  defp alive(marks) do
+    pid = fn m -> m |> String.split(".") |> List.last() end
+    {out, _} = System.cmd("ps", ["-o", "pid=", "-p", Enum.map_join([me() | marks], ",", pid)], stderr_to_stdout: true)
+    found = String.split(out)
+    if System.pid() in found, do: Enum.filter(marks, &(pid.(&1) in found)), else: marks
+  rescue
+    _ -> marks
+  end
+
+  defp ls(d) do
+    case File.ls(d) do
+      {:ok, fs} -> fs
+      _ -> []
+    end
+  end
 
   @doc """
   The program's compile context, or nil. Only code compiled at run time needs
   it, and a boot whose module_evals are all in the entry compiles none: tens of
-  megabytes, two thirds of the time an entry takes to decode, so it's kept
-  packed until it's asked for.
+  megabytes, so it's read when it's asked for.
   """
   def ctx(main) do
     with nil <- :persistent_term.get({:corundum_ctx, main}, nil),
          packed when packed != nil <- :persistent_term.get({:corundum_ctx_packed, main}, nil) do
       # in a process of its own: left on this one's heap, it would be scanned at
       # every change of a persistent term, which a boot makes thousands of
-      Task.await(Task.async(fn -> :persistent_term.put({:corundum_ctx, main}, :erlang.binary_to_term(packed)) end), :infinity)
+      Task.await(Task.async(fn -> :persistent_term.put({:corundum_ctx, main}, packed |> File.read!() |> :erlang.binary_to_term()) end), :infinity)
       :persistent_term.get({:corundum_ctx, main})
     end
   end
@@ -206,34 +348,79 @@ defmodule Corundum.Cache do
     e = %{
       version: @version,
       main: main,
-      beams: Process.get(:corundum_beams, []),
       units: Process.get(:corundum_units, []),
       file_table: files,
       files: for(p <- sources, File.regular?(p), into: %{}, do: {p, file_hash(p)}),
-      ctx: :erlang.term_to_binary(:persistent_term.get({:corundum_ctx, main}), compressed: 1),
       own_methods: :persistent_term.get({:corundum_own_methods, main}),
       memo: :persistent_term.get({:corundum_memo_readers, main}, %{}),
       evals: %{}
     }
 
-    Process.delete(:corundum_beams)
+    beams = Process.delete(:corundum_beams) || []
     Process.delete(:corundum_units)
     :persistent_term.put({:corundum_eval_cache, main}, %{})
     Process.put({__MODULE__, :entry}, key)
-    write(key, e)
+
+    name = "#{key}.#{System.os_time(:microsecond)}#{System.pid()}.d"
+    d = Path.join(dir(), name)
+
+    try do
+      File.mkdir_p!(d)
+      :ok = mark(d)
+      mods = write_beams(d, beams)
+      put_file(Path.join(d, @ctx), :erlang.term_to_binary(:persistent_term.get({:corundum_ctx, main}), compressed: 1))
+      write(key, Map.merge(e, %{dir: name, mods: mods}))
+      on_path(main, d)
+      prune(key, name)
+    rescue
+      _ -> File.rm_rf(d)
+    end
+
+    :ok
   end
 
   @doc "After a run, or when its server starts: adds the modules its boot compiled to the entry"
-  def store_evals(main) do
+  def store_evals(main, key \\ Process.get({__MODULE__, :entry})) do
     new = :persistent_term.get({:corundum_eval_new, main}, %{})
 
-    with key when is_binary(key) and new != %{} <- Process.get({__MODULE__, :entry}),
-         {:ok, bin} <- File.read(path(key)),
-         %{version: @version} = e <- safe_term(bin) do
+    with true <- is_binary(key) and new != %{},
+         %{version: @version} = e <- index(path(key)) do
       :persistent_term.erase({:corundum_eval_new, main})
-      write(key, %{e | evals: Map.merge(e.evals, new)})
+
+      try do
+        d = Path.join(dir(), e.dir)
+        had = for {_, %{mods: mods}} <- e.evals, {m, _} = x <- mods, into: %{}, do: {m, x}
+        files = d |> write_beams(for({_, ev} <- new, {m, _} = b <- ev.beams, not is_map_key(had, m), do: b) |> Enum.uniq_by(&elem(&1, 0))) |> Map.new(&{elem(&1, 0), &1}) |> Map.merge(had)
+        new = Map.new(new, fn {k, ev} -> {k, ev |> Map.delete(:beams) |> Map.put(:mods, Enum.map(ev.beams, &Map.fetch!(files, elem(&1, 0))))} end)
+        write(key, %{e | evals: Map.merge(e.evals, new)})
+      rescue
+        _ -> :ok
+      end
     else
       _ -> :ok
+    end
+  end
+
+  # An app that evals a new string in each request would add to the entry for ever
+  @most_served 1000
+
+  @doc """
+  A server's first requests compile too: Rails defines a model's attribute methods
+  when one is first used. They join the entry once nothing new has been
+  compiled for a while, so that the next server's first request finds them.
+  """
+  def store_served(main, every \\ 2000) do
+    if key = Process.get({__MODULE__, :entry}), do: spawn(fn -> store_served(main, key, every, 0, 0) end)
+  end
+
+  defp store_served(main, key, every, last, stored) do
+    Process.sleep(every)
+    n = map_size(:persistent_term.get({:corundum_eval_new, main}, %{}))
+
+    cond do
+      n == 0 or n != last -> store_served(main, key, every, n, stored)
+      stored + n > @most_served -> :ok
+      true -> (store_evals(main, key); store_served(main, key, every, 0, stored + n))
     end
   end
 
@@ -286,8 +473,8 @@ defmodule Corundum.Cache do
 
   @doc """
   Records a module made as the program runs that isn't a module_eval's (the
-  routes'), under a name that says what's in it: the entry's modules are all
-  loaded before the program starts, so whoever makes it finds it loaded.
+  routes'), under a name that says what's in it: whoever would make it looks for
+  a module of that name first.
   """
   def compiled(mod, beams) do
     if main = :persistent_term.get(:corundum_cached_main, nil), do: eval_compiled(main, {:module, mod}, beams, [])
@@ -299,15 +486,7 @@ defmodule Corundum.Cache do
     :crypto.hash(:sha256, :erlang.term_to_binary({owner, src, file, line}))
   end
 
-  defp write(key, e) do
-    File.mkdir_p!(dir())
-    tmp = path(key) <> ".#{System.unique_integer([:positive])}.tmp"
-    File.write!(tmp, :erlang.term_to_binary(e, compressed: 1))
-    File.rename!(tmp, path(key))
-    prune(key)
-  rescue
-    _ -> :ok
-  end
+  defp write(key, e), do: put_file(path(key), :erlang.term_to_binary(e, compressed: 1))
 
   # Two builds of a program: the last one's modules are what a new build starts
   # from, and comparing two builds goes back and forth. (Twice the Rails scripts
@@ -318,10 +497,19 @@ defmodule Corundum.Cache do
   defp keep, do: String.to_integer(System.get_env("CORUNDUM_CACHE_KEEP") || "#{@keep}")
 
   # (the entry just written is kept whatever the clock, which counts seconds, says)
-  defp prune(key) do
+  defp prune(key, name) do
     new = path(key)
     old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
     Enum.each(old ++ Enum.drop(entries("") -- [new | old], keep() - 1), &File.rm/1)
+
+    # the directories of no index, and the ones this program's index had before
+    # (one another process is writing is marked by it)
+    for "" <> d <- ls(dir()), String.ends_with?(d, ".d"), d != name,
+        k = d |> String.split(".") |> hd(),
+        k == key or not File.exists?(path(k)),
+        full = Path.join(dir(), d),
+        running(full) == [],
+        do: File.rm_rf(full)
   end
 
   # the most recently used first
@@ -334,8 +522,8 @@ defmodule Corundum.Cache do
     end
   end
 
-  defp safe_term(bin) do
-    :erlang.binary_to_term(bin)
+  defp index(p) do
+    with {:ok, bin} <- File.read(p), do: :erlang.binary_to_term(bin)
   rescue
     _ -> nil
   end

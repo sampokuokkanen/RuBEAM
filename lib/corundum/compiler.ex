@@ -349,7 +349,7 @@ defmodule Corundum.Compiler do
 
   defp compile_unit(m, file, last) do
     unit = Corundum.Cache.unit(m, file, @compiler_options)
-    {unit, last[unit] || compile_one(m, file)}
+    {unit, Corundum.Cache.unit_beams(last, unit) || compile_one(m, file)}
   end
 
   @doc false

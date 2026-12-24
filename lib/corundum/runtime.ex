@@ -335,9 +335,18 @@ defmodule Corundum.Runtime do
   def list_at([_ | t], i), do: list_at(t, i - 1)
   def list_at([], _), do: nil
 
+  @doc """
+  Has a class's module this method? The VM says no of a module that isn't loaded
+  yet (Corundum.Cache), so such a no is asked again.
+  """
+  def exported?(m, fun) do
+    :erlang.function_exported(m, fun, 4) or
+      (not :erlang.module_loaded(m) and Code.ensure_loaded?(m) and :erlang.function_exported(m, fun, 4))
+  end
+
   @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
   def obj_core_call(%Obj{mod: m} = r, fun, name, args, kw, blk, env) when m != nil do
-    if :erlang.function_exported(m, fun, 4),
+    if exported?(m, fun),
       do: apply(m, fun, [r, args, kw, blk]),
       else: obj_builtin(env, r, name, args, kw, blk)
   end
@@ -515,7 +524,7 @@ defmodule Corundum.Runtime do
             # a singleton method's mutating entry (rs_x), or Module's instance
             # method (`class Module; def module_parent`) called on a class
             rs = String.to_atom("rs_" <> name)
-            if function_exported?(mod, rs, 4), do: {:mut, mod, rs}, else: {:plain, mod, fun}
+            if exported?(mod, rs), do: {:mut, mod, rs}, else: {:plain, mod, fun}
 
           # (none, private ones included: Interpreter.call would find none either)
           nil ->
@@ -563,7 +572,7 @@ defmodule Corundum.Runtime do
   def mcall_core(env, %Obj{mod: m} = r, name, args, kw, blk, pos) when m != nil do
     fun = String.to_atom("rb_" <> name)
 
-    if :erlang.function_exported(m, fun, 4),
+    if exported?(m, fun),
       do: apply(m, fun, [r, args, kw, blk]),
       else: {obj_builtin(env, r, name, args, kw, blk), r, outs(pos, args)}
   end
@@ -572,7 +581,7 @@ defmodule Corundum.Runtime do
 
   # a reopened builtin's method under the mutating convention (`String#squish!`)
   defp ext_mcall(env, mod, plain, mut, r, name, args, kw, blk, outs) do
-    if Map.has_key?(env.program.main.__mut__(), name) and function_exported?(mod, mut, 4),
+    if Map.has_key?(env.program.main.__mut__(), name) and exported?(mod, mut),
       do: apply(mod, mut, [r, args, kw, blk]),
       else: {apply(mod, plain, [r, args, kw, blk]), r, outs}
   end
@@ -651,9 +660,7 @@ defmodule Corundum.Runtime do
   defp check_override!(main, c, name) do
     case :persistent_term.get({:corundum_own_methods, main}, nil) do
       %{^c => {m, own}} when m != nil and not is_map_key(own, name) ->
-        Code.ensure_loaded(m)
-
-        if function_exported?(m, String.to_atom("rb_" <> name), 4),
+        if exported?(m, String.to_atom("rb_" <> name)),
           do: RubyError.raise!("NotImplementedError",
                 "#{c}##{name} is defined at run time over the compiled one #{c} inherits, which its objects would still call: " <>
                   "define it in the class's source (a patch in shims/patches)")
@@ -1163,7 +1170,7 @@ defmodule Corundum.Runtime do
   @sends %{"send" => :rb_send, "public_send" => :rb_public_send, "__send__" => :rb___send__}
   def mutating(env, %Obj{mod: m} = recv, s, [meth | rest], kw, blk)
       when m != nil and is_map_key(@sends, s) and (is_binary(meth) or (tuple_size(meth) == 2 and elem(meth, 0) == :sym)) do
-    if function_exported?(m, Map.fetch!(@sends, s), 4) do
+    if exported?(m, Map.fetch!(@sends, s)) do
       mutating_named(env, recv, s, [meth | rest], kw, blk)
     else
       name = if is_binary(meth), do: meth, else: elem(meth, 1)
@@ -1196,7 +1203,7 @@ defmodule Corundum.Runtime do
         # its __mut__ says which return convention it has)
         fun = with {:compiled, _, _, _} <- I.user_method(recv, name, env.program, false),
                    f = String.to_atom("rb_" <> name),
-                   true <- function_exported?(m, f, 4),
+                   true <- exported?(m, f),
                    do: f,
                    else: (_ -> nil)
 
@@ -1925,7 +1932,7 @@ defmodule Corundum.Runtime do
   def iterable?({:hash, _}), do: true
   def iterable?({:dhash, _, _}), do: true
   # an instance of `class X < Hash` (or Array) without its own each: its value
-  def iterable?(%Obj{ivars: %{__value__: v}, mod: m}) when m != nil, do: not function_exported?(m, :rb_each, 4) and iterable?(v)
+  def iterable?(%Obj{ivars: %{__value__: v}, mod: m}) when m != nil, do: not exported?(m, :rb_each) and iterable?(v)
   def iterable?(_), do: false
 
   def hash?({:hash, _}), do: true

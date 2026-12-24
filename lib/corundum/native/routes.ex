@@ -33,7 +33,7 @@ defmodule Corundum.Native.Routes do
   def compile(routes) do
     mod = Module.concat(Corundum.Routes, "R" <> (:crypto.hash(:sha256, :erlang.term_to_binary(routes)) |> Base.encode16() |> binary_part(0, 20)))
 
-    if not :erlang.module_loaded(mod) do
+    if not Code.ensure_loaded?(mod) do
       clauses = routes |> Enum.with_index() |> Enum.flat_map(fn {r, i} -> clauses(r, i) end)
 
       quoted =
