@@ -1,0 +1,105 @@
+belongs_to
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" ORDER BY "posts"."id" ASC
+[["one", "ann", true], ["two", "ann", true], ["three", "bo", true], ["nobody's", nil, true]]
+references
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" ORDER BY "posts"."id" ASC
+["ann", "ann", "bo", nil]
+condition
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."name" = ? ORDER BY "posts"."id" ASC
+["ann", "ann"]
+has_many
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC
+[["ann", ["one", "two"], true, 2], ["bo", ["three"], true, 1], ["cy", [], true, 0]]
+inverse
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC
+  SQL SELECT "authors".* FROM "authors" WHERE "authors"."id" = ? LIMIT ?
+  SQL SELECT "authors".* FROM "authors" WHERE "authors"."id" = ? LIMIT ?
+  SQL SELECT "authors".* FROM "authors" WHERE "authors"."id" = ? LIMIT ?
+[["ann", "ann"], ["bo"], []]
+nested
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3, "comments"."id" AS t2_r0, "comments"."body" AS t2_r1, "comments"."post_id" AS t2_r2, "comments"."author_id" AS t2_r3, "authors_comments"."id" AS t3_r0, "authors_comments"."name" AS t3_r1, "authors_comments"."mentor_id" AS t3_r2 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id" LEFT OUTER JOIN "authors" AS "authors_comments" ON "authors_comments"."id" = "comments"."author_id" ORDER BY "authors"."id" ASC
+[["ann", [["one", [["c1", "bo"], ["c2", "cy"]]], ["two", []]]], ["bo", [["three", [["c3", "bo"]]]]], ["cy", []]]
+two at once
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "comments"."id" AS t1_r0, "comments"."body" AS t1_r1, "comments"."post_id" AS t1_r2, "comments"."author_id" AS t1_r3, "tags"."id" AS t2_r0, "tags"."name" AS t2_r1 FROM "posts" LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id" LEFT OUTER JOIN "taggings" ON "taggings"."post_id" = "posts"."id" LEFT OUTER JOIN "tags" ON "tags"."id" = "taggings"."tag_id" ORDER BY "posts"."id" ASC
+[["one", ["c1", "c2"], ["red", "blue"]], ["two", [], ["red"]], ["three", ["c3"], ["blue"]], ["nobody's", [], []]]
+has_one
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "profiles"."id" AS t1_r0, "profiles"."bio" AS t1_r1, "profiles"."author_id" AS t1_r2 FROM "authors" LEFT OUTER JOIN "profiles" ON "profiles"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC
+[["ann", "first", true], ["bo", nil, true], ["cy", nil, true]]
+through
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "comments"."id" AS t1_r0, "comments"."body" AS t1_r1, "comments"."post_id" AS t1_r2, "comments"."author_id" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id" ORDER BY "authors"."id" ASC
+[["ann", ["c1", "c2"]], ["bo", ["c3"]], ["cy", []]]
+self join
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "mentors_authors"."id" AS t1_r0, "mentors_authors"."name" AS t1_r1, "mentors_authors"."mentor_id" AS t1_r2, "students_authors"."id" AS t2_r0, "students_authors"."name" AS t2_r1, "students_authors"."mentor_id" AS t2_r2 FROM "authors" LEFT OUTER JOIN "authors" AS "mentors_authors" ON "mentors_authors"."id" = "authors"."mentor_id" LEFT OUTER JOIN "authors" AS "students_authors" ON "students_authors"."mentor_id" = "authors"."id" ORDER BY "authors"."id" ASC
+[["ann", nil, ["bo", "cy"]], ["bo", "ann", []], ["cy", "ann", []]]
+scoped
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."votes" >= ? AND "posts"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC
+[["ann", ["one"]], ["bo", ["three"]], ["cy", []]]
+shared child
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2, "students_authors"."id" AS t2_r0, "students_authors"."name" AS t2_r1, "students_authors"."mentor_id" AS t2_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" LEFT OUTER JOIN "authors" AS "students_authors" ON "students_authors"."mentor_id" = "authors"."id" ORDER BY "posts"."id" ASC
+[["one", ["bo", "cy"]], ["two", ["bo", "cy"]], ["three", []], ["nobody's", nil]]
+part of the children
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" WHERE (posts.votes > 4) ORDER BY "authors"."id" ASC
+[["ann", ["one"]], ["bo", ["three"]]]
+limit
+  SQL SELECT DISTINCT "authors"."id" FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC LIMIT ?
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" WHERE "authors"."id" = ? ORDER BY "authors"."id" ASC
+[2]
+strict
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" WHERE "authors"."name" = ?
+["one", "two"]
+ActiveRecord::StrictLoadingViolationError
+with a preload
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" ORDER BY "posts"."id" ASC
+  SQL SELECT "taggings".* FROM "taggings" WHERE "taggings"."post_id" IN (?, ?, ?, ?)
+  SQL SELECT "tags".* FROM "tags" WHERE "tags"."id" IN (?, ?)
+[["ann", ["red", "blue"]], ["ann", ["red"]], ["bo", ["blue"]], [nil, []]]
+joins
+  SQL SELECT "authors"."name" FROM "authors" INNER JOIN "posts" ON "posts"."votes" >= ? AND "posts"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC
+  SQL SELECT "authors"."id" FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."votes" >= ? AND "posts"."author_id" = "authors"."id" ORDER BY "authors"."id" ASC
+:hits
+["ann", "bo"]
+[1, 2, 3]
+  SQL SELECT "authors"."name" FROM "authors" INNER JOIN "posts" ON "posts"."author_id" = "authors"."id" AND (votes = 5) ORDER BY "authors"."id" ASC
+  SQL SELECT "authors"."id" FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" AND (votes = 5) ORDER BY "authors"."id" ASC
+:fives
+["bo"]
+[1, 2, 3]
+  SQL SELECT "authors"."name" FROM "authors" INNER JOIN "posts" ON "posts"."author_id" = "authors"."id" INNER JOIN "comments" ON "comments"."post_id" = "posts"."id" AND "comments"."body" = ? ORDER BY "authors"."id" ASC
+  SQL SELECT "authors"."id" FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" INNER JOIN "comments" ON "comments"."post_id" = "posts"."id" AND "comments"."body" = ? ORDER BY "authors"."id" ASC
+:praised
+["ann"]
+[1]
+  SQL SELECT "authors"."name" FROM "authors" INNER JOIN "posts" ON "posts"."votes" >= ? AND "posts"."author_id" = "authors"."id" INNER JOIN "comments" ON "comments"."post_id" = "posts"."id" ORDER BY "authors"."id" ASC
+  SQL SELECT "authors"."id" FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."votes" >= ? AND "posts"."author_id" = "authors"."id" LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id" ORDER BY "authors"."id" ASC
+:hit_comments
+["ann", "ann", "bo"]
+[1, 1, 2, 3]
+scope with a join
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" INNER JOIN "comments" ON "comments"."post_id" = "posts"."id" AND "comments"."body" = ? ORDER BY "authors"."id" ASC
+[["one"]]
+and the same table
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3, "posts_authors"."id" AS t2_r0, "posts_authors"."title" AS t2_r1, "posts_authors"."author_id" AS t2_r2, "posts_authors"."votes" AS t2_r3, "comments_posts"."id" AS t3_r0, "comments_posts"."body" AS t3_r1, "comments_posts"."post_id" AS t3_r2, "comments_posts"."author_id" AS t3_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" INNER JOIN "comments" ON "comments"."post_id" = "posts"."id" AND "comments"."body" = ? LEFT OUTER JOIN "posts" AS "posts_authors" ON "posts_authors"."author_id" = "authors"."id" LEFT OUTER JOIN "comments" AS "comments_posts" ON "comments_posts"."post_id" = "posts_authors"."id" ORDER BY "authors"."id" ASC
+[[["one"], [2, 0]]]
+merged trees
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3, "comments"."id" AS t2_r0, "comments"."body" AS t2_r1, "comments"."post_id" AS t2_r2, "comments"."author_id" AS t2_r3, "tags"."id" AS t3_r0, "tags"."name" AS t3_r1 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id" LEFT OUTER JOIN "taggings" ON "taggings"."post_id" = "posts"."id" LEFT OUTER JOIN "tags" ON "tags"."id" = "taggings"."tag_id" WHERE "authors"."id" = ?
+[[2, 2], [0, 1]]
+calculations
+  SQL SELECT COUNT(DISTINCT "posts"."id") FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id"
+  SQL SELECT 1 AS one FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" LIMIT ?
+  SQL SELECT "posts"."title" FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id"
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."name" = ? ORDER BY "posts"."id" ASC LIMIT ?
+  SQL SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "posts"."id" = ? LIMIT ?
+4
+true
+["one", "two", "three", "nobody's"]
+"three"
+"ann"
+  SQL SELECT COUNT(DISTINCT "authors"."id") FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id"
+  SQL SELECT "authors"."id" FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" WHERE "posts"."votes" = ? GROUP BY "authors"."id"
+3
+[1]
+SELECT "posts"."id" AS t0_r0, "posts"."title" AS t0_r1, "posts"."author_id" AS t0_r2, "posts"."votes" AS t0_r3, "authors"."id" AS t1_r0, "authors"."name" AS t1_r1, "authors"."mentor_id" AS t1_r2 FROM "posts" LEFT OUTER JOIN "authors" ON "authors"."id" = "posts"."author_id"
+SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3, "comments"."id" AS t2_r0, "comments"."body" AS t2_r1, "comments"."post_id" AS t2_r2, "comments"."author_id" AS t2_r3 FROM "authors" LEFT OUTER JOIN "posts" ON "posts"."author_id" = "authors"."id" LEFT OUTER JOIN "comments" ON "comments"."post_id" = "posts"."id"
+  SQL SELECT "authors"."id" AS t0_r0, "authors"."name" AS t0_r1, "authors"."mentor_id" AS t0_r2, "posts"."id" AS t1_r0, "posts"."title" AS t1_r1, "posts"."author_id" AS t1_r2, "posts"."votes" AS t1_r3 FROM "authors" INNER JOIN "posts" ON "posts"."author_id" = "authors"."id" WHERE "authors"."name" = ?
+[2]
+Can't join 'Post' to association named 'nothing'; perhaps you misspelled it?

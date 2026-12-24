@@ -5,3 +5,9 @@ p %w[a b c].each_with_object({}).each_with_index { |(x, h), i| next if i == 1; h
 p({ a: 1, b: 2 }.each_with_object({}).with_index { |((k, v), h), i| h[v] = [k, i] })
 rows = [[1, 2], [3, 4]].map! { |row| %w[x y].each_with_object({}).with_index { |(name, hash), i| hash[name] = row[i] } }
 p rows
+def f(keys)
+  q = Hash.new { |h, k| h[k] = [] }
+  keys.each_with_object(q) { |k, h| h[k] << 1 }
+  q
+end
+p f([1, 2, 1])

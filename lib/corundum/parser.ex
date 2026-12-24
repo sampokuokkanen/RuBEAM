@@ -1950,7 +1950,7 @@ defmodule Corundum.Parser do
     {body, st} = with_do(st, &statements/1)
     st = expect(skip_nl(st), :op, "}")
     {sc, st} = pop_scope(st)
-    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, stmts(body, l), l)}), st}
+    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, stmts(body, l), l)}) |> own_names(params, st), st}
   end
 
   defp do_block(st) do
@@ -1960,7 +1960,7 @@ defmodule Corundum.Parser do
     {params, st} = block_params(st)
     {body, st} = with_do(st, &body_with_rescue(&1, l, false))
     {sc, st} = pop_scope(st)
-    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}), st}
+    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}) |> own_names(params, st), st}
   end
 
   defp block_params(st) do
@@ -1977,6 +1977,43 @@ defmodule Corundum.Parser do
         {:none, st}
     end
   end
+
+  # Parameters that become assignments in the block's body (destructured ones,
+  # and those after a splat) would assign an outer variable of the same name:
+  # they get names of their own then.
+  defp own_names(blk, {:explicit, %{} = pn, _}, st) do
+    names = for(%{"name" => n} <- pn["posts"], do: n) ++ Enum.flat_map(pn["__destructure"] || [], &target_names/1)
+
+    case Enum.filter(names, &local?(st, &1)) do
+      [] -> blk
+      shadowing -> rename(blk, Map.new(shadowing, &{&1, "#{&1}__own#{Corundum.Fresh.id(blk["line"])}"}))
+    end
+  end
+
+  defp own_names(blk, _, _), do: blk
+
+  defp target_names(%{"lefts" => lefts, "rest" => rest}),
+    do: for(%{"type" => "local_variable_target_node", "name" => n} <- [rest && rest["expression"] | lefts], do: n)
+
+  defp rename(n, names) when map_size(names) == 0, do: n
+  defp rename(l, names) when is_list(l), do: Enum.map(l, &rename(&1, names))
+  defp rename(%{"type" => t} = n, _) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: n
+
+  # (a nested block's keyword keeps its name, and is another variable)
+  defp rename(%{"type" => t, "parameters" => %{"parameters" => %{"keywords" => [_ | _] = kws}}} = n, names) when t in ["block_node", "lambda_node"],
+    do: rename_all(n, Map.drop(names, Enum.map(kws, & &1["name"])))
+
+  defp rename(%{"type" => "local_variable_" <> _, "name" => v} = n, names), do: rename_all(%{n | "name" => Map.get(names, v, v)}, names)
+
+  defp rename(%{"type" => t, "name" => v} = n, names) when t in ["required_parameter_node", "optional_parameter_node", "rest_parameter_node", "keyword_rest_parameter_node", "block_parameter_node"],
+    do: rename_all(%{n | "name" => Map.get(names, v, v)}, names)
+
+  defp rename(%{} = n, names), do: rename_all(n, names)
+  defp rename(t, names) when is_tuple(t), do: t |> Tuple.to_list() |> rename(names) |> List.to_tuple()
+  defp rename(x, _), do: x
+
+  defp rename_all(n, names) when map_size(names) == 0, do: n
+  defp rename_all(n, names), do: Map.new(n, fn {k, v} -> {k, rename(v, names)} end)
 
   defp mark_explicit(st), do: update_scope(st, &%{&1 | explicit: true})
 
@@ -2019,7 +2056,7 @@ defmodule Corundum.Parser do
       end
 
     {sc, st} = pop_scope(st)
-    {node("lambda_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}), st}
+    {node("lambda_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}) |> own_names(params, st), st}
   end
 
   # $1.. and $& $` $' $+ are match references in Prism, not globals

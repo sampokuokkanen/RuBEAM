@@ -144,6 +144,24 @@ defmodule Corundum.Desugar do
           "body" => %{"type" => "statements_node", "body" => [%{n | "receiver" => nil}], "line" => l}})
   end
 
+  # `keys.each_with_object(found) { |k, h| h[k] = … }` whose value isn't used, for
+  # what it does to `found`: `found = keys.each_with_object(found) { … }`
+  def run(%{"type" => "statements_node", "body" => [_, _ | _] = body} = s) when not is_map_key(s, "__memos") do
+    {last, before} = List.pop_at(body, -1)
+
+    before =
+      Enum.map(before, fn
+        %{"type" => "call_node", "name" => "each_with_object", "receiver" => %{}, "block" => %{"type" => "block_node"}, "line" => l,
+          "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => n}]}} = c ->
+          %{"type" => "local_variable_write_node", "name" => n, "line" => l, "value" => c}
+
+        n ->
+          n
+      end)
+
+    run(s |> Map.put("__memos", true) |> Map.put("body", before ++ [last]))
+  end
+
   # `names = singleton_class.attr_accessor :a, :b` and later `*names` in the same
   # module body: the method names themselves
   def run(%{"type" => "statements_node", "body" => [_ | _] = body} = s) when not is_map_key(s, "__acc") do
@@ -420,6 +438,44 @@ defmodule Corundum.Desugar do
     rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l, "__posts" => Enum.map(posts, & &1["name"])}
     body = %{"type" => "statements_node", "line" => l, "body" => pops ++ ((d["body"] && d["body"]["body"]) || [])}
     run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest} |> Map.put("__posts", Enum.map(ps["posts"], & &1["name"])), "body" => body})
+  end
+
+  # `each { |a, *r, x| … }`: `*r, x = r` at the top of the block (Ruby fills
+  # both the same way). A block with only a splat gets a lone Array whole, so
+  # with nothing before the splat it's spread here. Not for blocks that check
+  # how many arguments they get, nor with defaults, which such a block fills last.
+  def run(%{"type" => t, "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"posts" => [_ | _] = posts, "optionals" => []} = ps} = bp} = blk} = c)
+      when t in ["call_node", "super_node", "forwarding_super_node"] and
+             not (t == "call_node" and :erlang.map_get("name", c) in ["lambda", "define_method", "define_singleton_method"]) do
+    l = blk["line"]
+    rname = (ps["rest"] && ps["rest"]["name"]) || "__rest_#{Corundum.Fresh.id(l)}"
+    rd = %{"type" => "local_variable_read_node", "name" => rname, "line" => l}
+    target = &%{"type" => "local_variable_target_node", "name" => &1, "line" => l}
+    call = fn recv, name, args ->
+      %{"type" => "call_node", "name" => name, "receiver" => recv, "block" => nil, "line" => l,
+        "arguments" => args && %{"type" => "arguments_node", "line" => l, "arguments" => args}}
+    end
+    int = &%{"type" => "integer_node", "value" => &1, "line" => l}
+
+    spread =
+      if ps["requireds"] == [] do
+        lone = %{"type" => "and_node", "line" => l,
+                 "left" => call.(call.(rd, "size", nil), "==", [int.(1)]),
+                 "right" => call.(call.(rd, "first", nil), "is_a?", [%{"type" => "constant_read_node", "name" => "Array", "line" => l}])}
+
+        [%{"type" => "if_node", "line" => l, "predicate" => lone, "subsequent" => nil,
+           "statements" => %{"type" => "statements_node", "line" => l,
+                             "body" => [%{"type" => "local_variable_write_node", "name" => rname, "line" => l, "value" => call.(rd, "first", nil)}]}}]
+      else
+        []
+      end
+
+    take = %{"type" => "multi_write_node", "line" => l, "lefts" => Enum.map(posts, &target.(&1["name"])), "rights" => [], "value" => rd,
+             "rest" => %{"type" => "splat_node", "line" => l, "expression" => target.(rname)}, "after_rest" => length(posts)}
+
+    rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l}
+    body = %{"type" => "statements_node", "line" => l, "body" => spread ++ [take | (blk["body"] && blk["body"]["body"]) || []]}
+    run(%{c | "block" => %{blk | "parameters" => %{bp | "parameters" => %{ps | "posts" => [], "rest" => rest}}, "body" => body}})
   end
 
   # `::Kernel::raise …`, `Kernel.block_given?` (BasicObject classes like
