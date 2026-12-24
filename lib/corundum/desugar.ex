@@ -228,6 +228,25 @@ defmodule Corundum.Desugar do
     end
   end
 
+  # `xs.each_with_object(memo).with_index { |(x, acc), i| }` (Rails' grouped
+  # calculations) -> `xs.each_with_index.each_with_object(memo) { |(x, i), acc| }`
+  # (the parser made `(x, acc)` a parameter of its own, `x, acc = pair` first in the block)
+  def run(%{"type" => "call_node", "name" => wi,
+            "receiver" => %{"type" => "call_node", "name" => ewo, "receiver" => recv, "block" => nil, "arguments" => %{"arguments" => [_memo]}} = each,
+            "block" => %{"type" => "block_node",
+                         "parameters" => %{"parameters" => %{"requireds" => [%{"name" => pair} = pairp, %{"name" => i} = ip]} = pn} = bp,
+                         "body" => %{"body" => [%{"type" => "multi_write_node", "lefts" => [x, %{"type" => "local_variable_target_node", "name" => acc} = target],
+                                                  "rest" => nil, "value" => %{"name" => pair}} = split | stmts]} = body} = blk} = n)
+      when wi in ["with_index", "each_with_index"] and ewo in ["each_with_object", "with_object"] and recv != nil do
+    l = n["line"]
+    call = fn r, name, args -> %{"type" => "call_node", "name" => name, "receiver" => r, "arguments" => args, "block" => nil, "line" => l} end
+    indexed = if n["arguments"] == nil, do: call.(recv, "each_with_index", nil), else: recv |> call.("each", nil) |> call.("with_index", n["arguments"]) |> call.("to_a", nil)
+    split = %{split | "lefts" => [x, %{target | "name" => i}]}
+    pn = Map.merge(pn, %{"requireds" => [pairp, %{ip | "name" => acc}], "__destructure" => [split]})
+    blk = %{blk | "parameters" => %{bp | "parameters" => pn}, "body" => %{body | "body" => [split | stmts]}}
+    run(%{each | "name" => "each_with_object", "receiver" => indexed, "block" => blk})
+  end
+
   # `xs.each_slice(2) { |a, b| ... }` -> `xs.each_slice(2).to_a.each { |a, b| ... }`
   # (and each_cons, each_entry): `each` compiles to a loop that can rebind outer
   # variables the block mutates. (The value is the slices, where Ruby returns the
