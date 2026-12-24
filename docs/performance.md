@@ -60,6 +60,20 @@ of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own incl
   200 ms by the clock, so Corundum's requests compute less in that time than the others' do.
 - **Database connections:** the table is from before the change below, with a pool of 16.
 
+**No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
+escript turns that off (`+sbwt none` and its two siblings, `emu_args` in `mix.exs`): a server with 5,000
+quiet WebSockets takes 24-26% of a core instead of 33-47%. Requests cost the same, three alternating runs,
+requests/s, load average 10-16:
+
+| | clients | spinning | not |
+|---|---:|---:|---:|
+| a bare response | 1 | 2,813-3,002 | 2,725-2,877 |
+| | 32 | 14,423-22,614 | 20,599-22,572 |
+| `/posts` | 1 | 1,452-1,578 | 1,334-1,546 |
+| | 32 | 7,179-9,678 | 7,498-9,510 |
+
+`ERL_FLAGS="+sbwt medium"` turns it back on.
+
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
