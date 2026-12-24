@@ -403,37 +403,19 @@ fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) ret
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) returns individual chars for dummy encodings
 design	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) returns self
 fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) uses the String's encoding to determine what characters it contains
-fails	string/gsub	String#gsub with pattern and Hash returns a copy of self with all occurrences of pattern replaced with the value of the corresponding hash key
 fails	string/gsub	String#gsub with pattern and Hash sets $~ to MatchData of last match and nil when there's none for access from outside
 design	string/gsub	String#gsub with pattern and block converts the block's return value to a string using to_s
 fails	string/gsub	String#gsub with pattern and block does not set $~ for procs created from methods
-fails	string/gsub	String#gsub with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
-fails	string/gsub	String#gsub with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub with pattern and block restores $~ after leaving the block
-fails	string/gsub	String#gsub with pattern and block returns a copy of self with all occurrences of pattern replaced with the block's return value
-fails	string/gsub	String#gsub with pattern and block sets $~ for access from the block
 fails	string/gsub	String#gsub with pattern and block sets $~ to MatchData of last match and nil when there's none for access from outside
-fails	string/gsub	String#gsub with pattern and block uses the compatible encoding if they are compatible
 fails	string/gsub	String#gsub with pattern and replacement ignores a block if supplied
 fails	string/gsub	String#gsub with pattern and replacement raises a TypeError when pattern can't be converted to a string
-fails	string/gsub	String#gsub with pattern and replacement replaces \& and \0 with the complete match
-fails	string/gsub	String#gsub with pattern and replacement replaces \' with everything after the current match
 fails	string/gsub	String#gsub with pattern and replacement replaces \+ with the last paren that actually matched
-fails	string/gsub	String#gsub with pattern and replacement replaces \` with everything before the current match
 fails	string/gsub	String#gsub with pattern and replacement sets $~ to MatchData of last match and nil when there's none
 fails	string/gsub	String#gsub with pattern and replacement treats \+ as an empty string if there was no captures
-fails	string/gsub	String#gsub with pattern and replacement treats \1 sequences without corresponding captures as empty strings
 design	string/gsub	String#gsub with pattern and replacement tries to convert pattern to a string using to_str
 design	string/gsub	String#gsub with pattern and replacement tries to convert replacement to a string using to_str
-fails	string/gsub	String#gsub with pattern and without replacement and block returned Enumerator size should return nil
-fails	string/gsub	String#gsub with pattern and without replacement and block returns an enumerator
-fails	string/gsub	String#gsub! with pattern and Hash returns self with all occurrences of pattern replaced with the value of the corresponding hash key
 fails	string/gsub	String#gsub! with pattern and Hash sets $~ to MatchData of last match and nil when there's none for access from outside
-fails	string/gsub	String#gsub! with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
-fails	string/gsub	String#gsub! with pattern and block replaces the incompatible part properly even if the encodings are not compatible
-fails	string/gsub	String#gsub! with pattern and block uses the compatible encoding if they are compatible
-fails	string/gsub	String#gsub! with pattern and without replacement and block returned Enumerator size should return nil
-fails	string/gsub	String#gsub! with pattern and without replacement and block returns an enumerator
 fails	string/hex	String#hex requires that the sign is in front of the 0x if present
 fails	string/hex	String#hex takes an optional 0x
 fails	string/hex	String#hex treats leading characters of self as a string of hex digits
@@ -610,25 +592,17 @@ fails	string/strip	String#strip returns a copy of self without leading and trail
 fails	string/strip	String#strip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/strip	String#strip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/strip	String#strip! removes leading and trailing NULL bytes and whitespace
-fails	string/sub	String#sub with pattern and Hash returns a copy of self with the first occurrence of pattern replaced with the value of the corresponding hash key
 fails	string/sub	String#sub with pattern and Hash sets $~ to MatchData of first match and nil when there's none for access from outside
-fails	string/sub	String#sub with pattern and block sets $~ for access from the block
 fails	string/sub	String#sub with pattern and block sets $~ to MatchData of last match and nil when there's none for access from outside
 fails	string/sub	String#sub with pattern, replacement ignores a block if supplied
 fails	string/sub	String#sub with pattern, replacement raises a TypeError when pattern is a Symbol
 fails	string/sub	String#sub with pattern, replacement raises a TypeError when pattern is an Array
-fails	string/sub	String#sub with pattern, replacement replaces \& and \0 with the complete match
-fails	string/sub	String#sub with pattern, replacement replaces \' with everything after the current match
 fails	string/sub	String#sub with pattern, replacement replaces \+ with the last paren that actually matched
-fails	string/sub	String#sub with pattern, replacement replaces \` with everything before the current match
 design	string/sub	String#sub with pattern, replacement returns a copy of self when no modification is made
 fails	string/sub	String#sub with pattern, replacement sets $~ to MatchData of match and nil when there's none
 fails	string/sub	String#sub with pattern, replacement treats \+ as an empty string if there was no captures
-fails	string/sub	String#sub with pattern, replacement treats \1 sequences without corresponding captures as empty strings
 fails	string/sub	String#sub with pattern, replacement tries to convert pattern to a string using to_str
-fails	string/sub	String#sub! with pattern and Hash returns self with the first occurrence of pattern replaced with the value of the corresponding hash key
 fails	string/sub	String#sub! with pattern and Hash sets $~ to MatchData of first match and nil when there's none for access from outside
-fails	string/sub	String#sub! with pattern and block sets $~ for access from the block
 fails	string/succ	String#succ adds an additional character (just left to the last increased one) if there is a carry and no character left to increase
 fails	string/succ	String#succ increases the next best character if there is a carry for non-alphanumerics
 fails	string/sum	String#sum returns sum of the bytes in self if n less or equal to zero
