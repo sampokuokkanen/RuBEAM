@@ -1,0 +1,70 @@
+opening:
+101
+"websocket"
+"s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+"actioncable-v1-json"
+  ann <- {"type":"welcome"}
+101
+nil
+  bob <- {"type":"welcome"}
+refused:
+404
+   <- {"type":"disconnect","reason":"unauthorized","reconnect":false}
+   closed 1000
+   is off
+"Page not found"
+subscribing:
+  ann <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","type":"confirm_subscription"}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","type":"confirm_subscription"}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"watch\":1}","type":"reject_subscription"}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","type":"confirm_subscription"}
+a browser speaks:
+  ann <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"hello \u003cb\u003e é \u2028","by":"ann","nth":1}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"hello \u003cb\u003e é \u2028","by":"ann","nth":1}}
+  ann <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"again","by":"ann","nth":2}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"again","by":"ann","nth":2}}
+  ann <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"only":"me"}}
+a request speaks:
+  ann <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"hi","i":0}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"hi","i":0}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"said":"two","i":0}}
+  ann heard 500
+  bob heard 500
+a big message, a ping:
+1
+70079
+  ann pong beat
+errors:
+  ann <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"only":"still here"}}
+a block's stream, timers:
+  cat <- {"type":"welcome"}
+  cat <- {"identifier":"{\"channel\":\"TickChannel\",\"room\":5,\"loud\":1}","type":"confirm_subscription"}
+  cat <- {"identifier":"{\"channel\":\"TickChannel\",\"room\":5,\"loud\":1}","message":{"tick":1}}
+  cat <- {"identifier":"{\"channel\":\"TickChannel\",\"room\":5,\"loud\":1}","message":{"tick":2}}
+  cat <- {"identifier":"{\"channel\":\"TickChannel\",\"room\":5,\"loud\":1}","message":{"said":"psst","i":0}}
+  cat <- {"identifier":"{\"channel\":\"TickChannel\",\"room\":5,\"loud\":1}","message":{"loud":"PSST"}}
+a heartbeat:
+  cat <- {"type":"ping","message":TIME}
+leaving:
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":1}","message":{"said":"left","i":0}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"by":"bob","room":1}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"by":"ann","room":1}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"gone":"ann"}}
+closing:
+  cat <- {"type":"disconnect","reason":"bye","reconnect":false}
+  cat closed 1000
+  cat is off
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"by":"cat","room":5}}
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"gone":"cat"}}
+  dan <- {"type":"welcome"}
+  dan closed 1000
+  dan is off
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"gone":"dan"}}
+  fay <- {"type":"welcome"}
+  fay <- {"type":"disconnect","reason":"remote","reconnect":true}
+  fay closed 1000
+  fay is off
+  bob <- {"identifier":"{\"channel\":\"ChatChannel\",\"room\":2,\"watch\":1}","message":{"gone":"fay"}}
+  bob <- {"type":"disconnect","reason":"server_restart","reconnect":true}
+  bob closed 1000
+  bob is off

@@ -70,7 +70,7 @@ CRuby's.
 | **Active Job** | inline and test adapters |
 | **Active Storage** | disk service, attachments; no variants or previews yet |
 | **Action Text** | fragments; the rich text model is untested |
-| **Action Cable** | channels and broadcasts in one process; no WebSockets yet |
+| **Action Cable** | over WebSockets, a BEAM process for each: 3-6 times Puma's broadcasts (one process of each) |
 | **Railties** | `initialize!`, the middleware stack, the logger |
 
 [Rails on Corundum](docs/rails.md) says how each part works. Rack, Loofah and other pure-Ruby gems run

@@ -286,12 +286,17 @@ by one. Each has a script in `test/rails/` that prints what CRuby does:
   back, replacing, purging and signed ids. Untested: variants, previews, direct uploads and the
   other services.
 - **Action Text** (`action_text_fragments`): fragments. The rich text model is untested.
-- **Action Cable** (`cable_basics`): broadcasting, connections and channels (subscribe, stream,
-  perform, reject, unsubscribe) with the inline adapter, given an object where the WebSocket would
-  be. `shims/patches/action_cable.rb` declares the files that Zeitwerk finds in Rails. The server,
-  connections, channels and adapter are `Corundum::Holder`s, so they live in one process, and tasks
-  Rails gives to a thread pool run in place. Not yet: WebSockets themselves, timers
-  (`periodically`), and subscribers in another process than the broadcaster; the first two raise.
+- **Action Cable** (`cable_basics`, `test/cable/run.sh`): connections and channels over WebSockets:
+  streams, actions, rejections, `periodically`, `remote_connections`, `ActionCable.server.restart`. What
+  clients hear is compared with what they hear from Puma. Each WebSocket is a BEAM process
+  (`Corundum.Native.Cable`, on Bandit), which runs the request that opens it and keeps what Rails made
+  there: the socket, the connection, its channels (`Corundum::Holder`s). What Rails gives to threads runs
+  in that process, one job after another. A broadcast from any process, a request's or a
+  job's, goes to each WebSocket's process that streams from it, encoded once. Those waiting there go
+  out in one write. The `async` and `inline` adapters are the same thing here, and reach the whole
+  server, which is one OS process; the `redis` and `postgresql` adapters are untested.
+  `open_connections_statistics` raises: a process knows its own connection only.
+  `shims/patches/action_cable.rb` declares the files that Zeitwerk finds in Rails.
 
 What the storage models brought out in ActiveRecord itself, each checked against CRuby:
 

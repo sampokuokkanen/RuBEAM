@@ -1,11 +1,9 @@
-# Corundum: no nio4r (a C extension). The loop reads the sockets of open
-# WebSockets, which aren't supported yet (shims/websocket/driver.rb).
+# Corundum: nothing to loop over. Rails reads the sockets of all WebSockets in one
+# thread (with nio4r, a C extension); here each has a process, which its messages
+# come to (Corundum::Native::Cable).
 module ActionCable
   module Server
     class StreamEventLoop
-      def initialize(...)
-        raise NotImplementedError, "WebSocket connections aren't supported yet: ActionCable can broadcast, and run connections and channels given a socket object"
-      end
     end
   end
 end
