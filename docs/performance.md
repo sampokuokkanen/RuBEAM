@@ -189,13 +189,14 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **Readers from the schema cache.** With a schema cache, a model's readers are compiled into its
   class (`Corundum.SchemaReaders`, see [rails.md](rails.md#activerecord-on-sqlite)), so
-  `post.title` calls `C_Post.rb_title` directly. In a loop, in a fresh thread, a read costs about
-  290 ns besides the loop's own 470 (`main`: 410-510; CRuby 84 besides its 80), alternating builds
-  three times, load average 6. A `/posts` request makes about 80 reads, so the saving (12 µs or
-  so) is within the noise of a request: `/posts` 472-482 µs and `/posts/3` 400-408 against
-  `main`'s 472-481 and 399-404, three alternating rounds of `N=1000 ROUNDS=8`, load average 4.5.
-  What's left of a read is the dispatch on a receiver of unknown class, the holder's `@attributes`
-  read from the process dictionary, and the registration check (a persistent term). The bench app
+  `post.title` calls `C_Post.rb_title` directly. What a read needs besides the record (the column's
+  slot and how its type casts) is worked out once, when the boot registers the columns
+  (`Native.Record.column`): a read is the record's state, two list steps and a type check. In a loop,
+  in a fresh thread, a read costs 130-160 ns besides the loop's own (`main`: 440-520; looking the
+  slot, the types and the class's name up on each read: 260-310; CRuby 74, with YJIT 19),
+  alternating builds three times, load average 5. A `/posts` request makes about 80 reads, so at most 25 µs of it can
+  be saved, within the noise of a request: `/posts` and `/posts/3` showed no difference between
+  `main` and this. The bench app
   has a schema cache (`bench/rails/db/schema_cache.yml`; `NO_SCHEMA_CACHE=1` for a build that
   can't read it).
 

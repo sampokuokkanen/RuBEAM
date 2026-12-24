@@ -195,16 +195,18 @@ concern's `title`). The reader is
 
 ```ruby
 def title
-  v = __native__(:Record, :column, self, @attributes, "title")
+  v = __native__(:Record, :column, self, 0)   # the 0th of the compiled readers
   :__corundum_fallback__ == v ? _read_attribute!("title") : v
 end
 ```
 
 It answers once Rails has made its own readers for the model: `define_attribute_methods` registers
-the columns (`shims/patches/active_record/attribute_methods.rb`), leaving out any that a named class
-or module got a method for at run time, and raises if a compiled column isn't one of the model's
-attributes (a stale cache, or a table the rule got wrong), saying to dump the cache again or set
-`self.table_name`. `reset_column_information` unregisters them until they're made again. A value
+the columns with their slots and types (`shims/patches/active_record/attribute_methods.rb`), and
+raises if a compiled column isn't one of the model's attributes (a stale cache, or a table the rule
+got wrong), saying to dump the cache again or set `self.table_name`. A method of the same name that
+the class or a module gets at run time (`Post.define_method(:title)`), before or after that, is
+called instead. A column in `self.ignored_columns = […]` gets no reader; a model that computes its
+`ignored_columns` or `only_columns` gets none at all. `reset_column_information` unregisters them until they're made again. A value
 the native read can't give (a type it doesn't cast, a set with attributes built) is read as Rails'
 generated reader reads it, by name. A column the model's own method reads with `super`
 (`def title = super.titleize`) gets its reader in a module the model includes

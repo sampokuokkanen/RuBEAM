@@ -65,3 +65,27 @@ p post.respond_to?(:title), post.public_send(:title), post[:title], post.read_at
 p Post.pluck(:title), Post.where(title: "b").first.title
 Post.reset_column_information
 p Post.order(:id).first.title
+
+# an ignored column has no reader, whether the source says which or computes it
+class Slim < ApplicationRecord
+  self.table_name = "posts"
+  self.ignored_columns = %w[body]
+end
+class Slimmer < ApplicationRecord
+  self.table_name = "posts"
+  self.ignored_columns += [:body, :votes]
+end
+[Slim, Slimmer].each { |c| p [c.first.title, c.first.respond_to?(:body), c.first.attributes.keys] }
+
+# a method defined at run time replaces the reader, before or after its first read
+class Late < ApplicationRecord
+  self.table_name = "posts"
+end
+p Late.first.title
+Late.define_method(:title) { "defined #{self[:title]}" }
+p Late.first.title, Late.new.title, Late.first.votes
+class Early < ApplicationRecord
+  self.table_name = "posts"
+end
+Early.define_method(:title) { "early" }
+p Early.first.title, Early.first.votes

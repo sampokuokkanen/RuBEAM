@@ -251,14 +251,16 @@ module ActiveRecord
         unless missing.empty?
           raise ActiveRecord::ActiveRecordError, "#{name} was compiled with readers for #{missing.join(", ")} from the schema cache " \
             "(db/schema_cache.yml), but #{table_name} has no such columns: dump the cache again (bin/rails db:schema:cache:dump) " \
-            "and run the program again, or set self.table_name in the model if its table isn't #{table_name}"
+            "and run the program again, or set self.table_name (or ignored_columns) in the model's own class body"
         end
 
-        __native__(:Record, :register_columns, allocate, names)
+        slots = attributes_builder.indexes
+        types = attribute_types
+        __native__(:Record, :register_columns, allocate, names.map { |n| [n, slots[n], types[n]] }, @generated_attribute_methods)
       end
 
       def undefine_attribute_methods # :nodoc:
-        __native__(:Record, :unregister_columns, self)
+        __native__(:Record, :unregister_columns, __corundum_columns.empty? ? nil : allocate)
         GeneratedAttributeMethods::LOCK.synchronize do
           super if @attribute_methods_generated
           @attribute_methods_generated = false

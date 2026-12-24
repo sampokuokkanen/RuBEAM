@@ -116,9 +116,9 @@ defmodule Corundum.SchemaReaders do
 
     models =
       for {name, k} <- classes, not k.module?, model?(name, classes), table = table_name(name, classes, bodies), table != nil,
-          cols = Map.get(tables, table), cols != nil do
+          cols = Map.get(tables, table), cols != nil, ignored = ignored(name, classes, bodies), ignored != :unknown do
         # (a match in `for` is a filter too: `defined?` may answer false)
-        cols = for c <- cols, Regex.match?(~r/\A[a-z_][a-z0-9_]*\z/, c), {c, d} = {c, defined?.(name, c)}, d != true, do: {c, d}
+        cols = for c <- cols, Regex.match?(~r/\A[a-z_][a-z0-9_]*\z/, c), {c, d} = {c, defined?.(name, c)}, d != true, c not in ignored, do: {c, d}
         {name, cols}
       end
 
@@ -126,15 +126,16 @@ defmodule Corundum.SchemaReaders do
       for {name, cols} <- Enum.sort(models), cols != [] do
         {own, plain} = Enum.split_with(cols, &(elem(&1, 1) == :own))
         names = Enum.map(cols, &elem(&1, 0))
+        at = names |> Enum.with_index() |> Map.new()
         # (a column the model's own method reads with `super`: Rails' reader is
         # behind the class, so this one is, in a module of its own)
         mod =
           if own != [],
-            do: "module #{name}::CorundumColumnReaders\n" <> readers(own) <> "end\n",
+            do: "module #{name}::CorundumColumnReaders\n" <> readers(own, at) <> "end\n",
             else: ""
 
         inc = if own != [], do: "  include #{name}::CorundumColumnReaders\n", else: ""
-        mod <> "class #{name}\n" <> inc <> "  def self.__corundum_columns = #{inspect(names)}\n" <> readers(plain) <> "end\n"
+        mod <> "class #{name}\n" <> inc <> "  def self.__corundum_columns = #{inspect(names)}\n" <> readers(plain, at) <> "end\n"
       end
 
     if src != [], do: Enum.join(src)
@@ -142,16 +143,23 @@ defmodule Corundum.SchemaReaders do
 
   # (read natively once the boot has registered the model's columns; else what
   # Rails' generated reader does, by name)
-  defp readers(cols) do
+  defp readers(cols, at) do
     for {n, _} <- cols, into: "" do
       """
         def #{n}
-          v = __native__(:Record, :column, self, @attributes, #{inspect(n)})
+          v = __native__(:Record, :column, self, #{at[n]})
           :__corundum_fallback__ == v ? _read_attribute!(#{inspect(n)}) : v
         end
       """
     end
   end
+
+  # the columns a model ignores, its own or its superclass's (Rails defines no
+  # reader for them, and leaves them out of its attributes): :unknown when the
+  # source computes them
+  # (Base's own is Rails' default: none)
+  defp ignored(n, _, _) when n in [nil, "ActiveRecord::Base"], do: []
+  defp ignored(name, classes, bodies), do: bodies[name][:ignored] || ignored(classes[name] && classes[name].sup, classes, bodies)
 
   # a subclass of ActiveRecord::Base, not Base itself
   defp model?("ActiveRecord::Base", _), do: false
@@ -189,13 +197,22 @@ defmodule Corundum.SchemaReaders do
     case {n, c["arguments"]} do
       {"table_name=", %{"arguments" => [%{"type" => "string_node", "unescaped" => t}]}} -> Map.put(acc, :table, t)
       {"abstract_class=", %{"arguments" => [%{"type" => "true_node"}]}} -> Map.put(acc, :abstract, true)
+      {"ignored_columns=", %{"arguments" => [%{"type" => "array_node", "elements" => els}]}} -> Map.put(acc, :ignored, names(els))
+      {n, _} when n in ["ignored_columns=", "only_columns="] -> Map.put(acc, :ignored, :unknown)
       # (a table name computed, a prefix, a suffix, no pluralizing)
       {n, _} when n in ["table_name=", "table_name_prefix=", "table_name_suffix=", "pluralize_table_names=", "abstract_class="] -> Map.put(acc, :other, true)
       _ -> acc
     end
   end
 
+  # (`self.ignored_columns += [...]`)
+  defp decl(%{"receiver" => %{"type" => "self_node"}, "read_name" => n}, acc) when n in ["ignored_columns", "only_columns"], do: Map.put(acc, :ignored, :unknown)
   defp decl(_, acc), do: acc
+
+  defp names(els) do
+    ns = for %{"type" => t, "unescaped" => n} when t in ["string_node", "symbol_node"] <- els, do: n
+    if length(ns) == length(els), do: ns, else: :unknown
+  end
 
   @doc "ActiveSupport's underscore, for a constant's last segment"
   def underscore(s) do

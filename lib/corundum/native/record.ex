@@ -109,54 +109,121 @@ defmodule Corundum.Native.Record do
   # has defined its attribute methods (define_attribute_methods), so a read
   # before that, or of a class not registered, is Rails' own reader (`super`).
 
-  @doc "the value a compiled reader returns, or :__corundum_fallback__ (Rails' reader)"
-  def column(%Obj{class: c}, attrs, name) do
-    case :persistent_term.get({__MODULE__, :columns, c}, nil) do
-      %{^name => true} -> value_named(attrs, name)
+  @doc """
+  The value of the class's i-th compiled reader, or :__corundum_fallback__ (Rails'
+  reader). What a read needs besides the record is worked out when the columns
+  are registered: `{slot, how its type casts}`, found by the class's module (an
+  atom: hashing the class's name took as long as the rest).
+  """
+  def column(%Obj{mod: mod, ivars: %{__holder__: id}} = record, i) do
+    with cols when cols != nil <- :persistent_term.get({:corundum_columns, mod}, nil),
+         {slot, kind} <- elem(cols, i),
+         %{"@attributes": %Obj{class: "ActiveModel::LazyIndexedAttributeSet", ivars: %{"@attributes": nil, "@casted_values": cv, "@row": row}}} <- Holder.state(%{__holder__: id}) do
+      case nth(cv, slot) do
+        # (UNCAST, as in value_at)
+        %Obj{class: "Object", ivars: m} when map_size(m) == 0 or (map_size(m) == 1 and is_map_key(m, :__identity__)) -> cast_kind(kind, nth(row, slot))
+        :__none -> @fallback
+        v -> v
+      end
+    else
+      # (compiled code calls the compiled reader directly: it passes the call on)
+      {:defined, _owner, name} -> call_defined(record, name)
       _ -> @fallback
     end
   end
 
-  def column(_, _, _), do: @fallback
+  def column(_, _), do: @fallback
+
+  defp nth([v | _], 0), do: v
+  defp nth([_ | l], i), do: nth(l, i - 1)
+  defp nth([], _), do: :__none
+  defp nth(l, i), do: at(l, i)
+
+  defp cast_kind(_, nil), do: nil
+  defp cast_kind(:string, v) when is_binary(v), do: v
+  defp cast_kind(:integer, v) when is_integer(v), do: v
+  defp cast_kind(tc, v) when is_binary(tc) and v != :__none, do: cast(tc, v)
+  defp cast_kind(_, _), do: @fallback
 
   @doc """
-  `names`, the compiled readers of `record`'s class, are its attributes: they
-  answer from now on. A name some module or class in its ancestry got a method
-  for at run time (other than Rails' generated modules, which are anonymous) is
-  left to Ruby's lookup.
+  The compiled readers of `record`'s class answer from now on: `cols` has
+  [name, slot, type] of each. A method of that name which the class or a module of
+  it got at run time (other than in `generated`, Rails' own module) is called
+  instead.
   """
-  def register_columns(%Obj{class: c, mod: mod}, names) when mod != nil do
-    names = Corundum.Values.to_list(Corundum.Runtime.unvec(names))
-    own = overridden(program_of(mod), c)
-    m = for n <- names, is_binary(n), not MapSet.member?(own, n), into: %{}, do: {n, true}
-    key = {__MODULE__, :columns, c}
-    # (written once a class: rewriting a key makes the VM scan every process)
-    if :persistent_term.get(key, nil) != m, do: :persistent_term.put(key, m)
+  def register_columns(%Obj{class: c, mod: mod}, cols, generated) when mod != nil do
+    main = program_of(mod).main
+
+    cols =
+      for col <- list(cols) do
+        [name, slot, type] = list(col)
+        {name, if(is_integer(slot) and is_struct(type, Obj), do: {slot, kind(type.class)})}
+      end
+
+    names = Enum.map(cols, &elem(&1, 0))
+    own = defined(mod, c, generated)
+    put_columns(mod, for({n, col} <- cols, do: if(own[n], do: {:defined, own[n], n}, else: col)))
+    key = {:corundum_column_classes, main}
+    known = :persistent_term.get(key, %{})
+    if known[c] != {mod, names, generated}, do: :persistent_term.put(key, Map.put(known, c, {mod, names, generated}))
     nil
   end
 
-  def register_columns(_, _), do: nil
+  # (written once a class: rewriting a key makes the VM scan every process)
+  defp put_columns(mod, cols) do
+    t = List.to_tuple(cols)
+    if :persistent_term.get({:corundum_columns, mod}, nil) != t, do: :persistent_term.put({:corundum_columns, mod}, t)
+  end
+
+  @doc "a method `name` was defined at run time (Runtime.put_dyn): readers registered before it call it"
+  def method_defined(main, name) do
+    for {c, {mod, names, generated}} <- :persistent_term.get({:corundum_column_classes, main}, %{}),
+        i = Enum.find_index(names, &(&1 == name)),
+        cols = :persistent_term.get({:corundum_columns, mod}, nil),
+        owner = defined(mod, c, generated)[name],
+        do: put_columns(mod, cols |> put_elem(i, {:defined, owner, name}) |> Tuple.to_list())
+
+    :ok
+  end
+
+  defp call_defined(%Obj{class: c, mod: mod} = record, name) do
+    env = env_of(mod)
+    {_, _, generated} = :persistent_term.get({:corundum_column_classes, env.program.main})[c]
+    Corundum.Runtime.call_dyn(env, record, Corundum.Runtime.dyn_table(env.program.main, defined(mod, c, generated)[name])[name], [], nil, nil)
+  end
+
+  defp list(v), do: Corundum.Values.to_list(Corundum.Runtime.unvec(v))
+
+  def register_columns(_, _, _), do: nil
 
   @doc "c's attribute methods were undefined (reset_column_information): Rails' readers until they're defined again"
-  def unregister_columns({:class, c}) do
-    if :persistent_term.get({__MODULE__, :columns, c}, nil) != nil, do: :persistent_term.erase({__MODULE__, :columns, c})
+  def unregister_columns(%Obj{mod: mod}) when mod != nil do
+    if :persistent_term.get({:corundum_columns, mod}, nil) != nil, do: :persistent_term.erase({:corundum_columns, mod})
     nil
   end
 
   def unregister_columns(_), do: nil
 
   # (the program a class module belongs to: its env holds the class table)
-  defp program_of(mod) do
+  defp env_of(mod) do
     [main | _] = String.split(Atom.to_string(mod), ".C_")
-    Module.concat([main, "Env__"]).__env__().program
+    Module.concat([main, "Env__"]).__env__()
   end
 
-  defp overridden(%{main: main} = program, c) do
-    for k <- Corundum.Values.ancestors(c, program) ++ Corundum.Runtime.dyn_includes(main, c),
-        not String.starts_with?(k, "#<"),
+  defp program_of(mod), do: env_of(mod).program
+
+  # name -> the first of the class's ancestors with a method of it defined at
+  # run time: its own first, then the modules included at run time, latest first
+  defp defined(mod, c, generated) do
+    %{main: main} = program = program_of(mod)
+    skip = with({:class, g} <- generated, do: g)
+
+    for k <- Enum.uniq([c | Corundum.Runtime.dyn_includes(main, c) ++ Corundum.Values.ancestors(c, program)]),
+        k != skip,
         n <- Map.keys(Corundum.Runtime.dyn_table(main, k)),
-        into: MapSet.new(),
-        do: n
+        reduce: %{} do
+      acc -> Map.put_new(acc, n, k)
+    end
   end
 
   defp slot({:hash, pairs}, name) do
@@ -184,6 +251,10 @@ defmodule Corundum.Native.Record do
   # String#cast_value, Float#cast_value, Boolean#cast_value)
   @integers ["ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer", "ActiveModel::Type::Integer", "ActiveModel::Type::BigInteger"]
   @strings ["ActiveModel::Type::String", "ActiveModel::Type::ImmutableString", "ActiveRecord::Type::Text"]
+
+  defp kind(tc) when tc in @integers, do: :integer
+  defp kind(tc) when tc in @strings, do: :string
+  defp kind(tc) when is_binary(tc), do: tc
 
   defp cast(_, nil), do: nil
   # (UNSET, `Module.new`: the row has no value there)

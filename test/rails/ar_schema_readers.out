@@ -17,3 +17,11 @@ true
 ["changed", "b"]
 "b"
 "changed"
+["changed", false, ["id", "title", "votes", "published_at"]]
+["changed", false, ["id", "title", "published_at"]]
+"changed"
+"defined changed"
+"defined "
+2
+"early"
+2

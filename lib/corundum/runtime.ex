@@ -681,6 +681,7 @@ defmodule Corundum.Runtime do
     names = :persistent_term.get({:corundum_dyn_names, main}, %{})
     if not is_map_key(names, name), do: :persistent_term.put({:corundum_dyn_names, main}, Map.put(names, name, true))
     put_dyn_private(main, c, name, false)
+    Corundum.Native.Record.method_defined(main, name)
     Corundum.MethodCache.changed()
     {:sym, name}
   end
