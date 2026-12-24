@@ -8,6 +8,10 @@ defmodule Corundum.Sealed do
   redefined"), for far fewer methods: it locks nearly every one. Rails redefines
   none of these. Adding methods, and redefining any other, is fine. `equal?`
   is sealed in every class (Ruby's own docs say never to override it).
+
+  Nor can the methods every object has be redefined where core classes inherit
+  them (ZRuby's rule too): Object, Kernel, BasicObject and Comparable. A
+  program's own classes can define any of them.
   """
 
   @arith ~w(+ - * / % << >> & | ^)
@@ -30,12 +34,21 @@ defmodule Corundum.Sealed do
             "Regexp" => ~w(match? match =~ ===),
             "Proc" => [],
             "Module" => @class_ops,
-            "Class" => @class_ops
+            "Class" => @class_ops,
+            "Comparable" => ~w(< <= > >=)
           }
           |> Map.new(fn {c, ms} -> {c, MapSet.new(ms ++ @always)} end)
 
+  @parents ~w(Object Kernel BasicObject)
+  @everyones MapSet.new(~w(nil? is_a? kind_of? instance_of? == != ! === =~ !~ eql? <=> class frozen? freeze dup clone itself
+                           then yield_self tap hash inspect to_s respond_to? send public_send __send__ object_id __id__
+                           instance_variables instance_variable_get instance_variable_defined? method methods display
+                           enum_for to_enum extend singleton_class))
+
   @doc "`class`: a full name, or `Name.singleton` for its singleton methods"
   def sealed?(_class, "equal?"), do: true
+
+  def sealed?(class, name) when class in @parents, do: MapSet.member?(@everyones, name)
 
   def sealed?(class, name) do
     case @sealed do
@@ -48,7 +61,14 @@ defmodule Corundum.Sealed do
   def check!(class, name) do
     if sealed?(class, name) do
       shown = if String.ends_with?(class, ".singleton"), do: String.replace_suffix(class, ".singleton", "") <> ".", else: class <> "#"
-      Corundum.RubyError.raise!("RuntimeError", "can't redefine #{shown}#{name}: compiled code does it inline")
+
+
+      why =
+        if class in ["Comparable" | @parents],
+          do: "core classes inherit it, and compiled code does it inline; define it in a class of your own",
+          else: "compiled code does it inline"
+
+      Corundum.RubyError.raise!("RuntimeError", "can't redefine #{shown}#{name}: #{why}")
     end
   end
 end

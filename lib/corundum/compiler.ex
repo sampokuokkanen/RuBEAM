@@ -764,7 +764,8 @@ defmodule Corundum.Compiler do
       (for {c, %{methods: ms}} <- classes, {m, d} <- ms, Values.builtin?(c) or m == "equal?", do: {c, m, d}) ++
         for({c, %{smethods: ms}} <- classes, {m, d} <- ms, do: {Corundum.Runtime.singleton_key(c), m, d})
 
-    for {c, m, d} <- defs, is_map(d) and d["__copied"] != true do
+    # (but one a program includes into Object comes before Kernel's)
+    for {c, m, d} <- defs, is_map(d) and (d["__copied"] != true or c == "Object") do
       if Corundum.Sealed.sealed?(c, m), do: Process.put(:corundum_err_line, d["line"])
       Corundum.Sealed.check!(c, m)
     end
