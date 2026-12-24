@@ -242,7 +242,7 @@ module ActiveRecord
 
       # Corundum: the compiled readers answer once Rails has made its own, which
       # they read the same slots as. A compiled reader for a name that isn't an
-      # attribute means the schema cache isn't this database's.
+      # attribute means the schema cache (or schema.rb) isn't this database's.
       def __corundum_register_columns # :nodoc:
         names = __corundum_columns
         return if names.empty?
@@ -250,8 +250,8 @@ module ActiveRecord
         missing = names - attribute_names
         unless missing.empty?
           raise ActiveRecord::ActiveRecordError, "#{name} was compiled with readers for #{missing.join(", ")} from the schema cache " \
-            "(db/schema_cache.yml), but #{table_name} has no such columns: dump the cache again (bin/rails db:schema:cache:dump) " \
-            "and run the program again, or set self.table_name (or ignored_columns) in the model's own class body"
+            "(db/schema_cache.yml, or db/schema.rb without one), but #{table_name} has no such columns: migrate the database " \
+            "(bin/rails db:migrate) or dump the cache again (bin/rails db:schema:cache:dump), and run the program again (with CORUNDUM_SCHEMA_CACHE=none it compiles without these readers), or set self.table_name (or ignored_columns) in the model's own class body"
         end
 
         slots = attributes_builder.indexes

@@ -186,7 +186,9 @@ now reads the old `updated_at` and writes the new one, which it used to leave ou
 **Readers from the schema cache.** With a schema cache (`bin/rails db:schema:cache:dump` writes
 `db/schema_cache.yml`), each model's attribute readers are compiled with the program
 (`Corundum.SchemaReaders`). The cache is `db/schema_cache.yml` beside the entry file (a Rails app's
-root), or the file `CORUNDUM_SCHEMA_CACHE` names; a changed cache compiles the program again. A
+root), or the file `CORUNDUM_SCHEMA_CACHE` names. Without one, `db/schema.rb` there is read for its
+columns' names, so an app needs no setup (`CORUNDUM_SCHEMA_CACHE=none`: neither, for a migration whose
+models are used before the database has their columns). A changed file compiles the program again. A
 model's table is what its source says (`self.table_name = "…"`) or Rails' rule from its name (the
 default English inflections, ported and compared with ActiveSupport's); an abstract class, an STI
 subclass, a nested model or one with a table prefix or suffix gets none. A column gets a reader

@@ -31,26 +31,56 @@ defmodule Corundum.SchemaReaders do
   (a stale cache, or a table name the rule got wrong).
 
   The cache is `CORUNDUM_SCHEMA_CACHE`, else `db/schema_cache.yml` beside the
-  program's entry file (a Rails app's root).
+  program's entry file (a Rails app's root), else `db/schema.rb` there, which
+  every Rails app has: the names of the columns are all that's read.
+  `CORUNDUM_SCHEMA_CACHE=none` compiles without either.
   """
 
-  @doc "the schema cache for a program whose entry is `file`, or nil"
+  @doc "the schema cache or schema.rb for a program whose entry is `file`, or nil"
   def path(file) do
     case System.get_env("CORUNDUM_SCHEMA_CACHE") do
+      # (a migration's models, before the database has what schema.rb says)
+      "none" ->
+        nil
+
       p when is_binary(p) and p != "" ->
         if File.regular?(p), do: Path.expand(p), else: raise("CORUNDUM_SCHEMA_CACHE=#{p}: no such file")
 
       _ when is_binary(file) ->
-        p = Path.join([Path.dirname(Path.expand(file)), "db", "schema_cache.yml"])
-        if File.regular?(p), do: p
+        db = Path.join(Path.dirname(Path.expand(file)), "db")
+        Enum.find([Path.join(db, "schema_cache.yml"), Path.join(db, "schema.rb")], &File.regular?/1)
 
       _ ->
         nil
     end
   end
 
-  @doc "table -> its columns' names, in order, from a schema cache dump (YAML)"
-  def tables(path) do
+  @doc "table -> its columns' names, in order, from a schema cache dump (YAML) or a schema.rb"
+  def tables(path), do: if(Path.extname(path) == ".rb", do: schema_rb(path), else: cache(path))
+
+  # `create_table "posts" do |t| t.string "title" …`, as Rails' dumper writes it.
+  # Anything else is passed over: a column not seen only has no compiled reader.
+  defp schema_rb(path) do
+    path |> File.read!() |> Corundum.Parser.parse_string!(path) |> created(%{})
+  end
+
+  @not_columns ~w(index foreign_key check_constraint exclusion_constraint unique_constraint primary_key)
+
+  defp created(%{"type" => "call_node", "name" => "create_table", "arguments" => %{"arguments" => [%{"unescaped" => table} | _]}, "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => t}]}}, "body" => %{"body" => body}}}, acc) do
+    cols =
+      for %{"type" => "call_node", "name" => type, "receiver" => %{"name" => ^t}, "arguments" => %{"arguments" => [%{"type" => at, "unescaped" => name} | _]}} <- body,
+          at in ["string_node", "symbol_node"],
+          type not in @not_columns and type not in ["references", "belongs_to"],
+          do: name
+
+    Map.put(acc, table, cols)
+  end
+
+  defp created(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> created(v, acc) end)
+  defp created(l, acc) when is_list(l), do: Enum.reduce(l, acc, &created/2)
+  defp created(_, acc), do: acc
+
+  defp cache(path) do
     path
     |> File.read!()
     |> String.split("\n")

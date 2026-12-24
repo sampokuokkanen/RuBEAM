@@ -49,6 +49,132 @@ subclass: Special 2, Special 4, Special 6
 subclass where: Special 2
   ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"nope\" = ?", [1], nil]
 no column: ActiveRecord::StatementInvalid
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+first: Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", ["t0", 1], nil]
+where first: Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC LIMIT ?", [1, 1], nil]
+order first: Special 4
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", ["none", 1], nil]
+no first: nil
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" LIMIT ?", [1], nil]
+exists?: true
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" = ? LIMIT ?", [0, 1], nil]
+where exists?: true
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" = ? LIMIT ?", [0, 1], nil]
+order exists?: true
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\"", [], nil]
+count: 6
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"live\" = ?", ["t0", 1], nil]
+where count: 2
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" IS NULL", [], nil]
+nil count: 0
+too big: [0, nil, false]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"nope\" = ?", [1], nil]
+no column: ActiveRecord::StatementInvalid
+  ["Special Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"type\" = ?", ["Special"], nil]
+  ["Special Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"type\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", ["Special", 1], nil]
+  ["Special Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"type\" = ? AND \"posts\".\"votes\" = ? LIMIT ?", ["Special", 1, 1], nil]
+subclass: [3, 2, true]
+  ["Post Count", "SELECT COUNT(*) FROM (SELECT 1 AS one FROM \"posts\" LIMIT ?) AS subquery_for_count", [2], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" LIMIT ?", [1], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+limit: [2, true, 1]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC", [1], nil]
+scope: Special 4, Post 3, Special 2, Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC", ["t1", 1], nil]
+scope and where: Special 2
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" NOT IN (?, ?) AND (votes < 9) ORDER BY \"posts\".\"id\" ASC", ["t0", "t2"], nil]
+scope with not: Special 2, Post 5
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > ?)", [2], nil]
+scope of code: Special 4, Post 5, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [2], nil]
+scope with a limit: Post 1, Special 2
+  ["Post Count", "SELECT COUNT(*) FROM (SELECT 1 AS one FROM \"posts\" LIMIT ?) AS subquery_for_count", [2], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" LIMIT ?", [1], nil]
+scope with a limit, ends: [2, 1, true]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"live\" = ?", [0], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", [0, 1], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"live\" = ? LIMIT ?", ["t1", 0, 1], nil]
+scope of a class reopened: [2, 5, true]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"live\" = ?", [1], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC LIMIT ?", [1, 1], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"title\" NOT IN (?, ?) AND (votes < 9) LIMIT ?", ["t0", "t2", 1], nil]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" IS NULL", [], nil]
+scope ends: [4, 4, true, 0]
+  ["Popular Count", "SELECT COUNT(*) FROM \"posts\" WHERE (votes > 3)", [], nil]
+  ["Popular Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > 3) ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+  ["Popular Exists?", "SELECT 1 AS one FROM \"posts\" WHERE (votes > 3) AND \"posts\".\"votes\" = ? LIMIT ?", [1, 1], nil]
+default scope ends: [2, 5, false]
+  ["Tenant Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"votes\" = ?", [1, 2], nil]
+  ["Tenant Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"votes\" = ? LIMIT ?", [1, 2, 1], nil]
+own where: [1, true]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+first: Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", ["t1", 1], nil]
+where first: Special 2
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC LIMIT ?", [1, 1], nil]
+order first: Special 4
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", ["none", 1], nil]
+no first: nil
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" LIMIT ?", [1], nil]
+exists?: true
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" = ? LIMIT ?", [50, 1], nil]
+where exists?: false
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" = ? LIMIT ?", [1, 1], nil]
+order exists?: true
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\"", [], nil]
+count: 6
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"live\" = ?", ["t1", 1], nil]
+where count: 1
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" IS NULL", [], nil]
+nil count: 0
+too big: [0, nil, false]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"nope\" = ?", [1], nil]
+no column: ActiveRecord::StatementInvalid
+  ["Special Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"type\" = ?", ["Special"], nil]
+  ["Special Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"type\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", ["Special", 1], nil]
+  ["Special Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"type\" = ? AND \"posts\".\"votes\" = ? LIMIT ?", ["Special", 1, 1], nil]
+subclass: [3, 2, true]
+  ["Post Count", "SELECT COUNT(*) FROM (SELECT 1 AS one FROM \"posts\" LIMIT ?) AS subquery_for_count", [2], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" LIMIT ?", [1], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+limit: [2, true, 1]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC", [1], nil]
+scope: Special 4, Post 3, Special 2, Post 1
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC", ["t1", 1], nil]
+scope and where: Special 2
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"title\" NOT IN (?, ?) AND (votes < 9) ORDER BY \"posts\".\"id\" ASC", ["t0", "t2"], nil]
+scope with not: Special 2, Post 5
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > ?)", [3], nil]
+scope of code: Post 5, Special 6
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [2], nil]
+scope with a limit: Post 1, Special 2
+  ["Post Count", "SELECT COUNT(*) FROM (SELECT 1 AS one FROM \"posts\" LIMIT ?) AS subquery_for_count", [2], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" LIMIT ?", [1], nil]
+scope with a limit, ends: [2, 1, true]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"live\" = ?", [0], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"id\" ASC LIMIT ?", [0, 1], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"live\" = ? LIMIT ?", ["t1", 0, 1], nil]
+scope of a class reopened: [2, 5, true]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"live\" = ?", [1], nil]
+  ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"live\" = ? ORDER BY \"posts\".\"votes\" DESC LIMIT ?", [1, 1], nil]
+  ["Post Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"title\" NOT IN (?, ?) AND (votes < 9) LIMIT ?", ["t0", "t2", 1], nil]
+  ["Post Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" IS NULL", [], nil]
+scope ends: [4, 4, true, 0]
+  ["Popular Count", "SELECT COUNT(*) FROM \"posts\" WHERE (votes > 3)", [], nil]
+  ["Popular Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > 3) ORDER BY \"posts\".\"id\" ASC LIMIT ?", [1], nil]
+  ["Popular Exists?", "SELECT 1 AS one FROM \"posts\" WHERE (votes > 3) AND \"posts\".\"votes\" = ? LIMIT ?", [1, 1], nil]
+default scope ends: [2, 5, false]
+  ["Tenant Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"votes\" = ?", [1, 3], nil]
+  ["Tenant Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"live\" = ? AND \"posts\".\"votes\" = ? LIMIT ?", [1, 3, 1], nil]
+own where: [1, true]
+3
+1
+{a: 1}
+2
   ["Popular Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > 3) ORDER BY \"posts\".\"id\" ASC", [], nil]
 default scope: Popular 5, Popular 6
   ["Popular Load", "SELECT \"posts\".* FROM \"posts\" WHERE (votes > 3) ORDER BY \"posts\".\"id\" ASC", [], nil]
