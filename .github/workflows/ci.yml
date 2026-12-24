@@ -84,3 +84,24 @@ jobs:
         run: |
           zsh test/rails/run.sh
           zsh test/rails/run.sh
+
+  cable:
+    name: Action Cable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rails/rails
+          ref: ${{ env.RAILS_COMMIT }}
+          path: vendor/rails
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh netcat-openbsd
+      - name: What WebSocket clients hear, against what they heard from Puma
+        env:
+          RAILS: ${{ github.workspace }}/vendor/rails
+        run: zsh test/cable/run.sh

@@ -1,5 +1,5 @@
 # The websocket-driver gem, as far as asking whether a request wants a
-# WebSocket. Speaking the protocol isn't supported yet.
+# WebSocket. Action Cable speaks the protocol through Bandit instead (Corundum::Native::Cable).
 module WebSocket
   class Driver
     def self.websocket?(env)
@@ -9,7 +9,7 @@ module WebSocket
     end
 
     def self.rack(socket, options = {})
-      raise NotImplementedError, "WebSocket connections aren't supported yet: ActionCable can broadcast, and run connections and channels given a socket object"
+      raise NotImplementedError, "WebSocket::Driver isn't supported: use Action Cable, which has its own WebSockets here"
     end
   end
 end

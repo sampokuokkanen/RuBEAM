@@ -13,6 +13,7 @@ defmodule Corundum.Native.Server do
 
   @behaviour Plug
   alias Corundum.{Interpreter, RubyError}
+  alias Corundum.Native.Cable
 
   @max_body 64 * 1024 * 1024
 
@@ -32,8 +33,13 @@ defmodule Corundum.Native.Server do
       startup_log: false,
       # (Rack::Deflater's to do, as under Puma)
       http_options: [compress: false],
-      thousand_island_options: [transport_options: [backlog: 1024]]
+      # (a connection quiet for this long gives back the memory it isn't using. An
+      # idle WebSocket's process is 14 KB so, and up to 90 between a heartbeat and
+      # then: at 1000 ms that was a third of the time)
+      thousand_island_options: [transport_options: [backlog: 1024], genserver_options: [hibernate_after: 100]]
     ]
+
+    cable = Cable.start()
 
     server =
       case start(bandit) do
@@ -53,6 +59,7 @@ defmodule Corundum.Native.Server do
     wait(opts["max_requests"], 0)
 
     Supervisor.stop(server)
+    Cable.stop(cable)
     Corundum.Runtime.boot_undone()
     nil
   end
@@ -116,8 +123,9 @@ defmodule Corundum.Native.Server do
     conn =
       case read_body(conn) do
         {:ok, body, conn} ->
-          {status, headers, out} = respond_apart(handler, request(conn, body))
-          Plug.Conn.send_resp(%{conn | resp_headers: for([k, v] <- headers, do: {String.downcase(k), v})}, status, out)
+          if Bandit.Headers.header_contains_token?(conn.req_headers, "upgrade", "websocket"),
+            do: maybe_websocket(conn, handler, body),
+            else: answer(conn, respond_apart(handler, request(conn, body)))
 
         {:too_large, conn} ->
           Plug.Conn.send_resp(conn, 413, "")
@@ -125,6 +133,27 @@ defmodule Corundum.Native.Server do
 
     send(server, :served)
     conn
+  end
+
+  defp answer(conn, {status, headers, out}),
+    do: Plug.Conn.send_resp(%{conn | resp_headers: for([k, v] <- headers, do: {String.downcase(k), v})}, status, out)
+
+  # In this process, the connection's: what the app makes for the WebSocket has
+  # to be where its messages arrive (Corundum.Native.Cable)
+  defp maybe_websocket(conn, handler, body) do
+    Cable.upgrading()
+    resp = respond(handler, request(conn, body))
+
+    case Cable.accepted() do
+      {:ok, protocol} ->
+        # (Action Cable's clients say nothing while nothing happens: no timeout.
+        # The size is the websocket-driver gem's)
+        %{conn | resp_headers: if(protocol, do: [{"sec-websocket-protocol", protocol}], else: [])}
+        |> Plug.Conn.upgrade_adapter(:websocket, {Cable, nil, timeout: :infinity, max_frame_size: 0x3FFFFFF, compress: false, fullsweep_after: 10})
+
+      :no ->
+        answer(conn, resp)
+    end
   end
 
   # (a length that's too large is refused before any of it is read)
