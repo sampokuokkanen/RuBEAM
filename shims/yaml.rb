@@ -58,13 +58,19 @@ module Psych
       docs = []
       current = []
       marked = false
+      # (`--- !ruby/object:X`: the document is an X)
+      tags = {}
       @lines.each do |l|
         if l.indent == 0 && (l.text == "---" || l.text.start_with?("--- "))
           docs << current if !current.empty? || marked
           marked = true
           current = []
           rest = l.text.sub(/\A---\s*/, "")
-          current << Line.new(0, rest, l.num) unless rest.empty?
+          if rest.start_with?("!ruby/object:") && !rest.include?(" ")
+            tags[docs.size] = rest
+          else
+            current << Line.new(0, rest, l.num) unless rest.empty?
+          end
         elsif l.indent == 0 && l.text == "..."
           docs << current
           current = []
@@ -73,10 +79,11 @@ module Psych
         end
       end
       docs << current
-      docs.map do |lines|
+      docs.each_with_index.map do |lines, i|
         @lines = lines
         @pos = 0
-        lines.empty? ? nil : parse_node(lines.first.indent)
+        doc = lines.empty? ? nil : parse_node(lines.first.indent)
+        tags[i] ? revive(tags[i], doc) : doc
       end
     end
 
@@ -219,6 +226,17 @@ module Psych
         raise BadAlias, "Unknown alias: #{name}" unless @anchors.key?(name)
 
         return @anchors[name]
+      end
+      if v.start_with?("!ruby/object:")
+        tag, rest = v.split(/\s+/, 2)
+        val =
+          if rest.nil? || rest.empty?
+            nxt = peek
+            nxt && nxt.indent > indent ? parse_node(nxt.indent) : nil
+          else
+            value_of(rest, indent)
+          end
+        return revive(tag, val)
       end
       return block_scalar(v, indent) if v =~ /\A[|>][-+0-9]*\z/
 
@@ -451,6 +469,24 @@ module Psych
         permit!("Date")
         Date.iso8601(s, Date::GREGORIAN)
       else s
+      end
+    end
+
+    # `!ruby/object:Klass` and its mapping, as Psych revives it: allocated, then
+    # init_with(the mapping) if the class has it, else an ivar for each key
+    def revive(tag, map)
+      name = tag.delete_prefix("!ruby/object:")
+      permit!(name)
+      o = Object.const_get(name).allocate
+      map ||= {}
+      if o.respond_to?(:init_with)
+        o.init_with(map)
+        return o
+      end
+
+      map.reduce(o) do |acc, (k, v)|
+        acc.instance_variable_set(:"@#{k}", v)
+        acc
       end
     end
 

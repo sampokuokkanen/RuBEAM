@@ -4,7 +4,9 @@
 # with a model's generated attribute methods in a plain anonymous module
 # (Module.new, created at run time) instead of an instance of the
 # GeneratedAttributeMethods subclass of Module, and defined under a lock that
-# holds between processes.
+# holds between processes; aliases resolved without including AliasResolution
+# at run time; and the readers compiled from the schema cache registered
+# (see __corundum_register_columns).
 
 require "active_support/core_ext/enumerable"
 require "corundum/global_lock"
@@ -30,8 +32,12 @@ module ActiveRecord
 
     # This gets overridden on models that use attribute aliases.
     # Internal, don't call it!
+    # (Corundum: a named module can't be included at run time, so alias_attribute
+    # doesn't include AliasResolution, and this resolves aliases itself. Usually
+    # there are none: one empty? check.)
     def resolve_alias(attr_name) # :nodoc:
-      attr_name
+      aliases = self.class.attribute_aliases
+      aliases.empty? ? attr_name : (aliases[attr_name] || attr_name)
     end
 
     # Included by +alias_attribute+, so only models with aliases pay for the lookup.
@@ -93,7 +99,6 @@ module ActiveRecord
       def alias_attribute(new_name, old_name)
         super
 
-        include AliasResolution unless include?(AliasResolution)
 
         if abstract_class?
           # Models that already generated their aliases need this one too.
@@ -164,6 +169,7 @@ module ActiveRecord
           end
 
           generate_alias_attributes
+          __corundum_register_columns unless abstract_class?
 
           @attribute_methods_generated = true
         end
@@ -230,7 +236,29 @@ module ActiveRecord
         end
       end
 
+      # (Corundum: the readers compiled from the schema cache, Corundum.SchemaReaders:
+      # a model reopened with them answers its names)
+      def __corundum_columns = [] # :nodoc:
+
+      # Corundum: the compiled readers answer once Rails has made its own, which
+      # they read the same slots as. A compiled reader for a name that isn't an
+      # attribute means the schema cache isn't this database's.
+      def __corundum_register_columns # :nodoc:
+        names = __corundum_columns
+        return if names.empty?
+
+        missing = names - attribute_names
+        unless missing.empty?
+          raise ActiveRecord::ActiveRecordError, "#{name} was compiled with readers for #{missing.join(", ")} from the schema cache " \
+            "(db/schema_cache.yml), but #{table_name} has no such columns: dump the cache again (bin/rails db:schema:cache:dump) " \
+            "and run the program again, or set self.table_name in the model if its table isn't #{table_name}"
+        end
+
+        __native__(:Record, :register_columns, allocate, names)
+      end
+
       def undefine_attribute_methods # :nodoc:
+        __native__(:Record, :unregister_columns, self)
         GeneratedAttributeMethods::LOCK.synchronize do
           super if @attribute_methods_generated
           @attribute_methods_generated = false
@@ -260,14 +288,21 @@ module ActiveRecord
         end
 
         if superclass == Base
-          super
+          __corundum_generated?(method_name)
         else
           # If ThisClass < ... < SomeSuperClass < ... < Base and SomeSuperClass
           # defines its own attribute method, then we don't want to override that.
           defined = method_defined_within?(method_name, superclass, Base) &&
             ! superclass.instance_method(method_name).owner.is_a?(GeneratedAttributeMethods)
-          defined || super
+          defined || __corundum_generated?(method_name)
         end
+      end
+
+      # (Corundum: ActiveModel's, as Rails has it. The patch to ActiveModel's skips
+      # an attribute the class defines itself, for a plain model's attr_reader; a
+      # record's own `def title = super.titleize` needs Rails' reader behind it.)
+      def __corundum_generated?(method_name) # :nodoc:
+        @generated_attribute_methods&.method_defined?(method_name)
       end
 
       # A method name is 'dangerous' if it is already (re)defined by Active Record, but

@@ -23,7 +23,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   its attributes stay in the process that made it. Pass its id.
 - A file whose first mention of an autoloaded class (`ActiveRecord::Base`) is inside a method it then
   calls finds the class not loaded yet. Mention it at the top level first.
-- `alias_attribute` in a model raises: Rails includes a module into the class as it runs.
+- A model's attribute reader compiled from the schema cache is the class's own method:
+  `Post.instance_method(:title).owner` is `Post`, not `Post::GeneratedAttributeMethods`.
+- A plain ActiveModel class (no table) doesn't get an attribute method it defines itself (an
+  `attr_reader`), so `super` from its own reader finds nothing. A record does.
 - A block parameter after a nameless splat (`|*, last|`) isn't supported, and raises.
 - The VM keeps every atom, 1,048,576 at most. Compiling ActiveRecord, Action Pack and 50 models and
   controllers makes 119,000: it was 970,000 before methods shared the names of their temporaries and

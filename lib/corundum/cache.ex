@@ -43,7 +43,7 @@ defmodule Corundum.Cache do
 
   @doc "Cache key of a program: its entry (file path or -e source) and load path"
   def key(entry, load_path) do
-    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH")}) <> "-" <> short(build_id())
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), System.get_env("CORUNDUM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
   end
 
   defp short(term), do: :crypto.hash(:sha256, :erlang.term_to_binary(term)) |> Base.encode16(case: :lower) |> binary_part(0, 24)
@@ -196,7 +196,7 @@ defmodule Corundum.Cache do
   def store(key, main, entry \\ nil) do
     files = :persistent_term.get(:corundum_files, %{})
     # the entry file isn't in the loader's table (it's index 0)
-    sources = Enum.uniq((for {p, i} <- files, is_binary(p), is_integer(i), do: p) ++ (for {:file, p} <- [entry], do: p))
+    sources = Enum.uniq((for {p, i} <- files, is_binary(p), is_integer(i), do: p) ++ (for {:file, p} <- [entry], do: p) ++ (Process.get(:corundum_extra_sources) || []))
 
     e = %{
       version: @version,

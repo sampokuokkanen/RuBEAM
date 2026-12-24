@@ -7,7 +7,13 @@ module Rails
   class Railtie; end
 end
 
-ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ENV["APP_DB"] || ":memory:", **(ENV["POOL"] ? { pool: ENV["POOL"].to_i } : {}))
+# (the schema cache: Corundum compiles the models' attribute readers from it,
+# and Rails reads the tables' columns from it. DUMP_SCHEMA=1 writes it anew;
+# NO_SCHEMA_CACHE=1 leaves Rails to ask the database, for a build that can't
+# read it)
+SCHEMA_CACHE = File.join(__dir__, "db/schema_cache.yml")
+ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ENV["APP_DB"] || ":memory:", schema_cache_path: (SCHEMA_CACHE unless ENV["NO_SCHEMA_CACHE"]),
+                                        **(ENV["POOL"] ? { pool: ENV["POOL"].to_i } : {}))
 ActiveRecord::Schema.verbose = false
 SEED = ENV["SEED"] != "0"
 if SEED
@@ -17,6 +23,12 @@ if SEED
       t.integer :votes, default: 0
     end
   end
+end
+
+if ENV["DUMP_SCHEMA"]
+  require "fileutils"
+  ActiveRecord::Base.connection_pool.schema_cache.dump_to(SCHEMA_CACHE)
+  exit
 end
 
 class Post < ActiveRecord::Base

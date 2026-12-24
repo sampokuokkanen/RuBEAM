@@ -184,9 +184,20 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   write), or a slot the row lacks goes through Rails. A first read 1.7 → 0.8 µs. A read by name
   (`_read_attribute`: `id`, `record[:title]`, `to_param`) finds the slot in the set's indexes and
   reads it the same way (`Native.Record.value_named`): `post.id` 538 → 294 ns (CRuby 198).
-  `post.title` still takes about 430 ns against CRuby's 134. A reader Rails defines at run time
-  isn't a function of the class's module: the call goes through the VM's undefined-function
-  handler (85 ns alone) and the method cache.
+  A reader Rails defines at run time isn't a function of the class's module: the call goes
+  through the VM's undefined-function handler (85 ns alone) and the method cache.
+
+- **Readers from the schema cache.** With a schema cache, a model's readers are compiled into its
+  class (`Corundum.SchemaReaders`, see [rails.md](rails.md#activerecord-on-sqlite)), so
+  `post.title` calls `C_Post.rb_title` directly. In a loop, in a fresh thread, a read costs about
+  290 ns besides the loop's own 470 (`main`: 410-510; CRuby 84 besides its 80), alternating builds
+  three times, load average 6. A `/posts` request makes about 80 reads, so the saving (12 µs or
+  so) is within the noise of a request: `/posts` 472-482 µs and `/posts/3` 400-408 against
+  `main`'s 472-481 and 399-404, three alternating rounds of `N=1000 ROUNDS=8`, load average 4.5.
+  What's left of a read is the dispatch on a receiver of unknown class, the holder's `@attributes`
+  read from the process dictionary, and the registration check (a persistent term). The bench app
+  has a schema cache (`bench/rails/db/schema_cache.yml`; `NO_SCHEMA_CACHE=1` for a build that
+  can't read it).
 
 - **`when SomeClass` is is_a?.** `case value when Type::Binary::Data` on a class with no `===`
   of its own (`Runtime.case_eq`) is the builtin's `is_a?` after one cached lookup, not a call

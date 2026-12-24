@@ -104,6 +104,61 @@ defmodule Corundum.Native.Record do
 
   def value_named(_, _), do: @fallback
 
+  # --- readers compiled from the schema cache (Corundum.SchemaReaders) -------
+  # A model's compiled `title` asks here. Its columns are registered when Rails
+  # has defined its attribute methods (define_attribute_methods), so a read
+  # before that, or of a class not registered, is Rails' own reader (`super`).
+
+  @doc "the value a compiled reader returns, or :__corundum_fallback__ (Rails' reader)"
+  def column(%Obj{class: c}, attrs, name) do
+    case :persistent_term.get({__MODULE__, :columns, c}, nil) do
+      %{^name => true} -> value_named(attrs, name)
+      _ -> @fallback
+    end
+  end
+
+  def column(_, _, _), do: @fallback
+
+  @doc """
+  `names`, the compiled readers of `record`'s class, are its attributes: they
+  answer from now on. A name some module or class in its ancestry got a method
+  for at run time (other than Rails' generated modules, which are anonymous) is
+  left to Ruby's lookup.
+  """
+  def register_columns(%Obj{class: c, mod: mod}, names) when mod != nil do
+    names = Corundum.Values.to_list(Corundum.Runtime.unvec(names))
+    own = overridden(program_of(mod), c)
+    m = for n <- names, is_binary(n), not MapSet.member?(own, n), into: %{}, do: {n, true}
+    key = {__MODULE__, :columns, c}
+    # (written once a class: rewriting a key makes the VM scan every process)
+    if :persistent_term.get(key, nil) != m, do: :persistent_term.put(key, m)
+    nil
+  end
+
+  def register_columns(_, _), do: nil
+
+  @doc "c's attribute methods were undefined (reset_column_information): Rails' readers until they're defined again"
+  def unregister_columns({:class, c}) do
+    if :persistent_term.get({__MODULE__, :columns, c}, nil) != nil, do: :persistent_term.erase({__MODULE__, :columns, c})
+    nil
+  end
+
+  def unregister_columns(_), do: nil
+
+  # (the program a class module belongs to: its env holds the class table)
+  defp program_of(mod) do
+    [main | _] = String.split(Atom.to_string(mod), ".C_")
+    Module.concat([main, "Env__"]).__env__().program
+  end
+
+  defp overridden(%{main: main} = program, c) do
+    for k <- Corundum.Values.ancestors(c, program) ++ Corundum.Runtime.dyn_includes(main, c),
+        not String.starts_with?(k, "#<"),
+        n <- Map.keys(Corundum.Runtime.dyn_table(main, k)),
+        into: MapSet.new(),
+        do: n
+  end
+
   defp slot({:hash, pairs}, name) do
     case List.keyfind(pairs, name, 0) do
       {_, i} -> i

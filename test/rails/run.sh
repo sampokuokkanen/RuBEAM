@@ -46,7 +46,9 @@ run_one() {
     railtie_*) I="$AP -I $V/railties/lib" ;;
     *) I=$AP ;;
   esac
-  ./corundum --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
+  # (a script with a schema cache beside it is compiled with its readers: Corundum.SchemaReaders)
+  local sc=; [ -f test/rails/$f.schema_cache.yml ] && sc=test/rails/$f.schema_cache.yml
+  CORUNDUM_SCHEMA_CACHE=$sc ./corundum --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
   if [ -f test/rails/$f.out ] && grep -v "^$" test/rails/$f.out | diff -q - $OUT/$f.out >/dev/null; then
     echo "$f same $((SECONDS - from)) s"
   else

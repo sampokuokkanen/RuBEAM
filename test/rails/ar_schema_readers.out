@@ -1,0 +1,19 @@
+["a", 20, 2024-01-02 00:00:00 UTC, 1, "QUIET", "a"]
+["a", "b"]
+[20, 0]
+"missing attribute 'title' for Post"
+"a"
+["changed", "changed", "a", ["title"]]
+"changed"
+nil
+"n"
+70
+["dog rex", ["dog rex", "cat"], [Dog(id: integer, type: string, name: string), Animal(id: integer, type: string, name: string)]]
+["ann", "ann@example.com", "old"]
+true
+"changed"
+"changed"
+2
+["changed", "b"]
+"b"
+"changed"
