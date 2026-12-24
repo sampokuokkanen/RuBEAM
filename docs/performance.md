@@ -74,7 +74,8 @@ requests/s, load average 10-16:
 
 `ERL_FLAGS="+sbwt medium"` turns it back on.
 
-**`CORUNDUM_LOW_MEMORY=1`** loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
+**`CORUNDUM_LOW_MEMORY=1`** is for `CORUNDUM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
+otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
 takes is freed, but the process stays about as big as it was at its peak. The bench app's server, three
 alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
 

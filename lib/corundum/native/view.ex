@@ -124,7 +124,7 @@ defmodule Corundum.Native.View do
       when m != nil and is_binary(method) and is_list(items) do
     fun = String.to_atom("rb_" <> method)
 
-    if function_exported?(m, fun, 4) do
+    if Corundum.Runtime.exported?(m, fun) do
       Enum.reduce(items, {view, locals, iteration, 0}, fn item, {view, {:hash, pairs}, it, i} ->
         it = Corundum.Holder.put(it, :"@index", i)
         pairs = pairs |> Corundum.Values.h_put(as, item) |> Corundum.Values.h_put(counter, i) |> Corundum.Values.h_put(iter, it)

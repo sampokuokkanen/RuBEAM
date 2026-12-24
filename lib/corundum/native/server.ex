@@ -54,7 +54,7 @@ defmodule Corundum.Native.Server do
     # the app has booted: core classes close (Runtime.boot_done)
     Corundum.Runtime.boot_done()
     # (now: a server is mostly stopped by a signal, which nothing runs after)
-    if main = :persistent_term.get(:corundum_cached_main, nil), do: Corundum.Cache.store_evals(main)
+    if main = :persistent_term.get(:corundum_cached_main, nil), do: (Corundum.Cache.store_evals(main); Corundum.Cache.store_served(main))
 
     wait(opts["max_requests"], 0)
 

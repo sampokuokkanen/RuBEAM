@@ -182,7 +182,7 @@ defmodule Corundum.CLI do
     Corundum.Timing.phase("run", fn -> Corundum.Timing.profile(fn -> main.run() end) end)
   after
     Corundum.Timing.memory("done")
-    if opts[:cache_key], do: Corundum.Cache.store_evals(main)
+    if opts[:cache_key], do: (Corundum.Cache.store_evals(main); Corundum.Cache.done(main))
   end
 
   defp try_compile(ast, label, opts) do

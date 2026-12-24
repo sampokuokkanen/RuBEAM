@@ -20,8 +20,18 @@ defmodule Corundum.CacheTest do
   # what's run, and the entry it left
   defp run(dir) do
     out = capture_io(fn -> Corundum.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
-    {out, dir |> last() |> File.read!() |> :erlang.binary_to_term()}
+    {out, dir |> last() |> entry()}
   end
+
+  # an entry with its modules' code (`beams`), as its directory has it
+  defp entry(path) do
+    e = path |> File.read!() |> :erlang.binary_to_term()
+    d = Path.join(Path.dirname(path), e.dir)
+    read = fn mods -> for {m, f} <- mods, do: {m, d |> Path.join(f) |> File.read!() |> :zlib.gunzip()} end
+    e |> Map.put(:beams, read.(e.mods)) |> Map.put(:evals, Map.new(e.evals, fn {k, ev} -> {k, Map.put(ev, :beams, read.(ev.mods))} end)) |> Map.put(:path, d)
+  end
+
+  defp code_dirs(dir), do: Path.wildcard(Path.join([dir, "cache", "*.d"]))
 
   defp entries(dir), do: Path.wildcard(Path.join([dir, "cache", "*.cache"]))
   defp last(dir), do: Enum.find(entries(dir), &String.ends_with?(&1, Corundum.Cache.key({:file, Path.join(dir, "main.rb")}, [dir]) <> ".cache"))
@@ -46,7 +56,7 @@ defmodule Corundum.CacheTest do
   defp swap_a(dir, src) do
     path = last(dir)
     was = File.read!(Path.join(dir, "a.rb"))
-    e = path |> File.read!() |> :erlang.binary_to_term()
+    e = entry(path)
     cache = System.get_env("CORUNDUM_CACHE_DIR")
     System.put_env("CORUNDUM_CACHE_DIR", Path.join(dir, "elsewhere"))
     File.rm_rf!(Path.join(dir, "elsewhere"))
@@ -55,9 +65,9 @@ defmodule Corundum.CacheTest do
     [other] = Path.wildcard(Path.join([dir, "elsewhere", "*.cache"]))
     System.put_env("CORUNDUM_CACHE_DIR", cache)
     write(dir, %{"a.rb" => was})
-    a? = fn {m, _} -> String.ends_with?(Atom.to_string(m), ".C_A") end
-    a = other |> File.read!() |> :erlang.binary_to_term() |> Map.fetch!(:beams) |> Enum.find(a?)
-    File.write!(path, :erlang.term_to_binary(%{e | beams: Enum.map(e.beams, &if(a?.(&1), do: a, else: &1))}))
+    {m, file} = Enum.find(e.mods, fn {m, _} -> String.ends_with?(Atom.to_string(m), ".C_A") end)
+    {_, a} = Enum.find(entry(other).beams, &(elem(&1, 0) == m))
+    File.write!(Path.join(e.path, file), :zlib.gzip(a))
   end
 
   @a """
@@ -155,7 +165,7 @@ defmodule Corundum.CacheTest do
     as_build("other", fn ->
       assert {"42\n", second} = run(dir)
       assert Corundum.Cache.eval_unit(second.main, unit) == beams
-      assert Map.values(second.evals) == Map.values(first.evals)
+      assert Enum.map(Map.values(second.evals), & &1.beams) == Enum.map(Map.values(first.evals), & &1.beams)
     end)
   end
 
@@ -270,8 +280,89 @@ defmodule Corundum.CacheTest do
     :code.delete(mod)
     refute :erlang.module_loaded(mod)
     run(dir)
-    assert :erlang.module_loaded(mod)
+    assert Corundum.Native.Routes.compile(routes) == mod
     assert Corundum.Native.Routes.find(mod, "GET", "/cache_test", 0) == [0, []]
+  end
+
+  test "what a server compiles once it has started is kept", %{dir: dir} do
+    write(dir, %{"main.rb" => "p 1\n"})
+    {_, entry} = run(dir)
+    pid = Corundum.Cache.store_served(entry.main, 20)
+    mod = Corundum.Native.Routes.compile([[["GET"], [["/"], ["lit", "served_test"]], true]])
+    Process.sleep(300)
+    Process.exit(pid, :kill)
+    assert [%{mods: [{^mod, _}]}] = dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values()
+  end
+
+  # as another VM: none of the program's modules loaded
+  defp unload(entry) do
+    for {m, _} <- entry.mods, do: (:code.purge(m); :code.delete(m); :code.purge(m))
+  end
+
+  defp loaded(entry), do: for({m, _} <- entry.mods, :erlang.module_loaded(m), do: m |> Atom.to_string() |> String.split(".") |> List.last())
+
+  @lazy %{
+    "main.rb" => """
+    class Animal
+      def ==(o) = o.is_a?(Animal)
+    end
+    class Never
+      def x = 1
+    end
+    class Dog < Animal
+      def name = "rex"
+    end
+    p Dog.new.name, Dog.new == Dog.new
+    """
+  }
+
+  test "a cached run loads a class when it's first called", %{dir: dir} do
+    write(dir, @lazy)
+    {out, entry} = run(dir)
+    unload(entry)
+    assert {^out, _} = run(dir)
+    assert "C_Dog" in loaded(entry)
+    refute "C_Never" in loaded(entry)
+
+    unload(entry)
+    System.put_env("CORUNDUM_EAGER_LOAD", "1")
+    on_exit(fn -> System.delete_env("CORUNDUM_EAGER_LOAD") end)
+    assert {^out, _} = run(dir)
+    assert "C_Never" in loaded(entry)
+  end
+
+  test "classes whose names differ in case only", %{dir: dir} do
+    write(dir, %{"main.rb" => "class Json\n  def x = 1\nend\nclass JSon\n  def x = 2\nend\nclass JsoN\n  def x = 3\nend\np Json.new.x, JSon.new.x, JsoN.new.x\n"})
+    {"1\n2\n3\n", entry} = run(dir)
+    unload(entry)
+    assert {"1\n2\n3\n", _} = run(dir)
+    files = Enum.map(entry.mods, &String.downcase(elem(&1, 1)))
+    assert files == Enum.uniq(files)
+  end
+
+  test "a directory is kept while a process runs from it, and an entry without its files is compiled again", %{dir: dir} do
+    write(dir, @lazy)
+    {out, first} = run(dir)
+    host = :crypto.hash(:sha256, elem(:inet.gethostname(), 1)) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+    # (a process that lives, then one that doesn't)
+    port = Port.open({:spawn_executable, "/bin/sleep"}, args: ["60"])
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    File.write!(Path.join([first.path, "running", "#{host}.#{pid}"]), "")
+
+    write(dir, %{"main.rb" => @lazy["main.rb"] <> "p 1\n"})
+    {_, second} = run(dir)
+    assert Enum.sort(code_dirs(dir)) == Enum.sort([first.path, second.path])
+
+    System.cmd("kill", ["#{pid}"])
+    Process.sleep(200)
+    write(dir, %{"main.rb" => @lazy["main.rb"] <> "p 2\n"})
+    {_, third} = run(dir)
+    assert code_dirs(dir) == [third.path]
+
+    unload(third)
+    File.rm_rf!(third.path)
+    assert {again, _} = run(dir)
+    assert again == out <> "2\n"
   end
 
   test "ids: by line, and by class" do

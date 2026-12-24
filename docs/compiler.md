@@ -183,9 +183,38 @@ boot compiles (`class_eval` of text) are reused the same way.
 `CORUNDUM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
 to one needs no `mix escript.build`.
 
+**Modules load when they're first called.** An entry is an index and a directory of its modules, a
+compressed `.beam` file each. The directory is on the VM's code path, so a run loads a module the first
+time something calls it: a boot of the bench app and two of its pages call 268 of 2,030 modules, and 2,534 of
+123,199 functions. `CORUNDUM_EAGER_LOAD=1` loads them all before the program starts, as Rails'
+`config.eager_load` does (`CORUNDUM_PROFILE` does too: it counts calls of loaded modules).
+
+The bench app's server from the cache, three alternating rounds, load average 7-8 (32 clients for 5 s):
+
+| | everything loaded, before | loaded when called | `CORUNDUM_EAGER_LOAD=1` |
+|---|---:|---:|---:|
+| boot, s | 2.5-2.6 | 2.1-2.2 | 2.6 |
+| memory when ready, MB | 517-532 | 248-258 | 496-515 |
+| the first `/posts`, ms | 1,845-1,908 | 682-687 | 224-227 |
+| the first `/posts/3` after it, ms | 9-10 | 31-33 | 8-10 |
+| `/posts`, requests/s | 7,761-8,431 | 8,122-8,373 | 7,679-8,369 |
+| memory after that, MB | 662-680 | 291-304 | 501-536 |
+
+(The first request took 1.9 s as it compiled the attribute methods of `Post` at each start: see below.)
+
+- The VM says a module that isn't loaded has no such function, so the runtime asks through
+  `Runtime.exported?`, which loads it first. Use that, not `function_exported?`, for a class's module.
+- A running program needs its directory. A new compile makes a new one, and one isn't deleted while a
+  process that runs from it is alive: each leaves its number in `running/`. Deleting `~/.cache/corundum`
+  by hand under a running server breaks it.
+- File names on a Mac don't tell case apart (`JSON`, `Json`): the second one's module gets a file of another
+  name, and is loaded at the start.
+
 What a boot compiles is kept in the entry as well: methods from source text (`class_eval`), and the
-module a route set compiles to. It's added when the program ends, or when its server starts listening.
-The compile context (every class's syntax tree: 46 MB for the bench app) stays packed until code that
+module a route set compiles to. It's added when the program ends, or when its server starts listening, and
+what the server's first requests compile once nothing new has been for two seconds (Rails defines a model's
+attribute methods when it's first used).
+The compile context (every class's syntax tree: 46 MB for the bench app) isn't read until code that
 isn't in the entry has to be compiled, such as a template rendered from a directory given at run time.
 The bench app's warm start, load average 7-9, best of three alternating rounds: loading 2.5 -> 1.6 s, boot
 1.96 -> 1.45 s, 4.9 -> 3.5 s in all, and the VM's memory 350 -> 227 MB.

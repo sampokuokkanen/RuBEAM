@@ -33,6 +33,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   a tag to throw was made only where something throws it (`Corundum.Fresh`). Running it from the
   cache takes 60,000, of which a model with its controller is about 60. `CORUNDUM_TIME=1` prints the
   count.
+- A program that runs from the cache needs its files there until it ends ([modules load when they're first
+  called](compiler.md#the-compile-cache)).
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
