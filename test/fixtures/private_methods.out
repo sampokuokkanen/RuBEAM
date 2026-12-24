@@ -1,0 +1,60 @@
+bump: NoMethodError private method 'bump' called for an instance of Counter
+bump var: NoMethodError private method 'bump' called for an instance of Counter
+up: 6
+pub bump: 4
+either: NoMethodError private method 'bump' called for an instance of Counter
+add: NoMethodError private method 'add' called for an instance of Counter
+add pub: 1
+fill: [1, 0]
+pbump: NoMethodError protected method 'pbump' called for an instance of Counter
+up_other: 10
+public_send bump: NoMethodError private method 'bump' called for an instance of Counter
+send bump: 5
+symproc arg: NoMethodError private method 'bump' called for an instance of Counter
+symproc pub: [1]
+open: 4
+reads: [1, 2, 2]
+shut: NoMethodError private method 'shut' called for an instance of UsesAcc
+shut=: NoMethodError private method 'shut=' called for an instance of UsesAcc
+w=: NoMethodError private method 'w=' called for an instance of UsesAcc
+later: 1
+named: NoMethodError private method 'named' called for an instance of UsesAcc
+r1: 5
+r2: NoMethodError private method 'r2' called for an instance of UsesAcc
+a: NoMethodError private method 'a' called for an instance of Orig
+b: 1
+d: NoMethodError private method 'd' called for an instance of Orig
+e: 4
+half: nil
+half=: NoMethodError private method 'half=' called for an instance of Orig
+set: 7
+dm: NoMethodError private method 'dm' called for an instance of Orig
+half ||=: 7
+half +=: NoMethodError undefined method '+' for nil
+new: NoMethodError private method 'new' called for class Single
+instance: Single
+other: Single
+sub new: SubSingle
+var new: NoMethodError private method 'new' called for class Single
+struct: 11
+struct hid: NoMethodError private method 'hid' called for an instance of S
+==: [true, false]
+state: NoMethodError protected method 'state' called for an instance of Vec
+[]=: NoMethodError private method '[]=' called for an instance of Vec
+<<: NoMethodError private method '<<' called for an instance of Vec
+kid ==: NoMethodError protected method 'state' called for an instance of Kid
+g boo: [:boo, [1], {k: 2}, 3]
+g grow: [:grow, [], {}, nil]
+g val=: 5
+other class: false
+ps: [1, 3]
+ps hid: NoMethodError private method 'hid' called for an instance of PS
+data: 1
+data hid: NoMethodError private method 'hid' called for an instance of P2
+break: 10
+no break: [:end, [1, 2]]
+break hid: NoMethodError private method 'each_n' called for an instance of Stopped
+class prot: ["Conf2", 1]
+class prot out: NoMethodError protected method 'keep' called for class Conf2
+extended: [3]
+extended out: NoMethodError protected method 'held' called for class X1

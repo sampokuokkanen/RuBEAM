@@ -441,6 +441,14 @@ defmodule Corundum.Lower do
   defp class_methods_bodies(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &class_methods_bodies(&1, owner, &2))
   defp class_methods_bodies(_, _owner, acc), do: acc
 
+  # a body that's joined with others, or put in the class: its bare `private`
+  # is for its own methods
+  defp own_visibility(stmts) do
+    stmts
+    |> mark_private()
+    |> Enum.reject(&match?(%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => nil, "block" => nil} when v in ["private", "protected", "public"], &1))
+  end
+
   # a concern's class method: a later concern's version may `super` into it
   defp mark_cm(%{"type" => "def_node"} = d), do: Map.put(d, "__mixin_cm", true)
   defp mark_cm(st), do: st
@@ -481,16 +489,16 @@ defmodule Corundum.Lower do
     # ClassMethods; nested classes and constants stay defined there, once
     module_cms =
       for body <- Map.get(Process.get({__MODULE__, :class_methods}, %{}), full, []),
-          st <- body, st["type"] not in ["class_node", "module_node", "constant_write_node"],
+          st <- own_visibility(body), st["type"] not in ["class_node", "module_node", "constant_write_node"],
           do: st |> tag_clex(full <> "::ClassMethods") |> mark_cm()
 
     {incl, cms, deps} =
       Enum.reduce(stmts, {[], module_cms, []}, fn
         %{"type" => "call_node", "receiver" => nil, "name" => "included", "arguments" => nil, "block" => %{"type" => "block_node"}} = c, {i, cm, d} ->
-          {i ++ block_body.(c), cm, d}
+          {i ++ own_visibility(block_body.(c)), cm, d}
 
         %{"type" => "call_node", "receiver" => nil, "name" => "class_methods", "block" => %{"type" => "block_node"}} = c, {i, cm, d} ->
-          {i, cm ++ Enum.map(block_body.(c), &mark_cm/1), d}
+          {i, cm ++ (c |> block_body.() |> own_visibility() |> Enum.map(&mark_cm/1)), d}
 
         # its methods resolve constants in ClassMethods (nested classes and
         # constants stay defined there, once)
@@ -938,35 +946,106 @@ defmodule Corundum.Lower do
 
     Process.put({__MODULE__, :lits, owner}, Map.merge(Process.get({__MODULE__, :lits, owner}, %{}), lits))
     stmts = mark_private(stmts)
-    %{b | "body" => Enum.flat_map(stmts, fn st -> (body_stmt(st, owner) ++ back_writer(st)) |> keep_clex(st) end)}
+    %{b | "body" => Enum.flat_map(stmts, fn st -> (body_stmt(st, owner) ++ back_writer(st)) |> keep_private(st) |> keep_clex(st) end)}
   end
 
-  # private (and protected) methods marked as such: respond_to? says no to them
-  defp mark_private(stmts) do
+  # private and protected methods marked as such ("__private" => :private or
+  # :protected), on the def, attr_* or define_method that makes them. (`private
+  # :x` of a method from elsewhere, an accessor's writer alone: the compiler's
+  # class_stmt reads those.)
+  @doc false
+  @attrs ~w(attr_reader attr_writer attr_accessor)
+  def mark_private(stmts) do
+    # name (`self.x` for a class method) -> its last visibility and where it's given
     named =
-      for %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => as}} when v in ["private", "protected"] <- stmts,
-          %{"type" => t} = a when t in ["symbol_node", "string_node"] <- as, into: MapSet.new(), do: a["unescaped"] || a["value"]
+      for {%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => as}}, i} <- Enum.with_index(stmts),
+          {kind, pre} <- List.wrap(named_visibility(v)),
+          %{"type" => t} = a when t in ["symbol_node", "string_node"] <- as, into: %{}, do: {pre <> (a["unescaped"] || a["value"]), {i, kind}}
 
-    mark = &Map.put(&1, "__private", true)
+    given = fn name, i, default ->
+      case named do
+        %{^name => {at, kind}} when at > i -> kind
+        _ -> default
+      end
+    end
+
+    mark = fn st, kind -> if(kind == :public, do: st, else: Map.put(st, "__private", kind)) end
 
     {out, _} =
-      Enum.map_reduce(stmts, false, fn
-        %{"type" => "def_node", "receiver" => nil, "name" => n} = d, hid ->
-          {if(hid or MapSet.member?(named, n), do: mark.(d), else: d), hid}
+      stmts
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(:public, fn
+        {%{"type" => "def_node", "receiver" => nil, "name" => n} = d, i}, vis ->
+          {[mark.(d, given.(n, i, vis))], vis}
 
-        %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => nil, "block" => nil} = c, _ when v in ["private", "protected", "public"] ->
-          {c, v != "public"}
+        {%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} = d, i}, vis ->
+          {[mark.(d, given.("self." <> n, i, :public))], vis}
 
-        %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]} = a} = c, hid
-        when v in ["private", "protected"] ->
-          {%{c | "arguments" => %{a | "arguments" => [mark.(d)]}}, hid}
+        {%{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => as} = args} = c, i}, vis when k in @attrs ->
+          kinds =
+            for a <- as do
+              n = a["unescaped"] || a["value"] || ""
+              r = given.(n, i, vis)
+              w = given.(n <> "=", i, vis)
 
-        st, hid ->
-          {st, hid}
+              case k do
+                "attr_reader" -> r
+                "attr_writer" -> w
+                _ -> if(r == w, do: r, else: vis)
+              end
+            end
+
+          if Enum.uniq(kinds) in [[], [:public]],
+            do: {[c], vis},
+            else: {Enum.zip_with(as, kinds, fn a, kind -> mark.(%{c | "arguments" => %{args | "arguments" => [a]}}, kind) end), vis}
+
+        {%{"type" => "call_node", "receiver" => nil, "name" => "define_method"} = c, _}, vis ->
+          {[mark.(c, vis)], vis}
+
+        {%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => nil, "block" => nil} = c, _}, _ when v in ["private", "protected", "public"] ->
+          {[c], String.to_atom(v)}
+
+        # (`private define_method(:x) { … }`: as one of its own, marked)
+        {%{"type" => "call_node", "receiver" => nil, "name" => v,
+           "arguments" => %{"arguments" => [%{"type" => "call_node", "receiver" => nil, "name" => "define_method"} = dm]}}, _}, vis
+        when v in ["private", "protected", "public"] ->
+          {[mark.(dm, String.to_atom(v))], vis}
+
+        {%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => as} = args} = c, _}, vis
+        when v in ["private", "protected", "private_class_method"] ->
+          {kind, _} = named_visibility(v)
+
+          as =
+            Enum.map(as, fn
+              %{"type" => "def_node"} = d -> mark.(d, kind)
+              %{"type" => "call_node", "receiver" => nil, "name" => k} = a when k in @attrs -> mark.(a, kind)
+              a -> a
+            end)
+
+          {[%{c | "arguments" => %{args | "arguments" => as}}], vis}
+
+        {st, _}, vis ->
+          {[st], vis}
       end)
 
     out
   end
+
+  defp named_visibility(v) when v in ["private", "protected", "public"], do: {String.to_atom(v), ""}
+  defp named_visibility("private_class_method"), do: {:private, "self."}
+  defp named_visibility("public_class_method"), do: {:public, "self."}
+  defp named_visibility(_), do: nil
+
+  # what a marked macro (`attr_writer`, `define_method`) became is marked too
+  defp keep_private(out, %{"__private" => kind}) do
+    Enum.map(out, fn
+      %{"type" => "def_node"} = d -> Map.put_new(d, "__private", kind)
+      %{"type" => "call_node", "receiver" => nil, "name" => k} = c when k in @attrs -> Map.put_new(c, "__private", kind)
+      st -> st
+    end)
+  end
+
+  defp keep_private(out, _), do: out
 
   # `def cache = @cache[Process.pid]` is a reader of one element: a mutation of
   # what it returned (`cache[k] = v`) goes back there, through a hidden writer
