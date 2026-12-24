@@ -1676,6 +1676,9 @@ defmodule Corundum.Builtins do
     if blk == nil, do: {:enum, names, "each"}, else: (Enum.each(names, &yield1(blk, &1, env)); nil)
   end
 
+  defp klass("Dir", :glob, _, args, blk, env) when blk != nil,
+    do: ("Dir" |> Corundum.Native.Files.call("glob", args) |> Enum.each(&yield1(blk, &1, env)); nil)
+
   # File.open/new: an Erlang file device (a process holding the position), so
   # reads and seeks don't change the Ruby value. With a block it's closed after.
   defp klass("File", n__m, n, [path | rest], blk, env) when n__m in [:open, :new] do

@@ -234,6 +234,7 @@ defmodule Corundum.Values do
              "Regexp::IGNORECASE" => 1, "Regexp::EXTENDED" => 2, "Regexp::MULTILINE" => 4,
              "Regexp::FIXEDENCODING" => 16, "Regexp::NOENCODING" => 32,
              "File::SEPARATOR" => "/", "File::Separator" => "/", "File::ALT_SEPARATOR" => nil, "File::PATH_SEPARATOR" => ":", "File::NULL" => "/dev/null",
+             "File::FNM_NOESCAPE" => 1, "File::FNM_PATHNAME" => 2, "File::FNM_DOTMATCH" => 4, "File::FNM_CASEFOLD" => 8, "File::FNM_EXTGLOB" => 16, "File::FNM_SYSCASE" => 0,
              # File::Constants open and flock flags (the darwin values CRuby reports)
              "File::RDONLY" => 0, "File::WRONLY" => 1, "File::RDWR" => 2, "File::APPEND" => 8, "File::CREAT" => 512,
              "File::EXCL" => 2048, "File::TRUNC" => 1024, "File::NONBLOCK" => 4, "File::BINARY" => 0, "File::SHARE_DELETE" => 0,

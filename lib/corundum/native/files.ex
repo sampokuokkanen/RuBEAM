@@ -143,10 +143,80 @@ defmodule Corundum.Native.Files do
   defp file_call("Dir", n, [p]) when n in ["exist?", "exists?"], do: match?({:ok, {:file_info, _, :directory, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
   defp file_call("Dir", "entries", [p]), do: [".", ".." | Enum.sort(File.ls!(p))]
   defp file_call("Dir", "children", [p]), do: Enum.sort(File.ls!(p))
-  defp file_call("Dir", n, [pat | _]) when n in ["glob", "[]"], do: pat |> List.wrap() |> Enum.flat_map(&Path.wildcard/1) |> Enum.sort()
+  defp file_call("Dir", "[]", args), do: (case Enum.split_with(args, &match?({:hash, _}, &1)) do {o, pats} -> globs(List.flatten(pats), 0, o) end)
+  defp file_call("Dir", "glob", [pat, flags | o]) when is_integer(flags), do: globs(List.wrap(pat), flags, o)
+  defp file_call("Dir", "glob", [pat | o]), do: globs(List.wrap(pat), 0, o)
   defp file_call("Dir", "tmpdir", []), do: System.tmp_dir!()
 
   defp file_call(c, name, _args), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for class #{c}")
+
+  @dotmatch 4
+
+  defp globs(pats, flags, opts) do
+    opts = case opts do [{:hash, p}] -> Map.new(p, fn {{:sym, k}, v} -> {k, v} end); [] -> %{} end
+    flags = Map.get(opts, "flags", flags)
+
+    # (FNM_EXTGLOB is the braces, which glob always takes)
+    if Bitwise.band(flags, Bitwise.bnot(Bitwise.bor(@dotmatch, 16))) != 0,
+      do: RubyError.raise!("NotImplementedError", "Dir.glob on Corundum takes File::FNM_DOTMATCH and no other flag yet")
+
+    dot? = Bitwise.band(flags, @dotmatch) != 0
+    base = case Map.get(opts, "base") do b when b in [nil, ""] -> nil; b -> b end
+
+    paths = Enum.flat_map(pats, fn pat -> pat |> braces() |> Enum.flat_map(&glob(&1, base, dot?)) end)
+    if Map.get(opts, "sort", true), do: paths, else: Enum.uniq(paths)
+  end
+
+  # Ruby takes the braces first, each alternative a pattern of its own, in
+  # order (`Dir["a{.yml,/**/*.yml}"]`): Path.wildcard's can't hold a slash
+  defp braces(pat) do
+    case upto_brace(pat, "") do
+      nil ->
+        [pat]
+
+      {pre, rest} ->
+        case alternatives(rest, 0, "", []) do
+          {alts, post} -> for(a <- alts, p <- braces(pre <> a <> post), do: p)
+          # (never closed: a character like any other)
+          nil -> [pre <> String.replace(pat |> binary_part(byte_size(pre), byte_size(pat) - byte_size(pre)), ~r/[{}]/, &("\\" <> &1))]
+        end
+    end
+  end
+
+  defp upto_brace(<<?\\, c::utf8, t::binary>>, acc), do: upto_brace(t, <<acc::binary, ?\\, c::utf8>>)
+  defp upto_brace(<<?{, t::binary>>, acc), do: {acc, t}
+  defp upto_brace(<<c, t::binary>>, acc), do: upto_brace(t, <<acc::binary, c>>)
+  defp upto_brace("", _), do: nil
+
+  defp alternatives(<<?\\, c::utf8, t::binary>>, n, a, acc), do: alternatives(t, n, <<a::binary, ?\\, c::utf8>>, acc)
+  defp alternatives(<<?}, t::binary>>, 0, a, acc), do: {Enum.reverse([a | acc]), t}
+  defp alternatives(<<?,, t::binary>>, 0, a, acc), do: alternatives(t, 0, "", [a | acc])
+  defp alternatives(<<c, t::binary>>, n, a, acc) do
+    alternatives(t, (case c do ?{ -> n + 1; ?} -> n - 1; _ -> n end), <<a::binary, c>>, acc)
+  end
+  defp alternatives("", _, _, _), do: nil
+
+  defp glob("", _, _), do: []
+
+  defp glob(pat, base, dot?) do
+    root = if base && Path.type(pat) == :relative, do: base |> to_string() |> String.trim_trailing("/") |> Kernel.<>("/"), else: ""
+    # (a pattern ending in a slash: directories, and their names do too)
+    dirs? = String.ends_with?(pat, "/") and pat != "/"
+    parts = if(dirs?, do: String.trim_trailing(pat, "/"), else: pat) |> String.split("/")
+
+    # (`**` looks into directories only as a whole part before a slash)
+    last = length(parts) - 1
+    parts = parts |> Enum.with_index() |> Enum.map(fn {p, i} -> if p == "**" and i < last, do: p, else: String.replace(p, ~r/\*\*+/, "*") end)
+
+    (escape(root) <> Enum.join(parts, "/"))
+    |> Path.wildcard(match_dot: dot?)
+    |> Enum.filter(&(not dirs? or File.dir?(&1)))
+    # (a directory's names in order, and what's in it before the next)
+    |> Enum.sort_by(&String.split(&1, "/"))
+    |> Enum.map(&(binary_part(&1, byte_size(root), byte_size(&1) - byte_size(root)) <> if(dirs?, do: "/", else: "")))
+  end
+
+  defp escape(path), do: String.replace(path, ~r/[\\*?\[\]{}]/, &("\\" <> &1))
 
   defp join([]), do: ""
 
