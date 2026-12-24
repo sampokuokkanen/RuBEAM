@@ -79,6 +79,16 @@ needed, and 128 took no more memory than 40 did (about 720 MB, the server's own 
 `ENV.fetch("RAILS_MAX_THREADS") { 5 }`. **Set `RAILS_MAX_THREADS` to 16 times the cores there.** Requests that do
 wait are told when a connection is free; before, each asked again after 1, 2, 4… ms.
 
+**The server** is Bandit; before, it was our own. Requests/s, the best of four alternated runs of 2 s each
+(load average 10-17; the two servers' ranges overlap), and the slowest 1% over all four:
+
+| | clients | our own | Bandit | p99, our own | p99, Bandit |
+|---|---:|---:|---:|---:|---:|
+| a bare response | 32 | 80,705 | 76,232 | 1.2-1.5 ms | 1.4-4.5 ms |
+| | 256 | 85,856 | 79,864 | 12-16 ms | 11-17 ms |
+| `/posts` | 32 | 9,621 | 9,352 | 7-13 ms | 7-14 ms |
+| | 256 | 10,081 | 9,803 | 106-131 ms | 52-64 ms |
+
 **Writing.** SQLite lets one connection write at a time. The others waited inside SQLite, each on one of
 the VM's ten I/O threads, and with ten waiting the writer had none to commit on: with 40 connections, a
 server that writes stopped until the timeouts. Writers now queue as processes (`SQLite.as_writer`), as

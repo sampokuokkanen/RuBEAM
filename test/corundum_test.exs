@@ -309,4 +309,54 @@ defmodule CorundumTest do
     :gen_tcp.close(s)
     Task.await(server)
   end
+
+  test "the server passes requests to the app, and its answers back, whole" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+
+    handler = fn [{:hash, req}] ->
+      req = Map.new(req)
+
+      case req["path"] do
+        "/echo" -> [200, [["content-type", "text/plain"]], "#{req["method"]} #{req["query"]} #{req["version"]} #{req["body"]}"]
+        "/cookies" -> [200, [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]], "c"]
+        "/empty" -> [304, [["etag", "x"]], ""]
+        "/raise" -> raise "no"
+      end
+    end
+
+    big = 65 * 1024 * 1024
+
+    requests = [
+      {"POST /echo?q=1 HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", 200, "POST q=1 HTTP/1.1 abcde"},
+      {"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nxyz", 200, "POST  HTTP/1.1 xyz"},
+      {"HEAD /echo HTTP/1.1\r\nHost: a\r\n\r\n", 200, ""},
+      {"GET /cookies HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n", 200, "c"},
+      {"GET /empty HTTP/1.1\r\nHost: a\r\n\r\n", 304, ""},
+      {"GET /raise HTTP/1.1\r\nHost: a\r\n\r\n", 500, "Internal Server Error"},
+      {["POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: #{big}\r\n\r\n", :binary.copy("x", big)], 413, ""},
+      {["POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n#{Integer.to_string(big, 16)}\r\n", :binary.copy("x", big), "\r\n0\r\n\r\n"], 413, ""}
+    ]
+
+    log =
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        server = Task.async(fn -> Corundum.Native.Server.serve("127.0.0.1", port, handler, {:hash, [{"quiet", true}, {"max_requests", length(requests)}]}) end)
+
+        for {request, status, body} <- requests do
+          {:ok, s} = Enum.find_value(1..50, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(20); nil) end)
+          # (an upload that's too large may be refused before all of it is sent)
+          :gen_tcp.send(s, request)
+          {:ok, resp} = :gen_tcp.recv(s, 0, 10_000)
+          [head, got] = String.split(resp, "\r\n\r\n", parts: 2)
+          assert {head |> String.split(" ") |> Enum.at(1) |> String.to_integer(), String.slice(got, 0, 50)} == {status, body}
+          if body == "c", do: assert(head =~ "set-cookie: a=1\r\nset-cookie: b=2" and not (head =~ "content-encoding"))
+          :gen_tcp.close(s)
+        end
+
+        Task.await(server)
+      end)
+
+    assert log =~ "500: no"
+  end
 end
