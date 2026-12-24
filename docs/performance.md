@@ -115,31 +115,34 @@ server (Rails' `async` adapter reaches no further), the clients on the same mach
 | one broadcast reaches everyone, ms | 1,000 | 19.3 | 33.4 | 32.0 |
 | | 5,000 | 55-57 | 109.1 | 114.9 |
 | actions called and answered, 50 clients, /s | 1,000 | 49,944 | 18,103 | 17,765 |
-| memory for an idle connection, KB | 5,000 | 18.3-21.3 | 22.8-24.4 | 25.5-27.3 |
-| memory of the server, MB | 1 | 226-230 | 44-45 | 90 |
-| | 5,000 | 319-321 | 156 | 214-219 |
-| the same after all of the above | 5,000 | 432-434 | 316-317 | 340-364 |
-| idle, % of a core | 1,000 | 13.5 | 1.3 | 1.3 |
-| | 5,000 | 33-47 | 3.3 | 3.2 |
+| memory for an idle connection, KB | 5,000 | 20.2-23.5 | 22.8-24.4 | 25.5-27.3 |
+| memory of the server, MB | 1 | 114-117 | 44-45 | 90 |
+| | 5,000 | 246-263 | 156 | 214-219 |
+| the same after all of the above | 5,000 | 412 | 316-317 | 340-364 |
+| idle, % of a core | 1,000 | 1.1-1.2 | 1.3 | 1.3 |
+| | 5,000 | 3.5-3.9 | 3.3 | 3.2 |
 
-(Corundum at 5,000: three runs, and two for the server's memory. At 1,000 its connections fit in memory the
-boot has left free.) It has all of the program loaded from the start; CRuby loads what the app has used, and
-this one uses little of Rails.
+(Corundum at 5,000: three runs or more, and one for the memory at the end; its idle and memory rows are newer than
+the rest, load average 4-8.)
 
-Corundum uses more than one core for that; a process of CRuby can't. **Idle connections cost it more CPU**: a
-heartbeat wakes each process every 3 s, where Rails has one thread go through all. No Ruby runs for a
-heartbeat, unless the app has its own `beat` or `transmit`. Without the VM's schedulers spinning before they
-sleep (`+sbwt none +sbwtdcpu none +sbwtdio none`), 5,000 take 24-26%.
+Corundum uses more than one core for that; a process of CRuby can't.
+
+**Idle connections** get Action Cable's ping every 3 s from one process (`Corundum.Native.Heartbeat`), as Rails has
+one thread go through all: it writes to their sockets, and the connections' own processes stay
+hibernated. When each woke for its own, 5,000 took 33-47% of a core, and 24-30% once the VM's schedulers no longer spun
+before they sleep (`+sbwt none +sbwtdcpu none +sbwtdio none`). What's left is the writes, 0.6-0.9% without
+them, and they cost half as much a thousand at a time as fifty at a time. No Ruby runs for a ping, unless
+the app has its own `beat` or `transmit`: then each process wakes for it. A server with no connections takes 0.1%.
 
 **What a connection keeps.** Its process has 14 KB, mostly Rails' objects: the request and its env, the socket,
 the connection, its channels. Three things made it 37 KB and more:
 
-- A process woken by a heartbeat grew its heap, and kept it until it hibernated a second later. It
+- A process woken by an event grew its heap, and kept it until it hibernated a second later. It
   now does after 100 ms.
 - The VM keeps a receive buffer for each socket, 9 KB. A WebSocket's is 1 KB.
 - The state of a `Corundum::Holder` outlives its handle, as the BEAM can't collect it: each broadcast left its
   payload, each record an action loaded stayed. `Holder.sweep` forgets what the process no longer refers
-  to, between events, once there's as much of it as of what stays, and at each heartbeat (20-60 µs).
+  to, between events, once there's as much of it as of what stays, and once 3 s after an event (20-60 µs).
 
 **The server** is Bandit; before, it was our own. Requests/s, the best of four alternated runs of 2 s each
 (load average 10-17; the two servers' ranges overlap), and the slowest 1% over all four:

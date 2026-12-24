@@ -1,7 +1,8 @@
 # Corundum: shared, changing state behind a handle (see Corundum::Holder). A
 # WebSocket's process has a server of its own, so its heartbeat is that one
 # connection's; a request that won't become a WebSocket needs none. Unless the
-# app has a `beat` or `transmit` of its own, no Ruby runs for it.
+# app has a `beat` or `transmit` of its own, no Ruby runs for it, and one process
+# sends them for all (Corundum.Native.Heartbeat).
 require "corundum/holder"
 
 module ActionCable
