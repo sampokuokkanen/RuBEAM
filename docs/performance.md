@@ -89,12 +89,16 @@ server (Rails' `async` adapter reaches no further), the clients on the same mach
 | one broadcast reaches everyone, ms | 1,000 | 19.3 | 33.4 | 32.0 |
 | | 5,000 | 55-57 | 109.1 | 114.9 |
 | actions called and answered, 50 clients, /s | 1,000 | 49,944 | 18,103 | 17,765 |
-| memory for an idle connection, KB | 5,000 | 18.6-21.3 | 24.4 | 27.3 |
-| memory before the first one, MB | | 230 | 36 | 79 |
+| memory for an idle connection, KB | 5,000 | 18.3-21.3 | 22.8-24.4 | 25.5-27.3 |
+| memory of the server, MB | 1 | 226-230 | 44-45 | 90 |
+| | 5,000 | 319-321 | 156 | 214-219 |
+| the same after all of the above | 5,000 | 432-434 | 316-317 | 340-364 |
 | idle, % of a core | 1,000 | 13.5 | 1.3 | 1.3 |
 | | 5,000 | 33-47 | 3.3 | 3.2 |
 
-(Corundum at 5,000: three runs. At 1,000 its connections fit in memory the boot has left free.)
+(Corundum at 5,000: three runs, and two for the server's memory. At 1,000 its connections fit in memory the
+boot has left free.) It has all of the program loaded from the start; CRuby loads what the app has used, and
+this one uses little of Rails.
 
 Corundum uses more than one core for that; a process of CRuby can't. **Idle connections cost it more CPU**: a
 heartbeat wakes each process every 3 s, where Rails has one thread go through all. No Ruby runs for a

@@ -66,12 +66,19 @@ mb = fn -> {o, 0} = System.cmd("ps", ["-Ao", "pid=,ppid=,rss="]); rows = for(l <
 get = fn path -> {:ok, s} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]); :gen_tcp.send(s, "GET #{path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"); {:ok, _} = :gen_tcp.recv(s, 0, 60_000); :gen_tcp.close(s) end
 get.("/")
 main = self()
+ready = mb.()
+# (CRuby loads most of Rails for the first connection, Corundum at boot: what a
+# connection takes is counted from when one is open)
+one = spawn_link(fn -> Client.start(port, main) end)
+wait.(wait, :on, 1)
+Process.sleep(1500)
 before = mb.()
 t0 = now.()
-pids = Enum.chunk_every(1..n, 50) |> Enum.flat_map(fn c -> ps = for(_ <- c, do: spawn_link(fn -> Client.start(port, main) end)); wait.(wait, :on, length(c)); ps end)
+pids = [one | Enum.chunk_every(2..n, 50) |> Enum.flat_map(fn c -> ps = for(_ <- c, do: spawn_link(fn -> Client.start(port, main) end)); wait.(wait, :on, length(c)); ps end)]
 IO.puts("  #{n} connections: opened and subscribed #{round(n * 1.0e6 / (now.() - t0))}/s")
 Process.sleep(5000)
-IO.puts("  idle: #{round(mb.() - before)} MB more, #{Float.round((mb.() - before) * 1024 / n, 1)} KB each (#{round(before)} MB before)")
+all = mb.()
+IO.puts("  memory: #{round(ready)} MB when ready, #{round(before)} with one connection, #{round(all)} with #{n} (#{Float.round((all - before) * 1024 / (n - 1), 1)} KB each)")
 cpu = fn -> {o, 0} = System.cmd("ps", ["-Ao", "pid=,ppid=,time="])
   for l <- String.split(o, "\n", trim: true), [i, pp, t] = String.split(l), i == "#{pid}" or pp == "#{pid}", reduce: 0.0 do
     a -> a + (t |> String.split(":") |> Enum.reduce(0.0, fn x, s -> s * 60 + elem(Float.parse(x), 0) end))
@@ -86,4 +93,6 @@ IO.puts("  #{many} broadcasts in a row: #{round(best)} messages/s delivered")
 some = Enum.take(pids, 50); k = 300
 best = for _ <- 1..3 do t = now.(); for(p <- some, do: send(p, {:trips, k})); wait.(wait, :trips_done, 50); 50 * k * 1.0e6 / (now.() - t) end |> Enum.max()
 IO.puts("  50 clients calling an action and waiting for its answer: #{round(best)}/s")
+Process.sleep(4000)
+IO.puts("  memory after all that: #{round(mb.())} MB")
 System.halt(0)
