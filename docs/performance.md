@@ -243,6 +243,17 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   around each bind, Ruby quotes the values. `Post.all.to_sql` 68 → 47 µs, `where("x = ?", v)` run for one
   row 274 → 227 µs (CRuby 157, with YJIT 117; load average 13-26).
 
+- **A relation's SQL kept by its shape.** `Post.where(author_id: 3).order(:id).limit(2)` differs from one
+  run to the next in 3 and 2 only. `Corundum::Native::Shape` walks the relation's values, takes out what
+  is sent as a bind and looks the rest up: a hit gives the SQL and its values, and no Arel tree is built
+  (`shims/patches/active_record/relation.after.rb`). It works for scopes, associations and queries inside
+  gems, whatever built them. Rails builds each shape's first query, and it's kept only if every value
+  taken out is one bind of its SQL, so `nil` (`IS NULL`), a value too big for its column and the like
+  stay with Rails. So do `select`, `group`, `from`, arrays (`IN`), eager loading, and joins of an
+  association that has a scope. `where.order.limit` run for one row 176 → 143 µs, `.first` 188 → 152,
+  `where("x = ?", v)` 243 → 216 (CRuby 90, 91 and 159; load average 6). Building the chain is 45 of the
+  143 µs that are left.
+
 - **JSON of core values natively.** A JSON column's Hash was copied by `as_json` and again by `jsonify`
   before it was written, 4.2 µs for two short strings. A value that is all Hashes, Arrays, Strings,
   numbers, booleans and nil is checked, written and escaped in one call

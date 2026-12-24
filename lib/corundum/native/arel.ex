@@ -241,6 +241,9 @@ defmodule Corundum.Native.Arel do
   # a value given with SQL (the visitor's `new_bind`). An object is a bind only
   # if it's surely no Arel node.
   @values ~w(ActiveSupport::TimeWithZone Time Date DateTime BigDecimal ActiveSupport::SafeBuffer)
+  @doc false
+  def values, do: @values
+
   defp bound([], st), do: {"NULL", st}
   defp bound(l, st) when is_list(l), do: l |> Enum.map_intersperse(:comma, & &1) |> Enum.reduce({[], st}, fn :comma, {acc, st} -> {[acc, ", "], st}; v, {acc, st} -> ({io, st} = scalar(v, st); {[acc, io], st}) end)
   defp bound(v, st), do: scalar(v, st)
@@ -340,7 +343,9 @@ defmodule Corundum.Native.Arel do
 
   # Table#name is `@name || @klass&.table_name`; ModelSchema#table_name is the
   # class's @table_name once it's computed (the first query computes it, in Ruby)
-  defp klass_table_name({:class, c}, %Obj{mod: mod}) do
+  def klass_table_name({:class, c}, %Obj{mod: mod}), do: klass_table_name({:class, c}, mod)
+
+  def klass_table_name({:class, c}, mod) when is_atom(mod) do
     main = mod |> Module.split() |> Enum.drop(-1) |> Module.concat()
 
     case :persistent_term.get({:corundum_civar, main, c, :"@table_name"}, nil) do
@@ -349,5 +354,5 @@ defmodule Corundum.Native.Arel do
     end
   end
 
-  defp klass_table_name(_, _), do: fallback()
+  def klass_table_name(_, _), do: fallback()
 end
