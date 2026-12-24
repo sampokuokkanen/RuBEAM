@@ -747,6 +747,16 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 Types for parameters and method results, so that more ivars type.
 
+Measured and not worth doing (December 2026, load average 2–4):
+
+- **Typing more receivers of mutating names.** A call by a name some class mutates through, on a
+  core receiver the compiler can't type (a method's result, a local), goes through
+  `RT.obj_value_mcall`: about 12 ns more a call than the plain path, and `/posts` makes ~140 of
+  them that change nothing (another ~45 really mutate). Tuples between compiled methods cost
+  2–4 ns a call. Together about 2–3 µs of a 490 µs request.
+- **Inlining holder ivar reads.** `Holder.miss` → `state_of` is ~34 ns, an inlined
+  `:erlang.get` and match ~30: the dictionary lookup is the cost. `/posts` reads ~350, so ~1.3 µs.
+
 ## Small benchmarks against YJIT
 
 `bench/run.sh` (needs `hyperfine`). Apple M1 Pro, OTP 28 with JIT, Ruby 4.0.10. Every benchmark
