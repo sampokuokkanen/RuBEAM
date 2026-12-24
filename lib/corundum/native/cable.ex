@@ -38,7 +38,7 @@ defmodule Corundum.Native.Cable do
   def stop(pid), do: Supervisor.stop(pid)
 
   @doc "This process runs a request that may become a WebSocket."
-  def upgrading, do: PD.put(@key, %{handler: nil, protocol: nil, open: false, out: [], jobs: :queue.new(), busy: false, close: nil, streams: %{}, timers: %{}})
+  def upgrading, do: PD.put(@key, %{handler: nil, protocol: nil, open: false, out: [], jobs: :queue.new(), busy: false, close: nil, kept: 0, streams: %{}, timers: %{}})
 
   @doc "What `accept` was given while the request ran: the WebSocket's protocol, or :no"
   def accepted do
@@ -137,6 +137,7 @@ defmodule Corundum.Native.Cable do
   @impl WebSock
   def init(_) do
     Registry.register(@registry, @everyone, nil)
+    small_buffer()
     st = PD.get(@key)
     for {ref, {ms, _}} <- st.timers, do: Process.send_after(self(), {__MODULE__, :timer, ref}, ms)
     PD.put(@key, %{st | open: true})
@@ -144,13 +145,22 @@ defmodule Corundum.Native.Cable do
     reply()
   end
 
+  # The VM keeps a receive buffer for each socket it waits on: 9 KB, two thirds of
+  # what the rest of a quiet connection takes. What a browser sends is small, and
+  # a bigger message comes in more pieces.
+  defp small_buffer do
+    {:links, links} = Process.info(self(), :links)
+    for port <- links, is_port(port), do: :inet.setopts(port, buffer: 1024)
+  end
+
   @impl WebSock
-  def handle_in({data, opcode: _}, _), do: (event("message", [data]); reply())
+  def handle_in({data, opcode: _}, _), do: (event("message", [data]); tidy(2); reply())
 
   @impl WebSock
   def handle_info(msg, _) do
     heard(msg)
     waiting(@batch)
+    tidy(2)
     reply()
   end
 
@@ -191,11 +201,24 @@ defmodule Corundum.Native.Cable do
   defp heard({__MODULE__, :timer, ref}) do
     with {ms, task} <- PD.get(@key).timers[ref] do
       Process.send_after(self(), {__MODULE__, :timer, ref}, ms)
+      tidy(1)
       if task == :ping, do: push("text", ~s({"type":"ping","message":#{System.os_time(:second)}})), else: run(task, [])
     end
   end
 
   defp heard(_), do: :ok
+
+  # What events leave behind (each broadcast's payload, the records an action
+  # loaded: Corundum.Holder.sweep) goes once there's as much of it as of what
+  # stays, and at the next heartbeat, so a quiet connection keeps none.
+  defp tidy(times) do
+    st = PD.get(@key)
+
+    if length(:erlang.get_keys()) > st.kept * times + (times - 1) * 32 do
+      Corundum.Holder.sweep()
+      PD.put(@key, %{PD.get(@key) | kept: length(:erlang.get_keys())})
+    end
+  end
 
   defp reply do
     %{out: out, close: close} = st = PD.get(@key)

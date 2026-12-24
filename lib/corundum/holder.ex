@@ -249,6 +249,50 @@ defmodule Corundum.Holder do
   defp collect(t, seen) when is_tuple(t), do: t |> Tuple.to_list() |> Enum.reduce(seen, &collect/2)
   defp collect(_, seen), do: seen
 
+  # --- a process that lives on ---------------------------------------------
+  @doc """
+  Forget the state of every holder nothing in this process refers to. The BEAM
+  collects a handle, not the state kept under it: a request's ends with its
+  process, but a WebSocket's process would keep every record it ever loaded.
+  Only for when no Ruby is running, as what the stack refers to isn't seen:
+  the roots are the process dictionary's other entries.
+
+  Any reference met counts as a holder's, so an id kept on its own keeps its state.
+  """
+  def sweep do
+    {holders, roots} = Enum.split_with(:erlang.get(), &match?({{:corundum_holder, _}, _}, &1))
+    held = for {{_, id}, st} <- holders, into: %{}, do: {id, st}
+    dead = mark(roots, held)
+    for id <- Map.keys(dead), do: PD.delete({:corundum_holder, id})
+    map_size(dead)
+  end
+
+  # `left`: the holders not met yet. (Each is walked once: its state is taken out
+  # of the map as it's met.)
+  defp mark([h | t], left), do: mark(t, mark(h, left))
+
+  defp mark(ref, left) when is_reference(ref) do
+    case left do
+      %{^ref => st} -> mark(st, Map.delete(left, ref))
+      _ -> left
+    end
+  end
+
+  # (a program's class table, in a block's environment: no state of this process)
+  defp mark(%{classes: _, main: _}, left), do: left
+  defp mark(%{} = m, left), do: :maps.fold(fn k, v, left -> mark(v, mark(k, left)) end, left, m)
+  defp mark(t, left) when is_tuple(t), do: mark_tuple(t, tuple_size(t), left)
+
+  defp mark(f, left) when is_function(f) do
+    {:env, env} = :erlang.fun_info(f, :env)
+    mark(env, left)
+  end
+
+  defp mark(_, left), do: left
+
+  defp mark_tuple(_, 0, left), do: left
+  defp mark_tuple(t, i, left), do: mark_tuple(t, i - 1, mark(:erlang.element(i, t), left))
+
   # --- code generation -----------------------------------------------------
   @doc "Is the program being compiled one with holder classes?"
   def mode, do: PD.get(:corundum_holders, false)

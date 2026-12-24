@@ -33,9 +33,10 @@ defmodule Corundum.Native.Server do
       startup_log: false,
       # (Rack::Deflater's to do, as under Puma)
       http_options: [compress: false],
-      # (a connection quiet for a second gives back the memory it isn't using:
-      # an idle WebSocket is 140 KB without that)
-      thousand_island_options: [transport_options: [backlog: 1024], genserver_options: [hibernate_after: 1000]]
+      # (a connection quiet for this long gives back the memory it isn't using. An
+      # idle WebSocket's process is 14 KB so, and up to 90 between a heartbeat and
+      # then: at 1000 ms that was a third of the time)
+      thousand_island_options: [transport_options: [backlog: 1024], genserver_options: [hibernate_after: 100]]
     ]
 
     cable = Cable.start()
