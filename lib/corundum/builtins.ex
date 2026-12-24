@@ -2338,8 +2338,18 @@ defmodule Corundum.Builtins do
   defp string(s, n__m, _n, [o], _, _) when n__m in [:"[]", :slice] and is_binary(o),
     do: if(String.contains?(s, o), do: o, else: nil)
 
-  defp string(s, :sub, _, [p, r], _, _) when is_binary(p), do: String.replace(s, p, r, global: false)
-  defp string(s, :gsub, _, [p, r], _, _) when is_binary(p), do: String.replace(s, p, r)
+  # a String pattern: with a block, a Hash or a backslash (`\\0`) in the
+  # replacement, as the Regexp of it
+  defp string(s, op__m, op, [p | rest], blk, env)
+       when op__m in [:sub, :gsub] and is_binary(p) and ((rest == [] and blk != nil) or (rest != [] and tl(rest) == [])) do
+    plain? = match?([r] when is_binary(r), rest) and :binary.match(hd(rest), "\\") == :nomatch
+
+    cond do
+      plain? -> String.replace(s, p, hd(rest), global: op__m == :gsub)
+      p != "" and :binary.match(s, p) == :nomatch -> s
+      true -> Corundum.Regexp.str(s, op, [{:regex, Corundum.Regexp.escape(p), ""} | rest], if(rest == [], do: blk), env)
+    end
+  end
   defp string(s, :tr, _, [from, to], _, _), do: tr(s, from, to)
 
   # Ruby 4.1: `tr(hash)`, each character mapped by the hash (single-character keys)
