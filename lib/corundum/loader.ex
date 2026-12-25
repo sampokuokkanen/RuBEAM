@@ -42,6 +42,7 @@ defmodule Corundum.Loader do
     Process.put(:corundum_load_path, load_path)
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
+    stmts = Enum.reject(stmts, &is_map_key(&1, "__file"))
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
     # (for loaded?: a shim has no path)
@@ -266,9 +267,13 @@ defmodule Corundum.Loader do
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
-      expand_file(stmts, path, load_path, MapSet.put(seen, path))
+      {stmts, seen} = expand_file(stmts, path, load_path, MapSet.put(seen, path))
+      # (where the file starts and ends, with what it requires, while autoloads are placed: see move)
+      {[file_mark(:from, path) | stmts] ++ [file_mark(:to, path)], seen}
     end
   end
+
+  defp file_mark(which, path), do: %{"type" => "nil_node", "line" => 1, "__file" => {which, path}}
 
   # `return unless defined?(Puma::Server)` at the top of a file: decided when the
   # lines before it have loaded
@@ -427,9 +432,44 @@ defmodule Corundum.Loader do
   # what a file uses, looked at again after loading some of it: `A::B::C` is
   # found once the file of A has declared where B::C is
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{:uses, uses, pos} | forced]) do
-    case load_deps(uses, decls, pos, file, load_path, seen, elem(mentioned, 1)) do
+    case load_deps(uses, decls, pos, file, load_path, seen, elem(mentioned, 1), stmts) do
       [] -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
       deps -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, deps ++ [{:uses, uses, pos} | forced])
+    end
+  end
+
+  # A file used here that a `require` further down loaded (jbuilder's `require
+  # "action_dispatch/http/mime_type"`, after request.rb): Ruby would autoload it
+  # here, and that require would find it loaded. It moves up, with what it requires
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{:move, path, at} | forced]) do
+    case extents(stmts)[path] do
+      {s, e} when s >= at ->
+        n = e - s + 1
+        {before, rest} = Enum.split(stmts, at)
+        {between, rest} = Enum.split(rest, s - at)
+        {moved, rest} = Enum.split(rest, n)
+        Process.delete(:corundum_extents)
+
+        to = fn
+          i when i < at or i > e -> i
+          i when i >= s -> at + i - s
+          i -> i + n
+        end
+
+        # (an end is the position after)
+        past = fn i -> if i <= at or i > e + 1, do: i, else: to.(i - 1) + 1 end
+        decls = Enum.map(decls, fn {i, c, p} -> {to.(i), c, p} end)
+        ends = Map.new(ends, fn {k, i} -> {to.(k), past.(i)} end)
+        forced = Enum.map(forced, fn
+          {:uses, uses, i} -> {:uses, uses, to.(i)}
+          {:move, p, i} -> {:move, p, to.(i)}
+          {{i, c, p}, pos} -> {{to.(i), c, p}, to.(pos)}
+        end)
+
+        autoload_fix(before ++ moved ++ between ++ rest, decls, ends, file, load_path, seen, mentioned, statement_uses(moved, at) ++ forced)
+
+      _ ->
+        autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
     end
   end
 
@@ -458,6 +498,7 @@ defmodule Corundum.Loader do
 
   defp splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, {idx, _const, name}, path, at, forced?) do
     seen0 = seen
+    Process.delete(:corundum_extents)
 
     {loaded, seen} =
       case path do
@@ -486,6 +527,7 @@ defmodule Corundum.Loader do
       Enum.map(forced, fn
         # (right before the file that uses it: after what was just put there)
         {:uses, uses, pos} -> {:uses, uses, if(pos >= at, do: pos + n, else: pos)}
+        {:move, p, pos} -> {:move, p, if(pos >= at, do: pos + n, else: pos)}
         {{i, c, p}, pos} -> {{if(i >= at, do: i + n, else: i), c, p}, if(pos > at, do: pos + n, else: pos)}
       end)
 
@@ -619,7 +661,7 @@ defmodule Corundum.Loader do
   defp const_prefixes("::" <> name), do: const_prefixes(name)
   defp const_prefixes(name), do: name |> String.split("::") |> Enum.scan(&(&2 <> "::" <> &1))
 
-  defp load_deps(uses, decls, at, file, load_path, seen, anc) do
+  defp load_deps(uses, decls, at, file, load_path, seen, anc, stmts) do
     for {i, c, p} = d <- decls,
         # `autoload :Mime, "action_dispatch/http/mime_type"` at the top level
         # needs no module around it, so it may even be declared further down
@@ -628,8 +670,36 @@ defmodule Corundum.Loader do
         i < at or top?,
         owners = Process.get({:corundum_autoload_in, c, p}, [""]),
         Enum.any?(Map.get(uses, c, []), fn {prefix, lex} -> Enum.any?(owners, &means?(&1, prefix, lex, anc)) end),
-        dpath = cached_resolve(p, file, load_path), dpath != nil, not MapSet.member?(seen, seen_key(dpath, p)),
-        do: {d, at}
+        dpath = cached_resolve(p, file, load_path), dpath != nil,
+        # (`<- […]`: a false on its own would leave the declaration out)
+        loaded? <- [MapSet.member?(seen, seen_key(dpath, p))],
+        not loaded? or loaded_after?(stmts, dpath, at) do
+      if loaded?, do: {:move, dpath, at}, else: {d, at}
+    end
+  end
+
+  defp loaded_after?(stmts, path, at) do
+    case extents(stmts) do
+      %{^path => {s, _}} -> s >= at
+      _ -> false
+    end
+  end
+
+  # path -> {first, last} position of what its require loaded (kept until files move)
+  defp extents(stmts) do
+    with nil <- Process.get(:corundum_extents) do
+      ext =
+        stmts
+        |> Enum.with_index()
+        |> Enum.reduce(%{}, fn
+          {%{"__file" => {:from, path}}, i}, acc -> Map.put(acc, path, {i, i})
+          {%{"__file" => {:to, path}}, i}, acc -> Map.update!(acc, path, &{elem(&1, 0), i})
+          _, acc -> acc
+        end)
+
+      Process.put(:corundum_extents, ext)
+      ext
+    end
   end
 
   # constants named by code run as the file loads: not method bodies, lambdas
