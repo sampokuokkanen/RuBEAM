@@ -584,8 +584,8 @@ defmodule RuBEAM.Builtins do
   def mutate(%Obj{} = o, :instance_variable_set, _, [n, v], _, _), do: {v, RuBEAM.Holder.put(o, String.to_atom(const_str(n)), v)}
 
   def mutate(%Obj{} = o, :remove_instance_variable, _, [n], _, _) do
-    k = String.to_atom(const_str(n))
-    if not RuBEAM.Holder.key?(o.ivars, k), do: err("NameError", "instance variable #{k} not defined for #{o.class}")
+    k = Values.existing_atom(const_str(n))
+    if k == nil or not RuBEAM.Holder.key?(o.ivars, k), do: err("NameError", "instance variable #{const_str(n)} not defined for #{o.class}")
     {RuBEAM.Holder.get(o.ivars, k), RuBEAM.Holder.drop(o, k)}
   end
 
@@ -1402,10 +1402,14 @@ defmodule RuBEAM.Builtins do
 
   # a class's own instance variables
   defp klass(c, :instance_variable_set, _, [n, v], nil, env), do: RuBEAM.Runtime.set_civar(env.program.main, {:class, c}, String.to_atom(const_str(n)), v)
-  defp klass(c, :instance_variable_get, _, [n], nil, env), do: RuBEAM.Runtime.civar(env.program.main, {:class, c}, String.to_atom(const_str(n)))
+  defp klass(c, :instance_variable_get, _, [n], nil, env) do
+    if k = Values.existing_atom(const_str(n)), do: RuBEAM.Runtime.civar(env.program.main, {:class, c}, k)
+  end
 
-  defp klass(c, :instance_variable_defined?, _, [n], nil, env),
-    do: :persistent_term.get({:rubeam_civar, env.program.main, c, String.to_atom(const_str(n))}, :__undef) != :__undef
+  defp klass(c, :instance_variable_defined?, _, [n], nil, env) do
+    k = Values.existing_atom(const_str(n))
+    k != nil and :persistent_term.get({:rubeam_civar, env.program.main, c, k}, :__undef) != :__undef
+  end
 
   # an object without initialize
   defp klass(c, :allocate, _, [], nil, env) when is_map_key(env.program.classes, c) do
@@ -3504,8 +3508,9 @@ defmodule RuBEAM.Builtins do
     do: {:hash, Enum.map(iv, fn {k, v} -> {{:sym, String.trim_leading(Atom.to_string(k), "@")}, v} end)}
 
   defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> RuBEAM.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
-  defp obj(%Obj{ivars: iv}, :instance_variable_get, _, [n], _, _), do: RuBEAM.Holder.get(iv, String.to_atom(const_str(n)))
-  defp obj(%Obj{ivars: iv}, :instance_variable_defined?, _, [n], _, _), do: RuBEAM.Holder.key?(iv, String.to_atom(const_str(n)))
+  # (a name with no atom was never set: asking makes none)
+  defp obj(%Obj{ivars: iv}, :instance_variable_get, _, [n], _, _), do: (k = Values.existing_atom(const_str(n))) && RuBEAM.Holder.get(iv, k)
+  defp obj(%Obj{ivars: iv}, :instance_variable_defined?, _, [n], _, _), do: (k = Values.existing_atom(const_str(n))) != nil and RuBEAM.Holder.key?(iv, k)
 
   # Module.new / Class.new without a constant: anonymous
   defp obj(%Obj{class: c}, :name, _, [], _, _) when c in ["Module", "Class"], do: nil

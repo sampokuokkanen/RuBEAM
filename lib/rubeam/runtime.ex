@@ -114,7 +114,8 @@ defmodule RuBEAM.Runtime do
 
       _ ->
         found = find.()
-        :erlang.put(k, {v, found})
+        # (a name from outside, in a process that lives: RuBEAM.MethodCache.keep?)
+        if not match?({:rubeam_resp, _, _}, k) or RuBEAM.MethodCache.keep?(elem(k, 2), found), do: :erlang.put(k, {v, found})
         found
     end
   end

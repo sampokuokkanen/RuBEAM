@@ -193,6 +193,17 @@ defmodule RuBEAM.Values do
   A table of the compiled program's that is rarely read, compressed: `{:z,
   binary}` (unz/1 reads it). An empty map stays as it is.
   """
+  @doc """
+  The atom for a name that has one, or nil. Atoms are never freed and the VM
+  stops at a million: a name from outside (`instance_variable_get(params[:x])`)
+  that matches nothing the program has must not make one.
+  """
+  def existing_atom(name) do
+    :erlang.binary_to_existing_atom(name)
+  rescue
+    ArgumentError -> nil
+  end
+
   def zterm(m) when m == %{}, do: m
   def zterm(t), do: {:z, :erlang.term_to_binary(t, compressed: 6)}
 
