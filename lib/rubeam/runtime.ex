@@ -85,10 +85,11 @@ defmodule RuBEAM.Runtime do
 
   def core_call(%Obj{mod: m} = r, _ma, name, args, blk, env) when m != nil, do: static_rest(env, r, name, args, nil, blk)
   # (`Process.clock_gettime(…)`: the builtin, unless a method was defined at run time)
-  def core_call({:class, _} = r, ma, name, args, blk, env) do
+  def core_call({:class, c} = r, ma, name, args, blk, env) do
     cond do
       is_map_key(:persistent_term.get({:rubeam_dyn_names, env.program.main}, %{}), name) -> call(env, r, name, args, nil, blk)
-      name in ["new", "__orig_new"] -> I.no_user_method(r, name, args, nil, blk, env)
+      # (or the class's own method_missing, after the builtins)
+      name in ["new", "__orig_new"] or I.class_method_missing?(c, env.program) -> I.no_user_method(r, name, args, nil, blk, env)
       true -> Builtins.call(r, ma, name, args, blk, env)
     end
   end
@@ -266,7 +267,9 @@ defmodule RuBEAM.Runtime do
   def obj_value_mcall(r, _fun, ma, _, [], nil, nil, pos, _mut?, _env) when is_list(r) and ma in [:size, :length], do: {length(r), r, outs(pos, [])}
   def obj_value_mcall(r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env) when is_list(r), do: {r == [], r, outs(pos, [])}
 
-  def obj_value_mcall(r, _fun, _ma, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj) or (is_tuple(r) and tuple_size(r) == 2 and elem(r, 0) == :class),
+  def obj_value_mcall({:class, _} = r, _fun, ma, name, args, kw, blk, pos, _mut?, env), do: class_mcall(env, r, ma, name, args, kw, blk, pos)
+
+  def obj_value_mcall(r, _fun, _ma, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj),
     do: mcall(env, r, name, args, kw, blk, pos)
 
   # (a core value: a method a core class got at run time, `Array.define_method(:none?)`,
@@ -516,33 +519,7 @@ defmodule RuBEAM.Runtime do
   def mcall(_env, %Obj{mod: m} = r, name, args, kw, blk, _pos) when m != nil,
     do: apply(m, String.to_atom("rb_" <> name), [r, args, kw, blk])
 
-  def mcall(env, {:class, c} = r, name, args, kw, blk, pos) do
-    # (what the lookup finds, cached as the function to call: RuBEAM.MethodCache)
-    found =
-      RuBEAM.MethodCache.method(env.program, {:mcall, c, name}, name, fn ->
-        case I.user_method(r, name, env.program, true) do
-          {:compiled, mod, fun, _} ->
-            # a singleton method's mutating entry (rs_x), or Module's instance
-            # method (`class Module; def module_parent`) called on a class
-            rs = String.to_atom("rs_" <> name)
-            if exported?(mod, rs), do: {:mut, mod, rs}, else: {:plain, mod, fun}
-
-          # (none, private ones included: Interpreter.call would find none either)
-          nil ->
-            :none
-
-          _ ->
-            :call
-        end
-      end)
-
-    case found do
-      {:mut, mod, f} -> apply(mod, f, [r, args, kw, blk])
-      {:plain, mod, f} -> {apply(mod, f, [r, args, kw, blk]), r, outs(pos, args)}
-      :none -> {I.no_user_method(r, name, args, kw, blk, env), r, outs(pos, args)}
-      _ -> {call(env, r, name, args, kw, blk), r, outs(pos, args)}
-    end
-  end
+  def mcall(env, {:class, _} = r, name, args, kw, blk, pos), do: class_mcall(env, r, nil, name, args, kw, blk, pos)
 
   # `file.read(n, buffer)` fills the buffer. (The position is in the table when
   # StringIO is loaded, whose `read` does; Builtins raises otherwise)
@@ -568,6 +545,57 @@ defmodule RuBEAM.Runtime do
 
   def mcall(env, r, name, args, kw, blk, pos),
     do: {call(env, r, name, args, kw, blk), r, outs(pos, args)}
+
+  defp class_mcall(env, {:class, c} = r, ma, name, args, kw, blk, pos) do
+    # (what the lookup finds, cached as the function to call: RuBEAM.MethodCache)
+    found =
+      RuBEAM.MethodCache.method(env.program, {:mcall, c, ma || name}, name, fn ->
+        case I.user_method(r, name, env.program, true) do
+          {:compiled, mod, fun, _} ->
+            # a singleton method's mutating entry (rs_x), or Module's instance
+            # method (`class Module; def module_parent`) called on a class
+            rs = String.to_atom("rs_" <> name)
+            if exported?(mod, rs), do: {:mut, mod, rs}, else: {:plain, mod, fun}
+
+          # (none, private ones included: Interpreter.call would find none either)
+          nil when name == "new" ->
+            if mod = I.compiled_class(c, env), do: {:new, mod}, else: :none
+
+          # (:builtin: nor has the class a method_missing, so there's no need to
+          # look again each time: `klass.name` 314 -> 150 ns)
+          nil ->
+            if ma != nil and name not in ["new", "__orig_new", "method_missing"] and not I.class_method_missing?(c, env.program), do: :builtin, else: :none
+
+          _ ->
+            :call
+        end
+      end)
+
+    case found do
+      {:mut, mod, f} -> apply(mod, f, [r, args, kw, blk])
+      {:plain, mod, f} -> {apply(mod, f, [r, args, kw, blk]), r, outs(pos, args)}
+      {:new, mod} -> {apply(mod, :__new__, [args, kw, blk]), r, outs(pos, args)}
+      :builtin -> {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
+      :none -> {I.no_user_method(r, name, args, kw, blk, env), r, outs(pos, args)}
+      _ -> {call(env, r, name, args, kw, blk), r, outs(pos, args)}
+    end
+  end
+
+  @doc """
+  obj_value_mcall for a name some core class has a compiled method of
+  (ActiveSupport's `String#first`): on an Array it's still the builtin, reached
+  as directly as a name none has (`xs.first` 174 -> 82 ns)
+  """
+  def ext_name_mcall(%Obj{mod: m} = r, fun, _ma, _name, args, kw, blk, _pos, _mut?, _env) when m != nil, do: apply(m, fun, [r, args, kw, blk])
+  def ext_name_mcall({:class, _} = r, _fun, ma, name, args, kw, blk, pos, _mut?, env), do: class_mcall(env, r, ma, name, args, kw, blk, pos)
+  def ext_name_mcall({:io, _} = r, _fun, _ma, name, args, kw, blk, pos, _mut?, env), do: mcall(env, r, name, args, kw, blk, pos)
+
+  def ext_name_mcall(r, fun, ma, name, args, kw, blk, pos, mut?, env) do
+    case ext(env, r, name) do
+      nil -> obj_value_mcall(r, fun, ma, name, args, kw, blk, pos, mut?, env)
+      {mod, plain, mut} -> ext_mcall(env, mod, plain, mut, r, name, args, kw, blk, outs(pos, args))
+    end
+  end
 
   @doc "mcall for a name Object has too (see obj_core_call)"
   def mcall_core(env, %Obj{mod: m} = r, name, args, kw, blk, pos) when m != nil do
