@@ -43,8 +43,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   count.
 - A program that runs from the cache needs its files there until it ends ([modules load when they're first
   called](compiler.md#the-compile-cache)).
-- An association's `extend:` methods aren't there (`has_many :posts, extend: Totals`): calling one raises
-  NoMethodError. Make them class methods or scopes of the model.
+- An association's own methods (`has_many :posts do … end`, or `extend: Totals`) work when the modules are
+  named in the `has_many`, and are the proxy's (`room.posts.total`), not those of a relation made from it
+  (`room.posts.where(…).total`). A block with parameters isn't supported.
 - An association added to a class that already has subclasses raises when it's used (`undefined method
   '__class_attr__reflections_owner'`). Declare it in the class's first body.
 - bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.

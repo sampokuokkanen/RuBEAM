@@ -9,6 +9,22 @@ module ActiveRecord
     class CollectionProxy
       RUBEAM_DELEGATED = %i[_annotate! _eager_load! _extending! _fallback_order! _group! _having! _in_order_of! _includes! _joins! _left_outer_joins! _optimizer_hints! _order! _preload! _references! _regroup! _reorder! _reselect! _select! _unscope! _where! _with! _with_recursive! all and and! annotate annotate! annotate_values annotate_values= arel construct_join_dependency create_with create_with! create_with_value create_with_value= distinct distinct! distinct_on distinct_on! distinct_on_values distinct_on_values= distinct_value distinct_value= eager_load eager_load! eager_load_values eager_load_values= effective_order_values except excluding excluding! extending extending! extending_values extending_values= extensions extract_associated fallback_order fallback_order! fallback_order_values fallback_order_values= from from! from_clause from_clause= group group! group_values group_values= having having! having_clause having_clause= in_order_of includes includes! includes_values includes_values= invert_where invert_where! joins joins! joins_values joins_values= left_joins left_outer_joins left_outer_joins! left_outer_joins_values left_outer_joins_values= limit limit! limit_value limit_value= load_async lock lock! lock_value lock_value= merge merge! none none! null_relation? offset offset! offset_value offset_value= only optimizer_hints optimizer_hints! optimizer_hints_values optimizer_hints_values= or or! order order! order_values order_values= preload preload! preload_values preload_values= readonly readonly! readonly_value readonly_value= references references! references_values references_values= regroup regroup! reorder reorder! reordering_value reordering_value= reselect reselect! reverse_order reverse_order! reverse_order_value reverse_order_value= rewhere scoping select_values select_values= skip_preloading! skip_query_cache! skip_query_cache_value skip_query_cache_value= spawn strict_loading strict_loading! strict_loading_value strict_loading_value= structurally_compatible? table_name_qualified_unscope_values uniq! unscope unscope! unscope_values unscope_values= values values_for_merge where where! where_clause where_clause= with with! with_recursive with_recursive! with_recursive_value with_recursive_value= with_values with_values= without].freeze
 
+      class << self
+        # an association with methods of its own has a proxy class of its own
+        # (RuBEAM.AssociationMethods)
+        def rubeam_extended(model, name, proxy)
+          @rubeam_proxies = (@rubeam_proxies || {}).merge([model.name, name] => proxy).freeze
+        end
+
+        def create(klass, association)
+          if @rubeam_proxies
+            reflection = association.reflection
+            own = @rubeam_proxies[[reflection.active_record.name, reflection.name]]
+          end
+          (own || self).new(klass, association)
+        end
+      end
+
       def _annotate!(...) = scope._annotate!(...)
       def _eager_load!(...) = scope._eager_load!(...)
       def _extending!(...) = scope._extending!(...)

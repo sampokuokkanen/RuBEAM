@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/sampokuokkanen/RuBEAM/actions/workflows/ci.yml/badge.svg)](https://github.com/sampokuokkanen/RuBEAM/actions/workflows/ci.yml)
 
-RuBEAM (Ruby on BEAM): Ruby syntax, immutable semantics, compiled to the BEAM.
+RuBEAM (Ruby on BEAM): Ruby syntax, value semantics, compiled to the BEAM.
 
 ```ruby
 a = [1]
