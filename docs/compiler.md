@@ -134,7 +134,10 @@ from their callers, so that `Type::Integer#deserialize(value)` can see what `val
 - `alias`/`alias_method`, `undef`, `private :name`, `module X; end unless defined?(X)`, and
   `unless 0.respond_to?(...)` backport guards are resolved statically.
 - Modules are compiler-only: the interpreter still rejects them.
-- A require that isn't on the load path is looked up like RubyGems does: the newest installed gem
+- A require that isn't on the load path is looked up as under Bundler when there's a `Gemfile.lock` (`BUNDLE_GEMFILE`'s,
+  or the nearest one from the current directory up): in the gems it names, at those versions, `git:` and `path:` ones
+  too (`Corundum.Gemfile`). A gem it doesn't name isn't there, and the error says so. Install them with CRuby's
+  `bundle install`. Without a lock it's looked up as RubyGems does: the newest installed gem
   (`GEM_PATH`, else `ruby -e 'puts Gem.path'`) whose `lib/` has the file. Requires inside class
   bodies, methods and `begin/rescue` load up front. `require "x" if RUBY_VERSION < "3.5"` and
   `require_relative "m" unless defined?(Rack::Multipart)` are decided at compile time. Requires

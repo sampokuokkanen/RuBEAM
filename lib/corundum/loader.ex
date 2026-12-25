@@ -165,7 +165,7 @@ defmodule Corundum.Loader do
               {[], seen}
 
             nil ->
-              raise Error, message: "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)"
+              raise Error, message: "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)#{Corundum.Gemfile.why(with_ext(name), glob_gem_file(with_ext(name)), gem_dirs())}"
 
             path ->
               expand_path(path, load_path, seen)
@@ -1117,8 +1117,9 @@ defmodule Corundum.Loader do
 
 
   # C-extension gems with no shim: as if not installed, so optional requires
-  # (`require "msgpack" rescue LoadError`) take their fallback
-  @c_extension_gems ~w(msgpack)
+  # (`require "msgpack" rescue LoadError`) take their fallback. So do gems that
+  # call C through ffi (argon2, which has_secure_password can use)
+  @c_extension_gems ~w(msgpack ffi fiddle)
 
   # the program's ERB templates, compiled with it (Corundum.Views)
   defp resolve("require", "corundum/views", _file, _load_path), do: :views
@@ -1242,26 +1243,46 @@ defmodule Corundum.Loader do
   # gem lookups served by the plain glob before the index is built
   @gem_globs_before_index 4
 
-  # like RubyGems' require: the newest installed gem whose lib/ has the file
+  # like Bundler's require with a Gemfile.lock, else like RubyGems': the newest
+  # installed gem whose lib/ has the file
   defp installed_gem_file(name) do
-    if String.starts_with?(name, ".") or Path.type(name) == :absolute do
-      nil
-    else
-      file = with_ext(name)
-      # globbing every gem's lib/ for one name costs 0.15s with a few hundred
-      # gems installed, so the first few requires go that way: a program that
-      # needs one or two gem files shouldn't pay for the whole index
-      n = Process.get(:corundum_gem_lookups, 0)
-      Process.put(:corundum_gem_lookups, n + 1)
+    locked = Corundum.Gemfile.libs(gem_dirs())
+    file = with_ext(name)
 
-      if n < @gem_globs_before_index do
-        glob_gem_file(file)
-      else
-        case gem_index() do
-          # no gems to index (`Path.wildcard` couldn't walk them): glob each time
-          nil -> glob_gem_file(file)
-          index -> Map.get(index, file)
-        end
+    cond do
+      String.starts_with?(name, ".") or Path.type(name) == :absolute -> nil
+      # an application's Gemfile.lock says which gems there are
+      locked != nil -> Map.get(locked_index(locked), file)
+      true -> newest_gem_file(file)
+    end
+  end
+
+  defp locked_index(locked) do
+    with nil <- Process.get(:corundum_locked_index) do
+      index =
+        for({_, _, lib} when lib != nil <- locked, do: lib)
+        |> Task.async_stream(fn lib -> {lib, Path.wildcard(Path.join([lib, "**", "*.rb"]))} end, timeout: :infinity, ordered: true)
+        |> Enum.reduce(%{}, fn {:ok, {lib, files}}, acc -> Enum.reduce(files, acc, &Map.put_new(&2, Path.relative_to(&1, lib), &1)) end)
+
+      Process.put(:corundum_locked_index, index)
+      index
+    end
+  end
+
+  defp newest_gem_file(file) do
+    # globbing every gem's lib/ for one name costs 0.15s with a few hundred
+    # gems installed, so the first few requires go that way: a program that
+    # needs one or two gem files shouldn't pay for the whole index
+    n = Process.get(:corundum_gem_lookups, 0)
+    Process.put(:corundum_gem_lookups, n + 1)
+
+    if n < @gem_globs_before_index do
+      glob_gem_file(file)
+    else
+      case gem_index() do
+        # no gems to index (`Path.wildcard` couldn't walk them): glob each time
+        nil -> glob_gem_file(file)
+        index -> Map.get(index, file)
       end
     end
   end

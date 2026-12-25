@@ -53,9 +53,9 @@ defmodule Corundum.Cache do
     end
   end
 
-  @doc "Cache key of a program: its entry (file path or -e source) and load path"
+  @doc "Cache key of a program: its entry (file path or -e source), load path and Gemfile.lock"
   def key(entry, load_path) do
-    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), System.get_env("CORUNDUM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), Corundum.Gemfile.digest(), System.get_env("CORUNDUM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
   end
 
   defp short(term), do: :crypto.hash(:sha256, :erlang.term_to_binary(term)) |> Base.encode16(case: :lower) |> binary_part(0, 24)
