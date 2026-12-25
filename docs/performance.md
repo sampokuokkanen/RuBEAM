@@ -742,6 +742,11 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   subclasses, as `klass.primary_key` does, with `RT.call` left for classes made at run time.
   `sub.info` (a log line from a `LogSubscriber`) 3,943 → 3,670 ns; `PingController.action(:index)`
   303–310 → 296–303 µs, load average 4–6.
+- **Holder ivar reads, one call.** A compiled ivar read that misses the object's own map calls
+  `Holder.miss`, which now reads the process dictionary itself instead of through `state_of`:
+  34 → 31 ns a read (a fresh process with 300 other keys, load average 3–4). `/posts` makes ~350,
+  about 1 µs, too little for request timing to show (`/posts` 451–466 µs before, 449–459 after).
+  Inlining the whole read into compiled code was 30 ns, but made the bench app's code 1.6% bigger.
 
 ## Next
 
