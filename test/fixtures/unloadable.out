@@ -1,2 +1,4 @@
 "Images::Plain"
 Images::Fast requires the no_such_image_gem gem
+Images::Fast requires the no_such_image_gem gem
+"Images::Shelf::Fast"

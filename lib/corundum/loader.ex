@@ -1244,8 +1244,11 @@ defmodule Corundum.Loader do
         Process.put(key, nil)
 
         why =
-          case :file.read_file(path, [:raw]) do
-            {:ok, src} -> src |> Parser.parse_string!(path) |> body() |> Enum.find_value(&statement_error(&1, path, load_path))
+          # (what's compiled: a patch in the file's place may not need what the gem's does)
+          case with({nil, _} <- Corundum.Native.patch(path), do: :file.read_file(path, [:raw])) do
+            {ok, src} when ok == :ok or is_binary(ok) ->
+              if(ok == :ok, do: src, else: ok) |> Parser.parse_string!(path) |> body() |> Enum.find_value(&statement_error(&1, path, load_path))
+
             _ -> "cannot load such file -- #{path}"
           end
 
@@ -1292,30 +1295,65 @@ defmodule Corundum.Loader do
   defp raise_unloadable(stmts) do
     case Process.delete(:corundum_unloadable) do
       nil -> stmts
-      missing -> unloadable_reads(stmts, missing)
+      missing -> unloadable_reads(stmts, {missing, defined_names(stmts, "", MapSet.new())}, [])
     end
   end
 
-  defp unloadable_reads(%{"type" => t} = n, missing) when t in ["constant_path_node", "constant_read_node"] do
-    name = Corundum.Compiler.Namespaces.path_name(n)
+  # nest: the full names of the classes and modules around, innermost first. A
+  # bare `Fast` in `module Images` is Images::Fast, unless one nearer is defined.
+  defp unloadable_reads(%{"type" => "defined_node"} = n, _, _), do: n
 
-    case name && missing[String.trim_leading(name, "::")] do
-      nil -> Map.new(n, fn {k, v} -> {k, unloadable_reads(v, missing)} end)
-      why ->
-        l = n["line"]
-        %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => l,
-          "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
-            %{"type" => "constant_read_node", "name" => "LoadError", "line" => l}, %{"type" => "string_node", "unescaped" => why, "line" => l}]}}
+  defp unloadable_reads(%{"type" => t} = n, {missing, defined} = m, nest) when t in ["constant_path_node", "constant_read_node"] do
+    why =
+      case Corundum.Compiler.Namespaces.path_name(n) do
+        nil -> nil
+        "::" <> name -> missing[name]
+        name -> nest |> Enum.map(&(&1 <> "::" <> name)) |> Kernel.++([name]) |> Enum.find(&(is_map_key(missing, &1) or &1 in defined)) |> then(&missing[&1])
+      end
+
+    if why do
+      l = n["line"]
+      %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => l,
+        "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+          %{"type" => "constant_read_node", "name" => "LoadError", "line" => l}, %{"type" => "string_node", "unescaped" => why, "line" => l}]}}
+    else
+      Map.new(n, fn {k, v} -> {k, unloadable_reads(v, m, nest)} end)
     end
   end
 
   # (a definition's own name isn't a read of it)
-  defp unloadable_reads(%{"constant_path" => cp} = n, missing),
-    do: n |> Map.delete("constant_path") |> Map.new(fn {k, v} -> {k, unloadable_reads(v, missing)} end) |> Map.put("constant_path", cp)
+  defp unloadable_reads(%{"constant_path" => cp} = n, m, nest) do
+    inner = [definition_name(n, List.first(nest, "")) | nest]
+    Map.new(n, fn
+      {"constant_path", _} -> {"constant_path", cp}
+      {"body", b} -> {"body", unloadable_reads(b, m, inner)}
+      {k, v} -> {k, unloadable_reads(v, m, nest)}
+    end)
+  end
 
-  defp unloadable_reads(%{} = n, missing) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, unloadable_reads(v, missing)} end)
-  defp unloadable_reads(l, missing) when is_list(l), do: Enum.map(l, &unloadable_reads(&1, missing))
-  defp unloadable_reads(x, _), do: x
+  defp unloadable_reads(%{} = n, m, nest) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, unloadable_reads(v, m, nest)} end)
+  defp unloadable_reads(l, m, nest) when is_list(l), do: Enum.map(l, &unloadable_reads(&1, m, nest))
+  defp unloadable_reads(x, _, _), do: x
+
+  defp definition_name(n, outer) do
+    case Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"] do
+      "::" <> name -> name
+      name when outer == "" -> name
+      name -> outer <> "::" <> name
+    end
+  end
+
+  # the full names of the classes, modules and constants the program defines
+  defp defined_names(l, outer, acc) when is_list(l), do: Enum.reduce(l, acc, &defined_names(&1, outer, &2))
+
+  defp defined_names(%{"type" => t} = n, outer, acc) when t in ["class_node", "module_node"] do
+    name = definition_name(n, outer)
+    defined_names(n["body"], name, MapSet.put(acc, name))
+  end
+
+  defp defined_names(%{"type" => "statements_node", "body" => b}, outer, acc), do: defined_names(b, outer, acc)
+  defp defined_names(%{"type" => "constant_write_node", "name" => c}, outer, acc), do: MapSet.put(acc, if(outer == "", do: c, else: outer <> "::" <> c))
+  defp defined_names(_, _, acc), do: acc
 
   defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_VERSION"},
                              "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
