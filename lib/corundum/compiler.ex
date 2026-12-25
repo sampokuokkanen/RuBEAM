@@ -291,7 +291,8 @@ defmodule Corundum.Compiler do
                   {gen, m} = :timer.tc(fn -> generate(item, p) end)
                   # not loaded yet, which happens one module at a time
                   :erlang.put(:elixir_compiler_dest, {"", false})
-                  {us, {unit, beams}} = :timer.tc(fn -> compile_unit(m, file, p.last) end)
+                  # (what's missing is known by now: nothing will be run)
+                  {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p.last) end)
                   if System.get_env("CORUNDUM_TIME_MODS") && gen + us > 500_000,
                     do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
                   {:beams, unit, beams, if(keep? or dump != nil, do: m)}

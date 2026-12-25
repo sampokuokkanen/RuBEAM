@@ -292,10 +292,40 @@ defmodule Corundum.Parser do
           mlhs?(st.toks, 0) -> multi_assign(st)
           (toks = paren_mlhs(st.toks)) != nil -> multi_assign(%{st | toks: toks})
           setter_mlhs?(st.toks) -> setter_multi_assign(st)
-          true -> expr(st, 0)
+          true -> st |> expr(0) |> more_values(st.toks)
         end
     end
   end
+
+  # `a = 1, 2`, `x[i..j] = b, *c`: an array of the values
+  defp more_values({e, st}, toks) do
+    with true <- is?(st, :op, ","), {v, put} <- written(e) do
+      {vals, st} = rhs_list(skip1(st), [])
+      first = if splat_value?(toks, 0), do: v["elements"], else: [v]
+      {put.(node("array_node", v["line"], %{"elements" => first ++ vals})), st}
+    else
+      _ -> {e, st}
+    end
+  end
+
+  # `a = *b, 1`: is what follows the `=` a splat (and not `[*b]`)?
+  defp splat_value?([{:op, "=", _, _}, {:op, "*", _, _} | _], 0), do: true
+  defp splat_value?([{:op, "=", _, _} | _], 0), do: false
+  defp splat_value?([{:op, o, _, _} | rest], d) when o in ["[", "(", "{"], do: splat_value?(rest, d + 1)
+  defp splat_value?([{:op, o, _, _} | rest], d) when o in ["]", ")", "}"], do: splat_value?(rest, d - 1)
+  defp splat_value?([_ | rest], d), do: splat_value?(rest, d)
+  defp splat_value?([], _), do: false
+
+  defp written(%{"type" => t, "value" => v} = n) when t in ~w(local_variable_write_node instance_variable_write_node global_variable_write_node
+                                                              class_variable_write_node constant_write_node constant_path_write_node),
+       do: {v, &%{n | "value" => &1}}
+
+  defp written(%{"type" => "call_node", "name" => name, "arguments" => %{"arguments" => [_ | _] = args} = as} = n) when is_binary(name) do
+    if name == "[]=" or Regex.match?(~r/\w=$/u, name),
+      do: {List.last(args), &%{n | "arguments" => %{as | "arguments" => List.replace_at(args, -1, &1)}}}
+  end
+
+  defp written(_), do: nil
 
   # `opts[:weeks], partial = x.divmod(1)` / `self.a, b = ...`: an index or
   # attribute target first. Each such target gets a hidden local, assigned after.

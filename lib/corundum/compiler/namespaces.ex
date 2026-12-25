@@ -1307,6 +1307,10 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "nil_node"}, acc ->
           acc
 
+        # `CommandError::ERRORS = {…}`: a constant of a class named in this one
+        %{"type" => "constant_path_write_node"} = st, {inner, keep} ->
+          {inner ++ top(st, lex), keep}
+
         # constant visibility/deprecation: no effect on a closed program
         %{"type" => "call_node", "receiver" => nil, "name" => n}, acc when n in ~w(private_constant deprecate_constant public_constant) ->
           acc
@@ -1872,10 +1876,43 @@ defmodule Corundum.Compiler.Namespaces do
             [n]
         end
 
+      # `case RUBY_PLATFORM when /linux/, *[/darwin/] … else … end` around definitions
+      %{"type" => "case_node", "predicate" => %{"type" => "constant_read_node", "name" => c}} = n when c in ["RUBY_PLATFORM", "RUBY_ENGINE"] ->
+        case static_case(n, Corundum.Values.globals()[c]) do
+          :unknown -> [n]
+          body -> static_branches(body)
+        end
+
       st ->
         [st]
     end)
   end
+
+  defp static_case(n, value) do
+    Enum.reduce_while(n["conditions"], nil, fn w, _ ->
+      tests = Enum.map(w["conditions"], &static_match(&1, value))
+
+      cond do
+        true in tests -> {:halt, body_list(w["statements"])}
+        :unknown in tests -> {:halt, :unknown}
+        true -> {:cont, nil}
+      end
+    end) || body_list((n["else_clause"] || %{})["statements"])
+  end
+
+  defp static_match(%{"type" => "string_node", "unescaped" => s}, v), do: s == v
+  defp static_match(%{"type" => "regular_expression_node", "unescaped" => s}, v) do
+    if Regex.match?(~r/^[\w -]+$/, s), do: String.contains?(v, s), else: :unknown
+  end
+  defp static_match(%{"type" => "splat_node", "expression" => %{"type" => "array_node", "elements" => els}}, v) do
+    tests = Enum.map(els, &static_match(&1, v))
+    cond do
+      true in tests -> true
+      :unknown in tests -> :unknown
+      true -> false
+    end
+  end
+  defp static_match(_, _), do: :unknown
 
   defp else_stmts(n) do
     case n["subsequent"] || n["else_clause"] || n["consequent"] do

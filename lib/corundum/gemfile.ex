@@ -109,7 +109,8 @@ defmodule Corundum.Gemfile do
   def libs(gem_dirs) do
     if p = lock_path() do
       cached(:libs, fn ->
-        dirs = bundle_dirs(Path.dirname(p)) ++ gem_dirs
+        # (a bundle with a path of its own has all its gems there)
+        dirs = with([] <- bundle_dirs(Path.dirname(p)), do: gem_dirs)
         text = File.read!(p)
         for {name, version, source} <- load_order(parse(text), dependencies(text)), do: {name, version, lib(name, version, source, dirs, Path.dirname(p))}
       end)

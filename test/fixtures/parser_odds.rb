@@ -33,3 +33,21 @@ z.comment = "hi"
 z[1] = 20
 z << 4
 p z.comment, z[1], z[1, 2], z.size, z == [1, 20, 3, 4]
+
+# several values for one target
+a = 1, 2
+C = "x", *a
+z = [1, 2, 3, 4]
+z[1..2] = a[1], a[0]
+class Pair
+  attr_accessor :both
+  def initialize(a) = nil
+  def self.three(a)
+    b = *a, 3
+    b
+  end
+end
+q = Pair.new(1)
+q.both = 5, 6
+d = 7, 8 if a.size == 2
+p a, Pair.three(a), C, z, q.both, d, [*a], (e = *a)
