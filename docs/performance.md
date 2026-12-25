@@ -886,6 +886,12 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   34 → 31 ns a read (a fresh process with 300 other keys, load average 3–4). `/posts` makes ~350,
   about 1 µs, too little for request timing to show (`/posts` 451–466 µs before, 449–459 after).
   Inlining the whole read into compiled code was 30 ns, but made the bench app's code 1.6% bigger.
+- **Sentinels first.** `v == :__missing__` dispatches `==` on whatever `v` is: an Array, a
+  Template. `:__missing__ == v` has a Symbol receiver, which compiles to `:erlang.==`. The
+  shims' `Concurrent::Map` compared each value it read this way: its `[]` was the busiest
+  dynamic dispatch site in `/posts` (19 a request, `RUBEAM_PROFILE_SITES`). Turned around there
+  and in the ActiveRecord patches: `/posts/3` 391-402 -> 376-388 µs, `/posts` unchanged
+  (load average 4-7).
 
 ## Characters as codepoints
 
