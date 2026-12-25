@@ -1,5 +1,5 @@
 
-# Corundum: Rails builds each controller an anonymous module of view helpers.
+# RuBEAM: Rails builds each controller an anonymous module of view helpers.
 # Modules are closed here, so a controller keeps the list of helper modules and
 # the names of its own methods that views may call; views ask that list.
 module AbstractController
@@ -25,7 +25,7 @@ module AbstractController
       end
 
       def helper(*args, &block)
-        raise NotImplementedError, "helper with a block isn't supported by Corundum: put the methods in a module" if block
+        raise NotImplementedError, "helper with a block isn't supported by RuBEAM: put the methods in a module" if block
 
         set = _helpers
         modules_for_helpers(args).each { |mod| set = set.with_module(mod) }

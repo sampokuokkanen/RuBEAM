@@ -1,12 +1,12 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # batch loads a loader's records, and its branch reads them from it.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActiveRecord
   module Associations
     class Preloader
       class Association
-        include Corundum::Holder
+        include RuBEAM::Holder
 
         # (Rails appends to the Array it has just put in the Hash, which is a copy
         # here: the longer one is put back)

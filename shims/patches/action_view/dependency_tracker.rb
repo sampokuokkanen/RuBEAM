@@ -1,4 +1,4 @@
-# Corundum: which templates a template renders, for its digest (so a changed
+# RuBEAM: which templates a template renders, for its digest (so a changed
 # partial expires a fragment in development). A compiled program's templates
 # don't change, so nothing is tracked.
 module ActionView

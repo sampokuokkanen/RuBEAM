@@ -1,15 +1,15 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder).
-require "corundum/holder"
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder).
+require "rubeam/holder"
 
 module ActiveRecord
   module ConnectionAdapters
     class StatementPool
-      include Corundum::Holder
+      include RuBEAM::Holder
 
-      # Corundum: one Hash of statements, not one per Process.pid. Rails' `cache`
+      # RuBEAM: one Hash of statements, not one per Process.pid. Rails' `cache`
       # returns the inner Hash and `cache[sql] = stmt` writes into it; with
       # values, that wrote into a copy, so no statement was ever kept and every
-      # query prepared its own. A Corundum program can't fork, so the pid level
+      # query prepared its own. A RuBEAM program can't fork, so the pid level
       # has nothing to tell apart.
       def initialize(statement_limit = nil)
         @cache = {}

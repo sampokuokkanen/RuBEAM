@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails master's core_ext/string/strip.rb (MIT). Master trims each
+# RuBEAM: Rails master's core_ext/string/strip.rb (MIT). Master trims each
 # line in place through the block parameter (`line[0, n] = ""` inside
 # `lines.each`), which with value semantics changes only the block's copy;
 # here the trimmed lines are mapped instead.

@@ -1,4 +1,4 @@
-# `require "digest"` for Corundum, on OTP's :crypto (Corundum::Native::Digest).
+# `require "digest"` for RuBEAM, on OTP's :crypto (RuBEAM::Native::Digest).
 # A digest object is a value: `d << "x"` rebinds d.
 module Digest
   class Base

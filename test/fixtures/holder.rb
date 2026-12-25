@@ -1,5 +1,5 @@
-# Corundum::Holder (shims only): copies of the object share its state.
-require "corundum/holder"
+# RuBEAM::Holder (shims only): copies of the object share its state.
+require "rubeam/holder"
 
 module Counting
   def bump
@@ -10,7 +10,7 @@ module Counting
 end
 
 class Conn
-  include Corundum::Holder
+  include RuBEAM::Holder
   include Counting
   attr_accessor :open
   attr_reader :n, :log, :tx
@@ -45,7 +45,7 @@ class SubConn < Conn
 end
 
 class Tx
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_accessor :state
   def initialize(conn) = @conn = conn
   def finish
@@ -97,7 +97,7 @@ p y.n
 # a run of ivar writes is stored at once: the run's value is the last one, a
 # later write of the same ivar wins, and a value naming self isn't deferred
 class Batch
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_reader :a, :b, :c, :me
   def initialize(a, b)
     @a = a

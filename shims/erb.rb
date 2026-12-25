@@ -1,5 +1,5 @@
-# `require "erb"` for Corundum: ERB::Util's escaping. ERB templates themselves
-# compile to Ruby source that's `eval`ed, which Corundum doesn't do (yet: they
+# `require "erb"` for RuBEAM: ERB::Util's escaping. ERB templates themselves
+# compile to Ruby source that's `eval`ed, which RuBEAM doesn't do (yet: they
 # could be compiled ahead of time when the template is a literal).
 require "cgi/escape"
 

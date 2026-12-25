@@ -1,6 +1,6 @@
-defmodule Corundum.SchemaReadersTest do
+defmodule RuBEAM.SchemaReadersTest do
   use ExUnit.Case, async: true
-  alias Corundum.SchemaReaders, as: R
+  alias RuBEAM.SchemaReaders, as: R
 
   # (the answers are ActiveSupport's, from CRuby)
   test "pluralizes as ActiveSupport's default inflections" do
@@ -61,16 +61,16 @@ defmodule Corundum.SchemaReadersTest do
     end
     """
 
-    stmts = src |> Corundum.Parser.parse_string!("t.rb") |> Map.get("statements") |> Map.get("body") |> Corundum.Compiler.Namespaces.flatten()
-    classes = for %{"type" => "class_node", "name" => n} = c <- stmts, into: %{}, do: {n, %{module?: false, sup: c["superclass"] && Corundum.Compiler.Namespaces.path_name(c["superclass"])}}
+    stmts = src |> RuBEAM.Parser.parse_string!("t.rb") |> Map.get("statements") |> Map.get("body") |> RuBEAM.Compiler.Namespaces.flatten()
+    classes = for %{"type" => "class_node", "name" => n} = c <- stmts, into: %{}, do: {n, %{module?: false, sup: c["superclass"] && RuBEAM.Compiler.Namespaces.path_name(c["superclass"])}}
     classes = Map.put(classes, "ActiveRecord::Base", %{module?: false, sup: nil})
     tables = %{"posts" => ~w(id title votes), "legacy_items" => ~w(id label), "odds" => ~w(id)}
     defined? = fn c, n -> if c == "Post" and n == "votes", do: :own, else: n == "id" end
 
     out = R.source(classes, stmts, tables, defined?)
-    assert out =~ "module Post::CorundumColumnReaders\n  def votes"
-    assert out =~ ~s(class Post\n  include Post::CorundumColumnReaders\n  def self.__corundum_columns = ["title", "votes"]\n  def title)
-    assert out =~ ~s(class Item\n  def self.__corundum_columns = ["label"])
+    assert out =~ "module Post::RuBEAMColumnReaders\n  def votes"
+    assert out =~ ~s(class Post\n  include Post::RuBEAMColumnReaders\n  def self.__rubeam_columns = ["title", "votes"]\n  def title)
+    assert out =~ ~s(class Item\n  def self.__rubeam_columns = ["label"])
     # (an STI subclass has its superclass's; a table with a prefix isn't guessed)
     refute out =~ "class Dog"
     refute out =~ "class Odd"

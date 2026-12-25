@@ -1,4 +1,4 @@
-# Concurrent.processor_count for Corundum: the BEAM's online schedulers.
+# Concurrent.processor_count for RuBEAM: the BEAM's online schedulers.
 module Concurrent
   def self.processor_count = __native__(:Server, :schedulers)
   def self.physical_processor_count = processor_count

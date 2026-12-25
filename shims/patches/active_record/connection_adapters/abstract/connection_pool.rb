@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Corundum: a pool is an immutable object; its connections are in
-# Corundum.Native.Pool (Ecto's DBConnection pool), which queues callers and
+# RuBEAM: a pool is an immutable object; its connections are in
+# RuBEAM.Native.Pool (Ecto's DBConnection pool), which queues callers and
 # replaces a connection whose process died. What a process has checked out is
 # in that process (`leases`). Rails' queue, reaper and locks have no
 # counterpart: they guard against threads sharing these objects.
@@ -272,13 +272,13 @@ module ActiveRecord
         free, waiting, idle = __native__(:Pool, :stat, key)
         started = __native__(:Pool, :started, key)
         # (connections are opened as needed and the last given back is used
-        # first, so fewer than size may be open: Corundum.Native.Pool)
+        # first, so fewer than size may be open: RuBEAM.Native.Pool)
         busy = started ? size - free : 0
         { size: size, connections: busy + idle, busy: busy, dead: 0, idle: idle, waiting: waiting, checkout_timeout: checkout_timeout }
       end
 
       def pin_connection!(_lock_thread) # :nodoc:
-        raise NotImplementedError, "pin_connection!: transactional fixtures aren't supported on Corundum yet"
+        raise NotImplementedError, "pin_connection!: transactional fixtures aren't supported on RuBEAM yet"
       end
 
       def schedule_query(future_result) = future_result.execute_or_skip # :nodoc:

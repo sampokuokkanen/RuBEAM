@@ -1,4 +1,4 @@
-# Thread, Mutex, Queue & co. for Corundum. Ruby threads share objects; Corundum
+# Thread, Mutex, Queue & co. for RuBEAM. Ruby threads share objects; RuBEAM
 # processes do not (values are copied, nothing is aliased), so there is nothing
 # for a lock to guard: synchronize just runs its block. A Queue is a value too:
 # what one thread pushes, another does not see.
@@ -65,7 +65,7 @@ class SizedQueue < Queue
   end
 end
 
-# A thread is a BEAM process (see Corundum.Native.Thread). What its block
+# A thread is a BEAM process (see RuBEAM.Native.Thread). What its block
 # changes stays there; its result is `value`.
 class Thread
   attr_accessor :name, :report_on_exception, :priority
@@ -118,7 +118,7 @@ class Thread
   def ==(other) = other.is_a?(Thread) && other.__pid == @pid
   def __pid = @pid
   def inspect = "#<Thread #{status || "dead"}>"
-  # `Thread.current[:k]` (rewritten at compile time, see Corundum.Lower): the
+  # `Thread.current[:k]` (rewritten at compile time, see RuBEAM.Lower): the
   # process dictionary, since a request runs in its own process
   def self.__tl_get(k) = __native__(:Server, :pget, k)
   def self.__tl_set(k, v) = __native__(:Server, :pput, k, v)

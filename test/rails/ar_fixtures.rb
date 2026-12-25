@@ -20,7 +20,7 @@ class Book < ActiveRecord::Base
   belongs_to :author
 end
 
-dir = Dir.mktmpdir("corundum-fixtures")
+dir = Dir.mktmpdir("rubeam-fixtures")
 FileUtils.mkdir_p("#{dir}/books")
 File.write("#{dir}/authors.yml", "ann:\n  name: Ann\nbo:\n  id: 7\n  name: Bo\n")
 File.write("#{dir}/books.yml", "DEFAULTS: &DEFAULTS\n  pages: 100\n\nfirst:\n  <<: *DEFAULTS\n  title: First\n  author: ann\n  tags: { a: 1 }\n")

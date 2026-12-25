@@ -67,7 +67,7 @@ module ActiveJob
       class_attribute :queue_name_delimiter, instance_accessor: false, default: "_"
       class_attribute :queue_name_prefix
 
-      # Corundum: Rails prepends FrozenQueueNameParts to this class's singleton
+      # RuBEAM: Rails prepends FrozenQueueNameParts to this class's singleton
       # class, to freeze the prefix and the delimiter. Strings are values here:
       # nobody else can change them.
     end

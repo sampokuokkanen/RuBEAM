@@ -1,7 +1,7 @@
 
-# Corundum: `finalize` is a lambda that sets a local it closes over
+# RuBEAM: `finalize` is a lambda that sets a local it closes over
 # (`completed = true`) and runs later, when the body is closed. Blocks capture
-# values here, so the flag is a cell (Corundum.Native.Cell), shared by the
+# values here, so the flag is a cell (RuBEAM.Native.Cell), shared by the
 # lambda and every copy of it. Otherwise Rails' call, unchanged.
 module ActionDispatch
   class Executor

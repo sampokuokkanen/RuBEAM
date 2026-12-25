@@ -1,4 +1,4 @@
-# Rails on Corundum
+# Rails on RuBEAM
 
 How each part of Rails runs, and what is patched. What it costs is in [performance.md](performance.md).
 
@@ -44,7 +44,7 @@ route. It boots through railties' initializers. What railties needs that a scrip
   before that one. A folder without a file of its own is a module, and `inflect.acronym "HTTP"` in
   `config/initializers/inflections.rb` counts. `config/initializers` and `config/routes.rb` aren't
   compiled in yet.
-- **`Bundler.require` skips web servers** (puma, falcon, unicorn, thruster): Corundum's is Bandit.
+- **`Bundler.require` skips web servers** (puma, falcon, unicorn, thruster): RuBEAM's is Bandit.
 - **Routes load at boot in development too** (`rails/engine/lazy_route_set.rb`): they're compiled in, so
   there's nothing to put off to the first request.
 - **What Rails loads at run time is loaded at compile time.** A `require` at run time of a file the
@@ -80,7 +80,7 @@ route. It boots through railties' initializers. What railties needs that a scrip
 in a fresh process; a middleware's own cost is its row minus the next. Load average 2-6, best of 5
 rounds of 300-500:
 
-| | Corundum | CRuby 3.4 + YJIT |
+| | RuBEAM | CRuby 3.4 + YJIT |
 |---|---|---|
 | whole stack | 512 µs | 165 µs |
 | routes and the action | 333 µs | 85 µs |
@@ -88,10 +88,10 @@ rounds of 300-500:
 | `Executor` (the executor's run and complete hooks) | 31 µs | 8 µs |
 | each of the other 15 | 0-13 µs | 0-4 µs |
 
-(CRuby's rows include ~32 µs of thread start; Corundum's process start is ~3 µs.) The action costs
+(CRuby's rows include ~32 µs of thread start; RuBEAM's process start is ~3 µs.) The action costs
 22,700 reductions, the bench app's empty action (no railties) 13,900: the railties' subscribers
 (structured events, log subscribers, controller and view runtimes) are the difference. Each
-structured event asks `caller_locations(depth, 1)` for its source location; Corundum works out
+structured event asks `caller_locations(depth, 1)` for its source location; RuBEAM works out
 those few frames only (`Native.Thread.caller_locations` reads 32 BEAM frames first and walks only
 as far as it must, parsing function names without regexes, which OTP 28 compiles again at each
 use), which took the action from 726 to 301 µs, and one call from 5.8 to 2.1 µs. File tests (`exist?`, `file?`, `directory?`) ask the file driver directly, not Elixir's file
@@ -116,9 +116,9 @@ ActiveSupport's core extensions run unmodified (`test/fixtures/active_support_co
 running metaprogramming, so the approach is the one Sam Ruby's [Roundhouse](https://intertwingly.net/blog/2026/04/18/Introducing-Roundhouse.html)
 takes ([lowering](https://github.com/roundhouse-rb/roundhouse/blob/main/docs/pipeline/lower.md)): *no
 metaprogramming over runtime data*. When a macro's arguments are literals, what it would generate at
-boot is known, so `Corundum.Lower` generates it at compile time as plain definitions:
+boot is known, so `RuBEAM.Lower` generates it at compile time as plain definitions:
 
-| at boot in Ruby | at compile time in Corundum |
+| at boot in Ruby | at compile time in RuBEAM |
 |---|---|
 | `mattr_accessor :level, default: 3` (and `cattr_*`, `mattr_reader`/`writer`, block defaults, `instance_reader: false`…) | `def self.level` / `def level` (and writers) over `@@level` |
 | `thread_mattr_accessor :current` | the same over the process dictionary: a Ruby thread's state is a process's here |
@@ -164,7 +164,7 @@ pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so
 thread aren't seen.
 
 **Objects with identity.** A few Rails objects (a connection, a request, a route set) are shared by
-everyone who holds them. `include Corundum::Holder` keeps such an object's state in the process
+everyone who holds them. `include RuBEAM::Holder` keeps such an object's state in the process
 instead of in the value; `publish` makes it readable from every process. A run of ivar writes of plain
 values (an `initialize` setting 32 of them, as `QueryIntent`'s does) stores the state once, not once
 per write: 1% fewer reductions per request. So does a value that calls a method of the object that
@@ -185,7 +185,7 @@ alternating rounds; `/posts/3` unchanged). A record's state lives in the process
 
 **First use.** A model's attribute methods are defined when it's first used, for every process. Rails
 does that in a `Monitor`, which locks nothing here, so requests that arrived together at a server just
-started all defined them and failed (155 of the first 155). `Corundum::GlobalLock` is a lock between
+started all defined them and failed (155 of the first 155). `RuBEAM::GlobalLock` is a lock between
 processes, for patches of code like that, and source text compiled at run time is compiled by one
 process while the others wait (`test/rails/ar_first_use.rb`).
 
@@ -200,9 +200,9 @@ now reads the old `updated_at` and writes the new one, which it used to leave ou
 
 **Readers from the schema cache.** With a schema cache (`bin/rails db:schema:cache:dump` writes
 `db/schema_cache.yml`), each model's attribute readers are compiled with the program
-(`Corundum.SchemaReaders`). The cache is `db/schema_cache.yml` beside the entry file (a Rails app's
-root), or the file `CORUNDUM_SCHEMA_CACHE` names. Without one, `db/schema.rb` there is read for its
-columns' names, so an app needs no setup (`CORUNDUM_SCHEMA_CACHE=none`: neither, for a migration whose
+(`RuBEAM.SchemaReaders`). The cache is `db/schema_cache.yml` beside the entry file (a Rails app's
+root), or the file `RUBEAM_SCHEMA_CACHE` names. Without one, `db/schema.rb` there is read for its
+columns' names, so an app needs no setup (`RUBEAM_SCHEMA_CACHE=none`: neither, for a migration whose
 models are used before the database has their columns). A changed file compiles the program again. A
 model's table is what its source says (`self.table_name = "…"`) or Rails' rule from its name (the
 default English inflections, ported and compared with ActiveSupport's); an abstract class, an STI
@@ -213,7 +213,7 @@ concern's `title`). The reader is
 ```ruby
 def title
   v = __native__(:Record, :column, self, 0)   # the 0th of the compiled readers
-  :__corundum_fallback__ == v ? _read_attribute!("title") : v
+  :__rubeam_fallback__ == v ? _read_attribute!("title") : v
 end
 ```
 
@@ -227,7 +227,7 @@ called instead. A column in `self.ignored_columns = […]` gets no reader; a mod
 the native read can't give (a type it doesn't cast, a set with attributes built) is read as Rails'
 generated reader reads it, by name. A column the model's own method reads with `super`
 (`def title = super.titleize`) gets its reader in a module the model includes
-(`Post::CorundumColumnReaders`), behind the model's method, as Rails' generated module is.
+(`Post::RuBEAMColumnReaders`), behind the model's method, as Rails' generated module is.
 `test/rails/ar_schema_readers.rb` compares readers, overrides in the model and in a concern,
 `alias_attribute`, `select` of some columns, STI and `reset_column_information` with CRuby.
 
@@ -245,7 +245,7 @@ checks its list against the one Rails computes and raises if Rails has changed i
 A method defined on a core class at run time (`String.define_method(:shout) { … }`, or in
 `Array.class_eval { … }`) is found before the builtin of that name, as in Ruby, whether it's
 called by name, with `send` or through `method`. Calls on core values look for one only once a
-core class has changed since compiling. That flag is a function's code (`Corundum.CoreChanged`,
+core class has changed since compiling. That flag is a function's code (`RuBEAM.CoreChanged`,
 reloaded when it turns true): a persistent term would cost 24 ns on about 250 calls a request.
 Rails' boot changes no core class, and requests time the same (`/posts` 799 µs both, best of
 three alternating rounds).
@@ -278,12 +278,12 @@ Rails compiles a template the first time it's rendered: Erubi turns it into Ruby
 `module_eval` makes that a method of the view class. Here every `.erb` file under `app/views`
 (next to the main file or `config.ru`) and under each `--views DIR` is translated while the program
 loads, and becomes a method of `ActionView::Base` compiled with everything else.
-`ActionView::Template` runs that method instead of compiling (`lib/corundum/views.ex`). The
+`ActionView::Template` runs that method instead of compiling (`lib/rubeam/views.ex`). The
 translation follows Erubi as Rails sets it up, so pages are byte for byte what CRuby renders.
 
 Output is iodata, as in Phoenix. Template text and `<%= %>` values go straight to the output
 buffer through natives, and the buffer's content is a nested list that is joined once.
-`ActionView::OutputBuffer` is one object however many copies refer to it (`Corundum::Holder`), so
+`ActionView::OutputBuffer` is one object however many copies refer to it (`RuBEAM::Holder`), so
 `capture`, `content_for` and `with_output_buffer` swap and restore it as in Rails. Views are
 holders too: an `@title` set in a template is seen by the layout.
 
@@ -301,7 +301,7 @@ controller puts in it is what the view and the session see (`test/rails/flash_ty
 from `class_eval`'d text keep the visibility the text gives them (`private def x`).
 
 Sessions are kept in cookies, encrypted (`ActionDispatch::Session::CookieStore`), and CRuby and
-Corundum read each other's: `test/rails/sessions_cookies.rb` has a session CRuby wrote. `env` is a
+RuBEAM read each other's: `test/rails/sessions_cookies.rb` has a session CRuby wrote. `env` is a
 value, so what an action puts in it isn't seen by the middleware around it. The session, its options
 and the cookie jar are holders, and `ActionDispatch::Cookies` makes the jar before it calls the app
 (`shims/patches/action_dispatch/`). A controller stores its CSRF token itself, as the middleware
@@ -316,7 +316,7 @@ and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# loc
 error line numbers, and templates added while the server runs. A template outside those
 directories, or `render inline:`, is compiled at run time as Rails does (Erubi, then
 `module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`), once a run: the module is
-every process's, and the source's hash finds it (`Corundum.Cache`; before, each request compiled its
+every process's, and the source's hash finds it (`RuBEAM.Cache`; before, each request compiled its
 templates again, `/posts` 873 ms -> 3.4 ms in an app whose views weren't next to it). An inline template's method
 is never removed: Rails removes it with a finalizer when the template is collected, and a value
 has no identity to be collected on its own (`shims/patches/action_view/template/inline.after.rb`).
@@ -327,7 +327,7 @@ The parts of these that [Campfire](https://github.com/basecamp/once-campfire) ne
 by one. Each has a script in `test/rails/` that prints what CRuby does:
 
 - **Active Job** (`aj_basics`): the inline and test adapters, callbacks, `discard_on`, `rescue_from`,
-  `after_discard`, arguments and GlobalIDs. A job is a `Corundum::Holder`, since its callbacks and
+  `after_discard`, arguments and GlobalIDs. A job is a `RuBEAM::Holder`, since its callbacks and
   handlers change it, and so is the test adapter. An Array carries no `ruby2_keywords` mark, so a
   job's last symbol-keyed Hash is passed as keywords when its `perform` takes some, and as a Hash
   when it takes none.
@@ -339,8 +339,8 @@ by one. Each has a script in `test/rails/` that prints what CRuby does:
 - **Action Cable** (`cable_basics`, `test/cable/run.sh`): connections and channels over WebSockets:
   streams, actions, rejections, `periodically`, `remote_connections`, `ActionCable.server.restart`. What
   clients hear is compared with what they hear from Puma. Each WebSocket is a BEAM process
-  (`Corundum.Native.Cable`, on Bandit), which runs the request that opens it and keeps what Rails made
-  there: the socket, the connection, its channels (`Corundum::Holder`s). What Rails gives to threads runs
+  (`RuBEAM.Native.Cable`, on Bandit), which runs the request that opens it and keeps what Rails made
+  there: the socket, the connection, its channels (`RuBEAM::Holder`s). What Rails gives to threads runs
   in that process, one job after another. A broadcast from any process, a request's or a
   job's, goes to each WebSocket's process that streams from it, encoded once. Those waiting there go
   out in one write. The `async` and `inline` adapters are the same thing here, and reach the whole
@@ -360,7 +360,7 @@ What the storage models brought out in ActiveRecord itself, each checked against
   hold; here each parent's rows are gathered first and its children built from theirs.
 - A join of an association with a scope (`has_many :hits, -> { where(votes: 5..) }`) left the scope out:
   Rails merges it with an `inject` whose result it drops.
-- Associations and preloaders are `Corundum::Holder`s, so a new record given to a `belongs_to` is
+- Associations and preloaders are `RuBEAM::Holder`s, so a new record given to a `belongs_to` is
   saved with its owner.
 
 They need `Enumerator::Lazy` (`shims/lazy.rb`, infinite ranges included) and `IO.copy_stream`, each

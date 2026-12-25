@@ -1,10 +1,10 @@
 # Methods share the names of their temporaries, those compiled one after another
 # at run time too: that one's ivar writes can wait for the next (their values
 # can't see the object) isn't taken for the other's, whose values can.
-require "corundum/holder"
+require "rubeam/holder"
 
 class Page
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_reader :a, :b
   def one = 1
   def seen = [@a, @b]

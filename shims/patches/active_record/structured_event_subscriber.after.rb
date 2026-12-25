@@ -1,4 +1,4 @@
-# Corundum: see active_support/structured_event_subscriber.after.rb. (Rails
+# RuBEAM: see active_support/structured_event_subscriber.after.rb. (Rails
 # builds the payload of a query's debug event for every query, and the reporter
 # drops it when no subscriber takes it.)
 module ActiveRecord

@@ -15,7 +15,7 @@ module ActiveModel
       end
 
       private
-        # Corundum: the accessors are defined when the validator is set up
+        # RuBEAM: the accessors are defined when the validator is set up
         # (CRuby defines them lazily through a Module subclass's method_missing)
         def setup!(klass)
           names = attributes.map(&:to_s)

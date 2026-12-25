@@ -1,4 +1,4 @@
-# `require "tmpdir"` for Corundum (Dir.tmpdir is the runtime's)
+# `require "tmpdir"` for RuBEAM (Dir.tmpdir is the runtime's)
 require "fileutils"
 require "securerandom"
 

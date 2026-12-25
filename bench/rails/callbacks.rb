@@ -1,7 +1,7 @@
 # What controller callbacks cost: one action through routing, with no
 # callbacks, three and six before_actions, and before + after + around.
 # Each run in a fresh thread, as a request is. Prints the best of ROUNDS.
-#   N=2000 ./corundum <-I flags> bench/rails/callbacks.rb   (or: ruby -I…)
+#   N=2000 ./rubeam <-I flags> bench/rails/callbacks.rb   (or: ruby -I…)
 require "action_controller"
 require "stringio"
 

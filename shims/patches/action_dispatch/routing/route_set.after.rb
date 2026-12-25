@@ -1,9 +1,9 @@
 
-# Corundum: a route set is one object, filled while it's drawn and then
-# published to every process (see Corundum::Holder). Its URL helpers are
+# RuBEAM: a route set is one object, filled while it's drawn and then
+# published to every process (see RuBEAM::Holder). Its URL helpers are
 # methods of one object (or of the classes that include RouteHelpers), not of
 # modules built at run time.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   module Routing
@@ -21,7 +21,7 @@ module ActionDispatch
     end
 
     class RouteSet
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       # what `routes.url_helpers` is
       class UrlHelpers
@@ -66,7 +66,7 @@ module ActionDispatch
       end
 
       class NamedRouteCollection
-        include Corundum::Holder
+        include RuBEAM::Holder
 
         def initialize
           @routes = {}

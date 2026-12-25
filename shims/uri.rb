@@ -1,6 +1,6 @@
-# `require "uri"` for Corundum: the parts web code uses. URI.parse and
+# `require "uri"` for RuBEAM: the parts web code uses. URI.parse and
 # URI.join build URI::Generic / HTTP / HTTPS values; the www-form codecs and
-# RFC 2396 escaping are native (Corundum::Native::Web).
+# RFC 2396 escaping are native (RuBEAM::Native::Web).
 module URI
   class Error < StandardError; end
   class InvalidURIError < Error; end

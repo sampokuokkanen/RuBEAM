@@ -1,5 +1,5 @@
 
-# Corundum: equal regexps are one value already.
+# RuBEAM: equal regexps are one value already.
 module ActionDispatch
   module Journey
     module Path

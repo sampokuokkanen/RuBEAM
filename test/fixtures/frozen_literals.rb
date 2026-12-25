@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# changing what the source shows is frozen (Corundum.Frozen), and what only
+# changing what the source shows is frozen (RuBEAM.Frozen), and what only
 # looks like it
 def t
   p yield

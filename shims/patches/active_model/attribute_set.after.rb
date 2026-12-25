@@ -1,4 +1,4 @@
-# Corundum: which attributes may have changed, and forgetting the changes,
+# RuBEAM: which attributes may have changed, and forgetting the changes,
 # without making an Attribute for each column. Rails makes them all, once, and
 # keeps them in the object the record and its tracker share. Here the tracker's
 # are copies, so a save made them again for each question it asked: a third of

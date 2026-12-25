@@ -1,4 +1,4 @@
-# `require "weakref"` for Corundum: values have no identity to collect, so a
+# `require "weakref"` for RuBEAM: values have no identity to collect, so a
 # WeakRef is a plain delegator that is always alive.
 require "delegate"
 

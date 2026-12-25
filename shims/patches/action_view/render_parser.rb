@@ -1,4 +1,4 @@
-# Corundum: finds `render` calls in a template's source with Prism, for template
+# RuBEAM: finds `render` calls in a template's source with Prism, for template
 # digests in development. Not in a compiled program.
 module ActionView
   class RenderParser # :nodoc:

@@ -1,13 +1,13 @@
 
-# Corundum: the cookie jar is one object for everybody who sets a cookie and the
-# middleware that writes them (see Corundum::Holder). `env` is a value, so a jar
+# RuBEAM: the cookie jar is one object for everybody who sets a cookie and the
+# middleware that writes them (see RuBEAM::Holder). `env` is a value, so a jar
 # made inside the app wouldn't be seen here: it's put there before the call.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   class Cookies
     class CookieJar
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       def unwritten? = !@committed && !(@set_cookies.empty? && @delete_cookies.empty?)
     end

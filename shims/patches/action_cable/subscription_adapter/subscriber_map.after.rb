@@ -1,21 +1,21 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # adapter's subscribers, changed under its lock.
 #
 # A WebSocket's process has a map of its own subscribers, and says which streams
-# it listens to (Corundum::Native::Cable). A broadcast goes to each process that
+# it listens to (RuBEAM::Native::Cable). A broadcast goes to each process that
 # listens, this one too if it's a WebSocket's: all get a stream's broadcasts in
 # the order they were made. Without a server, subscribers in the process that
 # broadcasts are called in place, as before.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionCable
   module SubscriptionAdapter
     class SubscriberMap
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       # Decoded and encoded once, by whoever broadcasts, for every process
       class Broadcast
-        include Corundum::Holder
+        include RuBEAM::Holder
 
         def initialize(payload, json = nil, decoded = nil)
           @payload = payload

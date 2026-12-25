@@ -1,16 +1,16 @@
-defmodule Corundum.CacheTest do
-  # (sets CORUNDUM_CACHE_DIR, which is the whole VM's)
+defmodule RuBEAM.CacheTest do
+  # (sets RUBEAM_CACHE_DIR, which is the whole VM's)
   use ExUnit.Case, async: false
   import ExUnit.CaptureIO
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "corundum_cache_test_#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "rubeam_cache_test_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    prev = System.get_env("CORUNDUM_CACHE_DIR")
-    System.put_env("CORUNDUM_CACHE_DIR", Path.join(dir, "cache"))
+    prev = System.get_env("RUBEAM_CACHE_DIR")
+    System.put_env("RUBEAM_CACHE_DIR", Path.join(dir, "cache"))
 
     on_exit(fn ->
-      if prev, do: System.put_env("CORUNDUM_CACHE_DIR", prev), else: System.delete_env("CORUNDUM_CACHE_DIR")
+      if prev, do: System.put_env("RUBEAM_CACHE_DIR", prev), else: System.delete_env("RUBEAM_CACHE_DIR")
       File.rm_rf!(dir)
     end)
 
@@ -19,7 +19,7 @@ defmodule Corundum.CacheTest do
 
   # what's run, and the entry it left
   defp run(dir) do
-    out = capture_io(fn -> Corundum.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
+    out = capture_io(fn -> RuBEAM.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
     {out, dir |> last() |> entry()}
   end
 
@@ -34,19 +34,19 @@ defmodule Corundum.CacheTest do
   defp code_dirs(dir), do: Path.wildcard(Path.join([dir, "cache", "*.d"]))
 
   defp entries(dir), do: Path.wildcard(Path.join([dir, "cache", "*.cache"]))
-  defp last(dir), do: Enum.find(entries(dir), &String.ends_with?(&1, Corundum.Cache.key({:file, Path.join(dir, "main.rb")}, [dir]) <> ".cache"))
+  defp last(dir), do: Enum.find(entries(dir), &String.ends_with?(&1, RuBEAM.Cache.key({:file, Path.join(dir, "main.rb")}, [dir]) <> ".cache"))
 
-  # as if by another build of Corundum
+  # as if by another build of RuBEAM
   defp as_build(id, fun) do
-    key = Corundum.Cache.key("", [])
-    was = :persistent_term.get(:corundum_build_id)
-    :persistent_term.put(:corundum_build_id, id)
-    assert Corundum.Cache.key("", []) != key
+    key = RuBEAM.Cache.key("", [])
+    was = :persistent_term.get(:rubeam_build_id)
+    :persistent_term.put(:rubeam_build_id, id)
+    assert RuBEAM.Cache.key("", []) != key
 
     try do
       fun.()
     after
-      :persistent_term.put(:corundum_build_id, was)
+      :persistent_term.put(:rubeam_build_id, was)
     end
   end
 
@@ -57,13 +57,13 @@ defmodule Corundum.CacheTest do
     path = last(dir)
     was = File.read!(Path.join(dir, "a.rb"))
     e = entry(path)
-    cache = System.get_env("CORUNDUM_CACHE_DIR")
-    System.put_env("CORUNDUM_CACHE_DIR", Path.join(dir, "elsewhere"))
+    cache = System.get_env("RUBEAM_CACHE_DIR")
+    System.put_env("RUBEAM_CACHE_DIR", Path.join(dir, "elsewhere"))
     File.rm_rf!(Path.join(dir, "elsewhere"))
     write(dir, %{"a.rb" => src})
-    capture_io(fn -> Corundum.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
+    capture_io(fn -> RuBEAM.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end)
     [other] = Path.wildcard(Path.join([dir, "elsewhere", "*.cache"]))
-    System.put_env("CORUNDUM_CACHE_DIR", cache)
+    System.put_env("RUBEAM_CACHE_DIR", cache)
     write(dir, %{"a.rb" => was})
     {m, file} = Enum.find(e.mods, fn {m, _} -> String.ends_with?(Atom.to_string(m), ".C_A") end)
     {_, a} = Enum.find(entry(other).beams, &(elem(&1, 0) == m))
@@ -118,7 +118,7 @@ defmodule Corundum.CacheTest do
     assert Map.new(clean.beams) == Map.new(second.beams)
   end
 
-  test "another build of Corundum takes the classes whose code is the same", %{dir: dir} do
+  test "another build of RuBEAM takes the classes whose code is the same", %{dir: dir} do
     write(dir, %{"main.rb" => "require \"a\"\np A.new.pair([[1, 2], 3])\n", "a.rb" => @a})
     {_, first} = run(dir)
     as_build("other", fn ->
@@ -144,9 +144,9 @@ defmodule Corundum.CacheTest do
     write(dir, %{"main.rb" => "require \"a\"\np A.new.pair([[1, 2], 3])\n", "a.rb" => @a})
     {out, first} = run(dir)
     swap_a(dir, String.replace(@a, "[a, b, c]", "77"))
-    was = :persistent_term.get(:corundum_expanded)
-    :persistent_term.put(:corundum_expanded, "another struct")
-    on_exit(fn -> :persistent_term.put(:corundum_expanded, was) end)
+    was = :persistent_term.get(:rubeam_expanded)
+    :persistent_term.put(:rubeam_expanded, "another struct")
+    on_exit(fn -> :persistent_term.put(:rubeam_expanded, was) end)
 
     as_build("other", fn ->
       {again, second} = run(dir)
@@ -160,27 +160,27 @@ defmodule Corundum.CacheTest do
     assert {"42\n", first} = run(dir)
     [%{unit: unit, beams: beams}] = Map.values(first.evals)
     # (another build is another VM: it hasn't run the string)
-    :persistent_term.erase(:corundum_eval_run)
+    :persistent_term.erase(:rubeam_eval_run)
 
     as_build("other", fn ->
       assert {"42\n", second} = run(dir)
-      assert Corundum.Cache.eval_unit(second.main, unit) == beams
+      assert RuBEAM.Cache.eval_unit(second.main, unit) == beams
       assert Enum.map(Map.values(second.evals), & &1.beams) == Enum.map(Map.values(first.evals), & &1.beams)
     end)
   end
 
-  test "CORUNDUM_SHIMS: the shims there, noticed when edited", %{dir: dir} do
+  test "RUBEAM_SHIMS: the shims there, noticed when edited", %{dir: dir} do
     shims = Path.join(dir, "shims")
-    forget = fn -> for k <- [{Corundum.Native, :all}, :corundum_build_id], do: :persistent_term.erase(k) end
-    on_exit(fn -> System.delete_env("CORUNDUM_SHIMS"); forget.() end)
+    forget = fn -> for k <- [{RuBEAM.Native, :all}, :rubeam_build_id], do: :persistent_term.erase(k) end
+    on_exit(fn -> System.delete_env("RUBEAM_SHIMS"); forget.() end)
     write(dir, %{"main.rb" => "require \"my_shim\"\np MyShim.x\n"})
     File.cp_r!(Path.expand("../shims", __DIR__), shims)
-    built_in = Corundum.Cache.key("", [])
+    built_in = RuBEAM.Cache.key("", [])
 
     # the build's own, copied: the same build
-    System.put_env("CORUNDUM_SHIMS", shims)
+    System.put_env("RUBEAM_SHIMS", shims)
     forget.()
-    assert Corundum.Cache.key("", []) == built_in
+    assert RuBEAM.Cache.key("", []) == built_in
 
     for x <- [1, 2] do
       write(shims, %{"my_shim.rb" => "module MyShim\n  def self.x = #{x}\nend\n"})
@@ -216,14 +216,14 @@ defmodule Corundum.CacheTest do
 
   # the compile context, as a run that loaded the program from the cache has it
   defp forget(entry) do
-    for k <- [:corundum_ctx, :corundum_ctx_packed, :corundum_own_methods], do: :persistent_term.erase({k, entry.main})
+    for k <- [:rubeam_ctx, :rubeam_ctx_packed, :rubeam_own_methods], do: :persistent_term.erase({k, entry.main})
   end
 
-  defp unpacked?(entry), do: :persistent_term.get({:corundum_ctx, entry.main}, nil) != nil
+  defp unpacked?(entry), do: :persistent_term.get({:rubeam_ctx, entry.main}, nil) != nil
 
   test "a cached run unpacks the compile context only to compile", %{dir: dir} do
     src = fn body -> "class A\n  def base = 40\nend\nA.class_eval(\"def more = #{body}\")\np A.new.more\n" end
-    write(dir, %{"main.rb" => src.("base + ENV.fetch('CORUNDUM_T', '2').to_i")})
+    write(dir, %{"main.rb" => src.("base + ENV.fetch('RUBEAM_T', '2').to_i")})
     assert {"42\n", entry} = run(dir)
     assert map_size(entry.evals) == 1
     forget(entry)
@@ -238,11 +238,11 @@ defmodule Corundum.CacheTest do
     refute unpacked?(entry)
 
     # (a text the entry doesn't have: compiled against the context)
-    write(dir, %{"main.rb" => "class A\n  def base = 40\nend\nA.class_eval(ENV.fetch('CORUNDUM_T', 'def more = base'))\np A.new.more\n"})
+    write(dir, %{"main.rb" => "class A\n  def base = 40\nend\nA.class_eval(ENV.fetch('RUBEAM_T', 'def more = base'))\np A.new.more\n"})
     assert {"40\n", entry} = run(dir)
     forget(entry)
-    System.put_env("CORUNDUM_T", "def more = base + 3")
-    on_exit(fn -> System.delete_env("CORUNDUM_T") end)
+    System.put_env("RUBEAM_T", "def more = base + 3")
+    on_exit(fn -> System.delete_env("RUBEAM_T") end)
     assert {"43\n", _} = run(dir)
     assert unpacked?(entry)
   end
@@ -258,13 +258,13 @@ defmodule Corundum.CacheTest do
 
   test "a string eval'd in several processes of one run is compiled once", %{dir: dir} do
     write(dir, %{"main.rb" => "class A\nend\n3.times { Thread.new { A.class_eval(\"def x = 7\"); A.new.x }.value }\np A.new.x\n"})
-    System.put_env("CORUNDUM_DEBUG_EVAL", "1")
+    System.put_env("RUBEAM_DEBUG_EVAL", "1")
 
     try do
       err = capture_io(:stderr, fn -> assert {"7\n", _} = run(dir) end)
       assert length(Regex.scan(~r/^\[eval\]/m, err)) == 1
     after
-      System.delete_env("CORUNDUM_DEBUG_EVAL")
+      System.delete_env("RUBEAM_DEBUG_EVAL")
     end
   end
 
@@ -272,23 +272,23 @@ defmodule Corundum.CacheTest do
     write(dir, %{"main.rb" => "p 1\n"})
     {_, entry} = run(dir)
     routes = [[["GET"], [["/"], ["lit", "cache_test"]], true]]
-    mod = Corundum.Native.Routes.compile(routes)
-    Corundum.Cache.store_evals(entry.main)
+    mod = RuBEAM.Native.Routes.compile(routes)
+    RuBEAM.Cache.store_evals(entry.main)
     {_, entry} = run(dir)
     assert [{^mod, _}] = Enum.flat_map(Map.values(entry.evals), & &1.beams)
     :code.purge(mod)
     :code.delete(mod)
     refute :erlang.module_loaded(mod)
     run(dir)
-    assert Corundum.Native.Routes.compile(routes) == mod
-    assert Corundum.Native.Routes.find(mod, "GET", "/cache_test", 0) == [0, []]
+    assert RuBEAM.Native.Routes.compile(routes) == mod
+    assert RuBEAM.Native.Routes.find(mod, "GET", "/cache_test", 0) == [0, []]
   end
 
   test "what a server compiles once it has started is kept", %{dir: dir} do
     write(dir, %{"main.rb" => "p 1\n"})
     {_, entry} = run(dir)
-    pid = Corundum.Cache.store_served(entry.main, 20)
-    mod = Corundum.Native.Routes.compile([[["GET"], [["/"], ["lit", "served_test"]], true]])
+    pid = RuBEAM.Cache.store_served(entry.main, 20)
+    mod = RuBEAM.Native.Routes.compile([[["GET"], [["/"], ["lit", "served_test"]], true]])
     Process.sleep(300)
     Process.exit(pid, :kill)
     assert [%{mods: [{^mod, _}]}] = dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values()
@@ -325,8 +325,8 @@ defmodule Corundum.CacheTest do
     refute "C_Never" in loaded(entry)
 
     unload(entry)
-    System.put_env("CORUNDUM_EAGER_LOAD", "1")
-    on_exit(fn -> System.delete_env("CORUNDUM_EAGER_LOAD") end)
+    System.put_env("RUBEAM_EAGER_LOAD", "1")
+    on_exit(fn -> System.delete_env("RUBEAM_EAGER_LOAD") end)
     assert {^out, _} = run(dir)
     assert "C_Never" in loaded(entry)
   end
@@ -366,9 +366,9 @@ defmodule Corundum.CacheTest do
   end
 
   test "ids: by line, and by class" do
-    Corundum.Fresh.reset()
-    assert [Corundum.Fresh.id(7), Corundum.Fresh.id(7), Corundum.Fresh.id(8)] == ["7x0", "7x1", "8x0"]
-    [a, a2, b] = for unit <- ["A", "A", "B"], do: Corundum.Fresh.scoped(unit, fn -> Corundum.Fresh.id() end)
+    RuBEAM.Fresh.reset()
+    assert [RuBEAM.Fresh.id(7), RuBEAM.Fresh.id(7), RuBEAM.Fresh.id(8)] == ["7x0", "7x1", "8x0"]
+    [a, a2, b] = for unit <- ["A", "A", "B"], do: RuBEAM.Fresh.scoped(unit, fn -> RuBEAM.Fresh.id() end)
     assert a == a2 and a != b
   end
 end

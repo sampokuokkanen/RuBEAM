@@ -1,12 +1,12 @@
 
-# Corundum: the routes are compiled to pattern-matching clauses, as Phoenix
-# compiles its router (see Corundum.Native.Routes), instead of an automaton.
-require "corundum/holder"
+# RuBEAM: the routes are compiled to pattern-matching clauses, as Phoenix
+# compiles its router (see RuBEAM.Native.Routes), instead of an automaton.
+require "rubeam/holder"
 
 module ActionDispatch
   module Journey
     class Routes
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       def initialize(routes = [])
         @routes = routes

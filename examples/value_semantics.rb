@@ -1,4 +1,4 @@
-# In Corundum there is no shared mutable state. "Mutating" syntax rebinds
+# In RuBEAM there is no shared mutable state. "Mutating" syntax rebinds
 # the variable; the value itself never changes, so aliasing can't bite.
 
 a = [1, 2]

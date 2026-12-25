@@ -5,7 +5,7 @@ require "rails"
 require "action_controller/railtie"
 require "fileutils"
 
-ROOT = "/tmp/corundum_railtie_logger_#{Process.pid}"
+ROOT = "/tmp/rubeam_railtie_logger_#{Process.pid}"
 FileUtils.mkdir_p(ROOT)
 
 class App < Rails::Application

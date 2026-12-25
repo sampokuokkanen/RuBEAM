@@ -1,4 +1,4 @@
-# Corundum: the array of values read from the headers is a copy, so another
+# RuBEAM: the array of values read from the headers is a copy, so another
 # cookie is added by writing the header again, not with `<<` on what was read.
 module Rack
   module Utils

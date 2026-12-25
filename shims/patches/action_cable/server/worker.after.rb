@@ -1,4 +1,4 @@
-# Corundum: jobs run in the WebSocket's process, in order (see threaded_executor.rb),
+# RuBEAM: jobs run in the WebSocket's process, in order (see threaded_executor.rb),
 # not on a pool of threads.
 module ActionCable
   module Server

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails master's activemodel/lib/active_model/secure_password.rb with
+# RuBEAM: Rails master's activemodel/lib/active_model/secure_password.rb with
 # InstanceMethodsOnActivation (a Module subclass whose initialize defines
 # methods) folded into has_secure_password: the methods are defined on the
 # model itself, by the same define_method calls (attr_* as define_method).

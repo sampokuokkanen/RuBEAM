@@ -2,7 +2,7 @@
 require "tmpdir"
 require "fileutils"
 
-G = Dir.mktmpdir("corundum-glob")
+G = Dir.mktmpdir("rubeam-glob")
 FileUtils.mkdir_p(["#{G}/sub/deep", "#{G}/.hid", "#{G}/x"])
 %w[a.yml b.rb sub/c.yml sub/deep/d.yml .hid/e.yml .dot.yml x.yml x/y.yml].each { |f| File.write("#{G}/#{f}", "") }
 def s(l) = l.map { |f| f.delete_prefix(G + "/") }

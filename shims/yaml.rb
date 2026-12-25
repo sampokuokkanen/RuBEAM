@@ -1,4 +1,4 @@
-# `require "yaml"` for Corundum (Psych is a binding to libyaml, a C library).
+# `require "yaml"` for RuBEAM (Psych is a binding to libyaml, a C library).
 # A YAML 1.1 subset in plain Ruby: what config files and Rails use. Block and
 # flow collections, plain/quoted scalars with Psych's type resolution, block
 # scalars (| and >), anchors/aliases, `<<` merge keys, comments, documents.

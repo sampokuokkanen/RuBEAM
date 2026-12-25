@@ -1,11 +1,11 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # connection's list, which a channel removes itself from.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionCable
   module Connection
     class Subscriptions
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end

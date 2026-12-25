@@ -4,10 +4,10 @@
 # Every test/rails/<name>.rb with a <name>.out runs: a new script is its two
 # files. JOBS=4 (the default) runs that many at once, each in its own VM; a
 # line is printed as each finishes.
-# RAILS: a Rails master checkout (default ~/corundum-vendor/rails-master).
+# RAILS: a Rails master checkout (default ~/rubeam-vendor/rails-master).
 cd "${0:A:h}/../.."
 zmodload zsh/parameter
-V=${RAILS:-~/corundum-vendor/rails-master}
+V=${RAILS:-~/rubeam-vendor/rails-master}
 AR="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/activerecord/lib"
 AP="-I $V/activesupport/lib -I $V/activemodel/lib -I $V/actionview/lib -I $V/actionpack/lib"
 OUT=$(mktemp -d)
@@ -46,9 +46,9 @@ run_one() {
     railtie_*) I="$AP -I $V/railties/lib" ;;
     *) I=$AP ;;
   esac
-  # (a script with a schema cache beside it is compiled with its readers: Corundum.SchemaReaders)
+  # (a script with a schema cache beside it is compiled with its readers: RuBEAM.SchemaReaders)
   local sc=; [ -f test/rails/$f.schema_cache.yml ] && sc=test/rails/$f.schema_cache.yml
-  CORUNDUM_SCHEMA_CACHE=$sc ./corundum --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
+  RUBEAM_SCHEMA_CACHE=$sc ./rubeam --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
   if [ -f test/rails/$f.out ] && grep -v "^$" test/rails/$f.out | diff -q - $OUT/$f.out >/dev/null; then
     echo "$f same $((SECONDS - from)) s"
   else

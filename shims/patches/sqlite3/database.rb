@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 
-# Corundum: sqlite3 2.10.2's lib/sqlite3/database.rb (BSD-3-Clause), with the
+# RuBEAM: sqlite3 2.10.2's lib/sqlite3/database.rb (BSD-3-Clause), with the
 # user-defined SQL functions and aggregates (create_function,
 # create_aggregate, create_aggregate_handler, define_aggregator) raising
 # NotImplementedError: SQLite would have to call back into Ruby. The busy
-# handler is SQLite's own busy timeout (Corundum can't run a Ruby block from
+# handler is SQLite's own busy timeout (RuBEAM can't run a Ruby block from
 # SQLite's busy callback).
 require "sqlite3/constants"
 require "sqlite3/errors"
@@ -416,7 +416,7 @@ module SQLite3
     #
     #   puts db.get_first_value( "select maim(name) from table" )
     def create_function name, arity, text_rep = Constants::TextRep::UTF8, &block
-      raise NotImplementedError, "SQLite3::Database#create_function: SQLite can't call back into Ruby on Corundum"
+      raise NotImplementedError, "SQLite3::Database#create_function: SQLite can't call back into Ruby on RuBEAM"
     end
 
     # Creates a new aggregate function for use in SQL statements. Aggregate
@@ -458,7 +458,7 @@ module SQLite3
     # See also #create_aggregate_handler for a more object-oriented approach to
     # aggregate functions.
     def create_aggregate(name, arity, step = nil, finalize = nil, text_rep = Constants::TextRep::ANY, &block)
-      raise NotImplementedError, "SQLite3::Database#create_aggregate: SQLite can't call back into Ruby on Corundum"
+      raise NotImplementedError, "SQLite3::Database#create_aggregate: SQLite can't call back into Ruby on RuBEAM"
     end
 
     # This is another approach to creating an aggregate function (see
@@ -509,7 +509,7 @@ module SQLite3
     #   db.create_aggregate_handler( LengthsAggregateHandler )
     #   puts db.get_first_value( "select lengths(name) from A" )
     def create_aggregate_handler(handler)
-      raise NotImplementedError, "SQLite3::Database#create_aggregate_handler: SQLite can't call back into Ruby on Corundum"
+      raise NotImplementedError, "SQLite3::Database#create_aggregate_handler: SQLite can't call back into Ruby on RuBEAM"
     end
 
     # The "handler" that #define_aggregator hands to define_aggregator2, which
@@ -542,7 +542,7 @@ module SQLite3
     # already provide a suitable +clone+.
     # The functions arity is the arity of the +step+ method.
     def define_aggregator(name, aggregator)
-      raise NotImplementedError, "SQLite3::Database#define_aggregator: SQLite can't call back into Ruby on Corundum"
+      raise NotImplementedError, "SQLite3::Database#define_aggregator: SQLite can't call back into Ruby on RuBEAM"
     end
 
     # Begins a new transaction. Note that nested transactions are not allowed

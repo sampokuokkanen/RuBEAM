@@ -1,4 +1,4 @@
-# `require "delegate"` for Corundum: Delegator / SimpleDelegator forward what
+# `require "delegate"` for RuBEAM: Delegator / SimpleDelegator forward what
 # they don't define to the wrapped object via method_missing.
 class Delegator
   def initialize(obj)

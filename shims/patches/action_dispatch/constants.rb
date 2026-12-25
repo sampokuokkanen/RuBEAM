@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails' file with the Rack 3 header names only.
+# RuBEAM: Rails' file with the Rack 3 header names only.
 
 require "rack/version"
 

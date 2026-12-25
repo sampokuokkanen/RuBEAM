@@ -1,11 +1,11 @@
 
-# Corundum: a controller is one object for its callbacks, its instrumentation
-# blocks and its views (see Corundum::Holder), as in Ruby.
-require "corundum/holder"
+# RuBEAM: a controller is one object for its callbacks, its instrumentation
+# blocks and its views (see RuBEAM::Holder), as in Ruby.
+require "rubeam/holder"
 
 module ActionController
   class Metal
-    include Corundum::Holder
+    include RuBEAM::Holder
   end
 end
 

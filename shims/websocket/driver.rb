@@ -1,5 +1,5 @@
 # The websocket-driver gem, as far as asking whether a request wants a
-# WebSocket. Action Cable speaks the protocol through Bandit instead (Corundum::Native::Cable).
+# WebSocket. Action Cable speaks the protocol through Bandit instead (RuBEAM::Native::Cable).
 module WebSocket
   class Driver
     def self.websocket?(env)

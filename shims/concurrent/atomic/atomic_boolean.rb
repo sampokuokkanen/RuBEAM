@@ -1,4 +1,4 @@
-# Concurrent::AtomicBoolean for Corundum (a value: no sharing to protect).
+# Concurrent::AtomicBoolean for RuBEAM (a value: no sharing to protect).
 module Concurrent
   class AtomicBoolean
     def initialize(initial = false)

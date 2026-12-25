@@ -1,4 +1,4 @@
-# Corundum: objects are values. Response's default writer is a bound Method of
+# RuBEAM: objects are values. Response's default writer is a bound Method of
 # self (`@writer = self.method(:append)`), which would append to a copy of the
 # response; here the default writer appends to the response itself.
 module Rack

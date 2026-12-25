@@ -1,5 +1,5 @@
 
-# corundum: `eval(IO.read(file), binding)` can't run; .rb translation files a
+# rubeam: `eval(IO.read(file), binding)` can't run; .rb translation files a
 # program uses are compiled in and registered here by path (see
 # patches/active_support/i18n.after.rb)
 module I18n

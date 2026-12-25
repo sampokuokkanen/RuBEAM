@@ -1,12 +1,12 @@
 
-# Corundum: the blocks of `scope`, `resources`, … all work on one mapper (see
-# Corundum::Holder). The DSL itself is Rails'.
-require "corundum/holder"
+# RuBEAM: the blocks of `scope`, `resources`, … all work on one mapper (see
+# RuBEAM::Holder). The DSL itself is Rails'.
+require "rubeam/holder"
 
 module ActionDispatch
   module Routing
     class Mapper
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       class Scope
         def with_frame(hash)

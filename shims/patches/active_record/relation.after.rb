@@ -1,4 +1,4 @@
-# Corundum: a relation's SQL is remembered by its shape (Corundum::Native::Shape):
+# RuBEAM: a relation's SQL is remembered by its shape (RuBEAM::Native::Shape):
 # the conditions, order and joins without their values. A relation of a shape
 # seen before goes to the database with the SQL and its values, and no Arel tree
 # is built: that was 30 of a query's 175 µs. Rails builds what the native doesn't
@@ -63,9 +63,9 @@ module ActiveRecord
   end
 end
 
-# Corundum: `where(status: x)` and `order(:id)` give the same predicates and
+# RuBEAM: `where(status: x)` and `order(:id)` give the same predicates and
 # orderings each time but for the value, and a relation is a value here, so
-# they're made once and the value is put in (Corundum::Native::Shape.fill).
+# they're made once and the value is put in (RuBEAM::Native::Shape.fill).
 # Rails looked up the table, the column's type, associations and aliases for
 # each: 14 µs a call. The relation is as Rails makes it, for `to_sql`, `merge` and
 # whatever else reads it. They're kept with find's statements, which go when the

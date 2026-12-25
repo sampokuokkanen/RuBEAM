@@ -1,5 +1,5 @@
 
-# corundum: a proc can't reassign the locals it captured; the "first logger
+# rubeam: a proc can't reassign the locals it captured; the "first logger
 # yields the block, the others reuse its result" memo lives in a
 # process-dictionary slot instead
 module ActiveSupport

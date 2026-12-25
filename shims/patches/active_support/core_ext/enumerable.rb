@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: activesupport 8.1.4.1's core_ext/enumerable.rb (MIT), with the
+# RuBEAM: activesupport 8.1.4.1's core_ext/enumerable.rb (MIT), with the
 # runtime constant shuffle (remove_const + singleton_class.prepend of a
 # const_missing hook) replaced by the constants it ends up with.
 # The class keeps the name it was defined under, Enumerable::SoleItemExpectedError.

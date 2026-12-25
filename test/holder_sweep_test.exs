@@ -1,6 +1,6 @@
-defmodule Corundum.HolderSweepTest do
+defmodule RuBEAM.HolderSweepTest do
   use ExUnit.Case, async: true
-  alias Corundum.{Holder, Obj}
+  alias RuBEAM.{Holder, Obj}
 
   defp obj(ivars), do: %Obj{class: "T", ivars: Holder.new(ivars)}
   defp there?(%Obj{ivars: iv}), do: Holder.state(iv) != %{}

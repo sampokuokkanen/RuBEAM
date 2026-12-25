@@ -1,0 +1,362 @@
+defmodule RuBEAMTest do
+  use ExUnit.Case, async: false
+  import ExUnit.CaptureIO
+
+  # Every snippet runs on both backends: the interpreter and the compiler (strict,
+  # no fallback). Their output must be identical.
+  defp run(code) do
+    [i, c] = for mode <- [:interp, :compile], do: capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: mode}) end)
+    assert c == i, "compiled output differs from interpreter"
+    i
+  end
+
+  defp run_err(code) do
+    [i, c] =
+      for mode <- [:interp, :compile] do
+        capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: mode}) end) end)
+      end
+
+    assert c == i, "compiled error differs from interpreter"
+    i
+  end
+
+  describe "value semantics" do
+    test "<< rebinds the variable, never touches the shared value" do
+      assert run("a = [1]; b = a; b << 2; p a; p b") == "[1]\n[1, 2]\n"
+    end
+
+    test "hash []= is copy-on-write" do
+      assert run("h = {a: 1}; g = h; g[:b] = 2; p h; p g") == "{a: 1}\n{a: 1, b: 2}\n"
+    end
+
+    test "bang methods rebind" do
+      assert run("s = 'hi'; t = s; t.upcase!; puts s, t") == "hi\nHI\n"
+    end
+
+    test "compound index assignment" do
+      assert run("c = {a: 1}; c[:a] += 5; c[:b] ||= 9; p c") == "{a: 6, b: 9}\n"
+    end
+
+    test "mutating a temporary is an error" do
+      assert run_err("[1].push(2).push(3)") =~ "ImmutableError"
+    end
+  end
+
+  describe "blocks" do
+    test "a call's block may rebind the caller's variables; an escaping lambda can't" do
+      assert run("t = 0; p [1, 2].map { |x| t += x }, t") == "[1, 3]\n3\n"
+      assert run("def each2 = (yield 1; yield 2)\nh = {}; each2 { |x| h[x] = x * 2 }; p h") == "{1 => 2, 2 => 4}\n"
+      assert run_err("t = 0; f = -> { t = 1 }; f.()") =~ "can't reassign 't' inside a block"
+    end
+
+    test "builtin iterator blocks run as loops and may rebind outer locals" do
+      assert run("t = 0; [1, 2].each { |x| t += x }; 3.times { |i| t += i }; p t") == "6\n"
+      assert run("d = [0, 0]; 2.times { |j| d[j] = j + 5 }; p d") == "[5, 6]\n"
+    end
+
+    test "block-local variables and params are fine" do
+      assert run("p [1, 2].map { |x| y = x * 2; y + 1 }") == "[3, 5]\n"
+    end
+
+    test "closures snapshot values" do
+      assert run("x = 1; f = -> { x }; x = 2; p f.()") == "1\n"
+    end
+
+    test "break and next" do
+      assert run("p [1, 2, 3].each { |x| break x if x == 2 }; p [1, 2, 3].map { |x| next 0 if x == 2; x }") ==
+               "2\n[1, 0, 3]\n"
+    end
+
+    test "it and numbered params" do
+      assert run("p [1, 2].map { it * 3 }, [1, 2].map { _1 + 1 }") == "[3, 6]\n[2, 3]\n"
+    end
+  end
+
+  describe "objects" do
+    @point """
+    class Point
+      attr_reader :x, :y
+      def initialize(x, y) = (@x = x; @y = y)
+      def shift(dx) = with(x: x + dx)
+      def bad = (@x = 0)
+    end
+    """
+
+    test "structural equality and with" do
+      assert run(@point <> "a = Point.new(1, 2); p a.shift(3), a == Point.new(1, 2)") ==
+               "#<Point x=4, y=2>\ntrue\n"
+    end
+
+    test "mutating methods (Swift-style): receivers and inout args are rebound, no aliasing" do
+      code = ~S"""
+      class Counter
+        attr_reader :n, :log
+        def initialize = (@n = 0; @log = [])
+        def incr(by = 1) = (@n += by; note("incr #{by}"); self)
+        def note(s) = @log << s
+        def reset!
+          return :already if @n == 0
+          @n = 0
+          :done
+        end
+      end
+      def drive(c, k) = (k.times { |i| c.incr(i) }; c.note("driven"))
+      def fill(list, k) = (k.times { |i| list << i }; nil)
+      c = Counter.new
+      c.incr(5)
+      drive(c, 3)
+      p c.n, c.log
+      xs = []
+      fill(xs, 3)
+      p xs, c.reset!, c.reset!
+      d = c
+      d.incr(10)
+      p c.n, d.n
+      """
+
+      assert run(code) ==
+               ~s|8\n["incr 5", "incr 0", "incr 1", "incr 2", "driven"]\n[0, 1, 2]\n:done\n:already\n0\n10\n|
+    end
+
+    test "mutating self inside an escaping block is an error" do
+      code = """
+      class B
+        def initialize = (@n = 0)
+        def later = -> { @n += 1 }
+      end
+      B.new.later.call
+      """
+
+      assert run_err(code) =~ "ImmutableError"
+    end
+
+    test "a kept block that changes a local after its call returned is an error" do
+      code = """
+      class T
+        def after(&b) = (@b = b)
+        def fire = @b.call(5)
+      end
+      def run
+        t = T.new
+        x = 0
+        t.after { |v| x = v }
+        t.fire
+        p x
+      end
+      run
+      """
+
+      # (the interpreter refuses it too, as it does any such block)
+      err = capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+      assert err =~ "can't change 'x' in a block that runs after the call"
+    end
+
+    test "classes can be reopened; a later definition replaces an earlier one, aliases keep the old" do
+      assert run(@point <> "class Point\n  def sum = x + y\nend\np Point.new(1, 2).sum") == "3\n"
+
+      src = """
+      class G
+        def hi = "hi"
+      end
+      class G
+        alias_method :hi_without_shout, :hi
+        def hi = hi_without_shout.upcase
+      end
+      p G.new.hi
+      """
+
+      assert run(src) == "\"HI\"\n"
+    end
+
+    test "data-style constructor from attrs" do
+      assert run("class M; attr_reader :a, :b; end; p M.new(a: 1, b: 2), M.new(3, 4)") ==
+               "#<M a=1, b=2>\n#<M a=3, b=4>\n"
+    end
+
+    test "inspect shows attributes as declared, whichever name was seen first" do
+      _ = [:"@zq_second", :"@zq_first"]
+      assert run("class M; attr_reader :zq_first, :zq_second; end; p M.new(1, 2)") == "#<M zq_first=1, zq_second=2>\n"
+    end
+
+    test "super and inheritance" do
+      code = ~S"""
+      class A; attr_reader :n; def initialize(n) = (@n = n); def hi = "A#{n}"; end
+      class B < A; def initialize = super(7); def hi = super + "!"; end
+      puts B.new.hi
+      """
+
+      assert run(code) == "A7!\n"
+    end
+  end
+
+  describe "errors" do
+    test "rescue by class with ensure" do
+      code = """
+      begin
+        1 / 0
+      rescue ZeroDivisionError => e
+        puts "zde: " + e.message
+      ensure
+        puts "done"
+      end
+      """
+
+      assert run(code) == "zde: divided by 0\ndone\n"
+    end
+
+    test "uncaught errors report line and class" do
+      assert run_err("x = 1\nnope(x)") =~ "-e:2: undefined method 'nope'"
+    end
+  end
+
+  describe "concurrency" do
+    test "spawn and pmap" do
+      assert run("p [1, 2, 3].map { |n| spawn { n * 2 } }.map(&:value), (1..4).to_a.pmap { it ** 2 }") ==
+               "[2, 4, 6]\n[1, 4, 9, 16]\n"
+    end
+
+    test "errors cross process boundaries" do
+      assert run("f = spawn { raise 'x' }; begin; f.value; rescue => e; puts e.message; end") == "x\n"
+    end
+  end
+
+  test "regexps: Ruby semantics on Elixir Regex, both backends match CRuby's recorded output" do
+    expected = File.read!("test/fixtures/regexp.out")
+
+    for mode <- [:interp, :compile] do
+      out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/regexp.rb", %{mode: mode, load_path: []}) end)
+      assert out == expected, "#{mode} differs"
+    end
+  end
+
+  test "memoizing ivars in a method stores (the method is mutating)" do
+    src = """
+    class C
+      def initialize = (@cache = {})
+      def get(k) = @cache[k] ||= k * 2
+      def one = @one ||= 1
+    end
+    c = C.new
+    p c.get(2), c.get(2), c.one
+    """
+
+    assert run(src) == "4\n4\n1\n"
+  end
+
+  # core_ext: reopened String/Hash/Integer/Enumerable/Comparable, prepend, method_missing;
+  # stdlib_shims: json, date, digest, openssl, delegate, singleton, securerandom, pack;
+  # writeback: changes through readers / send / inout self reach the owner
+  # Every test/fixtures/<name>.rb with a <name>.out, compiled, against CRuby's
+  # recorded output: a new fixture is its two files, no list to add it to. The
+  # few the interpreter runs too, and those a test of their own runs (with a
+  # load path), are named here; both lists only shrink.
+  @both_backends ~w(args_once collections2 element_order is_a_own own_each_loops recursive_lambda syntax_more)
+  @own_test ~w(regexp encoding encoding_zruby loofah_sanitize rack_app active_support_core)
+
+  for path <- Path.wildcard("test/fixtures/*.rb") |> Enum.sort(),
+      fixture = Path.basename(path, ".rb"),
+      File.exists?("test/fixtures/#{fixture}.out"),
+      fixture not in @own_test do
+    @external_resource path
+    test "fixture #{fixture}.rb matches CRuby's recorded output" do
+      expected = File.read!("test/fixtures/#{unquote(fixture)}.out")
+      modes = if unquote(fixture) in @both_backends, do: [:interp, :compile], else: [:compile]
+
+      for mode <- modes do
+        out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
+        assert out == expected, "#{mode} differs"
+      end
+    end
+  end
+
+  test "__LINE__ in a required file is its own line; so is an error's" do
+    dir = Path.join(System.tmp_dir!(), "rubeam_line_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    File.write!(Path.join(dir, "lib.rb"), "\nX = __LINE__\ndef boom\n  raise \"no\"\nend\n")
+    File.write!(Path.join(dir, "bad.rb"), "\n\ndef (\n")
+    File.write!(Path.join(dir, "a.rb"), "require_relative \"lib\"\np X, __LINE__\n")
+    File.write!(Path.join(dir, "b.rb"), "require_relative \"bad\"\n")
+
+    for mode <- [:interp, :compile] do
+      assert capture_io(fn -> RuBEAM.CLI.run_file(Path.join(dir, "a.rb"), %{mode: mode, load_path: []}) end) == "2\n2\n"
+      err = capture_io(:stderr, fn -> RuBEAM.CLI.run_file(Path.join(dir, "b.rb"), %{mode: mode, load_path: []}) end)
+      assert err =~ ~r{bad\.rb:[34]: syntax error}
+    end
+  end
+
+  test "a file with nothing but definitions compiles" do
+    for src <- ["class T\n  def go = 1\nend\n", "def go = 1\n", "", "# nothing\n"], do: assert(run(src) == "")
+  end
+
+  test "reading a missing key of a defaulting hash doesn't store it (reads never mutate)" do
+    assert run("h = Hash.new { |hh, k| hh[k] = [] }\np h[1], h.size\nh[1] << 5\np h") == "[]\n0\n{1 => [5]}\n"
+  end
+  test "the server keeps an HTTP/1.0 connection open when asked, and says so" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+    handler = fn [_req] -> [200, [["content-type", "text/plain"]], "ok"] end
+    server = Task.async(fn -> RuBEAM.Native.Server.serve("127.0.0.1", port, handler, {:hash, [{"quiet", true}, {"max_requests", 2}]}) end)
+    {:ok, s} = Enum.find_value(1..50, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(20); nil) end)
+
+    for _ <- 1..2 do
+      :ok = :gen_tcp.send(s, "GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")
+      {:ok, resp} = :gen_tcp.recv(s, 0, 2000)
+      assert resp =~ "connection: keep-alive\r\n"
+      assert String.ends_with?(resp, "\r\n\r\nok")
+    end
+
+    :gen_tcp.close(s)
+    Task.await(server)
+  end
+
+  test "the server passes requests to the app, and its answers back, whole" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+
+    handler = fn [{:hash, req}] ->
+      req = Map.new(req)
+
+      case req["path"] do
+        "/echo" -> [200, [["content-type", "text/plain"]], "#{req["method"]} #{req["query"]} #{req["version"]} #{req["body"]}"]
+        "/cookies" -> [200, [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]], "c"]
+        "/empty" -> [304, [["etag", "x"]], ""]
+        "/raise" -> raise "no"
+      end
+    end
+
+    big = 65 * 1024 * 1024
+
+    requests = [
+      {"POST /echo?q=1 HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n", 200, "POST q=1 HTTP/1.1 abcde"},
+      {"POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nxyz", 200, "POST  HTTP/1.1 xyz"},
+      {"HEAD /echo HTTP/1.1\r\nHost: a\r\n\r\n", 200, ""},
+      {"GET /cookies HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n", 200, "c"},
+      {"GET /empty HTTP/1.1\r\nHost: a\r\n\r\n", 304, ""},
+      {"GET /raise HTTP/1.1\r\nHost: a\r\n\r\n", 500, "Internal Server Error"},
+      {["POST /echo HTTP/1.1\r\nHost: a\r\nContent-Length: #{big}\r\n\r\n", :binary.copy("x", big)], 413, ""},
+      {["POST /echo HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n#{Integer.to_string(big, 16)}\r\n", :binary.copy("x", big), "\r\n0\r\n\r\n"], 413, ""}
+    ]
+
+    log =
+      ExUnit.CaptureIO.capture_io(:stderr, fn ->
+        server = Task.async(fn -> RuBEAM.Native.Server.serve("127.0.0.1", port, handler, {:hash, [{"quiet", true}, {"max_requests", length(requests)}]}) end)
+
+        for {request, status, body} <- requests do
+          {:ok, s} = Enum.find_value(1..50, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(20); nil) end)
+          # (an upload that's too large may be refused before all of it is sent)
+          :gen_tcp.send(s, request)
+          {:ok, resp} = :gen_tcp.recv(s, 0, 10_000)
+          [head, got] = String.split(resp, "\r\n\r\n", parts: 2)
+          assert {head |> String.split(" ") |> Enum.at(1) |> String.to_integer(), String.slice(got, 0, 50)} == {status, body}
+          if body == "c", do: assert(head =~ "set-cookie: a=1\r\nset-cookie: b=2" and not (head =~ "content-encoding"))
+          :gen_tcp.close(s)
+        end
+
+        Task.await(server)
+      end)
+
+    assert log =~ "500: no"
+  end
+end

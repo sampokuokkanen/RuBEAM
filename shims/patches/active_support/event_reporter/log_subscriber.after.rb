@@ -1,6 +1,6 @@
-# Corundum: a log level with a condition (`event_log_level :fragment_cache,
+# RuBEAM: a log level with a condition (`event_log_level :fragment_cache,
 # :info, if: -> { … }`) is decided each time: an answer that asked one isn't
-# kept (Corundum::Native::Notify, active_support/notifications/fanout.after.rb).
+# kept (RuBEAM::Native::Notify, active_support/notifications/fanout.after.rb).
 module ActiveSupport
   class EventReporter
     class LogSubscriber

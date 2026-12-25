@@ -1,4 +1,4 @@
-# Concurrent::ReadWriteLock for Corundum: a Ruby program's state isn't shared
+# Concurrent::ReadWriteLock for RuBEAM: a Ruby program's state isn't shared
 # between BEAM processes, so there is nothing for the lock to protect.
 module Concurrent
   class ReadWriteLock

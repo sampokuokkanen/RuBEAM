@@ -1,4 +1,4 @@
-# Corundum: every time that's assigned is cut to its column's precision, with
+# RuBEAM: every time that's assigned is cut to its column's precision, with
 # `change(nsec:)`. That took the time apart and put it together again.
 class Time
   alias_method :__rails_change, :change

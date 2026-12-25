@@ -1,4 +1,4 @@
-# Corundum: replaces Rails' file. Rails builds a module at boot
+# RuBEAM: replaces Rails' file. Rails builds a module at boot
 # (`Module.new { define_method(:inherited) { … } }`) that includes the
 # application's URL helpers in each controller class as it's defined, and
 # extends ActionController::Base with it from a load hook. Classes and their

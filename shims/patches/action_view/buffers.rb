@@ -1,17 +1,17 @@
 # frozen_string_literal: true
 
-# Corundum: actionview's buffers.rb (MIT) with the buffer's content as iodata
-# (Corundum.Native.View): appending nests the content so far in a new list, and
+# RuBEAM: actionview's buffers.rb (MIT) with the buffer's content as iodata
+# (RuBEAM.Native.View): appending nests the content so far in a new list, and
 # the page is joined into one string once, when it's read. A buffer is one
-# object however many copies refer to it (Corundum::Holder), as helpers swap
+# object however many copies refer to it (RuBEAM::Holder), as helpers swap
 # and restore it (`capture`, `with_output_buffer`).
 
 require "active_support/core_ext/string/output_safety"
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionView
   class OutputBuffer # :nodoc:
-    include Corundum::Holder
+    include RuBEAM::Holder
 
     def initialize(buffer = "")
       @raw_buffer = [String.new(buffer)]

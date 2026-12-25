@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails' file, except for its `included` block.
+# RuBEAM: Rails' file, except for its `included` block.
 
 module ActionDispatch
   module Routing
@@ -93,7 +93,7 @@ module ActionDispatch
       extend ActiveSupport::Concern
       include PolymorphicRoutes
 
-      # (Corundum: decided at compile time, so without Rails' run-time checks)
+      # (RuBEAM: decided at compile time, so without Rails' run-time checks)
       included do
         class_attribute :default_url_options, default: {}
       end

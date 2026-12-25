@@ -1,4 +1,4 @@
-# Corundum: what ReflectionExtension prepends to ActiveRecord::Reflection's
+# RuBEAM: what ReflectionExtension prepends to ActiveRecord::Reflection's
 # singleton class at boot is in that module from the start (below). The
 # extension is empty, so prepending it changes nothing.
 # frozen_string_literal: true

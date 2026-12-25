@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails' file with the dispatch tables written out (it fills them from
+# RuBEAM: Rails' file with the dispatch tables written out (it fills them from
 # private_instance_methods at load time) and without the Graphviz visitor.
 module ActionDispatch
   # :stopdoc:

@@ -1,11 +1,11 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # connection and the WebSocket both hold it.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionCable
   module Server
     class Socket
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end

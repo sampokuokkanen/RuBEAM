@@ -1,4 +1,4 @@
-# Corundum: a structured subscriber turns an event into one for the event
+# RuBEAM: a structured subscriber turns an event into one for the event
 # reporter. Rails asks whether any reporter subscriber would take that one
 # (`emitting?`, or in notify) once the event is built and its handler runs:
 # about 140 µs of a 630 µs page, for events that go nowhere. Fanout#groups_for

@@ -1,5 +1,5 @@
-# Corundum: I18n::Locale::Fallbacks with its mappings and defaults kept natively
-# (Corundum.Native.I18nFallbacks), under an id the object holds. The gem keeps
+# RuBEAM: I18n::Locale::Fallbacks with its mappings and defaults kept natively
+# (RuBEAM.Native.I18nFallbacks), under an id the object holds. The gem keeps
 # them in the object and caches what it computes in itself (it's a Hash), and
 # `I18n.fallbacks.map(ca: :"es-ES")` changes the object I18n.fallbacks returns:
 # under value semantics those changes went to a copy. Here every copy, in every

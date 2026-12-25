@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: ActiveSupport::Callbacks runs each callback through a lambda taking
+# RuBEAM: ActiveSupport::Callbacks runs each callback through a lambda taking
 # the target (`->(target, value) { target.send(:m) }`) and keeps the target in
 # a shared Environment struct. With value semantics a callback that changes
 # the target (a validation adding to `errors`, a before_save setting an
@@ -42,7 +42,7 @@ module ActiveSupport
       end
     end
 
-    # Corundum: master compiles a chain into lambdas the first time it runs
+    # RuBEAM: master compiles a chain into lambdas the first time it runs
     # and caches them in the chain. Here that cache would be class state
     # written during a request (persistent_term). The plan is built when the
     # chain is stored instead (set_callbacks, at boot), and a request only

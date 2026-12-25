@@ -1,6 +1,6 @@
 # Time one page per request, each request in a fresh process as the server runs
 # it (BEAM process; a thread in CRuby). Prints the best and all of 5 rounds.
-#   P=/posts N=300 ./corundum --compile <-I flags> bench/rails/request.rb
+#   P=/posts N=300 ./rubeam --compile <-I flags> bench/rails/request.rb
 require_relative "app"
 require "stringio"
 

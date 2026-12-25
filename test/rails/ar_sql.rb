@@ -1,5 +1,5 @@
-# The SQL and binds of common queries (Corundum builds most of them natively,
-# Corundum::Native::Arel; CRuby with Rails' visitor).
+# The SQL and binds of common queries (RuBEAM builds most of them natively,
+# RuBEAM::Native::Arel; CRuby with Rails' visitor).
 require "active_record"
 
 ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: ":memory:")
@@ -31,7 +31,7 @@ def show(rel)
   sql, binds, preparable, retry_ = rel.with_connection { |c| c.to_sql_and_binds(rel.arel) }
   puts sql
   puts "  #{binds.map { |b| b.respond_to?(:value_for_database) ? b.value_for_database.inspect : b.inspect }.join(", ")} #{preparable.inspect} #{retry_.inspect}"
-  puts "  #{rel.to_sql}" unless rel.eager_loading? # (not on Corundum yet)
+  puts "  #{rel.to_sql}" unless rel.eager_loading? # (not on RuBEAM yet)
 rescue => e
   puts "#{e.class}: #{e.message}"
 end

@@ -1,4 +1,4 @@
-# Corundum: the wrapped error is an argument, not `$!` (there are no global
+# RuBEAM: the wrapped error is an argument, not `$!` (there are no global
 # variables). Template#handle_render_error passes it (template.after.rb).
 module ActionView
   class Template

@@ -1,4 +1,4 @@
-# Monitor / MonitorMixin for Corundum: reentrant locks with nothing shared to
+# Monitor / MonitorMixin for RuBEAM: reentrant locks with nothing shared to
 # guard (see thread.rb), so synchronize runs its block.
 require "thread"
 

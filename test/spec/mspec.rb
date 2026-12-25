@@ -2,13 +2,13 @@
 # itself redefines methods on single objects and shares them (mocks, contexts).
 # Prints one line per example: `ok`, `FAIL` or `ERROR`, its name, and why.
 # CRuby runs it too, which checks it: see run.rb.
-require "corundum/holder"
+require "rubeam/holder"
 
 class SpecFailure < StandardError; end
 class SpecUnsupported < StandardError; end
 
 class SpecState
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_accessor :names, :befores, :afters, :examples, :shared, :mocks, :pad, :count
 
   def initialize
@@ -28,7 +28,7 @@ TOLERANCE = 0.00003
 
 # self in an example: its ivars are those `before` set
 class SpecEnv
-  include Corundum::Holder
+  include RuBEAM::Holder
 end
 
 module SpecRun
@@ -281,7 +281,7 @@ end
 
 # (what `should_receive` answers, still being told)
 class SpecExpected
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_reader :name, :calls, :args, :min, :max
 
   def initialize(name, min, max)
@@ -325,7 +325,7 @@ class SpecExpected
 end
 
 class MockObject
-  include Corundum::Holder
+  include RuBEAM::Holder
 
   def initialize(name)
     @name = name

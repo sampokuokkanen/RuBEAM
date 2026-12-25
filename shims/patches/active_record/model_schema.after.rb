@@ -1,5 +1,5 @@
 
-# Corundum: the table being loaded is kept by the process loading it; others
+# RuBEAM: the table being loaded is kept by the process loading it; others
 # see the model's table once it's complete (or load it too, with the same result).
 module ActiveRecord
   module ModelSchema
@@ -34,7 +34,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: the statements find and find_by keep hold the columns' types. Rails
+# RuBEAM: the statements find and find_by keep hold the columns' types. Rails
 # finds them by the schema context, the object itself, and a new one has none.
 # Here a new one equals the last, and found its statements: after a column's type
 # changed, values went to the database as the old type.

@@ -1,4 +1,4 @@
-# Corundum: prepend_formats runs per render, and `formats | current`
+# RuBEAM: prepend_formats runs per render, and `formats | current`
 # deduplicates every registered format (35 symbols, 3 us); the same lists come
 # back each render, so the union is kept natively (View.formats_union).
 module ActionView

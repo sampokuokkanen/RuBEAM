@@ -1,6 +1,6 @@
-# Corundum: a record built from a query result is its class's template (what
+# RuBEAM: a record built from a query result is its class's template (what
 # init_with_attributes sets, all of it from the class) with its own attributes:
-# see Corundum.Native.Record. Building each one through init_with_attributes
+# see RuBEAM.Native.Record. Building each one through init_with_attributes
 # (eleven init_internals levels, two callback runs) took 4 µs a record.
 module ActiveRecord
   module Persistence
@@ -22,7 +22,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: a record's INSERT, UPDATE and DELETE go to the adapter without an
+# RuBEAM: a record's INSERT, UPDATE and DELETE go to the adapter without an
 # Arel tree and a QueryIntent, when they can (see __direct_insert and
 # __direct_change in sqlite3/database_statements)
 module ActiveRecord
