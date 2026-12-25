@@ -1,0 +1,199 @@
+integer: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 1
+  [2] {"votes" => 1}
+as text: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 1
+  [2] {"votes" => "1"}
+float: SELECT "posts".* FROM "posts" WHERE "posts"."price" = 0.5
+  [1] {"price" => 0.5}
+boolean: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE
+  [1, 4, 7] {"live" => true}
+nil: SELECT "posts".* FROM "posts" WHERE "posts"."votes" IS NULL
+  [] {"votes" => nil}
+symbol: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't0'
+  [1] {"title" => :t0}
+string key: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't0'
+  [1] {"title" => "t0"}
+normalized: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't0'
+  [1] {"title" => " T0 "}
+alias: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't0'
+  [1] {"title" => "t0"}
+two: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" = 0
+  [1] {"live" => true, "votes" => 0}
+two, turned: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 0 AND "posts"."live" = TRUE
+  [1] {"votes" => 0, "live" => true}
+twice: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 0 AND "posts"."votes" = 0
+  [1] {"votes" => 0}
+against itself: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 0 AND "posts"."votes" = 1
+  [] {"votes" => 1}
+serialized: SELECT "posts".* FROM "posts" WHERE "posts"."words" = '"w0"'
+  [] {"words" => "w0"}
+time: SELECT "posts".* FROM "posts" WHERE "posts"."sent_at" = '2026-01-01 00:00:00'
+  [1] {"sent_at" => 2026-01-01 00:00:00 UTC}
+time as text: SELECT "posts".* FROM "posts" WHERE "posts"."sent_at" = '2026-01-01 00:00:00'
+  [1] {"sent_at" => "2026-01-01"}
+array: SELECT "posts".* FROM "posts" WHERE "posts"."votes" IN (0, 1)
+  [1, 2] {"votes" => [0, 1]}
+range: SELECT "posts".* FROM "posts" WHERE "posts"."votes" BETWEEN 0 AND 1
+  [1, 2] {}
+record: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1
+  [1, 3, 5, 7] {"author_id" => 1}
+key of a record: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1
+  [1, 3, 5, 7] {"author_id" => 1}
+association: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1 AND "posts"."votes" = 2 ORDER BY "posts"."title" ASC
+  [3] {"author_id" => 1, "votes" => 2}
+association's scope: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 1 AND "posts"."votes" = 5 AND "posts"."live" = FALSE ORDER BY "posts"."votes" DESC
+  [] {"author_id" => 1, "votes" => 5, "live" => false}
+join: SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."rank" = 1 AND "posts"."votes" = 2
+  [3] {"votes" => 2}
+dotted: SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."rank" = 1
+  [1, 3, 5, 7] {}
+merge: SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "posts"."votes" = 1 AND "authors"."rank" = 1 ORDER BY "authors"."name" ASC
+  [] {"votes" => 1}
+merge the same: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 2
+  [3] {"votes" => 2}
+or: SELECT "posts".* FROM "posts" WHERE ("posts"."votes" = 0 OR "posts"."votes" = 4)
+  [1, 5] {}
+not: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" != 0
+  [4, 7] {"live" => true}
+rewhere: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 2
+  [3] {"votes" => 2}
+unscope: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" = 0
+  [1] {"live" => true, "votes" => 0}
+subclass: SELECT "posts".* FROM "posts" WHERE "posts"."type" = 'News' AND "posts"."votes" = 6
+  [] {"type" => "News", "votes" => 6}
+default scope: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" = 0
+  [1] {"live" => true, "votes" => 0}
+scope: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 0 ORDER BY "posts"."id" ASC
+  [1] {"votes" => 0}
+subquery: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" IN (SELECT "authors"."id" FROM "authors" WHERE "authors"."rank" = 1) ORDER BY "posts"."id" DESC
+  [7, 5, 3, 1] {"author_id" => nil}
+from an alias: SELECT "posts".* FROM (SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 0) AS posts WHERE "posts"."live" = TRUE
+  [1] {"live" => true}
+order: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" ASC, "posts"."id" ASC LIMIT 2
+  [2, 3] {}
+order, both ways: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" DESC, "posts"."id" ASC LIMIT 3 OFFSET 0
+  [1, 4, 7] {}
+order twice: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" ASC, "posts"."id" DESC LIMIT 3
+  [8, 6, 5] {}
+reorder: SELECT "posts".* FROM "posts" ORDER BY "posts"."votes" ASC LIMIT 2
+  [1, 2] {}
+reverse: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" DESC, "posts"."id" ASC LIMIT 2
+  [1, 4] {}
+order, text: SELECT "posts".* FROM "posts" ORDER BY votes DESC LIMIT 2
+  [8, 7] {}
+order, alias: SELECT "posts".* FROM "posts" ORDER BY "posts"."title" ASC LIMIT 2
+  [1, 2] {}
+order, group: SELECT live, MIN(id) AS id FROM "posts" GROUP BY "posts"."live" ORDER BY "posts"."live" ASC
+  [2, 1] {}
+too big: []
+no column: ActiveRecord::StatementInvalid
+order, no way: ArgumentError
+order, nothing: ArgumentError
+new from it: {"title" => "made", "state" => 0, "votes" => 40}
+first or create: 50
+equal: [true, true, false]
+scoping: [1, "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"votes\" = 0 AND \"posts\".\"live\" = TRUE"]
+loaded: [true, nil, 1]
+integer: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 2
+  [3] {"votes" => 2}
+as text: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 2
+  [3] {"votes" => "2"}
+float: SELECT "posts".* FROM "posts" WHERE "posts"."price" = 1.5
+  [2] {"price" => 1.5}
+boolean: SELECT "posts".* FROM "posts" WHERE "posts"."live" = FALSE
+  [2, 3, 5, 6, 8] {"live" => false}
+nil: SELECT "posts".* FROM "posts" WHERE "posts"."votes" IS NULL
+  [] {"votes" => nil}
+symbol: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't1'
+  [2] {"title" => :t1}
+string key: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't1'
+  [2] {"title" => "t1"}
+normalized: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't1'
+  [2] {"title" => " T1 "}
+alias: SELECT "posts".* FROM "posts" WHERE "posts"."title" = 't1'
+  [2] {"title" => "t1"}
+two: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" = 3
+  [4] {"live" => true, "votes" => 3}
+two, turned: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 3 AND "posts"."live" = TRUE
+  [4] {"votes" => 3, "live" => true}
+twice: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 1 AND "posts"."votes" = 1
+  [2] {"votes" => 1}
+against itself: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 1 AND "posts"."votes" = 2
+  [] {"votes" => 2}
+serialized: SELECT "posts".* FROM "posts" WHERE "posts"."words" = '"w1"'
+  [] {"words" => "w1"}
+time: SELECT "posts".* FROM "posts" WHERE "posts"."sent_at" = '2026-01-02 00:00:00'
+  [2] {"sent_at" => 2026-01-02 00:00:00 UTC}
+time as text: SELECT "posts".* FROM "posts" WHERE "posts"."sent_at" = '2026-01-02 00:00:00'
+  [2] {"sent_at" => "2026-01-02"}
+array: SELECT "posts".* FROM "posts" WHERE "posts"."votes" IN (1, 2)
+  [2, 3] {"votes" => [1, 2]}
+range: SELECT "posts".* FROM "posts" WHERE "posts"."votes" BETWEEN 1 AND 2
+  [2, 3] {}
+record: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 2
+  [2, 4, 6, 8] {"author_id" => 2}
+key of a record: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 2
+  [2, 4, 6, 8] {"author_id" => 2}
+association: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 2 AND "posts"."votes" = 3 ORDER BY "posts"."title" ASC
+  [4] {"author_id" => 2, "votes" => 3}
+association's scope: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" = 2 AND "posts"."votes" = 5 AND "posts"."live" = FALSE ORDER BY "posts"."votes" DESC
+  [6] {"author_id" => 2, "votes" => 5, "live" => false}
+join: SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."rank" = 2 AND "posts"."votes" = 3
+  [4] {"votes" => 3}
+dotted: SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "authors"."rank" = 2
+  [2, 4, 6, 8] {}
+merge: SELECT "posts".* FROM "posts" INNER JOIN "authors" ON "authors"."id" = "posts"."author_id" WHERE "posts"."votes" = 2 AND "authors"."rank" = 2 ORDER BY "authors"."name" ASC
+  [] {"votes" => 2}
+merge the same: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 3
+  [4] {"votes" => 3}
+or: SELECT "posts".* FROM "posts" WHERE ("posts"."votes" = 1 OR "posts"."votes" = 5)
+  [2, 6] {}
+not: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" != 1
+  [1, 4, 7] {"live" => true}
+rewhere: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 3
+  [4] {"votes" => 3}
+unscope: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" = 3
+  [4] {"live" => true, "votes" => 3}
+subclass: SELECT "posts".* FROM "posts" WHERE "posts"."type" = 'News' AND "posts"."votes" = 7
+  [8] {"type" => "News", "votes" => 7}
+default scope: SELECT "posts".* FROM "posts" WHERE "posts"."live" = TRUE AND "posts"."votes" = 3
+  [4] {"live" => true, "votes" => 3}
+scope: SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 1 ORDER BY "posts"."id" ASC
+  [2] {"votes" => 1}
+subquery: SELECT "posts".* FROM "posts" WHERE "posts"."author_id" IN (SELECT "authors"."id" FROM "authors" WHERE "authors"."rank" = 2) ORDER BY "posts"."id" DESC
+  [8, 6, 4, 2] {"author_id" => nil}
+from an alias: SELECT "posts".* FROM (SELECT "posts".* FROM "posts" WHERE "posts"."votes" = 1) AS posts WHERE "posts"."live" = TRUE
+  [] {"live" => true}
+order: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" ASC, "posts"."id" ASC LIMIT 3
+  [9, 2, 3] {}
+order, both ways: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" DESC, "posts"."id" ASC LIMIT 3 OFFSET 1
+  [4, 7, 2] {}
+order twice: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" ASC, "posts"."id" DESC LIMIT 3
+  [9, 8, 6] {}
+reorder: SELECT "posts".* FROM "posts" ORDER BY "posts"."votes" ASC LIMIT 2
+  [1, 2] {}
+reverse: SELECT "posts".* FROM "posts" ORDER BY "posts"."live" DESC, "posts"."id" ASC LIMIT 2
+  [1, 4] {}
+order, text: SELECT "posts".* FROM "posts" ORDER BY votes DESC LIMIT 2
+  [9, 8] {}
+order, alias: SELECT "posts".* FROM "posts" ORDER BY "posts"."title" ASC LIMIT 2
+  [1, 2] {}
+order, group: SELECT live, MIN(id) AS id FROM "posts" GROUP BY "posts"."live" ORDER BY "posts"."live" ASC
+  [9, 2, 1] {}
+too big: []
+no column: ActiveRecord::StatementInvalid
+order, no way: ArgumentError
+order, nothing: ArgumentError
+new from it: {"title" => "made", "state" => 0, "votes" => 41}
+first or create: 51
+equal: [true, true, false]
+scoping: [1, "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"votes\" = 1 AND \"posts\".\"live\" = TRUE"]
+loaded: [true, nil, 1]
+before: SELECT "posts".* FROM "posts" WHERE "posts"."price" = 1.5
+  [2] {"price" => 1.5}
+after: SELECT "posts".* FROM "posts" WHERE "posts"."price" = '1.5'
+  [2] {"price" => 1.5}
+added: SELECT "posts".* FROM "posts" WHERE ("posts"."late" = 3 OR "posts"."late" IS NULL) ORDER BY "posts"."late" ASC, "posts"."id" ASC LIMIT 1
+  [1] {}
+find_by: 3
+  [2, 1]
+  ["2", 1]

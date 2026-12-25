@@ -100,9 +100,10 @@ class Time
     __utc(*args)
   end
 
-  def self.__utc(y, mo = 1, d = 1, h = 0, mi = 0, s = 0, usec = 0)
-    s, frac = __split_sec(s)
-    __raw(__native__(:Time, :from_civil, y, __month(mo), d, h, mi, s, 0) + frac + (usec * 1000).round, nil)
+  # (nil is as good as not given: Rails passes it for a date without a time)
+  def self.__utc(y, mo = nil, d = nil, h = nil, mi = nil, s = nil, usec = nil)
+    s, frac = __split_sec(s || 0)
+    __raw(__native__(:Time, :from_civil, y, __month(mo || 1), d || 1, h || 0, mi || 0, s, 0) + frac + ((usec || 0) * 1000).round, nil)
   end
 
   # whole seconds and the nanoseconds past them (Integer, Float or Rational seconds)

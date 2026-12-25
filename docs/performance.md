@@ -72,7 +72,8 @@ requests/s, load average 10-16:
 | `/posts` | 1 | 1,452-1,578 | 1,334-1,546 |
 | | 32 | 7,179-9,678 | 7,498-9,510 |
 
-`ERL_FLAGS="+sbwt medium"` turns it back on.
+`ERL_FLAGS="+sbwt medium"` turns it back on. The shortest setting (`very_short`) takes 3-8% off an update by a lone
+client (324-325 µs, from 335-351), and 5,000 threads that wake every 3 s then take 1.23 s of CPU in 12 s instead of 0.86.
 
 **`CORUNDUM_LOW_MEMORY=1`** is for `CORUNDUM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
 otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
@@ -234,6 +235,24 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
   switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.
+
+- **The links of a chain are kept.** `where(status: x)` and `order(:id)` give the same predicate and ordering each
+  time but for the value. The first call's are kept with the model's `find` statements, and later ones put the
+  value in (`Relation#where`, `Shape.fill`). The relation is as Rails makes it, whoever reads it. Only for columns of
+  the model's own table with one plain value (a number, text, a boolean, nil), and orders by name; associations,
+  aliases, arrays, ranges and serialized columns go Rails' way (`test/rails/ar_chains.rb`). Two alternated runs, µs, load
+  average 3:
+
+  | | before | now | CRuby | YJIT |
+  |---|---:|---:|---:|---:|
+  | `where.where.order.limit`, built only | 66 | 30-31 | 23 | 10 |
+  | the same with `to_a`, 3 rows | 159-164 | 126-127 | 109 | 39 |
+  | `count` | 247-248 | 200-204 | 101 | 42 |
+  | `exists?` | 249-250 | 205-208 | 102 | 43 |
+  | `pluck` | 202-205 | 162-164 | 104 | 38 |
+  | `author.notes.where.order.limit.to_a` | 500-501 | 455-462 | 118 | 43 |
+
+  The last is mostly the association's own scope, built again for each query.
 
 - **SQL kept by Arel tree.** An Arel tree is a value here, and the SQL compiled from it follows
   from it, the adapter's class and whether statements are prepared. `QueryIntent#compile_arel!`
