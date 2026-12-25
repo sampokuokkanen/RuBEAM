@@ -1,0 +1,43 @@
+1
+[3]
+"a"
+"c"
+4
+6
+[5]
+1
+[9]
+[1, 2]
+"ab"
+nil
+""
+[:a, 1]
+"sym"
+"String"
+"Pile"
+"Told"
+"other"
+"pile"
+Pile
+[1, 2, {a: 3}, 4]
+Told
+[1, 2, {a: 3}, 4]
+[nil, nil]
+"s"
+[:named, 2]
+{}
+[:anything, [1]]
+[[:whatever, []]]
+["Loose"]
+undefined method 'nothing' for class Loose
+NoMethodError
+ActiveSupport::SafeBuffer
+true
+"a<b&lt;i&gt;"
+true
+ActiveSupport::SafeBuffer
+1
+ActiveSupport::SafeBuffer
+"<z>"
+""
+2

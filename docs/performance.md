@@ -528,6 +528,11 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   keep a validated list and a union natively (`Memo`, keyed by the lists), as the lists repeat
   from render to render: `prepend_formats` 55 → 3.5 µs, `render plain:` 106 → 54 µs (CRuby: 33),
   `/posts` 791 → 736 µs, `/posts/3` 582 → 554 µs.
+- **A template writes to the buffer it's given.** Rails' templates read `@output_buffer` for each piece of text,
+  and the view keeps its state in the process dictionary: 14 reads of 30-40 ns in a small partial. The same buffer
+  is the template method's argument, so it's used instead, except in a block (`with_output_buffer` may run it
+  with another). The check of a tag's name is a byte scan, not a regexp. A row of a rendered collection
+  3.8 → 3.4 µs (CRuby with YJIT: 2.4), in two alternated rounds at load average 3-4.
 
 ## Requests, events and logging
 
@@ -892,6 +897,12 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   dynamic dispatch site in `/posts` (19 a request, `RUBEAM_PROFILE_SITES`). Turned around there
   and in the ActiveRecord patches: `/posts/3` 391-402 -> 376-388 µs, `/posts` unchanged
   (load average 4-7).
+- **Names ActiveSupport gives one core class.** It adds `String#first`, so every `x.first` whose class isn't known
+  at compile time took a slower route, arrays' too: from the name's string to a function on each call. Now only a
+  class that has the method takes it. A class held in a variable keeps, once looked up, its constructor or that a
+  name is a builtin. `html_safe` copies an empty `SafeBuffer`. In ns, with CRuby's (YJIT) after: `Array#first`
+  174 → 82 (29), `Symbol#name` 184 → 85 (31), `klass.name` 314 → 150 (33), `klass.new` 378 → 218 (65),
+  `html_safe` 397 → 190 (94). `/posts` 455–457 → 442–448 µs, load average 4.
 
 ## Characters as codepoints
 
