@@ -143,7 +143,8 @@ up to the defining class; `test/rails/class_attr.rb`). Not there yet: `ActiveSup
 ActiveRecord (Rails master) creates tables, saves, queries, updates and destroys on SQLite through
 exqlite (`test/rails/ar_basics.rb`). Its connection pool sits on Ecto's `DBConnection`, which owns
 the connections and replaces one whose process died; callers wait in order of arrival, up to
-`checkout_timeout`. Unless the app says how many, there are 16 a core. Writers to one file
+`checkout_timeout`. Unless the app says how many, there are 16 a core, opened as they're needed;
+the connection given back last is the next one out, so as many are open as requests ran at once. Writers to one file
 take turns (see `performance.md`). `Thread` is a BEAM process (`test/rails/ar_pool.rb` runs several against one
 pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so pushes from another
 thread aren't seen.

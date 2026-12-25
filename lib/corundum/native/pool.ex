@@ -4,8 +4,9 @@ defmodule Corundum.Native.Pool do
   queues callers, hands a connection's state to one process at a time, and
   replaces it when that process dies while holding it.
 
-  The state here is an ActiveRecord adapter object exported by
-  `Corundum.Holder`, or nil until a process first uses that slot. The adapter
+  A slot's state is the ActiveRecord adapter (exported by `Corundum.Holder`)
+  its process has checked out, or nil; idle adapters wait in a stack of their
+  own, the last given back on top. A checkout that finds none builds one: it
   is built and connected by the process that checks it out, not by the pool's,
   so a connection error is raised where the query is. A dropped adapter needs
   no explicit close: its NIF handles close the database when collected.
@@ -58,13 +59,42 @@ defmodule Corundum.Native.Pool do
     end
   end
 
+  # A slot gives the right to a connection; the connection itself is the one
+  # given back last (idle, below). DBConnection hands out the slot idle longest,
+  # so with the adapters kept in the slots a steady load went round all of them
+  # and opened every one: 128 SQLite connections on 8 cores, 25 MB, for a load
+  # that used a few at a time. While checked out, the adapter is in its slot too,
+  # so a process that dies holding it still has it closed (Slot.disconnect).
   defp take(pid, key) do
     case ConnectionPool.checkout(pid, [self()], queue: false, timeout: :infinity) do
-      {:ok, ref, _mod, _at, state} ->
+      {:ok, ref, _mod, _at, _nil} ->
         Process.put({:corundum_pool_ref, key}, ref)
+        state = pop_idle(key)
+        if state, do: DBConnection.Holder.put_state(ref, state)
         [state && Holder.take(state)]
 
       {:error, %ConnectionError{}} ->
+        nil
+    end
+  end
+
+  # idle adapters, the one given back last first: {key, -n}. (A table of their
+  # own, written on every checkout and checkin: in the registry, which every
+  # checkout reads and is set for reading, it made /posts/3 8-10% slower)
+  @idle :corundum_pool_idle
+
+  defp push_idle(key, state), do: :ets.insert(@idle, {{key, -System.unique_integer([:monotonic])}, state})
+
+  defp pop_idle(key) do
+    case :ets.next(@idle, {key, -(1 <<< 62)}) do
+      {^key, _} = k ->
+        case :ets.take(@idle, k) do
+          [{_, state}] -> state
+          # (another process took it first)
+          [] -> pop_idle(key)
+        end
+
+      _ ->
         nil
     end
   end
@@ -122,8 +152,8 @@ defmodule Corundum.Native.Pool do
   @doc "Give the connection back; its state leaves this process."
   def checkin(key, adapter) do
     if ref = Process.delete({:corundum_pool_ref, key}) do
-      state = Holder.give(adapter)
-      DBConnection.Holder.put_state(ref, state)
+      push_idle(key, Holder.give(adapter))
+      DBConnection.Holder.put_state(ref, nil)
       DBConnection.Holder.checkin(ref)
       notify(key)
     end
@@ -145,11 +175,15 @@ defmodule Corundum.Native.Pool do
 
   def stop(key), do: (ensure_started(); GenServer.call(__MODULE__, {:stop, key}, :infinity))
 
-  @doc "[idle connections, queued callers]"
+  @doc "[free slots, queued callers, open connections not checked out]"
   def stat(key) do
     case running(key) do
-      nil -> [0, 0]
-      pid -> [m] = ConnectionPool.get_connection_metrics(pid); [m.ready_conn_count, :ets.select_count(@table, [{{{:wait, key, :_}, :_}, [], [true]}])]
+      nil ->
+        [0, 0, 0]
+
+      pid ->
+        [m] = ConnectionPool.get_connection_metrics(pid)
+        [m.ready_conn_count, :ets.select_count(@table, [{{{:wait, key, :_}, :_}, [], [true]}]), :ets.select_count(@idle, [{{{key, :_}, :_}, [], [true]}])]
     end
   end
 
@@ -187,6 +221,7 @@ defmodule Corundum.Native.Pool do
   def init(_) do
     Process.flag(:trap_exit, true)
     :ets.new(@table, [:named_table, :public, :ordered_set, read_concurrency: true])
+    :ets.new(@idle, [:named_table, :public, :ordered_set, write_concurrency: true])
     {:ok, nil}
   end
 
@@ -222,6 +257,10 @@ defmodule Corundum.Native.Pool do
       [{_, pid}] -> GenServer.stop(pid, :shutdown)
       [] -> :ok
     end
+
+    # (the idle ones close with it, as those in its slots did)
+    for {adapter, _} <- :ets.select(@idle, [{{{key, :_}, :"$1"}, [], [:"$1"]}]), do: Holder.erase_base(adapter)
+    :ets.match_delete(@idle, {{key, :_}, :_})
 
     {:reply, nil, s}
   end
