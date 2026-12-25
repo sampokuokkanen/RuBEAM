@@ -142,7 +142,8 @@ defmodule Corundum.Native.SQLite do
           # (some errors roll the transaction back)
           e -> (wrote(db); reraise(e, __STACKTRACE__))
         else
-          v -> (if ends?(sql), do: wrote(db); v)
+          # (a COMMIT or ROLLBACK that succeeded has ended it: no need to ask)
+          v -> (if ends?(sql), do: if(single?(sql), do: let_go(db), else: wrote(db)); v)
         end
 
       file != nil ->
@@ -150,7 +151,14 @@ defmodule Corundum.Native.SQLite do
           do: RubyError.raise!("SQLite3::BusyException", "database is locked")
 
         PD.put(@writing, Map.put(held, db, file))
-        try(do: fun.(), after: wrote(db))
+        try do
+          fun.()
+        rescue
+          e -> (wrote(db); reraise(e, __STACKTRACE__))
+        else
+          # (after a BEGIN there's a transaction: no need to ask)
+          v -> (if not (word(sql) == "BEGIN" and single?(sql)), do: wrote(db); v)
+        end
 
       true ->
         fun.()
@@ -172,7 +180,17 @@ defmodule Corundum.Native.SQLite do
   @doc "For a connection given up as it is, maybe in a transaction."
   def let_go_all, do: Enum.each(PD.get(@writing) || %{}, fn {db, _} -> let_go(db) end)
 
-  defp ends?(sql), do: word(sql) in ["COMMIT", "END", "ROLLBACK"]
+  # one statement, for all that can be told without parsing it
+  defp single?(sql), do: not (sql =~ ~r/;\s*\S/)
+
+  defp ends?(sql) do
+    case word(sql) do
+      w when w in ["COMMIT", "END"] -> true
+      # (ROLLBACK TO a savepoint goes on)
+      "ROLLBACK" -> not (sql =~ ~r/\brollback\s+(transaction\s+)?to\b/i)
+      _ -> false
+    end
+  end
 
   defp writes?(sql) do
     case word(sql) do
@@ -397,7 +415,8 @@ defmodule Corundum.Native.SQLite do
       # the last few µs, and waking it takes 5-15 µs.
       if not done(stmt), do: ok!(NIF.reset(stmt))
       bind_all(stmt, binds, 1)
-      cols = columns(db, stmt)
+      # (without RETURNING, these have none)
+      cols = if counted and not (sql =~ ~r/returning/i), do: [], else: columns(db, stmt)
       rows = step_all(db, stmt, [])
       put_state(stmt, :done, true)
 

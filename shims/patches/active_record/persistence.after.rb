@@ -22,8 +22,9 @@ module ActiveRecord
   end
 end
 
-# Corundum: a create's INSERT goes to the adapter without an Arel tree and a
-# QueryIntent, when it can (see __direct_insert in sqlite3/database_statements)
+# Corundum: a record's INSERT, UPDATE and DELETE go to the adapter without an
+# Arel tree and a QueryIntent, when they can (see __direct_insert and
+# __direct_change in sqlite3/database_statements)
 module ActiveRecord
   module Persistence
     module ClassMethods
@@ -35,6 +36,32 @@ module ActiveRecord
           return row if row
         end
         __rails_insert_record(connection, values, returning)
+      end
+
+      alias_method :__rails_update_record, :_update_record
+      alias_method :__rails_delete_record, :_delete_record
+
+      def _update_record(values, constraints)
+        (__plain_change? && !values.empty? && __change_record(values, constraints, "#{self} Update")) || __rails_update_record(values, constraints)
+      end
+
+      def _delete_record(constraints)
+        (__plain_change? && __change_record(nil, constraints, "#{self} Destroy")) || __rails_delete_record(constraints)
+      end
+
+      # (a scope for every query adds its own conditions)
+      def __plain_change? = !default_scopes?(all_queries: true) && !global_current_scope
+
+      def __change_record(values, constraints, name)
+        return nil unless constraints.all? { |_, value| value.instance_of?(Integer) || value.instance_of?(String) }
+
+        table = arel_table
+        with_connection do |connection|
+          next nil unless connection.respond_to?(:__direct_change)
+          binds = constraints.map { |column, value| predicate_builder.build_bind_attribute(table[column], value) }
+          next nil unless binds.all?(Relation::QueryAttribute)
+          connection.__direct_change(table, values, binds, name)
+        end
       end
     end
   end

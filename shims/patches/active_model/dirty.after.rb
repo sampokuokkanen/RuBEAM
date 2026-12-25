@@ -36,6 +36,10 @@ module ActiveModel
       end
     end
 
+    def forget_attribute_assignments
+      @attributes = @attributes.__forget_assignments if defined?(@attributes)
+    end
+
     def clear_attribute_change(attr_name)
       attr_name = attr_name.to_s
       tracker = mutations_from_database

@@ -18,6 +18,15 @@ class Time
       @__utc = args[1].nil?
     else
       if args.size == 1 && args[0].is_a?(String)
+        # (what a database column holds: no zone, every field in range)
+        ns = __native__(:Time, :parse_plain, args[0], opts[:precision] || 9)
+        if ns
+          zone = opts[:in]
+          @__off = zone.nil? ? __native__(:Time, :local_offset, ns.div(1_000_000_000)) : Time.__zone_offset(zone)
+          @__ns = ns - @__off * 1_000_000_000
+          @__utc = zone == "UTC" || zone == "Z" || zone == "-00:00"
+          return
+        end
         args = Time.__string_args(args[0], opts[:precision] || 9)
       end
       y, mo, d, h, mi, s, zone = args
@@ -71,7 +80,7 @@ class Time
     ns = if sec.is_a?(Time)
       sec.__ns
     elsif sec.is_a?(Float)
-      (sec * 1_000_000_000).round
+      __native__(:Time, :float_ns, sec)
     else
       sec * 1_000_000_000
     end
