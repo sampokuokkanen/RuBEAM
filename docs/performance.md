@@ -87,6 +87,21 @@ alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
 | boot, s | 2.5-2.6 | 3.3-3.4 |
 | requests/s | 8,199-8,320 | 7,968-8,176 |
 
+**`CORUNDUM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (20,000 words, 160 KB,
+unless set). A request's process grows to what the request needs (about 1 MB for `/posts`), and each
+request running at the time holds its own, so the server's peak grows with how many run at once. A
+smaller start collects more often while the request runs: less memory, fewer requests/s. `/posts`
+with 256 clients, peak memory during 8 s, four alternating rounds (load average 14-18):
+
+| words | peak, MB | requests/s |
+|---:|---:|---:|
+| 20,000 | 506-569 | 11,167-11,919 |
+| 2,000 | 377-397 | 9,248-10,202 |
+| 233 (the VM's default) | 391-416 | 9,037-10,237 |
+
+With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
+7,286-8,837 requests/s.
+
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
