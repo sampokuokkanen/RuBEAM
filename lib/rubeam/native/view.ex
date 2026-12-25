@@ -201,6 +201,10 @@ defmodule RuBEAM.Native.View do
     end
   end
 
+  @doc "a SafeBuffer of a plain string, made from an empty one; nil for a string that's an object"
+  def safe(s, %{ivars: %{__value__: ""} = iv} = empty) when is_binary(s), do: %{empty | ivars: %{iv | __value__: s}}
+  def safe(_, _), do: nil
+
   @doc "`/\\A[a-zA-Z][^\\s\\/>]*\\z/.match?(name)`, or :__rubeam_fallback__ for what isn't a String or a Symbol"
   def html5_tag_name({:sym, n}) when is_binary(n), do: html5_tag_name(n)
   def html5_tag_name(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z, do: tag_rest?(rest)

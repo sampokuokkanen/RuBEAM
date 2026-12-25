@@ -1022,6 +1022,8 @@ defmodule RuBEAM.Interpreter do
   # alone: kept (MethodCache.static), the chain walked only for the few that do.
   # Every builtin class method called on a class (`Process.clock_gettime`)
   # asked, about 40 times a request.
+  def class_method_missing?(c, program), do: class_method_missing(c, program) != nil
+
   defp class_method_missing(c, %{main: _} = program) do
     if MethodCache.static(program, {:class_mm?, c}, fn -> find_in_chain(c, program, &Map.get(&1.smethods, "method_missing")) != nil end),
       do: find_in_chain(c, program, &Map.get(&1.smethods, "method_missing"))
@@ -1176,13 +1178,22 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
+  @doc "The module whose __new__ makes c's objects, or nil (a reopened Hash/Array/String is still built by the core)"
+  def compiled_class(c, _env) when c in ["Array", "Hash", "String", "Object", "Regexp", "Range", "Module"], do: nil
+
+  def compiled_class(c, env) do
+    case env.program.classes[c] do
+      %{mod: m} -> m
+      _ -> nil
+    end
+  end
+
   def construct(c, args, kw, blk, env) do
-    # a reopened Hash/Array/String is still built by the core
-    compiled = match?(%{mod: m} when m != nil, env.program.classes[c]) and c not in ["Array", "Hash", "String", "Object", "Regexp", "Range", "Module"]
+    compiled = compiled_class(c, env)
 
     cond do
       compiled ->
-        apply(env.program.classes[c].mod, :__new__, [args, kw, blk])
+        apply(compiled, :__new__, [args, kw, blk])
 
       c in ["Array", "Hash", "String", "Object"] ->
         Builtins.new_builtin(c, with_kw(args, kw), blk, env)

@@ -6312,7 +6312,10 @@ defmodule RuBEAM.Compiler do
               quote(do: RT.mcall_core(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
 
             MapSet.member?(ctx.ext_names, name) ->
-              quote(do: RT.mcall(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+              quote do
+                RT.ext_name_mcall(unquote(rq), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout),
+                  unquote(RuBEAM.Builtins.mutator?(name)), env())
+              end
 
             true ->
               generic = fn r, aq, kw, bq ->
@@ -6690,7 +6693,8 @@ defmodule RuBEAM.Compiler do
     generic =
       cond do
         name in @core_names -> quote(do: RT.mcall_core(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
-        MapSet.member?(ctx.ext_names, name) -> quote(do: RT.mcall(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
+        MapSet.member?(ctx.ext_names, name) ->
+          quote(do: RT.ext_name_mcall(unquote(r), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(RuBEAM.Builtins.mutator?(name)), env()))
         # (core_read and core_blank match this call's arguments by position)
         true -> quote(do: RT.obj_value_mcall(unquote(r), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(RuBEAM.Builtins.mutator?(name)), env()))
       end
