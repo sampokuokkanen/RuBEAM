@@ -837,6 +837,48 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   about 1 µs, too little for request timing to show (`/posts` 451–466 µs before, 449–459 after).
   Inlining the whole read into compiled code was 30 ns, but made the bench app's code 1.6% bigger.
 
+## Characters as codepoints
+
+String methods that went by grapheme (Elixir's `String.graphemes`, `String.reverse`,
+`String.pad_*`, `String.slice` with a range) gave other answers than Ruby on combining marks and
+emoji, and were slow: `String.graphemes` takes 6 µs for a line of 46 characters. They walk
+codepoints now (`Corundum.Str`):
+
+- **Characters by pattern matching**, one-byte strings taken from a tuple of literals: `chars`
+  allocates only its list.
+- **UTF-8 checked in C**: `:unicode.characters_to_binary` takes 49 ns where `String.valid?` takes
+  168 for that line, and agrees with it on surrogates, overlong forms and cut sequences.
+- **Offsets by walking bytes** that aren't continuation bytes, in clauses that all match a binary:
+  the match context is kept from one byte to the next (17 → 4 ns a byte). `s[i, n]` and `s[i..]`
+  cut the string at those offsets instead of taking it apart into a charlist; `s[i..]` doesn't
+  need the length.
+- **Character sets** (`count`, `delete`, `squeeze`, `strip("x")`) are parsed once a call, not once
+  a character.
+
+Each operation on that line (some letters not ASCII where it says utf8), ns, the two builds
+alternated, load average 2.3-4.6:
+
+| | before | after | YJIT |
+|---|---:|---:|---:|
+| `chars` | 1,320 | 216 | 1,853 |
+| `each_char` | 1,567 | 453 | 2,326 |
+| `reverse` | 1,127 | 254 | 63 |
+| `strip` | 128-137 | 117-119 | 182 |
+| `ljust` utf8 | 1,016 | 378-413 | 86 |
+| `center` | 844 | 240-274 | 117 |
+| `[1..]` utf8 | 99 | 71 | 135 |
+| `[2...-2]` | 1,185 | 139 | 77 |
+| `chop` | 1,173 | 70 | 69 |
+| `count` | 5,547 | 946-1,048 | 148 |
+| `delete` | 6,036 | 1,370-1,467 | 196 |
+| `squeeze` | 3,167 | 470 | 101 |
+| `swapcase` | 4,737 | 730 | 393 |
+| `rindex` | 2,648 | 409 | 100 |
+| `partition` | 922 | 403 | 177 |
+| `slice!` | 830 | 300-319 | 154 |
+
+`count` and `delete` are still 6-7 times YJIT's: they go through a charlist.
+
 ## Next
 
 Types for parameters and method results, so that more ivars type.

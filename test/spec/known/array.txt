@@ -58,8 +58,6 @@ fails	array/each	Array#each yields only elements that are still in the array
 fails	array/each	Array#each yields the same element multiple times if inserting while iterating
 fails	array/each_index	Array#each_index (:each_index) returns an Enumerator if no block given
 fails	array/each_index	Array#each_index tolerates increasing an array size during iteration
-fails	array/element_reference	Array#[] accepts Range instances having a negative m and both signs for n with [m..n] and [m...n]
-fails	array/element_reference	Array#[] can accept beginless ranges
 fails	array/element_reference	Array#[] can accept endless ranges
 fails	array/element_reference	Array#[] can accept nil...nil ranges
 fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has beginless range and positive steps
@@ -71,25 +69,13 @@ fails	array/element_reference	Array#[] can be sliced with Enumerator::Arithmetic
 fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has inverted closed range and positive steps
 fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has range with bounds outside of array
 fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence with infinite/inverted ranges and negative steps
-fails	array/element_reference	Array#[] does not expand array when the indices are outside of the array bounds
 design	array/element_reference	Array#[] raises TypeError if to_int returns non-integer
 fails	array/element_reference	Array#[] raises a RangeError if passed a range with a bound that is too large
 fails	array/element_reference	Array#[] raises a RangeError when the length is out of range of Fixnum
 fails	array/element_reference	Array#[] raises a RangeError when the start index is out of range of Fixnum
 fails	array/element_reference	Array#[] raises a type error if a range is passed with a length
-fails	array/element_reference	Array#[] returns an empty array with [0...0]
-fails	array/element_reference	Array#[] returns count elements starting at index from the end of array with [-index, count]
-fails	array/element_reference	Array#[] returns count elements starting from index with [index, count]
-fails	array/element_reference	Array#[] returns elements specified by Range indexes except the element at index n with [m...n]
-fails	array/element_reference	Array#[] returns nil if index > array.size with [index, length]
-fails	array/element_reference	Array#[] returns nil if length is negative with [index, length]
-fails	array/element_reference	Array#[] returns nil if length is zero but index is invalid with [index, length]
-fails	array/element_reference	Array#[] returns nil if no requested index is in the array with [m..n]
-fails	array/element_reference	Array#[] returns nil if range start is not in the array with [m..n]
-fails	array/element_reference	Array#[] returns the elements specified by Range indexes with [m..n]
 fails	array/element_reference	Array#[] returns the same elements as [m..n] and [m...n] with Range subclasses
 design	array/element_reference	Array#[] tries to convert Range elements to Integers using #to_int with [m..n] and [m...n]
-fails	array/element_reference	Array#[] with a subclass of Array returns an empty array with [0...0]
 fails	array/element_set	*
 runner	array/eql	Array#eql? (:eql?) does not call #to_ary on Array subclasses
 fails	array/eql	Array#eql? (:eql?) handles well recursive arrays
@@ -315,12 +301,8 @@ chance	array/shuffle	Array#shuffle! returns the same values, in a usually differ
 fails	array/slice	Array#slice is an alias of Array#[]
 design	array/slice	Array#slice! calls to_int on range arguments
 design	array/slice	Array#slice! calls to_int on start and length arguments
-fails	array/slice	Array#slice! does not expand array with indices out of bounds
-fails	array/slice	Array#slice! does not expand array with negative indices out of bounds
 fails	array/slice	Array#slice! properly handles recursive arrays
 fails	array/slice	Array#slice! raises a FrozenError on a frozen array
-fails	array/slice	Array#slice! removes and return elements in range
-fails	array/slice	Array#slice! returns nil if length is negative
 fails	array/slice	Array#slice! works with endless ranges
 fails	array/sort	Array#sort compares values returned by block with 0
 fails	array/sort	Array#sort does not freezes self during being sorted
