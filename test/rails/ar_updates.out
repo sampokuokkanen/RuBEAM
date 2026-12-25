@@ -1,0 +1,182 @@
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+plain
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [10, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [true, "updated [\"n\", \"updated_at\"]", 10, false, [0, 10]]
+plain
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [11, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [true, "updated [\"n\", \"updated_at\"]", 11, false, [10, 11]]
+no change
+  => [true, "updated []"]
+two columns
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "name" = ?, "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? ["both", 1, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => {"name" => "both", "n" => 1}
+to nil
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [nil, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => nil
+json, binary
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "data" = ?, "info" = ?, "updated_at" = ? WHERE "marks"."id" = ? ["\xFF\x00", "{\"k\":[1,null]}", "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => [{"k" => [1, nil]}, [255, 0]]
+binary only
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "data" = ?, "updated_at" = ? WHERE "marks"."id" = ? ["\x01\xFE", "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => [1, 254]
+string id
+  "Code Load": SELECT "codes".* FROM "codes" WHERE "codes"."id" = ? LIMIT ? ["x1", 1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Code Update": UPDATE "codes" SET "label" = ? WHERE "codes"."id" = ? ["z", "x1"] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Code Load": SELECT "codes".* FROM "codes" WHERE "codes"."id" = ? LIMIT ? ["x1", 1] rows 1 affected 0 retry
+  => "z"
+change the id
+  "Code Load": SELECT "codes".* FROM "codes" WHERE "codes"."id" = ? LIMIT ? ["x1", 1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Code Update": UPDATE "codes" SET "id" = ? WHERE "codes"."id" = ? ["x2", "x1"] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Code Pluck": SELECT "codes"."id", "codes"."label" FROM "codes" [] rows 1 affected 0 retry
+  => [["x2", "z"]]
+two conditions
+  "Pair Load": SELECT "pairs".* FROM "pairs" ORDER BY "pairs"."shop" ASC, "pairs"."id" ASC LIMIT ? [1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Pair Update": UPDATE "pairs" SET "label" = ? WHERE "pairs"."shop" = ? AND "pairs"."id" = ? ["q", 3, 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Pair Destroy": DELETE FROM "pairs" WHERE "pairs"."shop" = ? AND "pairs"."id" = ? [3, 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Pair Count": SELECT COUNT(*) FROM "pairs" [] rows 1 affected 0 retry
+  => 0
+lock
+  "Lock Load": SELECT "locks".* FROM "locks" ORDER BY "locks"."id" ASC LIMIT ? [1] rows 1 affected 0 retry
+  "Lock Load": SELECT "locks".* FROM "locks" ORDER BY "locks"."id" ASC LIMIT ? [1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Lock Update": UPDATE "locks" SET "label" = ?, "lock_version" = ? WHERE "locks"."id" = ? AND "locks"."lock_version" = ? ["a", 1, 1, 0] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Lock Update": UPDATE "locks" SET "label" = ?, "lock_version" = ? WHERE "locks"."id" = ? AND "locks"."lock_version" = ? ["b", 1, 1, 0] rows 0 affected 0
+  "TRANSACTION": ROLLBACK TRANSACTION [] rows 0 affected 0 retry
+  "Lock Load": SELECT "locks".* FROM "locks" ORDER BY "locks"."id" ASC LIMIT ? [1] rows 1 affected 0 retry
+  => [1, "ActiveRecord::StaleObjectError", 0, "a"]
+scope for all
+  "Tenant Load": SELECT "tenants".* FROM "tenants" WHERE "tenants"."account" = ? ORDER BY "tenants"."id" ASC LIMIT ? [1, 1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Tenant Update": UPDATE "tenants" SET "label" = ? WHERE "tenants"."id" = ? AND "tenants"."account" = ? ["u", 1, 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Tenant Destroy": DELETE FROM "tenants" WHERE "tenants"."id" = ? AND "tenants"."account" = ? [1, 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Tenant Count": SELECT COUNT(*) FROM "tenants" WHERE "tenants"."account" = ? [1] rows 1 affected 0 retry
+  => 0
+not unique
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "name" = ?, "updated_at" = ? WHERE "marks"."id" = ? ["m1", "<time>", 1] rows 0 affected 0 ActiveRecord::RecordNotUnique
+  "TRANSACTION": ROLLBACK TRANSACTION [] rows 0 affected 0 retry
+  => ActiveRecord::RecordNotUnique: SQLite3::ConstraintException: UNIQUE constraint failed: marks.name
+after it
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => ["m1", "both"]
+null
+  "Mark Update": UPDATE "marks" SET "name" = ? WHERE "marks"."id" = ? [nil, 1] rows 0 affected 0 ActiveRecord::NotNullViolation
+  => ActiveRecord::NotNullViolation: SQLite3::ConstraintException: NOT NULL constraint failed: marks.name
+out of range
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => ActiveModel::RangeError: 1099511627776 is out of range for ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer with limit 4 bytes
+gone
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [5, 1] rows 1 affected 0 retry
+  "Mark Delete All": DELETE FROM "marks" WHERE "marks"."id" = ? [5] rows 0 affected 1
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [9, "<time>", 5] rows 0 affected 0
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Destroy": DELETE FROM "marks" WHERE "marks"."id" = ? [5] rows 0 affected 0
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [true, "updated [\"n\", \"updated_at\"]", true]
+touch
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "updated_at" = ? WHERE "marks"."id" = ? ["<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => true
+update_columns
+  "Mark Update": UPDATE "marks" SET "n" = ?, "name" = ? WHERE "marks"."id" = ? [3, "cols", 1] rows 0 affected 1
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => 3
+increment!
+  "Mark Update All": UPDATE "marks" SET "n" = COALESCE("marks"."n", 0) + ? WHERE "marks"."id" = ? [1, 1] rows 0 affected 1
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => 4
+update_all
+  "Mark Update All": UPDATE "marks" SET n = n + 1 WHERE "marks"."n" BETWEEN ? AND ? [1, 3] rows 0 affected 3
+  "Mark Update All": UPDATE "marks" SET "n" = ? [7] rows 0 affected 4
+  "Mark Update All": UPDATE "marks" SET "n" = ? WHERE "marks"."id" IS NULL [1] rows 0 affected 0
+  => [3, 4, 0]
+text
+  nil: UPDATE marks SET n = 8 WHERE id < 3 [] rows 0 affected 2
+  "Named": UPDATE marks SET n = 8 WHERE id < 0 [] rows 0 affected 0
+  nil: DELETE FROM marks WHERE id = 4 [] rows 0 affected 1
+  => [2, 0, 1]
+text, not there
+  nil: UPDATE nowhere SET n = 8 [] rows 0 affected 0 ActiveRecord::StatementInvalid
+  => ActiveRecord::StatementInvalid
+arel text
+  "Bound": UPDATE marks SET n = ? WHERE id = ? [4, 2] rows 0 affected 1
+  => 1
+destroy
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [3, 1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Destroy": DELETE FROM "marks" WHERE "marks"."id" = ? [3] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Exists?": SELECT 1 AS one FROM "marks" WHERE "marks"."id" = ? LIMIT ? [3, 1] rows 0 affected 0 retry
+  => ["destroyed", true, false]
+rolled back
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [99, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": ROLLBACK TRANSACTION [] rows 0 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  => [99, 8]
+nested
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [20, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": SAVEPOINT active_record_1 [] rows 0 affected 0
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [2, 1] rows 1 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [21, "<time>", 2] rows 0 affected 1
+  "TRANSACTION": ROLLBACK TO SAVEPOINT active_record_1 [] rows 0 affected 0
+  "Mark Pluck": SELECT "marks"."n" FROM "marks" ORDER BY "marks"."id" ASC [] rows 2 affected 0 retry
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  => [20, 4]
+read only
+  => ActiveRecord::ReadOnlyError: Write query attempted while in readonly mode: UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ?
+read only, text
+  => ActiveRecord::ReadOnlyError: Write query attempted while in readonly mode: UPDATE marks SET n = 0
+query cache
+  "Mark Count": SELECT COUNT(*) FROM "marks" WHERE "marks"."n" = ? [55] rows 1 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [1, 1] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = ?, "updated_at" = ? WHERE "marks"."id" = ? [55, "<time>", 1] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Count": SELECT COUNT(*) FROM "marks" WHERE "marks"."n" = ? [55] rows 1 affected 0 retry
+  "Mark Delete All": DELETE FROM "marks" WHERE "marks"."n" = ? [55] rows 0 affected 1
+  "Mark Count": SELECT COUNT(*) FROM "marks" WHERE "marks"."n" = ? [55] rows 1 affected 0 retry
+  => [0, 1, 0]
+unprepared
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = 2 LIMIT 1 [] rows 1 affected 0 retry
+  "TRANSACTION": BEGIN immediate TRANSACTION [] rows 0 affected 0 retry
+  "Mark Update": UPDATE "marks" SET "n" = 5, "updated_at" = <time> WHERE "marks"."id" = 2 [] rows 0 affected 1
+  "TRANSACTION": COMMIT TRANSACTION [] rows 0 affected 0 retry
+  "Mark Load": SELECT "marks".* FROM "marks" WHERE "marks"."id" = ? LIMIT ? [2, 1] rows 1 affected 0 retry
+  => 5
+  "Mark Pluck": SELECT "marks"."name", "marks"."n" FROM "marks" ORDER BY "marks"."id" ASC [] rows 1 affected 0 retry
+[["m1", 5]]

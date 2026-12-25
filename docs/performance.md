@@ -180,6 +180,31 @@ In a new process, µs, over four alternated runs (load average 9-13; CRuby once,
 SQLite's part is about 30 µs. The rest is validation, callbacks and the transaction's bookkeeping, with no
 one cause.
 
+A record's UPDATE and DELETE go the same way (`__direct_change`), and `update_all`, `delete_all` and SQL given
+to `update` or `delete` skip `QueryIntent` (`test/rails/ar_updates.rb`). A model with a `default_scope` for all
+queries goes Rails' way. An update also got faster by:
+
+- **Asking only what was touched.** A save asks several times what changed. Rails makes an `Attribute` of every
+  column for that, once; here the tracker's are copies, so they were made again each time. A column neither read
+  nor assigned is as it was loaded, and isn't asked (`__touched_names`, `test/rails/ar_touched.rb`).
+- **Times.** A stored time is parsed and written natively in the one form a database holds; other forms go the
+  old way. Every page that shows a date reads them.
+- **The writers' queue.** A free lock is taken and given back in an ETS table, and only a taken one goes through
+  the process that keeps the queue. After a `BEGIN` or `COMMIT` SQLite isn't asked whether a transaction is open.
+
+In a new process, µs, two alternated runs (load average 2-4):
+
+| | before | now | CRuby | YJIT |
+|---|---:|---:|---:|---:|
+| update one JSON attribute, `save!` | 504-518 | 331-334 | 193 | 81 |
+| `create!` of the same model | 422-426 | 382-383 | 227 | 99 |
+| `save!` with no change | 90-92 | 69-71 | 39 | 15 |
+| read a stored time | 11.9 | 1.6 | 0.6 | |
+| a time as a bound value | 11.1 | 1.6 | 1.4 | |
+
+About 35 µs of an update by a lone client is the VM waking a scheduler after each SQLite call, as schedulers
+don't spin here (above). `ERL_ZFLAGS="+sbwt very_long +sbwtdio very_long"` takes it off, for the CPU it costs.
+
 `insert_all` of one row took 24 ms and takes 0.22-0.4 (CRuby: 0.09). It passes `model.inheritance_column` to
 a call that might have changed it by its name, so it was stored back through `inheritance_column=`, which
 makes the model load its schema again. A class's writer is now called only when the value changed

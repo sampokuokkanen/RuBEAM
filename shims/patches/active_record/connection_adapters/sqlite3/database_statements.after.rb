@@ -121,25 +121,68 @@ module ActiveRecord
             __native__(:Memo, :put, :insert, key, sql)
           end
 
+          __direct_write(sql, name, binds, true, false).rows.first
+        end
+
+        # A record's UPDATE, or its DELETE without `values`: the changed rows, or
+        # nil when Rails' own way has to do it. `constraints` are the attributes
+        # that pick the row. Kept as an INSERT's SQL is.
+        def __direct_change(table, values, constraints, name)
+          return nil if !__direct? || preventing_writes?
+          sets = values ? values.values : []
+          return nil if sets.size + constraints.size > bind_params_length || !sets.all?(ActiveModel::Attribute)
+          # (these are written as IS NULL or 1=0)
+          return nil if constraints.any? { |bind| bind.value_before_type_cast.nil? || bind.nil? || bind.unboundable? }
+
+          key = [self.class, table.name, values&.keys, constraints.map(&:name)]
+          binds = sets + constraints
+          sql = __native__(:Memo, :get, :change, key)
+          if sql == :__missing__
+            manager = values ? Arel::UpdateManager.new(table) : Arel::DeleteManager.new(table)
+            manager.set(values.transform_keys { |column| table[column] }) if values
+            manager.wheres = constraints.map { |bind| table[bind.name].eq(bind) }
+            sql, bound = to_sql_and_binds(manager)
+            return nil unless bound == binds
+            __native__(:Memo, :put, :change, key, sql)
+          end
+
+          __direct_write(sql, name, binds, true, false).affected_rows
+        end
+
+        # Other statements that answer with the rows they changed: update_all,
+        # delete_all, SQL as text
+        def update(arel_or_sql, name = nil, binds = []) = __direct_statement(arel_or_sql, name, binds) || super
+        def delete(arel_or_sql, name = nil, binds = []) = __direct_statement(arel_or_sql, name, binds) || super
+
+        def __direct_statement(arel_or_sql, name, binds)
+          return nil if !binds.empty? || !__direct? || preventing_writes?
+          return nil unless arel_or_sql.instance_of?(String) || arel_or_sql.is_a?(Arel::TreeManager)
+
+          sql, binds, preparable, allow_retry = to_sql_and_binds(arel_or_sql)
+          __direct_write(sql, name, binds, preparable, allow_retry).affected_rows
+        end
+
+        # Runs a write. What was read may have changed: the query cache is cleared.
+        def __direct_write(sql, name, binds, keep, allow_retry)
           __dirty_query_cache
           # (a value that can't be cast raises before the transaction begins)
           casted = type_casted_binds(binds)
           materialize_transactions
           payload = {
-            sql: sql, name: name, binds: binds, type_casted_binds: casted, async: false, allow_retry: false,
+            sql: sql, name: name, binds: binds, type_casted_binds: casted, async: false, allow_retry: allow_retry,
             connection: self, transaction: current_transaction.user_transaction.presence, affected_rows: 0, row_count: 0
           }
           result = nil
           begin
             instrumenter.instrument("sql.active_record", payload) do |pl|
-              result = __run_select(sql, binds, casted, true)
+              result = __run_select(sql, binds, casted, keep)
               pl[:affected_rows] = result.affected_rows
               pl[:row_count] = result.length
             end
           ensure
             dirty_current_transaction
           end
-          result.rows.first
+          result
         end
 
         # BEGIN, COMMIT and the like
@@ -182,8 +225,10 @@ module ActiveRecord
               stmt = @raw_connection.prepare(sql)
               # (its memo of the types is made before it's stored: what's read
               # from @statements is a copy, whose memo would be lost)
-              stmt.types
-              @statements[sql] = stmt if keep
+              if keep
+                stmt.types
+                @statements[sql] = stmt
+              end
             end
             begin
               ran = __native__(:SQLite, :run, @raw_connection.__handle, stmt.__stmt, casted, sql)
@@ -194,10 +239,10 @@ module ActiveRecord
                 stmt.reset!
                 stmt.bind_params(casted)
                 cols, rows = stmt.columns, stmt.to_a
-                affected = sql.start_with?("INSERT") ? @raw_connection.changes : 0
+                affected = sql.start_with?("SELECT") ? 0 : @raw_connection.changes
               end
               map = type_map
-              declared = stmt.types
+              declared = cols.empty? ? [] : stmt.types
               types = declared.none? ? Array.new(declared.size, map.lookup(nil)) : declared.map { |t| map.lookup(t) }
               result = ActiveRecord::Result.new(cols, rows, types, affected_rows: affected)
             ensure

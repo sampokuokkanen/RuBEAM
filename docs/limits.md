@@ -21,6 +21,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One
   raised in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
 - What a block changed is lost when it then raises, and the caller rescues that.
+- After a `transaction do … end` around a save rolls back, `changed` on the record is still empty (Rails: what the
+  save had written). `new_record?` and `persisted?` are right, and the next save writes it all.
 - A record made in one thread can't be read in another (`undefined method 'fetch_value!' for nil`):
   its attributes stay in the process that made it. Pass its id.
 - A file whose first mention of an autoloaded class (`ActiveRecord::Base`) is inside a method it then

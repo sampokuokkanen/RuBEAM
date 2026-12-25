@@ -83,7 +83,19 @@ defmodule Corundum.Native.Time do
     {whole, round((s - whole) * 1_000_000_000)}
   end
 
+  @doc "Epoch ns of a Float of seconds: of its exact value, as in Ruby (multiplied as a Float, a time of today is 100 ns off)"
+  def float_ns(f) do
+    {n, d} = Float.ratio(f)
+    Integer.floor_div(n * 1_000_000_000, d)
+  end
+
   # --- strftime ----------------------------------------------------------------
+
+  # (the database's format, and the start of most others)
+  def strftime(ns, off, _utc, _zone, "%Y-%m-%d %H:%M:%S") when ns > 0 do
+    {{y, mo, d}, {h, mi, s}} = :calendar.gregorian_seconds_to_datetime(div(ns, 1_000_000_000) + off + @epoch)
+    <<pad4(y)::binary, ?-, two(mo)::16, ?-, two(d)::16, ?\s, two(h)::16, ?:, two(mi)::16, ?:, two(s)::16>>
+  end
 
   def strftime(ns, off, utc, zone, fmt) do
     [y, mo, d, h, mi, s, wday, yday] = civil(ns, off)
@@ -91,6 +103,53 @@ defmodule Corundum.Native.Time do
     t = %{y: y, mo: mo, d: d, h: h, mi: mi, s: s, wday: wday, yday: yday, nsec: nsec, off: off, utc: utc, zone: zone, ns: ns}
     render(fmt, t, [])
   end
+
+  @doc "As a database column holds it, in UTC: `2026-01-02 03:04:05.123456`, or without a fraction if there's none"
+  def db(ns) do
+    s = strftime(ns, 0, true, "UTC", "%Y-%m-%d %H:%M:%S")
+
+    case div(Integer.mod(ns, 1_000_000_000), 1000) do
+      0 -> s
+      us -> <<s::binary, ?., two(div(us, 10_000))::16, two(rem(div(us, 100), 100))::16, two(rem(us, 100))::16>>
+    end
+  end
+
+  defp two(n), do: (?0 + div(n, 10)) * 256 + ?0 + rem(n, 10)
+  defp pad4(y) when y > 999, do: Integer.to_string(y)
+  defp pad4(y), do: y |> Integer.to_string() |> String.pad_leading(4, "0")
+
+  @doc """
+  `2026-01-02 03:04:05.123456` -> epoch ns, were it UTC, or nil for any other
+  form and for a field that isn't in range: Time.new says what's wrong with those.
+  """
+  def parse_plain(<<y::binary-size(4), ?-, mo::binary-size(2), ?-, d::binary-size(2), sep, h::binary-size(2), ?:, mi::binary-size(2), ?:, s::binary-size(2), rest::binary>>, precision)
+      when sep in [?\s, ?T] and is_integer(precision) and precision >= 0 do
+    with y when y != nil <- digits(y, 0), mo when mo in 1..12 <- digits(mo, 0), d when d in 1..31 <- digits(d, 0),
+         h when h in 0..23 <- digits(h, 0), mi when mi in 0..59 <- digits(mi, 0), s when s in 0..59 <- digits(s, 0),
+         frac when frac != nil <- fraction(rest, precision) do
+      from_civil(y, mo, d, h, mi, s, 0) + frac
+    else
+      _ -> nil
+    end
+  end
+
+  def parse_plain(_, _), do: nil
+
+  defp digits(<<c, rest::binary>>, n) when c in ?0..?9, do: digits(rest, n * 10 + c - ?0)
+  defp digits(<<>>, n), do: n
+  defp digits(_, _), do: nil
+
+  defp fraction(<<>>, _), do: 0
+  defp fraction(<<?., c, rest::binary>>, precision) when c in ?0..?9, do: fraction(<<c, rest::binary>>, min(precision, 9), 100_000_000, 0)
+  defp fraction(_, _), do: nil
+
+  # (digits past the precision are dropped)
+  defp fraction(<<c, rest::binary>>, left, unit, ns) when c in ?0..?9 do
+    if left > 0, do: fraction(rest, left - 1, div(unit, 10), ns + (c - ?0) * unit), else: fraction(rest, 0, 0, ns)
+  end
+
+  defp fraction(<<>>, _, _, ns), do: ns
+  defp fraction(_, _, _, _), do: nil
 
   defp render(<<>>, _t, acc), do: acc |> Enum.reverse() |> IO.iodata_to_binary()
 
@@ -142,7 +201,7 @@ defmodule Corundum.Native.Time do
     w = fn default -> width || default end
 
     case c do
-      "Y" -> if(width, do: num(t.y, width, flags), else: Integer.to_string(t.y))
+      "Y" -> if(t.y < 0 and width == nil, do: "-" <> pad4(-t.y), else: num(t.y, w.(4), flags))
       "C" -> num(div(t.y, 100), w.(2), flags)
       "y" -> num(rem(t.y, 100), w.(2), flags)
       "m" -> num(t.mo, w.(2), flags)
