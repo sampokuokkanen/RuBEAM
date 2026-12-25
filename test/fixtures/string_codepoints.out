@@ -1,0 +1,172 @@
+3
+3
+3
+"x́e"
+"!🏽👍"
+["e", "́", "x"]
+["👍", "🏽", "!"]
+[]
+""
+"e"
+"́"
+"é"
+"x"
+"́x"
+"🏽"
+"👍"
+"́"
+""
+nil
+nil
+"é"
+""
+""
+"éx**"
+"  éx"
+"-éx--"
+"121abc1212"
+"abcxyzxy"
+"xyzxyabc"
+"é·éabé·é·"
+"abcdef"
+#<ArgumentError: zero width padding>
+"　a b　"
+"　a b　"
+"　a b　"
+"a"
+"a"
+"a"
+""
+""
+"x"
+"é"
+2
+2
+2
+3
+1
+1
+3
+1
+nil
+7
+3
+"école straße"
+"ÉCOLE STRASSE"
+"École"
+"FF"
+"hÉ ǆ"
+true
+true
+true
+101
+9
+3
+"éy"
+"Éx"
+"éx"
+"éy"
+[97, 233]
+"éx  |"
+"  éx|"
+"é|"
+"é"
+"-0042"
+"  +3.1"
+"7     |"
+"eŹx"
+"é"
+"é"
+"👍🏽"
+"ab"
+""
+""
+"a"
+1
+"́x"
+1
+5
+3
+"hllo"
+"aébé"
+"abcc"
+"heo"
+"él"
+"él"
+["hé", "l", "lo"]
+["hél", "l", "o"]
+["hé", "ll", "o"]
+["hél", "l", "o"]
+"hEYlo"
+"h!"
+"él"
+"hlo"
+3
+3
+233
+""
+"é"
+5
+["a", "b"]
+2
+#<ArgumentError: empty string>
+"  héllo  "
+"hé"
+"héxx"
+"xxhé"
+"h"
+"é"
+"ñ"
+nil
+"ñ"
+"h"
+nil
+"éll"
+"ñ"
+""
+nil
+"d "
+"éllo wörld ñ"
+"llo wörld"
+""
+" wörld ñ"
+""
+nil
+" wörld ñ"
+"d ñ"
+"héllo wörld ñ"
+"llo wörld ñ"
+"llo wörld ñ"
+""
+nil
+""
+nil
+13
+1
+200
+101
+"aaaaaé"
+"é"
+"aé"
+nil
+nil
+[1, 2, 3]
+nil
+[]
+nil
+nil
+nil
+[2, 3]
+[]
+nil
+[]
+[2, 3]
+[1, 2]
+[1]
+[]
+[3]
+[]
+nil
+[]
+[2, 3]
+[1, 4]

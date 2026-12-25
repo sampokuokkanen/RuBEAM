@@ -7177,7 +7177,7 @@ defmodule Corundum.Compiler do
         {items, args_q} =
           case name do
             "each_with_index" -> {quote(do: Enum.with_index(RT.to_list(unquote(r)))), quote(do: [elem(unquote(x), 0), elem(unquote(x), 1)])}
-            "each_char" -> {quote(do: String.graphemes(unquote(r))), quote(do: [unquote(x)])}
+            "each_char" -> {quote(do: Corundum.Str.chars(unquote(r))), quote(do: [unquote(x)])}
             "each_index" -> {quote(do: Enum.to_list(0..(length(RT.to_list(unquote(r))) - 1)//1)), quote(do: [unquote(x)])}
             "reverse_each" -> {quote(do: Enum.reverse(RT.to_list(unquote(r)))), quote(do: [unquote(x)])}
             "each_key" -> {quote(do: Enum.map(RT.to_list(unquote(r)), &hd/1)), quote(do: [unquote(x)])}

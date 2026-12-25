@@ -127,6 +127,13 @@ at `encode`. Byte strings that CRuby would tell apart only by tag are equal here
 against CRuby and `encoding_zruby.rb` against ZRuby's own tests. The Nokogiri shim's `encoding` argument converts its input the
 same way, and a declared `encoding="Shift_JIS"` in the document is ignored.
 
+A character is a codepoint, as in Ruby: `"e\u0301".length` is 2, and `chars`, `reverse`, `[]`,
+`ljust`, `count` and the rest split `e` from its accent, where Elixir's `String` functions keep
+them together as one grapheme (`each_grapheme_cluster` gives those). `strip` and its kin remove
+ASCII whitespace and NUL only, not U+3000 or a no-break space. A string that isn't UTF-8 counts
+bytes for `length` and indexing; `chars` and `reverse` keep its valid characters whole, as
+CRuby does. `test/fixtures/string_codepoints.rb` is checked against CRuby.
+
 ## Regexps
 
 Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:

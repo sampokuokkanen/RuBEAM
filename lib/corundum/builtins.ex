@@ -290,14 +290,21 @@ defmodule Corundum.Builtins do
     if kwget(pairs, "chomp") in [nil, false], do: ls, else: Enum.map(ls, &String.trim_trailing(&1, "\n"))
   end
 
-  defp in_sets?(c, sets), do: Enum.all?(sets, &in_set?(c, &1))
+  # Ruby character sets ("a-z", "^0-9", several: in all of them), parsed once
+  # a call: {negated, ranges} each, for in_sets?/2 on a codepoint
+  defp csets(sets), do: Enum.map(sets, &cset/1)
+  defp cset("^" <> set) when set != "", do: {true, set |> cps() |> set_ranges([])}
+  defp cset(set), do: {false, set |> cps() |> set_ranges([])}
 
-  defp in_set?(c, "^" <> set) when set != "", do: not in_set?(c, set)
+  defp in_sets?(_cp, []), do: true
+  defp in_sets?(cp, [{neg, rs} | t]), do: in_ranges?(cp, rs) != neg and in_sets?(cp, t)
+  defp in_ranges?(cp, [{lo, hi} | t]), do: (cp >= lo and cp <= hi) or in_ranges?(cp, t)
+  defp in_ranges?(_, []), do: false
 
-  defp in_set?(c, set) do
-    <<cp::utf8>> = c
-    set |> String.to_charlist() |> set_ranges([]) |> Enum.any?(fn {lo, hi} -> cp >= lo and cp <= hi end)
-  end
+  # a string's codepoints, as Ruby counts characters (bytes when it isn't UTF-8),
+  # and back
+  defp cps(s), do: (case :unicode.characters_to_list(s) do l when is_list(l) -> l; _ -> :binary.bin_to_list(s) end)
+  defp from_cps(l, s), do: if(Corundum.Str.valid?(s), do: :unicode.characters_to_binary(l), else: :erlang.list_to_binary(l))
 
   defp set_ranges([], acc), do: acc
   defp set_ranges([?\\, x | rest], acc), do: set_ranges(rest, [{x, x} | acc])
@@ -589,14 +596,17 @@ defmodule Corundum.Builtins do
 
     case str_span(s, at, env) do
       nil -> err("IndexError", "#{if(match?([i] when is_binary(i), at), do: "string not matched", else: "index out of string")}")
-      {i, n} -> {v, String.slice(s, 0, i) <> v <> String.slice(s, i + n, String.length(s))}
+      {i, n} -> (b = Corundum.Str.offset(s, i); e = Corundum.Str.offset(s, i + n); {v, binary_part(s, 0, b) <> v <> binary_part(s, e, byte_size(s) - e)})
     end
   end
 
   def mutate(s, :slice!, _, args, _, env) when is_binary(s) do
     case str_span(s, args, env) do
       nil -> {nil, s}
-      {i, n} -> {String.slice(s, i, n), String.slice(s, 0, i) <> String.slice(s, i + n, String.length(s))}
+      {i, n} ->
+        b = Corundum.Str.offset(s, i)
+        e = Corundum.Str.offset(s, i + n)
+        {binary_part(s, b, e - b), binary_part(s, 0, b) <> binary_part(s, e, byte_size(s) - e)}
     end
   end
 
@@ -662,11 +672,11 @@ defmodule Corundum.Builtins do
   end
 
   def mutate(s, :insert, _, [i, x], _, _) when is_binary(s) and is_integer(i) and is_binary(x) do
-    len = String.length(s)
+    len = Corundum.Str.length(s)
     at = if i < 0, do: len + i + 1, else: i
     if at < 0 or at > len, do: err("IndexError", "index #{i} out of string")
-    {a, b} = String.split_at(s, at)
-    n = a <> x <> b
+    b = Corundum.Str.offset(s, at)
+    n = binary_part(s, 0, b) <> x <> binary_part(s, b, byte_size(s) - b)
     {n, n}
   end
 
@@ -826,13 +836,17 @@ defmodule Corundum.Builtins do
       b < 0 -> b + n
       true -> b
     end
-    span(n, s, max(0, e - s + if(ex and b != nil, do: 0, else: 1)))
+    # (a start still before the first element: nil, not counted from the end twice)
+    if s >= 0, do: span(n, s, max(0, e - s + if(ex and b != nil, do: 0, else: 1)))
   end
 
   defp span(n, i, c) do
     i = if i < 0, do: i + n, else: i
     if i < 0 or c < 0, do: nil, else: {i, c}
   end
+
+  defp slice_span(a, len, {i, n}) when i <= len, do: Enum.slice(a, i, n)
+  defp slice_span(_, _, _), do: nil
 
   defp put_span(_a, nil, _v), do: err("IndexError", "index out of range")
 
@@ -845,11 +859,11 @@ defmodule Corundum.Builtins do
   defp str_span(s, [x | _] = at, env) when is_binary(x) or (is_tuple(x) and elem(x, 0) == :regex) do
     with got when is_binary(got) <- call(s, :"[]", "[]", at, nil, env),
          i when is_integer(i) <- call(s, :index, "index", [x], nil, env),
-         do: {i, String.length(got)}
+         do: {i, Corundum.Str.length(got)}
   end
 
   defp str_span(s, at, _env) do
-    len = String.length(s)
+    len = Corundum.Str.length(s)
 
     sp =
       case at do
@@ -861,7 +875,11 @@ defmodule Corundum.Builtins do
     with {i, n} <- sp, do: if(i <= len, do: {i, n})
   end
 
-  defp split3(s, i, m), do: [String.slice(s, 0, i), m, String.slice(s, i + String.length(m), String.length(s))]
+  defp split3(s, i, m) do
+    b = Corundum.Str.offset(s, i)
+    e = b + byte_size(m)
+    [binary_part(s, 0, b), m, binary_part(s, e, byte_size(s) - e)]
+  end
 
   defp bang(recv, op, args, blk, env) do
     if String.ends_with?(op, "!") do
@@ -2107,18 +2125,19 @@ defmodule Corundum.Builtins do
   defp string(s, :upcase, _, [], _, _), do: String.upcase(s)
   defp string(s, :downcase, _, [], _, _), do: String.downcase(s)
   defp string(s, :capitalize, _, [], _, _), do: String.capitalize(s)
-  defp string(s, :reverse, _, [], _, _), do: String.reverse(s)
-  defp string(s, :strip, _, [], _, _), do: String.trim(s)
-  defp string(s, :lstrip, _, [], _, _), do: String.trim_leading(s)
-  defp string(s, :rstrip, _, [], _, _), do: String.trim_trailing(s)
-  defp string("", :chop, _, [], _, _), do: ""
-  defp string(s, :chop, _, [], _, _), do: if(String.ends_with?(s, "\r\n"), do: binary_part(s, 0, byte_size(s) - 2), else: String.slice(s, 0..-2//1))
+  # (characters are codepoints, as in Ruby, not Elixir's graphemes; whitespace
+  # is ASCII and NUL: Corundum.Str)
+  defp string(s, :reverse, _, [], _, _), do: Corundum.Str.reverse(s)
+  defp string(s, :strip, _, [], _, _), do: Corundum.Str.strip(s)
+  defp string(s, :lstrip, _, [], _, _), do: Corundum.Str.lstrip(s)
+  defp string(s, :rstrip, _, [], _, _), do: Corundum.Str.rstrip(s)
+  defp string(s, :chop, _, [], _, _), do: Corundum.Str.chop(s)
   defp string(s, :chomp, _, [], _, _), do: s |> String.replace_suffix("\n", "") |> String.replace_suffix("\r", "")
   defp string(s, :chomp, _, [nil], _, _), do: s
   # chomp("") removes all trailing line breaks
   defp string(s, :chomp, _, [""], _, _), do: String.replace(s, ~r/(\r?\n)+\z/, "")
   defp string(s, :chomp, _, [suffix], _, _) when is_binary(suffix), do: String.replace_suffix(s, suffix, "")
-  defp string(s, :chars, _, [], _, _), do: String.graphemes(s)
+  defp string(s, :chars, _, [], _, _), do: Corundum.Str.chars(s)
   # Strings are always UTF-8 (Corundum.Encoding): other encodings appear only as
   # the source or target of encode, at the boundary.
   defp string(s, :encode, _, args, _, _) do
@@ -2198,16 +2217,18 @@ defmodule Corundum.Builtins do
   defp string(s, :include?, _, [o], _, _) when is_binary(o), do: String.contains?(s, o)
   # the last position the pattern matches at
   defp string(s, :rindex, _, [pat | rest], _, env) do
-    len = String.length(s)
+    len = Corundum.Str.length(s)
     from = case rest do
       [] -> len
       [i] when i < 0 -> i + len
       [i] -> min(i, len)
     end
 
-    Enum.find(from..0//-1, fn i ->
-      if is_binary(pat), do: String.starts_with?(String.slice(s, i, len), pat), else: call(s, :index, "index", [pat, i], nil, env) == i
-    end)
+    cond do
+      from < 0 -> nil
+      is_binary(pat) -> Corundum.Str.rindex(s, pat, from)
+      true -> Enum.find(from..0//-1, &(call(s, :index, "index", [pat, &1], nil, env) == &1))
+    end
   end
 
   defp string(s, :partition, _, [sep], _, env) do
@@ -2220,7 +2241,9 @@ defmodule Corundum.Builtins do
   defp string(s, :rpartition, _, [sep], _, env) do
     case call(s, :rindex, "rindex", [sep], nil, env) do
       nil -> ["", "", s]
-      i -> split3(s, i, if(is_binary(sep), do: sep, else: call(String.slice(s, i, String.length(s)), :"[]", "[]", [sep], nil, env)))
+      i ->
+        b = Corundum.Str.offset(s, i)
+        split3(s, i, if(is_binary(sep), do: sep, else: call(binary_part(s, b, byte_size(s) - b), :"[]", "[]", [sep], nil, env)))
     end
   end
 
@@ -2233,23 +2256,23 @@ defmodule Corundum.Builtins do
 
   defp string(s, :index, _, [o], _, _) do
     case :binary.match(s, o) do
-      {i, _} -> String.length(binary_part(s, 0, i))
+      {i, _} -> Corundum.Str.length(binary_part(s, 0, i))
       :nomatch -> nil
     end
   end
 
   # index(needle, start): start is a character offset (negative from the end)
   defp string(s, :index, _, [o, start], _, _) when is_binary(o) and is_integer(start) do
-    len = String.length(s)
+    len = Corundum.Str.length(s)
     st = if start < 0, do: len + start, else: start
 
     if st < 0 or st > len do
       nil
     else
-      skip = byte_size(String.slice(s, 0, st))
+      skip = Corundum.Str.offset(s, st)
 
       case :binary.match(s, o, scope: {skip, byte_size(s) - skip}) do
-        {i, _} -> String.length(binary_part(s, 0, i))
+        {i, _} -> Corundum.Str.length(binary_part(s, 0, i))
         :nomatch -> nil
       end
     end
@@ -2291,18 +2314,17 @@ defmodule Corundum.Builtins do
   defp string(s, :inspect, _, [], _, _), do: Corundum.Str.inspect(s)
 
   # Ruby character sets ("a-z", "^0-9"): every set must match (intersection)
-  defp string(s, :delete, _, [_ | _] = sets, _, _) when is_binary(hd(sets)),
-    do: s |> String.graphemes() |> Enum.reject(&in_sets?(&1, sets)) |> Enum.join()
+  defp string(s, :delete, _, [_ | _] = sets, _, _) when is_binary(hd(sets)) do
+    cs = csets(sets)
+    l = :lists.filter(&(not in_sets?(&1, cs)), cps(s))
+    from_cps(l, s)
+  end
 
   defp string(s, :count, _, [_ | _] = sets, _, _) when is_binary(hd(sets)),
-    do: s |> String.graphemes() |> Enum.count(&in_sets?(&1, sets))
+    do: count_in(cps(s), csets(sets), 0)
   # runs of the same character (in the sets, when given) collapse to one
-  defp string(s, :squeeze, _, sets, _, _) when sets == [] or is_binary(hd(sets)) do
-    s
-    |> String.graphemes()
-    |> Enum.chunk_by(& &1)
-    |> Enum.map_join(fn [c | _] = run -> if sets == [] or in_sets?(c, sets), do: c, else: Enum.join(run) end)
-  end
+  defp string(s, :squeeze, _, sets, _, _) when sets == [] or is_binary(hd(sets)),
+    do: s |> cps() |> squeeze(if(sets == [], do: nil, else: csets(sets)), nil, []) |> from_cps(s)
 
   defp string(s, :swapcase, _, [{:sym, "ascii"}], _, _),
     do: for(<<c <- s>>, into: "", do: <<if(c in ?A..?Z, do: c + 32, else: if(c in ?a..?z, do: c - 32, else: c))>>)
@@ -2320,16 +2342,20 @@ defmodule Corundum.Builtins do
 
   # (Ruby 4: the characters to strip, as `delete` takes them)
   defp string(s, n__m, _n, [_ | _] = sets, _, _) when n__m in [:strip, :lstrip, :rstrip] and is_binary(hd(sets)) do
-    drop = fn chars -> Enum.drop_while(chars, &in_sets?(&1, sets)) end
-    chars = String.codepoints(s)
+    cs = csets(sets)
+    drop = fn chars -> Enum.drop_while(chars, &in_sets?(&1, cs)) end
+    chars = cps(s)
     chars = if n__m == :rstrip, do: chars, else: drop.(chars)
-    if(n__m == :lstrip, do: chars, else: chars |> Enum.reverse() |> drop.() |> Enum.reverse()) |> Enum.join()
+    if(n__m == :lstrip, do: chars, else: chars |> :lists.reverse() |> drop.() |> :lists.reverse()) |> from_cps(s)
   end
 
-  defp string(s, :swapcase, _, [], _, _),
-    do: s |> String.graphemes() |> Enum.map_join(fn c -> if (u = String.upcase(c)) != c, do: u, else: String.downcase(c) end)
+  defp string(s, :swapcase, _, [], _, _) do
+    if Corundum.Str.valid?(s),
+      do: :unicode.characters_to_binary(:lists.map(&swapcase/1, String.to_charlist(s))),
+      else: string(s, :swapcase, "swapcase", [{:sym, "ascii"}], nil, nil)
+  end
 
-  defp string(s, :chr, _, [], _, _), do: String.first(s) || ""
+  defp string(s, :chr, _, [], _, _), do: Corundum.Str.first(s)
   defp string(s, :dedup, _, [], _, _), do: s
   defp string(s, :grapheme_clusters, _, [], _, _), do: String.graphemes(s)
   defp string(s, :unicode_normalized?, _, [], _, _), do: :unicode.characters_to_nfc_binary(s) == s
@@ -2386,12 +2412,29 @@ defmodule Corundum.Builtins do
       c -> "\\u{" <> Integer.to_string(c, 16) <> "}"
     end)
   end
-  defp string(s, :ord, _, [], _, _), do: s |> String.to_charlist() |> hd()
+  defp string(s, :ord, _, [], _, _) do
+    case s do
+      <<c::utf8, _::binary>> -> c
+      <<c, _::binary>> -> c
+      "" -> err("ArgumentError", "empty string")
+    end
+  end
   defp string(s, n__m, _n, [i], _, _) when n__m in [:"[]", :slice] and is_integer(i), do: Corundum.Str.at(s, i)
   defp string(s, n__m, _n, [i, l], _, _) when n__m in [:"[]", :slice] and is_integer(i) and is_integer(l), do: Corundum.Str.slice(s, i, l)
 
-  defp string(s, n__m, _n, [{:range, a, b, ex}], _, _) when n__m in [:"[]", :slice],
-    do: String.slice(s, range_to_elixir(a, b, ex))
+  # (s[i..]: no length needed)
+  defp string(s, n__m, _n, [{:range, a, nil, _}], _, _) when n__m in [:"[]", :slice] and is_integer(a) and a >= 0,
+    do: Corundum.Str.drop(s, a)
+
+  defp string(s, n__m, _n, [{:range, _, _, _} = r], _, _) when n__m in [:"[]", :slice] do
+    len = Corundum.Str.length(s)
+
+    case span(len, r) do
+      {i, n} when i + n >= len and i <= len -> Corundum.Str.drop(s, i)
+      {i, n} when i <= len -> Corundum.Str.slice(s, i, n)
+      _ -> nil
+    end
+  end
 
   defp string(s, n__m, _n, [o], _, _) when n__m in [:"[]", :slice] and is_binary(o),
     do: if(String.contains?(s, o), do: o, else: nil)
@@ -2413,21 +2456,19 @@ defmodule Corundum.Builtins do
   # Ruby 4.1: `tr(hash)`, each character mapped by the hash (single-character keys)
   defp string(s, :tr, _, [{:hash, pairs}], _, _) do
     map = Map.new(pairs)
-    s |> String.graphemes() |> Enum.map_join(&Map.get(map, &1, &1))
-  end
-  defp string(s, :ljust, _, [n | pad], _, _), do: String.pad_trailing(s, n, List.first(pad) || " ")
-  defp string(s, :rjust, _, [n | pad], _, _), do: String.pad_leading(s, n, List.first(pad) || " ")
-
-  defp string(s, :center, _, [n | pad], _, _) do
-    total = max(n - String.length(s), 0)
-    left = div(total, 2)
-    p = List.first(pad) || " "
-    String.pad_trailing(String.pad_leading(s, String.length(s) + left, p), n, p)
+    s |> Corundum.Str.chars() |> Enum.map_join(&Map.get(map, &1, &1))
   end
 
-  defp string(s, :each_char, _, [], nil, _), do: String.graphemes(s)
+  # (other arguments: generic, which converts them or says what was wrong)
+  defp string(_s, n__m, _n, [n, ""], _, _) when n__m in [:ljust, :rjust, :center] and is_integer(n), do: err("ArgumentError", "zero width padding")
+  defp string(s, n__m, _n, [n | pad], _, _) when n__m in [:ljust, :rjust, :center] and is_integer(n) and (pad == [] or (tl(pad) == [] and is_binary(hd(pad)))),
+    do: Corundum.Str.pad(s, n, List.first(pad, " "), pad_side(n__m))
+
+  defp string(s, :each_char, _, [], nil, _), do: Corundum.Str.chars(s)
   defp string(s, :each_byte, _, [], nil, _), do: :binary.bin_to_list(s)
-  defp string(s, :each_char, _, [], blk, env), do: (Enum.each(String.graphemes(s), &yield1(blk, &1, env)); s)
+  defp string(s, :each_char, _, [], blk, env), do: (Enum.each(Corundum.Str.chars(s), &yield1(blk, &1, env)); s)
+  defp string(s, :each_grapheme_cluster, _, [], nil, _), do: {:enum, String.graphemes(s), "each"}
+  defp string(s, :each_grapheme_cluster, _, [], blk, env), do: (Enum.each(String.graphemes(s), &yield1(blk, &1, env)); s)
   defp string(s, :each_byte, _, [], blk, env), do: (Enum.each(:binary.bin_to_list(s), &yield1(blk, &1, env)); s)
   defp string(s, :hex, _, [], _, _), do: s |> Integer.parse(16) |> then(fn {n, _} -> n; :error -> 0 end)
   defp string(s, n__m, n, args, blk, env), do: generic(s, n__m, n, args, blk, env)
@@ -2499,7 +2540,7 @@ defmodule Corundum.Builtins do
   defp sym(r, :to_sym, _, [], _, _), do: r
   defp sym({:sym, s}, :to_proc, _, [], _, _), do: {:symproc, s}
   defp sym({:sym, s}, :inspect, _, [], _, _), do: sym_inspect(s)
-  defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:length, :size], do: String.length(s)
+  defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:length, :size], do: Corundum.Str.length(s)
   defp sym({:sym, s}, :upcase, _, [], _, _), do: {:sym, String.upcase(s)}
   defp sym({:sym, a}, :"<=>", _, [{:sym, b}], _, env), do: I.compare(a, b, env)
   defp sym(_, :"<=>", _, [_], _, _), do: nil
@@ -2813,10 +2854,12 @@ defmodule Corundum.Builtins do
   defp arr(a, :"|", _, [b], _, _), do: uniq_list(a ++ b)
   defp arr(a, n__m, _n, [i], _, _) when n__m in [:"[]", :at, :slice] and is_integer(i) and i >= 0, do: list_at(a, i)
   defp arr(a, n__m, _n, [i], _, _) when n__m in [:"[]", :at, :slice] and is_integer(i), do: Corundum.Runtime.list_at(a, i)
-  defp arr(a, n__m, _n, [i, l], _, _) when n__m in [:"[]", :slice] and is_integer(i), do: Enum.slice(a, i, l)
+  # (nil from a start past the end or before the first element, as in Ruby;
+  # Enum.slice gave [])
+  defp arr(a, n__m, _n, [i, l], _, _) when n__m in [:"[]", :slice] and is_integer(i), do: slice_span(a, length(a), span(length(a), i, l))
 
-  defp arr(a, n__m, _n, [{:range, x, y, ex}], _, _) when n__m in [:"[]", :slice],
-    do: Enum.slice(a, range_to_elixir(x, y, ex))
+  defp arr(a, n__m, _n, [{:range, _, _, _} = r], _, _) when n__m in [:"[]", :slice],
+    do: slice_span(a, length(a), span(length(a), r))
 
   defp arr(a, :dig, _, [i | rest], _, env) do
     v = Enum.at(a, i)
@@ -3841,14 +3884,14 @@ defmodule Corundum.Builtins do
   defp fmt_apply({flags, width, prec, conv}, v, env) do
     body =
       case conv do
-        "s" -> (s = str(v, env); if prec, do: String.slice(s, 0, prec), else: s)
+        "s" -> (s = str(v, env); if prec, do: binary_part(s, 0, Corundum.Str.offset(s, prec)), else: s)
         "p" -> insp(v, env)
         c when c in ["d", "i"] -> Integer.to_string(trunc(v))
         "f" -> fmt_f(v, prec || 6)
         "e" -> :erlang.float_to_binary(v * 1.0, scientific: prec || 6)
         "x" -> String.downcase(Integer.to_string(trunc(v), 16))
         "X" -> Integer.to_string(trunc(v), 16)
-        "c" -> if(is_integer(v), do: <<v::utf8>>, else: String.first(v))
+        "c" -> if(is_integer(v), do: <<v::utf8>>, else: Corundum.Str.first(v))
         "g" -> fmt_g(v * 1.0, prec || 6)
         "o" -> Integer.to_string(trunc(v), 8)
         "b" -> Integer.to_string(trunc(v), 2)
@@ -3865,19 +3908,19 @@ defmodule Corundum.Builtins do
     w = if width == "", do: 0, else: String.to_integer(width)
 
     cond do
-      # (padding counts graphemes: none to pad, none counted)
+      # (widths count codepoints, as Ruby does)
       w == 0 ->
         body
 
       String.contains?(flags, "-") ->
-        String.pad_trailing(body, w)
+        Corundum.Str.pad(body, w, " ", :right)
 
       String.contains?(flags, "0") and is_number(v) ->
         {sign, digits} = if String.starts_with?(body, ["-", "+"]), do: String.split_at(body, 1), else: {"", body}
-        sign <> String.pad_leading(digits, w - String.length(sign), "0")
+        sign <> Corundum.Str.pad(digits, w - byte_size(sign), "0", :left)
 
       true ->
-        String.pad_leading(body, w)
+        Corundum.Str.pad(body, w, " ", :left)
     end
   end
 
@@ -3983,6 +4026,32 @@ defmodule Corundum.Builtins do
       end
 
     :lists.reverse(acc)
+  end
+
+  defp pad_side(:ljust), do: :right
+  defp pad_side(:rjust), do: :left
+  defp pad_side(:center), do: :both
+
+  defp count_in([c | t], cs, n), do: count_in(t, cs, if(in_sets?(c, cs), do: n + 1, else: n))
+  defp count_in([], _, n), do: n
+
+  # (cs nil: every character squeezes)
+  defp squeeze([c | t], cs, c, acc) when cs == nil, do: squeeze(t, cs, c, acc)
+  defp squeeze([c | t], cs, c, acc), do: squeeze(t, cs, c, if(in_sets?(c, cs), do: acc, else: [c | acc]))
+  defp squeeze([c | t], cs, _, acc), do: squeeze(t, cs, c, [c | acc])
+  defp squeeze([], _, _, acc), do: :lists.reverse(acc)
+
+  defp swapcase(c) when c in ?a..?z, do: c - 32
+  defp swapcase(c) when c in ?A..?Z, do: c + 32
+  defp swapcase(c) when c < 128, do: c
+
+  defp swapcase(c) do
+    ch = <<c::utf8>>
+
+    case String.upcase(ch) do
+      ^ch -> String.downcase(ch)
+      u -> u
+    end
   end
 
   defp chars_split(s, limit) do

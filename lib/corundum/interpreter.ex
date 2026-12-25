@@ -706,7 +706,7 @@ defmodule Corundum.Interpreter do
         {"each", r, []} when is_list(r) or (is_tuple(r) and elem(r, 0) in [:range, :hash, :dhash]) -> Enum.map(Values.to_list(r), &[&1])
         {"each_with_index", r, []} when is_list(r) or (is_tuple(r) and elem(r, 0) in [:range, :hash, :dhash]) ->
           r |> Values.to_list() |> Enum.with_index() |> Enum.map(fn {x, i} -> [x, i] end)
-        {"each_char", r, []} when is_binary(r) -> Enum.map(String.graphemes(r), &[&1])
+        {"each_char", r, []} when is_binary(r) -> Enum.map(Corundum.Str.chars(r), &[&1])
         {"each_index", r, []} when is_list(r) -> Enum.map(0..(length(r) - 1)//1, &[&1])
         {"reverse_each", r, []} when is_list(r) -> r |> Enum.reverse() |> Enum.map(&[&1])
         {"each_pair", r, []} when is_tuple(r) and elem(r, 0) in [:hash, :dhash] -> Enum.map(Values.to_list(r), &[&1])
