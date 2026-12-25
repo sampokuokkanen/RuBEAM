@@ -911,7 +911,20 @@ alternated, load average 2.3-4.6:
 | `partition` | 922 | 403 | 177 |
 | `slice!` | 830 | 300-319 | 154 |
 
-`count` and `delete` are still 6-7 times YJIT's: they go through a charlist.
+`count` and `delete` read the string in place, and test an ASCII character against a mask of
+the sets (three words of 43 bits, small integers: 128 bits would be a bignum, and building one took
+300 ns a call against 70). Checking a character by walking the sets' ranges had taken 18 ns.
+`delete` builds nothing until the first character it removes, then appends what it keeps to a
+binary that grows in place; a helper between two clauses of its loop had lost the match context, a
+sub-binary for every character. Same line, alternated, load average 4.5-6.6:
+
+| | before | after | YJIT |
+|---|---:|---:|---:|
+| `count("aeiou")` | 960-966 | 395-402 | 148 |
+| `delete("aeiou")` | 1,398-1,429 | 803-845 | 196 |
+
+About 300 ns of each is the call itself; `delete`, a name that mutates elsewhere, also tries
+`Builtins.mutate` first (70 ns).
 ## Core methods on large data
 
 Found with the Duel suite (`bench/duel`), whose `strings` and `collections` were 4.3 and 2.3 times
