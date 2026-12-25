@@ -74,6 +74,23 @@ defmodule Corundum.Compiler.Structs do
     {expand_delegators(c, n, values), consts}
   end
 
+  # `attr_reader :port, *REQUIRED`, with REQUIRED a literal constant of the body
+  defp forwardable(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args} = as} = c, consts)
+       when n in ~w(attr_reader attr_accessor attr_writer) do
+    args =
+      Enum.flat_map(args, fn
+        %{"type" => "splat_node", "expression" => %{"type" => "constant_read_node", "name" => k}} = splat ->
+          case consts[k] do
+            [_ | _] = names -> if Enum.all?(names, &is_binary/1), do: for(s <- names, do: %{"type" => "symbol_node", "unescaped" => s, "line" => c["line"]}), else: [splat]
+            _ -> [splat]
+          end
+
+        a -> [a]
+      end)
+
+    {[%{c | "arguments" => %{as | "arguments" => args}}], consts}
+  end
+
   # `attr :name` is the old spelling of attr_reader
   defp forwardable(%{"type" => "call_node", "receiver" => nil, "name" => "attr", "arguments" => %{"arguments" => args}} = c, consts) do
     if Enum.all?(args, &(&1["type"] in ["symbol_node", "string_node"])),

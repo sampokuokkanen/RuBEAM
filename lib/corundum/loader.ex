@@ -98,9 +98,11 @@ defmodule Corundum.Loader do
           "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "string_node", "unescaped" => path, "line" => l}]}}
       end
     else
-      _ -> nil
+      _ -> literal_requires(c)
     end
   end
+
+  defp glob_requires(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "array_node"}} = c, _file), do: literal_requires(c)
 
   # `Bundler.require(*Rails.groups)`: the requires of the Gemfile's gems
   defp glob_requires(%{"type" => "call_node", "name" => "require", "receiver" => %{"type" => "constant_read_node", "name" => "Bundler"}} = c, file) do
@@ -122,6 +124,33 @@ defmodule Corundum.Loader do
   end
 
   defp glob_requires(_, _), do: nil
+
+  # `%w[active_record/railtie …].each { |r| begin; require r; rescue LoadError; end }`
+  # (rails/all): a require for each, in order, loaded when found if it's rescued
+  defp literal_requires(%{"type" => "call_node", "name" => "each",
+                       "receiver" => %{"type" => "array_node", "elements" => [_ | _] = names},
+                       "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => var}]}}, "body" => body}} = c) do
+    {body, optional?} =
+      case body do
+        # (a do block's own rescue, or a begin … end in it)
+        %{"type" => "begin_node", "rescue_clause" => %{}} = b -> {b["statements"], true}
+        %{"body" => [%{"type" => "begin_node", "rescue_clause" => %{}} = b]} -> {b["statements"], true}
+        b -> {b, false}
+      end
+
+    with %{"body" => [%{"type" => "call_node", "receiver" => nil, "name" => req, "block" => nil,
+                        "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => ^var}]}} = call]} when req in ["require", "require_relative"] <- body,
+         true <- Enum.all?(names, &(&1["type"] == "string_node")) do
+      for name <- names do
+        call = %{call | "arguments" => %{call["arguments"] | "arguments" => [Map.put(name, "line", c["line"])]}}
+        if optional?, do: Map.put(call, "__optional", true), else: call
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp literal_requires(_), do: nil
 
   # a gem's own file, or the one with a / for each -; a gem with neither has
   # nothing to require, as Bundler has it
@@ -856,6 +885,13 @@ defmodule Corundum.Loader do
     r = strip_requires_in(n, acc, true)
     Process.put(:corundum_in_def, outer)
     r
+  end
+
+  # `on_load(:action_dispatch_system_test_case) { require … }`: for tests, which
+  # load what they need themselves
+  defp strip_requires(%{"type" => "call_node", "name" => "on_load", "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}} = n, acc)
+       when is_binary(hook) do
+    if String.ends_with?(hook, ["_test_case", "_integration_test"]), do: {n, acc}, else: strip_requires_in(n, acc, false)
   end
 
   defp strip_requires(%{"type" => t} = n, acc) when t in ~w(rescue_node begin_node),
