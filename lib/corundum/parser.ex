@@ -405,6 +405,14 @@ defmodule Corundum.Parser do
           st = declare(skip1(st), tmp)
           {[node("local_variable_target_node", l, %{"name" => tmp}) | acc], rest, sets ++ [set], st}
 
+        # `_, (_, size) = entry`: the inner targets, from a variable that takes that value
+        [{:op, "(", l, _} | after_open] ->
+          {inner, [_ | after_close]} = split_parens(after_open)
+          tmp = "__mlhs_#{Corundum.Fresh.id(l)}"
+          {ls, r, inner_sets, sub} = setter_targets(%{st | toks: inner ++ [{:op, "=", l, nil}]}, [], nil, [])
+          st = declare(%{sub | toks: after_close}, tmp)
+          {[node("local_variable_target_node", l, %{"name" => tmp}) | acc], rest, sets ++ [multi_write(l, ls, r, 0, lvar(tmp, l)) | inner_sets], st}
+
         toks ->
           if setter_start?(toks) do
             l = line(st)
@@ -474,12 +482,27 @@ defmodule Corundum.Parser do
     if n > 0 and scoped_setter?(toks), do: assigns_later?(toks, 0), else: mlhs_after(rest, n + 1)
   end
 
+  defp mlhs?([{:op, "(", _, _} | rest], n) do
+    case split_parens(rest) do
+      {inner, [{:op, ")", l, s} | rest]} -> mlhs?(inner ++ [{:op, "=", l, s}], 0) and mlhs_after(rest, n + 1)
+      _ -> false
+    end
+  end
+
   defp mlhs?([{t, _, _, _} | rest], n) when t in [:ident, :ivar, :gvar, :cvar], do: mlhs_after(rest, n + 1)
   # `*values = fetch(key)` (optparse.rb): a splat alone
   defp mlhs?([{:op, "*", _, _}, {t, _, _, _}, {:op, "=", _, _} | _], 0) when t in [:ident, :ivar], do: true
   defp mlhs?([{:op, "*", _, _}, {t, _, _, _} | rest], n) when t in [:ident, :ivar, :const], do: mlhs_after(rest, n + 1)
   defp mlhs?([{:op, "*", _, _}, {:op, o, _, _} | _] = toks, n) when o in [",", "="], do: mlhs_after(tl(toks), n + 1)
   defp mlhs?(_, _), do: false
+
+  # {the tokens up to the closing parenthesis, it and the rest}
+  defp split_parens(toks, d \\ 0, acc \\ [])
+  defp split_parens([{:op, ")", _, _} | _] = rest, 0, acc), do: {Enum.reverse(acc), rest}
+  defp split_parens([{:op, o, _, _} = t | rest], d, acc) when o in ["(", ")"], do: split_parens(rest, if(o == "(", do: d + 1, else: d - 1), [t | acc])
+  defp split_parens([{:nl, _, _, _} | _], _, _), do: nil
+  defp split_parens([t | rest], d, acc), do: split_parens(rest, d, [t | acc])
+  defp split_parens([], _, _), do: nil
 
   defp setter_start?([{t, _, _, _}, {:op, o, _, _} | _]) when t in [:ident, :ivar, :kw, :const] and o in ["[", ".", "&."], do: true
   defp setter_start?(toks), do: scoped_setter?(toks)

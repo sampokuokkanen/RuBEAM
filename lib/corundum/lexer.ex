@@ -676,6 +676,8 @@ defmodule Corundum.Lexer do
   defp cleanup([{:nl, _, _, _} = nl | rest], [prev | _] = acc) do
     cont =
       case prev do
+        # `render x, &` at the end of a line: the method's block, passed on
+        {:op, "&", _, _} -> not match?([_, {:op, o, _, _} | _] when o in [",", "("], acc)
         {:op, op, _, _} -> op in @continuation
         {:kw, kw, _, _} -> kw in ~w(and or not)
         _ -> false

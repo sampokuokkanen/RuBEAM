@@ -51,3 +51,26 @@ q = Pair.new(1)
 q.both = 5, 6
 d = 7, 8 if a.size == 2
 p a, Pair.three(a), C, z, q.both, d, [*a], (e = *a)
+
+# nested targets, and a bare & at the end of a line
+a, (b, c), d = 1, [2, 3], 4
+p a, b, c, d
+_, (_, size) = [:key, ["entry", 12]]
+p size
+(x, y), *z = [[1, 2], 3, 4]
+p x, y, z
+q, (r, (s, *t)) = 1, [2, [3, 4, 5]]
+p q, r, s, t
+p((1 + 2), (3))
+
+def twice(n, by: 2) = yield(n * by)
+def passed(n, &)
+  twice n, by: 3, &
+rescue TypeError => e
+  p e.class
+end
+passed(3) { |n| p n }
+passed(nil) { |n| p n + nil } rescue p :no
+flags = 6 &
+  3
+p flags
