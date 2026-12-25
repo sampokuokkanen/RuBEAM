@@ -39,3 +39,4 @@ class Stamp < Time
 end
 puts Stamp.utc(2026).label, Stamp.at(0).utc.label, Stamp.now.class, Stamp.new("2026-01-02 03:04:05", in: "UTC").label
 p [0.3, 1.1, -0.5, -1.25, 1_700_000_000.1].map { |f| x = Time.at(f); [x.to_i, x.nsec] }
+p Time.utc(2026, 1, 2, nil, nil, nil, 0), Time.utc(2026, nil, nil), Time.gm(2026, 3, 4, 5, nil, 6, nil), Time.utc(2026, 1, 2, 3, 4, 5, 6.5)

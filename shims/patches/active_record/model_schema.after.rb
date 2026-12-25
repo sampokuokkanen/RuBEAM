@@ -33,3 +33,21 @@ module ActiveRecord
     end
   end
 end
+
+# Corundum: the statements find and find_by keep hold the columns' types. Rails
+# finds them by the schema context, the object itself, and a new one has none.
+# Here a new one equals the last, and found its statements: after a column's type
+# changed, values went to the database as the old type.
+module ActiveRecord
+  module ModelSchema
+    module ClassMethods
+      private
+        alias_method :__rails_reload_schema_contexts_from_cache, :reload_schema_contexts_from_cache
+
+        def reload_schema_contexts_from_cache
+          __rails_reload_schema_contexts_from_cache
+          initialize_find_by_cache unless self == Base
+        end
+    end
+  end
+end

@@ -129,4 +129,60 @@ defmodule Corundum.Native.Shape do
   defp scalar(%Obj{class: c} = o), do: if(c in Corundum.Native.Arel.values(), do: o, else: fallback())
   defp scalar(v) when is_list(v), do: fallback()
   defp scalar(v), do: v
+
+  # --- the links of a chain -----------------------------------------------
+
+  @doc """
+  What `where(status: x, votes: 3)` asks but for the values: [key, values], the
+  key being the columns with the kind of each value. nil when a value isn't one
+  plain value (an Array, a Range, a record), or there's none.
+  """
+  def asked({:hash, [_ | _] = ps}) do
+    kinds = for {k, v} <- ps, do: {column(k), kind(v)}
+    if Enum.all?(kinds, fn {c, k} -> c != nil and k != nil end), do: [[{:sym, "where"} | Enum.map(kinds, &Tuple.to_list/1)], Enum.map(ps, &elem(&1, 1))]
+  end
+
+  def asked(_), do: nil
+
+  defp column({:sym, s}), do: s
+  defp column(s) when is_binary(s), do: s
+  defp column(_), do: nil
+
+  defp kind(nil), do: "nil"
+  defp kind(v) when is_boolean(v), do: "boolean"
+  defp kind(v) when is_integer(v), do: "integer"
+  defp kind(v) when is_float(v), do: "float"
+  defp kind(v) when is_binary(v), do: "string"
+  defp kind({:sym, _}), do: "symbol"
+  defp kind(_), do: nil
+
+  @doc """
+  The predicates Rails made, if each is `column = value` with the value nowhere
+  else; nil otherwise. A type may work something out from the value as the
+  predicate is made (a serialized column): that one isn't kept.
+  """
+  def template(predicates, {:hash, ps}) do
+    if length(predicates) == length(ps) and Enum.all?(Enum.zip(predicates, ps), &template?/1) and Memo.plain?(predicates), do: predicates
+  end
+
+  defp template?({%Obj{class: "Arel::Nodes::Equality", ivars: %{"@left": %Obj{ivars: left}, "@right": %Obj{class: "ActiveRecord::Relation::QueryAttribute", ivars: r}}}, {k, v}}),
+    do: Map.get(left, :"@name") == column(k) and r[:"@value_before_type_cast"] === v and Enum.all?(r, fn {n, x} -> n in [:"@name", :"@type", :"@value_before_type_cast"] or x == nil end)
+
+  defp template?(_), do: false
+
+  @doc "The predicates with these values"
+  def fill([], []), do: []
+  def fill([%Obj{ivars: %{"@right": %Obj{ivars: r} = right} = iv} = p | ps], [v | vs]),
+    do: [%{p | ivars: %{iv | "@right": %{right | ivars: %{r | "@value_before_type_cast": v}}}} | fill(ps, vs)]
+
+  @doc "Whether an order's arguments are columns by name: `:id`, `{ id: :desc }`"
+  def plain_order([_ | _] = args) do
+    Enum.all?(args, fn
+      {:sym, _} -> true
+      {:hash, [_ | _] = ps} -> Enum.all?(ps, &match?({{:sym, _}, {:sym, _}}, &1))
+      _ -> false
+    end)
+  end
+
+  def plain_order(_), do: false
 end

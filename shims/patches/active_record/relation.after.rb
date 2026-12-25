@@ -62,3 +62,78 @@ module ActiveRecord
       end
   end
 end
+
+# Corundum: `where(status: x)` and `order(:id)` give the same predicates and
+# orderings each time but for the value, and a relation is a value here, so
+# they're made once and the value is put in (Corundum::Native::Shape.fill).
+# Rails looked up the table, the column's type, associations and aliases for
+# each: 14 µs a call. The relation is as Rails makes it, for `to_sql`, `merge` and
+# whatever else reads it. They're kept with find's statements, which go when the
+# schema is loaded again, and only for columns of the model's own table with one
+# plain value each.
+module ActiveRecord
+  class Relation
+    alias_method :__rails_initialize, :initialize
+    alias_method :__rails_where, :where
+    alias_method :__rails_order, :order
+
+    def initialize(model, table: nil, predicate_builder: nil, values: {})
+      __rails_initialize(model, table: table, predicate_builder: predicate_builder, values: values)
+      # (an alias of the table, in a join)
+      @__own_table = table.nil? && predicate_builder.nil?
+    end
+
+    def where(*args)
+      if @__own_table && args.length == 1 && (opts = args[0]).instance_of?(Hash) && (asked = __native__(:Shape, :asked, opts))
+        predicates = __kept_predicates(asked[0], opts)
+        if predicates
+          relation = spawn
+          relation.where_clause += WhereClause.new(__native__(:Shape, :fill, predicates, asked[1]))
+          return relation
+        end
+      end
+      __rails_where(*args)
+    end
+
+    def order(*args)
+      if @__own_table && __native__(:Shape, :plain_order, args) && (orderings = __kept_orderings(args))
+        relation = spawn
+        relation.order_values |= orderings
+        return relation
+      end
+      __rails_order(*args)
+    end
+
+    private
+      def __kept_predicates(key, opts)
+        cache = model.schema_context.find_by_statement_cache[true]
+        found = cache[key]
+        if found.nil?
+          made = opts.keys.all? { |c| __own_column?(c.to_s) } ? build_where_clause(opts).instance_variable_get(:@predicates) : []
+          found = __native__(:Shape, :template, made, opts) || false
+          cache[key] = found
+        end
+        found
+      end
+
+      def __kept_orderings(args)
+        cache = model.schema_context.find_by_statement_cache[true]
+        key = [:order, args]
+        found = cache[key]
+        if found.nil?
+          columns = args.flat_map { |a| a.is_a?(Hash) ? a.keys : a }
+          # (an unknown column or direction: Rails says so)
+          return unless columns.all? { |c| __own_column?(c.to_s) }
+
+          found = preprocess_order_args(args.dup)
+          cache[key] = found
+        end
+        found
+      end
+
+      def __own_column?(name)
+        model.columns_hash.key?(name) && !model.attribute_aliases.key?(name) &&
+          !model._reflect_on_association(name) && !model.reflect_on_aggregation(name)
+      end
+  end
+end
