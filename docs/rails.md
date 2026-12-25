@@ -37,7 +37,14 @@ route. It boots through railties' initializers. What railties needs that a scrip
   `rake_tasks do`, `console do` and `runner do` blocks require isn't loaded.
 - **An engine's `app/`** (`class Engine < Rails::Engine` in a gem's `lib`): each file under `app/*` and
   `app/*/concerns` declares the constant its path names, as an `autoload` does, and is compiled when
-  something names it. The application's own `app/` isn't loaded this way yet.
+  something names it. One that can't load (its gem isn't installed) is left out, and naming its
+  constant raises its LoadError.
+- **The application's `app/`, and `lib/` with `config.autoload_lib`,** are all compiled, as production
+  loads them, right after `Rails.application.initialize!`. A file another one needs as it loads goes
+  before that one. A folder without a file of its own is a module, and `inflect.acronym "HTTP"` in
+  `config/initializers/inflections.rb` counts. `config/initializers` and `config/routes.rb` aren't
+  compiled in yet.
+- **`Bundler.require` skips web servers** (puma, falcon, unicorn, thruster): Corundum's is Bandit.
 - **Routes load at boot in development too** (`rails/engine/lazy_route_set.rb`): they're compiled in, so
   there's nothing to put off to the first request.
 - **What Rails loads at run time is loaded at compile time.** A `require` at run time of a file the

@@ -40,8 +40,11 @@ defmodule Corundum.Loader do
 
   defp do_expand(ast, file, load_path) do
     Process.put(:corundum_load_path, load_path)
+    Process.delete(:corundum_app_root)
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
+    {stmts, seen} = application_files(stmts, file, load_path, seen)
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
+    stmts = stmts |> Enum.reject(&is_map_key(&1, "__file")) |> raise_unloadable()
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
     # (for loaded?: a shim has no path)
@@ -178,6 +181,8 @@ defmodule Corundum.Loader do
 
   # a gem's own file, or the one with a / for each -; a gem with neither has
   # nothing to require, as Bundler has it
+  # (nor has a web server: Corundum's is Bandit)
+  defp gem_requires(gem, _, _) when gem in ~w(puma falcon unicorn thruster), do: []
   defp gem_requires(gem, :default, file), do: [gem, String.replace(gem, "-", "/")] |> Enum.filter(&resolve("require", &1, file, [])) |> Enum.take(1)
   defp gem_requires(_, files, _), do: files
 
@@ -266,9 +271,13 @@ defmodule Corundum.Loader do
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
-      expand_file(stmts, path, load_path, MapSet.put(seen, path))
+      {stmts, seen} = expand_file(stmts, path, load_path, MapSet.put(seen, path))
+      # (where the file starts and ends, with what it requires, while autoloads are placed: see move)
+      {[file_mark(:from, path) | stmts] ++ [file_mark(:to, path)], seen}
     end
   end
+
+  defp file_mark(which, path), do: %{"type" => "nil_node", "line" => 1, "__file" => {which, path}}
 
   # `return unless defined?(Puma::Server)` at the top of a file: decided when the
   # lines before it have loaded
@@ -427,17 +436,52 @@ defmodule Corundum.Loader do
   # what a file uses, looked at again after loading some of it: `A::B::C` is
   # found once the file of A has declared where B::C is
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{:uses, uses, pos} | forced]) do
-    case load_deps(uses, decls, pos, file, load_path, seen, elem(mentioned, 1)) do
+    case load_deps(uses, decls, pos, file, load_path, seen, elem(mentioned, 1), stmts) do
       [] -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
       deps -> autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, deps ++ [{:uses, uses, pos} | forced])
+    end
+  end
+
+  # A file used here that a `require` further down loaded (jbuilder's `require
+  # "action_dispatch/http/mime_type"`, after request.rb): Ruby would autoload it
+  # here, and that require would find it loaded. It moves up, with what it requires
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{:move, path, at} | forced]) do
+    case extents(stmts)[path] do
+      {s, e} when s >= at ->
+        n = e - s + 1
+        {before, rest} = Enum.split(stmts, at)
+        {between, rest} = Enum.split(rest, s - at)
+        {moved, rest} = Enum.split(rest, n)
+        Process.delete(:corundum_extents)
+
+        to = fn
+          i when i < at or i > e -> i
+          i when i >= s -> at + i - s
+          i -> i + n
+        end
+
+        # (an end is the position after)
+        past = fn i -> if i <= at or i > e + 1, do: i, else: to.(i - 1) + 1 end
+        decls = Enum.map(decls, fn {i, c, p} -> {to.(i), c, p} end)
+        ends = Map.new(ends, fn {k, i} -> {to.(k), past.(i)} end)
+        forced = Enum.map(forced, fn
+          {:uses, uses, i} -> {:uses, uses, to.(i)}
+          {:move, p, i} -> {:move, p, to.(i)}
+          {{i, c, p}, pos} -> {{to.(i), c, p}, to.(pos)}
+        end)
+
+        autoload_fix(before ++ moved ++ between ++ rest, decls, ends, file, load_path, seen, mentioned, statement_uses(moved, at) ++ forced)
+
+      _ ->
+        autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
     end
   end
 
   defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, [{{_, _, name} = d, pos} | forced]) do
     path = cached_resolve(name, file, load_path)
 
-    if path == nil or MapSet.member?(seen, seen_key(path, name)),
-      do: autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced),
+    if path == nil or MapSet.member?(seen, seen_key(path, name)) or unloadable(elem(d, 1), name, path, load_path),
+      do: autoload_fix(stmts, decls, ends, file, load_path, if(is_binary(path), do: MapSet.put(seen, path), else: seen), mentioned, forced),
       else: splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, d, path, pos, true)
   end
 
@@ -452,12 +496,16 @@ defmodule Corundum.Loader do
 
     case pending do
       nil -> {stmts, seen}
-      {{idx, _, _} = d, path} -> splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
+      {{idx, const, name} = d, path} ->
+        if unloadable(const, name, path, load_path),
+          do: autoload_fix(stmts, decls, ends, file, load_path, MapSet.put(seen, path), mentioned, []),
+          else: splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
     end
   end
 
   defp splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, {idx, _const, name}, path, at, forced?) do
     seen0 = seen
+    Process.delete(:corundum_extents)
 
     {loaded, seen} =
       case path do
@@ -486,6 +534,7 @@ defmodule Corundum.Loader do
       Enum.map(forced, fn
         # (right before the file that uses it: after what was just put there)
         {:uses, uses, pos} -> {:uses, uses, if(pos >= at, do: pos + n, else: pos)}
+        {:move, p, pos} -> {:move, p, if(pos >= at, do: pos + n, else: pos)}
         {{i, c, p}, pos} -> {{if(i >= at, do: i + n, else: i), c, p}, if(pos > at, do: pos + n, else: pos)}
       end)
 
@@ -619,8 +668,14 @@ defmodule Corundum.Loader do
   defp const_prefixes("::" <> name), do: const_prefixes(name)
   defp const_prefixes(name), do: name |> String.split("::") |> Enum.scan(&(&2 <> "::" <> &1))
 
-  defp load_deps(uses, decls, at, file, load_path, seen, anc) do
+  defp load_deps(uses, decls, at, file, load_path, seen, anc, stmts) do
+    root = Process.get(:corundum_app_root)
+    # (a gem's `Message` is never the application's app/models/message.rb)
+    {from, _} = if root, do: stmts |> Enum.at(at, %{}) |> Map.get("line") |> decode_line(), else: {nil, nil}
+    gem? = is_binary(from) and not String.starts_with?(from, root)
+
     for {i, c, p} = d <- decls,
+        not (gem? and String.starts_with?(p, root)),
         # `autoload :Mime, "action_dispatch/http/mime_type"` at the top level
         # needs no module around it, so it may even be declared further down
         is_map_key(uses, c),
@@ -628,8 +683,36 @@ defmodule Corundum.Loader do
         i < at or top?,
         owners = Process.get({:corundum_autoload_in, c, p}, [""]),
         Enum.any?(Map.get(uses, c, []), fn {prefix, lex} -> Enum.any?(owners, &means?(&1, prefix, lex, anc)) end),
-        dpath = cached_resolve(p, file, load_path), dpath != nil, not MapSet.member?(seen, seen_key(dpath, p)),
-        do: {d, at}
+        dpath = cached_resolve(p, file, load_path), dpath != nil,
+        # (`<- […]`: a false on its own would leave the declaration out)
+        loaded? <- [MapSet.member?(seen, seen_key(dpath, p))],
+        not loaded? or loaded_after?(stmts, dpath, at) do
+      if loaded?, do: {:move, dpath, at}, else: {d, at}
+    end
+  end
+
+  defp loaded_after?(stmts, path, at) do
+    case extents(stmts) do
+      %{^path => {s, _}} -> s >= at
+      _ -> false
+    end
+  end
+
+  # path -> {first, last} position of what its require loaded (kept until files move)
+  defp extents(stmts) do
+    with nil <- Process.get(:corundum_extents) do
+      ext =
+        stmts
+        |> Enum.with_index()
+        |> Enum.reduce(%{}, fn
+          {%{"__file" => {:from, path}}, i}, acc -> Map.put(acc, path, {i, i})
+          {%{"__file" => {:to, path}}, i}, acc -> Map.update!(acc, path, &{elem(&1, 0), i})
+          _, acc -> acc
+        end)
+
+      Process.put(:corundum_extents, ext)
+      ext
+    end
   end
 
   # constants named by code run as the file loads: not method bodies, lambdas
@@ -712,25 +795,17 @@ defmodule Corundum.Loader do
   # `class Engine < Rails::Engine` in a gem's lib: the files in the gem's app/*
   # and app/*/concerns, each declaring the constant its path names, as Zeitwerk
   # has it. Each opens the module it's in, so what uses one may be loaded before
-  # the engine (ActionText::Content includes ContentHelper of app/helpers).
-  defp engine_files(%{"type" => "class_node", "superclass" => %{} = s} = n) do
-    with name when name in ["Rails::Engine", "::Rails::Engine"] <- Corundum.Compiler.Namespaces.path_name(s),
-         {file, _} when is_binary(file) <- decode_line(n["line"]),
-         [_, _ | _] = parts <- String.split(file, "/lib/") do
-      app = (parts |> Enum.drop(-1) |> Enum.join("/lib/")) <> "/app"
+  # the engine (ActionText::Content includes ContentHelper of app/helpers). The
+  # application's, with its lib, as well.
+  defp engine_files(%{"type" => "class_node", "superclass" => %{}} = n) do
+    {_, dirs, acronyms} = app_dirs(n)
 
-      for dir <- Path.wildcard(app <> "/*") ++ Path.wildcard(app <> "/*/concerns"),
-          Path.basename(dir) not in ["assets", "javascript", "views"],
-          f <- Path.wildcard(dir <> "/**/*.rb"),
-          rel = f |> Path.relative_to(dir) |> Path.rootname(),
-          not String.starts_with?(rel, "concerns/") do
-        {mods, [c]} = rel |> String.split("/") |> Enum.map(&Macro.camelize/1) |> Enum.split(-1)
-        Process.put({:corundum_autoload_in, c, f}, [Enum.join(mods, "::")])
-        Process.put(:corundum_top_autoloads, MapSet.put(Process.get(:corundum_top_autoloads, MapSet.new()), {c, f}))
-        {c, f}
-      end
-    else
-      _ -> []
+    for {dir, rel} <- dir_files(dirs) do
+      {mods, [c]} = rel |> String.split("/") |> Enum.map(&camelize(&1, acronyms)) |> Enum.split(-1)
+      f = Path.join(dir, rel <> ".rb")
+      Process.put({:corundum_autoload_in, c, f}, [Enum.join(mods, "::")])
+      Process.put(:corundum_top_autoloads, MapSet.put(Process.get(:corundum_top_autoloads, MapSet.new()), {c, f}))
+      {c, f}
     end
   end
 
@@ -738,6 +813,102 @@ defmodule Corundum.Loader do
     do: Enum.flat_map(stmts, &engine_files/1)
 
   defp engine_files(_), do: []
+
+  # {:engine | :application | nil, [{dir, folders in it that aren't autoloaded}], acronyms}
+  defp app_dirs(n) do
+    with name when name in ["Rails::Engine", "::Rails::Engine", "Rails::Application", "::Rails::Application"] <- Corundum.Compiler.Namespaces.path_name(n["superclass"]),
+         kind = if(String.ends_with?(name, "Application"), do: :application, else: :engine),
+         {file, _} when is_binary(file) <- decode_line(n["line"]),
+         [_, _ | _] = parts <- String.split(file, if(kind == :engine, do: "/lib/", else: "/config/")) do
+      root = parts |> Enum.drop(-1) |> Enum.join(if(kind == :engine, do: "/lib/", else: "/config/"))
+
+      dirs =
+        for dir <- Path.wildcard(root <> "/app/*") ++ Path.wildcard(root <> "/app/*/concerns"),
+            Path.basename(dir) not in ["assets", "javascript", "views"],
+            do: {dir, if(Path.basename(dir) == "concerns", do: [], else: ["concerns"])}
+
+      if kind == :engine, do: {kind, dirs, %{}}, else: {kind, dirs ++ autoload_lib(n, root), acronyms(root)}
+    else
+      _ -> {nil, [], %{}}
+    end
+  end
+
+  # `config.autoload_lib(ignore: %w[assets tasks])` in the application's class
+  defp autoload_lib(n, root) do
+    for %{"type" => "call_node", "name" => name, "receiver" => %{"name" => "config"}} = c when name in ["autoload_lib", "autoload_lib_once"] <- (n["body"] || %{})["body"] || [] do
+      {root <> "/lib", for(%{"type" => "string_node", "unescaped" => s} <- nodes(c["arguments"]), do: s)}
+    end
+  end
+
+  defp nodes(%{"type" => _} = n), do: [n | n |> Map.values() |> Enum.flat_map(&nodes/1)]
+  defp nodes(l) when is_list(l), do: Enum.flat_map(l, &nodes/1)
+  defp nodes(%{} = m), do: m |> Map.values() |> Enum.flat_map(&nodes/1)
+  defp nodes(_), do: []
+
+  # `inflect.acronym "HTTP"` in config/initializers/inflections.rb: restricted_http is RestrictedHTTP
+  defp acronyms(root) do
+    case File.read(root <> "/config/initializers/inflections.rb") do
+      {:ok, src} ->
+        for %{"type" => "call_node", "name" => "acronym", "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => a}]}} <- src |> Parser.parse_string!("inflections.rb") |> body() |> nodes(),
+            into: %{}, do: {String.downcase(a), a}
+
+      _ ->
+        %{}
+    end
+  end
+
+  defp camelize(s, acronyms), do: s |> String.split("_") |> Enum.map_join(&(acronyms[&1] || Macro.camelize(&1)))
+
+  defp dir_files(dirs) do
+    for {dir, skip} <- dirs, f <- Path.wildcard(dir <> "/**/*.rb"), rel = f |> Path.relative_to(dir) |> Path.rootname(), hd(String.split(rel, "/")) not in skip, do: {dir, rel}
+  end
+
+  # The application's own files, all of them (Rails finds a class by its name at
+  # run time: `class_name: "User"`, `"rooms#show"`), as Rails loads them in
+  # production, at the end of `Rails.application.initialize!`: right after it here.
+  # What needs one of them sooner moves it up (see move).
+  defp application_files(stmts, file, load_path, seen) do
+    app = Enum.find_value(stmts, &application_class/1)
+    at = app && Enum.find_index(stmts, &match?(%{"type" => "call_node", "name" => "initialize!", "receiver" => %{"name" => "application", "receiver" => %{"name" => "Rails"}}}, &1))
+
+    if at do
+      {_, dirs, acronyms} = app_dirs(app)
+      files = dir_files(dirs)
+      rels = MapSet.new(files, &elem(&1, 1))
+      l = Enum.at(stmts, at)["line"]
+
+      # (a folder with no file of its own is a module: app/models/rooms/*.rb and no rooms.rb)
+      modules =
+        for {_, rel} <- files, parts = String.split(rel, "/"), k <- 1..(length(parts) - 1)//1, parent = Enum.take(parts, k),
+            not MapSet.member?(rels, Enum.join(parent, "/")), uniq: true, do: Enum.map(parent, &camelize(&1, acronyms))
+
+      modules =
+        for path <- modules do
+          path
+          |> Enum.reverse()
+          |> Enum.reduce([], fn name, inner ->
+            [%{"type" => "module_node", "line" => l, "name" => name, "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
+               "body" => %{"type" => "statements_node", "line" => l, "body" => inner}}]
+          end)
+          |> hd()
+        end
+
+      # (Rails puts the application's lib on $LOAD_PATH)
+      {app_file, _} = decode_line(app["line"])
+      root = app_file |> Path.dirname() |> Path.dirname()
+      lib = Path.join(root, "lib")
+      Process.put(:corundum_app_root, root <> "/")
+      {loaded, seen} = files |> Enum.map(fn {dir, rel} -> require_node(Path.join(dir, rel <> ".rb")) end) |> expand_stmts(file, load_path ++ [lib], seen)
+      {before, rest} = Enum.split(stmts, at + 1)
+      {before ++ modules ++ loaded ++ rest, seen}
+    else
+      {stmts, seen}
+    end
+  end
+
+  defp application_class(%{"type" => "class_node", "superclass" => %{}} = n), do: if(elem(app_dirs(n), 0) == :application, do: n)
+  defp application_class(%{"type" => "module_node", "body" => %{"body" => stmts}}) when is_list(stmts), do: Enum.find_value(stmts, &application_class/1)
+  defp application_class(_), do: nil
 
   # ctx: {module path (for ActiveSupport::Autoload's default paths), under, at}
   defp strip_autoloads(n, acc), do: strip_autoloads(n, acc, {[], nil, nil})
@@ -1056,43 +1227,133 @@ defmodule Corundum.Loader do
 
   # A file that's there but whose own top-level requires aren't (a gem whose C
   # extension is missing: bcrypt's `require "bcrypt_ext"`) can't load either.
-  defp loadable?(nil, _), do: false
-  defp loadable?(:builtin, _), do: true
-  defp loadable?({:shim, _}, _), do: true
+  defp loadable?(path, load_path), do: load_error(path, "", load_path) == nil
 
-  defp loadable?(path, load_path) do
-    key = {:corundum_loadable, path}
+  # the message of the LoadError that requiring it raises; nil when it loads
+  defp load_error(nil, name, _), do: "cannot load such file -- #{name}"
+  defp load_error(:builtin, _, _), do: nil
+  defp load_error(:views, _, _), do: nil
+  defp load_error({:shim, _}, _, _), do: nil
 
-    case Process.get(key) do
-      nil ->
+  defp load_error(path, _name, load_path) do
+    key = {:corundum_load_error, path}
+
+    case Process.get(key, :none) do
+      :none ->
         # cycles count as loadable
-        Process.put(key, true)
+        Process.put(key, nil)
 
-        ok =
-          case :file.read_file(path, [:raw]) do
-            {:ok, src} ->
-              src
-              |> Parser.parse_string!(path)
-              |> body()
-              |> Enum.all?(fn st ->
-                case required(st) do
-                  nil -> true
-                  # (`begin; require "sentry/rake"; rescue LoadError; end`: as if Rake weren't installed)
-                  {kind, name} -> not tooling?(name) and loadable?(resolve(kind, name, path, load_path), load_path)
-                end
-              end)
+        why =
+          # (what's compiled: a patch in the file's place may not need what the gem's does)
+          case with({nil, _} <- Corundum.Native.patch(path), do: :file.read_file(path, [:raw])) do
+            {ok, src} when ok == :ok or is_binary(ok) ->
+              if(ok == :ok, do: src, else: ok) |> Parser.parse_string!(path) |> body() |> Enum.find_value(&statement_error(&1, path, load_path))
 
-            _ ->
-              false
+            _ -> "cannot load such file -- #{path}"
           end
 
-        Process.put(key, ok)
-        ok
+        Process.put(key, why)
+        why
 
-      ok ->
-        ok
+      why ->
+        why
     end
   end
+
+  defp statement_error(st, path, load_path) do
+    case {required(st), st} do
+      # (`begin; require "sentry/rake"; rescue LoadError; end`: as if Rake weren't installed)
+      {{kind, name}, _} -> if tooling?(name), do: "cannot load such file -- #{name}", else: load_error(resolve(kind, name, path, load_path), name, load_path)
+
+      # `begin; require "vips"; rescue LoadError; raise LoadError, "… requires the ruby-vips gem"; end`
+      {nil, %{"type" => "begin_node", "statements" => %{"body" => sts},
+              "rescue_clause" => %{"statements" => %{"body" => [%{"type" => "call_node", "name" => "raise", "receiver" => nil} = r]}}}} ->
+        why = Enum.find_value(sts, &statement_error(&1, path, load_path))
+
+        why && case r["arguments"] do
+          %{"arguments" => [_, %{"type" => "string_node", "unescaped" => msg}]} -> msg
+          _ -> why
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # An autoloaded file that can't load here is left out: naming its constant
+  # raises the LoadError, as Ruby's autoload does when it gets there
+  # (ActiveStorage::Transformers::ImageMagick, without mini_magick)
+  defp unloadable(const, name, path, load_path) do
+    if why = is_binary(path) and load_error(path, name, load_path) do
+      owners = Process.get({:corundum_autoload_in, const, name}, [""])
+      full = for o <- owners, into: %{}, do: {if(o == "", do: const, else: o <> "::" <> const), why}
+      Process.put(:corundum_unloadable, Map.merge(Process.get(:corundum_unloadable, %{}), full))
+      true
+    end
+  end
+
+  defp raise_unloadable(stmts) do
+    case Process.delete(:corundum_unloadable) do
+      nil -> stmts
+      missing -> unloadable_reads(stmts, {missing, defined_names(stmts, "", MapSet.new())}, [])
+    end
+  end
+
+  # nest: the full names of the classes and modules around, innermost first. A
+  # bare `Fast` in `module Images` is Images::Fast, unless one nearer is defined.
+  defp unloadable_reads(%{"type" => "defined_node"} = n, _, _), do: n
+
+  defp unloadable_reads(%{"type" => t} = n, {missing, defined} = m, nest) when t in ["constant_path_node", "constant_read_node"] do
+    why =
+      case Corundum.Compiler.Namespaces.path_name(n) do
+        nil -> nil
+        "::" <> name -> missing[name]
+        name -> nest |> Enum.map(&(&1 <> "::" <> name)) |> Kernel.++([name]) |> Enum.find(&(is_map_key(missing, &1) or &1 in defined)) |> then(&missing[&1])
+      end
+
+    if why do
+      l = n["line"]
+      %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => l,
+        "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+          %{"type" => "constant_read_node", "name" => "LoadError", "line" => l}, %{"type" => "string_node", "unescaped" => why, "line" => l}]}}
+    else
+      Map.new(n, fn {k, v} -> {k, unloadable_reads(v, m, nest)} end)
+    end
+  end
+
+  # (a definition's own name isn't a read of it)
+  defp unloadable_reads(%{"constant_path" => cp} = n, m, nest) do
+    inner = [definition_name(n, List.first(nest, "")) | nest]
+    Map.new(n, fn
+      {"constant_path", _} -> {"constant_path", cp}
+      {"body", b} -> {"body", unloadable_reads(b, m, inner)}
+      {k, v} -> {k, unloadable_reads(v, m, nest)}
+    end)
+  end
+
+  defp unloadable_reads(%{} = n, m, nest) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, unloadable_reads(v, m, nest)} end)
+  defp unloadable_reads(l, m, nest) when is_list(l), do: Enum.map(l, &unloadable_reads(&1, m, nest))
+  defp unloadable_reads(x, _, _), do: x
+
+  defp definition_name(n, outer) do
+    case Corundum.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"] do
+      "::" <> name -> name
+      name when outer == "" -> name
+      name -> outer <> "::" <> name
+    end
+  end
+
+  # the full names of the classes, modules and constants the program defines
+  defp defined_names(l, outer, acc) when is_list(l), do: Enum.reduce(l, acc, &defined_names(&1, outer, &2))
+
+  defp defined_names(%{"type" => t} = n, outer, acc) when t in ["class_node", "module_node"] do
+    name = definition_name(n, outer)
+    defined_names(n["body"], name, MapSet.put(acc, name))
+  end
+
+  defp defined_names(%{"type" => "statements_node", "body" => b}, outer, acc), do: defined_names(b, outer, acc)
+  defp defined_names(%{"type" => "constant_write_node", "name" => c}, outer, acc), do: MapSet.put(acc, if(outer == "", do: c, else: outer <> "::" <> c))
+  defp defined_names(_, _, acc), do: acc
 
   defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_VERSION"},
                              "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
@@ -1323,10 +1584,10 @@ defmodule Corundum.Loader do
 
     case Process.get(key, :none) do
       :none ->
-        (local ++ lp)
-        |> Enum.map(&Path.join(&1, with_ext(name)))
-        |> Enum.find(&file?/1)
-        |> Kernel.||(installed_gem_file(name))
+        find = fn dirs -> dirs |> Enum.map(&Path.join(&1, with_ext(name))) |> Enum.find(&file?/1) end
+
+        # (in a bundle the gems first: `require "puma"` from config/application.rb isn't config/puma.rb)
+        if(Corundum.Gemfile.lock_path(), do: find.(lp) || installed_gem_file(name) || find.(local), else: find.(local ++ lp) || installed_gem_file(name))
         |> Kernel.||(stdlib_file(name))
         |> tap(&Process.put(key, &1))
 
