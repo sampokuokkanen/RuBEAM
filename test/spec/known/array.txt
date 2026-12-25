@@ -58,7 +58,6 @@ fails	array/each	Array#each yields only elements that are still in the array
 fails	array/each	Array#each yields the same element multiple times if inserting while iterating
 fails	array/each_index	Array#each_index (:each_index) returns an Enumerator if no block given
 fails	array/each_index	Array#each_index tolerates increasing an array size during iteration
-fails	array/element_reference	Array#[] can accept endless ranges
 fails	array/element_reference	Array#[] can accept nil...nil ranges
 fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has beginless range and positive steps
 fails	array/element_reference	Array#[] can be sliced with Enumerator::ArithmeticSequence has closed range and negative steps
@@ -76,7 +75,14 @@ fails	array/element_reference	Array#[] raises a RangeError when the start index 
 fails	array/element_reference	Array#[] raises a type error if a range is passed with a length
 fails	array/element_reference	Array#[] returns the same elements as [m..n] and [m...n] with Range subclasses
 design	array/element_reference	Array#[] tries to convert Range elements to Integers using #to_int with [m..n] and [m...n]
-fails	array/element_set	*
+design	array/element_set	Array#[]= calls to_ary on its rhs argument for multi-element sets
+fails	array/element_set	Array#[]= calls to_int on its start and length arguments
+fails	array/element_set	Array#[]= does not call to_ary on rhs array subclasses for multi-element sets
+fails	array/element_set	Array#[]= raises a FrozenError on a frozen array
+design	array/element_set	Array#[]= tries to convert Range elements to Integers using #to_int with [m..n] and [m...n]
+fails	array/element_set	Array#[]= with [m..n] Range subclasses accepts Range subclasses
+fails	array/element_set	Array#[]= with [m..n] Range subclasses returns array if array assigned
+fails	array/element_set	Array#[]= with [m..n] Range subclasses returns non-array value if non-array value assigned
 runner	array/eql	Array#eql? (:eql?) does not call #to_ary on Array subclasses
 fails	array/eql	Array#eql? (:eql?) handles well recursive arrays
 fails	array/eql	Array#eql? (:eql?) ignores array class differences
@@ -103,7 +109,6 @@ runner	array/fill	Array#fill with (filler, range) makes no modifications if give
 design	array/fill	Array#fill with (filler, range) raises a TypeError if the start or end of the passed range is not numeric
 runner	array/fill	Array#fill with (filler, range) raises an exception if some of the given range lies before the first of the array
 design	array/fill	Array#fill with (filler, range) tries to convert the start and end of the passed range to Integers using #to_int
-fails	array/fill	Array#fill with (filler, range) works with endless ranges
 fails	array/filter	Array#filter is an alias of Array#select
 fails	array/filter	Array#filter! is an alias of Array#select!
 fails	array/find	Array#find (:find) when no block is given returned Enumerator size returns nil
@@ -303,7 +308,6 @@ design	array/slice	Array#slice! calls to_int on range arguments
 design	array/slice	Array#slice! calls to_int on start and length arguments
 fails	array/slice	Array#slice! properly handles recursive arrays
 fails	array/slice	Array#slice! raises a FrozenError on a frozen array
-fails	array/slice	Array#slice! works with endless ranges
 fails	array/sort	Array#sort compares values returned by block with 0
 fails	array/sort	Array#sort does not freezes self during being sorted
 design	array/sort	Array#sort does not return self even if the array would be already sorted

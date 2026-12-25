@@ -574,8 +574,8 @@ defmodule Corundum.Builtins do
   def mutate(a, op__m, _op, xs, _, _) when is_list(a) and op__m in [:unshift, :prepend], do: (n = xs ++ a; {n, n})
   def mutate(a, :concat, _, ls, _, _) when is_list(a) and (ls == [] or is_list(hd(ls))), do: (n = a ++ Enum.concat(ls); {n, n})
   # a[1, 2] = [9] / a[0..1] = x: the span is replaced by v's elements
-  def mutate(a, :"[]=", _, [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, span(length(a), i, n), v)}
-  def mutate(a, :"[]=", _, [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
+  def mutate(a, :"[]=", _, [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, assigned_span(a, i, n), v)}
+  def mutate(a, :"[]=", _, [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, assigned_span(a, r), v)}
 
   def mutate(a, :slice!, _, args, _, env) when is_list(a) do
     got = arr(a, :"[]", "[]", args, nil, env)
@@ -848,7 +848,12 @@ defmodule Corundum.Builtins do
   defp slice_span(a, len, {i, n}) when i <= len, do: Enum.slice(a, i, n)
   defp slice_span(_, _, _), do: nil
 
-  defp put_span(_a, nil, _v), do: err("IndexError", "index out of range")
+  # the span `a[i, n] = v` and `a[range] = v` write to: before the first element is an error
+  defp assigned_span(_, _i, n) when n < 0, do: err("IndexError", "negative length (#{n})")
+  defp assigned_span(a, i, n), do: span(length(a), i, n) || err("IndexError", "index #{i} too small for array; minimum: -#{length(a)}")
+
+  defp assigned_span(a, {:range, from, to, ex} = r),
+    do: span(length(a), r) || err("RangeError", "#{from}#{if ex, do: "...", else: ".."}#{to} out of range")
 
   defp put_span(a, {i, c}, v) do
     v = if is_list(v), do: v, else: [v]
