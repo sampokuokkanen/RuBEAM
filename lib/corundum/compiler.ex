@@ -183,7 +183,10 @@ defmodule Corundum.Compiler do
           {:ok, Corundum.Timing.phase("codegen + elixir compile", fn -> compile_modules(stmts, ctx, env, file, keep?) end)}
         rescue
           e in Unsupported -> reraise e, __STACKTRACE__
-          e -> {:error, e}
+          e ->
+            # (where in the compiler it was)
+            if System.get_env("CORUNDUM_DEBUG"), do: IO.puts(:stderr, Exception.format_stacktrace(__STACKTRACE__))
+            {:error, e}
         end
       end)
 
@@ -291,7 +294,8 @@ defmodule Corundum.Compiler do
                   {gen, m} = :timer.tc(fn -> generate(item, p) end)
                   # not loaded yet, which happens one module at a time
                   :erlang.put(:elixir_compiler_dest, {"", false})
-                  {us, {unit, beams}} = :timer.tc(fn -> compile_unit(m, file, p.last) end)
+                  # (what's missing is known by now: nothing will be run)
+                  {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p.last) end)
                   if System.get_env("CORUNDUM_TIME_MODS") && gen + us > 500_000,
                     do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
                   {:beams, unit, beams, if(keep? or dump != nil, do: m)}
@@ -501,6 +505,23 @@ defmodule Corundum.Compiler do
   defp body_list(%{"type" => "statements_node", "body" => b}), do: b
   defp body_list(other), do: [other]
 
+  # CORUNDUM_DEBUG_MISSING=1: everything that can't be loaded or compiled is
+  # listed in one run, and left out, to see what a program needs
+  def collect? do
+    case Process.get(:corundum_collect) do
+      nil -> tap(System.get_env("CORUNDUM_DEBUG_MISSING") != nil, &Process.put(:corundum_collect, &1))
+      v -> v
+    end
+  end
+
+  def report(%Unsupported{} = e), do: IO.puts(:stderr, "[unsupported] " <> Corundum.Loader.locate_lines(e.message))
+
+  defp node_or_report(t, n, ctx) do
+    node(t, n, ctx)
+  rescue
+    e in Unsupported -> report(e); {nil, ctx}
+  end
+
   defp unsupported(node, what),
     do: raise(Unsupported, message: "#{what} (line #{node["line"]})", line: node["line"])
 
@@ -691,6 +712,7 @@ defmodule Corundum.Compiler do
           # `class Duration < Numeric`, `class BasicSocket < IO`: an object class
           # under a builtin one (whose methods it doesn't get as values would)
           Corundum.Values.builtin?(sup) or sup in ["Numeric", "IO", "Comparable"] -> :ok
+      collect?() -> report(%Unsupported{message: "superclass #{sup} (line #{n["line"]})", line: n["line"]})
       true -> unsupported(n, "superclass #{sup}")
     end
 
@@ -751,7 +773,20 @@ defmodule Corundum.Compiler do
        when m in ~w(private_constant private_class_method public_class_method module_function),
        do: info
 
-  defp class_stmt(n, info), do: unsupported(n, "class body statement #{n["type"]} #{n["name"]} in #{info.name}")
+  # `begin; 1.dup; rescue TypeError; def duplicable? = false; end`: the methods
+  # of an object that can't be copied. Every value can, so it defines nothing
+  defp class_stmt(%{"type" => "begin_node", "rescue_clause" => %{"subsequent" => nil}, "ensure_clause" => nil, "else_clause" => nil,
+                    "statements" => %{"body" => body}} = n, info) do
+    if Enum.all?(body, &match?(%{"type" => "call_node", "name" => "dup", "arguments" => nil}, &1)), do: info, else: refused(n, info)
+  end
+
+  defp class_stmt(n, info), do: refused(n, info)
+
+  defp refused(n, info) do
+    unsupported(n, "class body statement #{n["type"]} #{n["name"]} in #{info.name}")
+  rescue
+    e in Unsupported -> if collect?(), do: (report(e); info), else: reraise(e, __STACKTRACE__)
+  end
 
   # builtin class -> method name -> {module, plain fun, mutating fun}: the
   # methods reopened builtins (and their ancestors: Object, Comparable…) add
@@ -3124,7 +3159,7 @@ defmodule Corundum.Compiler do
   end
 
   defp c(%{"type" => t, "line" => line} = n, ctx) do
-    {q, ctx} = node(t, n, ctx)
+    {q, ctx} = if collect?(), do: node_or_report(t, n, ctx), else: node(t, n, ctx)
     {annotate(q, line), ctx}
   end
 
@@ -3569,6 +3604,15 @@ defmodule Corundum.Compiler do
     {quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q))), ctx}
   end
 
+  # `ActiveStorage::VIPS_AVAILABLE = true` inside begin or if
+  defp node("constant_path_write_node", %{"target" => %{"parent" => parent, "name" => name}} = n, ctx) do
+    owner = if parent, do: const_path(parent, ctx), else: ""
+
+    if owner == nil or ctx.method != nil,
+      do: unsupported(n, "constant assignment in #{if ctx.method, do: "a method", else: "a computed module"}"),
+      else: node("constant_write_node", %{"name" => if(owner == "", do: name, else: owner <> "::" <> name), "value" => n["value"], "line" => n["line"], "__lex" => ctx.lex, "__forced" => true}, ctx)
+  end
+
   defp node("constant_path_node", n, ctx) do
     case {n["parent"], n["name"]} do
       {%{"name" => "Math"}, "PI"} -> {:math.pi(), ctx}
@@ -3726,6 +3770,11 @@ defmodule Corundum.Compiler do
         flag({:break, ctx.block_tag})
         t = tmp()
         {block([quote(do: unquote(t) = unquote(q))] ++ store_box(ctx) ++ [quote(do: throw({:corundum_break, unquote(ctx.block_tag), unquote(t), nil}))]), ctx}
+
+      # the block as instance_exec runs it: what it changed in self would be lost.
+      # (The same block called with `yield` breaks as usual)
+      ctx.self_block ->
+        {quote(do: RT.raise_error("NotImplementedError", "`break` in a block run by instance_eval or instance_exec isn't supported by Corundum: use `next`")), ctx}
 
       true ->
         unsupported(n, "break outside a block or loop")
@@ -5263,6 +5312,10 @@ defmodule Corundum.Compiler do
   end
 
   # self's writer is its class's (or, in a module, whatever includes it has)
+  # a class's: some other class's accessor says nothing of it, and write_through
+  # finds its writer, or the variable behind its reader
+  defp own_attr_setter?(%{kind: :class}, rr, _attr) when rr == nil or :erlang.map_get("type", rr) == "self_node", do: false
+
   defp own_attr_setter?(ctx, rr, attr) do
     if (rr == nil or rr["type"] == "self_node") and ctx.kind == :instance and is_map_key(ctx.classes, ctx.class) do
       case find_method(ctx, ctx.class, attr) do

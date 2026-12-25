@@ -83,6 +83,50 @@ defmodule Corundum.Compiler.Structs do
 
   defp forwardable(st, consts), do: {[run(st)], consts}
 
+  @doc """
+  `attr_reader :port, *REQUIRED`, with REQUIRED a list of names the class body
+  gives (a literal, or `ALL - %i[type]`): the names in its place. Before
+  Desugar and Lower, which expand attr_writer.
+  """
+  def attr_lists(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
+    do: %{n | "body" => body |> Enum.map_reduce(%{}, &attr_list/2) |> elem(0)}
+
+  def attr_lists(n), do: n
+
+  defp attr_list(%{"type" => t, "body" => %{} = b} = n, consts) when t in ["class_node", "module_node", "singleton_class_node"],
+    do: {%{n | "body" => attr_lists(b)}, consts}
+
+  defp attr_list(%{"type" => "constant_write_node", "name" => name, "value" => v} = cw, consts) do
+    lit = names(unfreeze(v), consts)
+    {cw, if(is_list(lit), do: Map.put(consts, name, lit), else: Map.delete(consts, name))}
+  end
+
+  defp attr_list(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args} = as} = c, consts)
+       when n in ~w(attr_reader attr_accessor attr_writer) do
+    args =
+      Enum.flat_map(args, fn
+        %{"type" => "splat_node", "expression" => %{"type" => "constant_read_node", "name" => k}} = splat ->
+          names = consts[k] || []
+          if names != [] and Enum.all?(names, &is_binary/1), do: for(s <- names, do: %{"type" => "symbol_node", "unescaped" => s, "line" => c["line"]}), else: [splat]
+
+        a ->
+          [a]
+      end)
+
+    {%{c | "arguments" => %{as | "arguments" => args}}, consts}
+  end
+
+  defp attr_list(st, consts), do: {st, consts}
+
+  # a literal, or `ALL - %i[type level]`, `READ + WRITE` of literals
+  defp names(%{"type" => "constant_read_node", "name" => k}, consts), do: consts[k]
+
+  defp names(%{"type" => "call_node", "name" => op, "receiver" => %{} = a, "arguments" => %{"arguments" => [b]}}, consts) when op in ["-", "+"] do
+    with [_ | _] = a <- names(a, consts), [_ | _] = b <- names(b, consts), do: if(op == "-", do: Enum.reject(a, &(&1 in b)), else: a ++ b), else: (_ -> nil)
+  end
+
+  defp names(v, _), do: literal(v)
+
   defp unfreeze(%{"type" => "call_node", "name" => "freeze", "receiver" => r}), do: r
   defp unfreeze(v), do: v
 
@@ -101,11 +145,23 @@ defmodule Corundum.Compiler.Structs do
     else
       src =
         Enum.map_join(pairs, "\n", fn {to, m, as} ->
-          "def #{as}(*args, &block)\n  #{to}.#{m}(*args, &block)\nend"
+          delegator(to, m, as)
         end)
 
       %{"statements" => %{"body" => defs}} = Parser.parse_string!(src, "forwardable")
       Enum.map(defs, &relines(&1, c["line"]))
+    end
+  end
+
+  # (a setter and an operator are written as such: `x.comment=(*args)` isn't Ruby)
+  defp delegator(to, m, as) do
+    cond do
+      m == "[]" -> "def #{as}(*args)\n  #{to}[*args]\nend"
+      m == "[]=" -> "def #{as}(key, value)\n  #{to}[key] = value\nend"
+      Regex.match?(~r/^\w+=$/u, m) -> "def #{as}(value)\n  #{to}.#{String.trim_trailing(m, "=")} = value\nend"
+      m in ["!", "~", "+@", "-@"] -> "def #{as}\n  #{String.first(m)}#{to}\nend"
+      Regex.match?(~r/^\W+$/u, m) -> "def #{as}(other)\n  #{to} #{m} other\nend"
+      true -> "def #{as}(*args, &block)\n  #{to}.#{m}(*args, &block)\nend"
     end
   end
 

@@ -1148,6 +1148,13 @@ defmodule Corundum.Compiler.Namespaces do
 
           %{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = sc ->
             {sdefs, consts} = sclass_parts(sc, lex)
+
+            sdefs =
+              Enum.map(sdefs, fn
+                %{"type" => "call_node", "name" => "extend", "arguments" => %{"arguments" => mods}} -> %{"type" => "__module_extend", "mods" => mods, "__lex" => lex}
+                d -> d
+              end)
+
             {Enum.reverse(sdefs) ++ defs, hoisted ++ consts}
 
           %{"type" => "singleton_class_node"} = sc ->
@@ -1215,7 +1222,9 @@ defmodule Corundum.Compiler.Namespaces do
             {defs, hoisted ++ [module_stmt(call, lex)]}
 
           other ->
-            raise Unsupported, message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]
+            e = %Unsupported{message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]}
+            if Corundum.Compiler.collect?(), do: Corundum.Compiler.report(e), else: raise(e)
+            {defs, hoisted}
         end
       end)
 
@@ -1250,7 +1259,7 @@ defmodule Corundum.Compiler.Namespaces do
 
   defp split_body(body, lex) do
     full = hd(lex)
-    stmts = body |> body_list() |> static_branches() |> locals_to_consts()
+    stmts = body |> body_list() |> static_branches() |> locals_to_consts() |> Enum.map(&own_singleton(&1, full))
 
     # the class's own singleton methods: a constant's value calling one
     # (`SEPS = separator_regexps(".")`) calls it on the class
@@ -1304,6 +1313,10 @@ defmodule Corundum.Compiler.Namespaces do
 
         %{"type" => "nil_node"}, acc ->
           acc
+
+        # `CommandError::ERRORS = {…}`: a constant of a class named in this one
+        %{"type" => "constant_path_write_node"} = st, {inner, keep} ->
+          {inner ++ top(st, lex), keep}
 
         # constant visibility/deprecation: no effect on a closed program
         %{"type" => "call_node", "receiver" => nil, "name" => n}, acc when n in ~w(private_constant deprecate_constant public_constant) ->
@@ -1501,6 +1514,12 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => nil, "name" => "include"} = st, {ds, cs} ->
           {ds ++ [%{st | "name" => "extend"}], cs}
 
+        # `extend M` there: methods for the body to call (`extend Gem::Deprecate`).
+        # The singleton class isn't an object here, so the class gets them
+        %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => t} = m]}} = st, {ds, cs}
+        when t in ["constant_read_node", "constant_path_node"] and :erlang.map_get("name", m) != "Forwardable" ->
+          {ds ++ [st], cs}
+
         # singleton-level DSL calls run at load time with self = the class
         %{"type" => "call_node", "receiver" => nil, "name" => n} = st, {ds, cs} when n not in @class_declarations ->
           {ds, cs ++ [module_stmt(st, lex)]}
@@ -1510,7 +1529,17 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => r} = st, {ds, cs} when r != nil and :erlang.map_get("type", r) != "self_node" ->
           {ds, cs ++ [module_stmt(st, lex)]}
 
-        st, acc -> if declaration?(st), do: acc, else: raise(Unsupported, message: "class << body statement #{st["type"]} (line #{st["line"]})", line: st["line"])
+        # (its delegations have been expanded: Compiler.Structs)
+        %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "constant_read_node", "name" => "Forwardable"}]}}, acc ->
+          acc
+
+        st, acc ->
+          if not declaration?(st) do
+            e = %Unsupported{message: "class << body statement #{st["type"]} #{st["name"]} (line #{st["line"]})", line: st["line"]}
+            if Corundum.Compiler.collect?(), do: Corundum.Compiler.report(e), else: raise(e)
+          end
+
+          acc
       end)
 
     {aliases(defs, false), consts}
@@ -1854,10 +1883,50 @@ defmodule Corundum.Compiler.Namespaces do
             [n]
         end
 
+      # `case RUBY_PLATFORM when /linux/, *[/darwin/] … else … end` around definitions
+      %{"type" => "case_node", "predicate" => %{"type" => "constant_read_node", "name" => c}} = n when c in ["RUBY_PLATFORM", "RUBY_ENGINE"] ->
+        case static_case(n, Corundum.Values.globals()[c]) do
+          :unknown -> [n]
+          body -> static_branches(body)
+        end
+
       st ->
         [st]
     end)
   end
+
+  # `class HTTP; class << HTTP`: the class itself, as `class << self`
+  defp own_singleton(%{"type" => "singleton_class_node", "expression" => %{"type" => "constant_read_node", "name" => n} = e} = sc, full) do
+    if n == full |> String.split("::") |> List.last(), do: %{sc | "expression" => %{"type" => "self_node", "line" => e["line"]}}, else: sc
+  end
+
+  defp own_singleton(st, _), do: st
+
+  defp static_case(n, value) do
+    Enum.reduce_while(n["conditions"], nil, fn w, _ ->
+      tests = Enum.map(w["conditions"], &static_match(&1, value))
+
+      cond do
+        true in tests -> {:halt, body_list(w["statements"])}
+        :unknown in tests -> {:halt, :unknown}
+        true -> {:cont, nil}
+      end
+    end) || body_list((n["else_clause"] || %{})["statements"])
+  end
+
+  defp static_match(%{"type" => "string_node", "unescaped" => s}, v), do: s == v
+  defp static_match(%{"type" => "regular_expression_node", "unescaped" => s}, v) do
+    if Regex.match?(~r/^[\w -]+$/, s), do: String.contains?(v, s), else: :unknown
+  end
+  defp static_match(%{"type" => "splat_node", "expression" => %{"type" => "array_node", "elements" => els}}, v) do
+    tests = Enum.map(els, &static_match(&1, v))
+    cond do
+      true in tests -> true
+      :unknown in tests -> :unknown
+      true -> false
+    end
+  end
+  defp static_match(_, _), do: :unknown
 
   defp else_stmts(n) do
     case n["subsequent"] || n["else_clause"] || n["consequent"] do

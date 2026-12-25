@@ -8,6 +8,7 @@ defmodule Corundum.Builtins do
   alias Corundum.Equal
   alias Corundum.Interpreter, as: I
   alias Corundum.{Obj, Proc, RubyError, Values}
+  import Bitwise, only: [&&&: 2, |||: 2, >>>: 2, <<<: 2, bxor: 2]
 
   # an object merged into a Hash gives its to_hash, as Ruby's implicit conversion
   defp as_hash(%Obj{} = o, env) do
@@ -296,6 +297,30 @@ defmodule Corundum.Builtins do
   defp cset("^" <> set) when set != "", do: {true, set |> cps() |> set_ranges([])}
   defp cset(set), do: {false, set |> cps() |> set_ranges([])}
 
+  # ASCII's part of the sets as a mask, in three words of 43 bits (small
+  # integers, so no bignum): `count("aeiou")` on 46 characters 0.9 -> 0.4 us
+  @w43 (1 <<< 43) - 1
+  defp cmask(cs), do: {cmask(cs, {@w43, @w43, @w43}), cs}
+  defp cmask([{neg, rs} | t], {a, b, c}) do
+    {x, y, z} = rmask3(rs, 0, 0, 0)
+    {x, y, z} = if neg, do: {bxor(x, @w43), bxor(y, @w43), bxor(z, @w43)}, else: {x, y, z}
+    cmask(t, {a &&& x, b &&& y, c &&& z})
+  end
+  defp cmask([], m), do: m
+  defp rmask3([{lo, hi} | t], x, y, z), do: rmask3(t, x ||| wbits(lo, hi, 0), y ||| wbits(lo, hi, 43), z ||| wbits(lo, hi, 86))
+  defp rmask3([], x, y, z), do: {x, y, z}
+
+  defp wbits(lo, hi, base) do
+    l = max(lo, base)
+    h = min(hi, base + 42)
+    if l > h, do: 0, else: ((1 <<< (h - l + 1)) - 1) <<< (l - base)
+  end
+
+  defp in_cmask?(c, {{m, _, _}, _}) when c < 43, do: ((m >>> c) &&& 1) == 1
+  defp in_cmask?(c, {{_, m, _}, _}) when c < 86, do: ((m >>> (c - 43)) &&& 1) == 1
+  defp in_cmask?(c, {{_, _, m}, _}) when c < 128, do: ((m >>> (c - 86)) &&& 1) == 1
+  defp in_cmask?(c, {_, cs}), do: in_sets?(c, cs)
+
   defp in_sets?(_cp, []), do: true
   defp in_sets?(cp, [{neg, rs} | t]), do: in_ranges?(cp, rs) != neg and in_sets?(cp, t)
   defp in_ranges?(cp, [{lo, hi} | t]), do: (cp >= lo and cp <= hi) or in_ranges?(cp, t)
@@ -574,8 +599,8 @@ defmodule Corundum.Builtins do
   def mutate(a, op__m, _op, xs, _, _) when is_list(a) and op__m in [:unshift, :prepend], do: (n = xs ++ a; {n, n})
   def mutate(a, :concat, _, ls, _, _) when is_list(a) and (ls == [] or is_list(hd(ls))), do: (n = a ++ Enum.concat(ls); {n, n})
   # a[1, 2] = [9] / a[0..1] = x: the span is replaced by v's elements
-  def mutate(a, :"[]=", _, [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, span(length(a), i, n), v)}
-  def mutate(a, :"[]=", _, [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, span(length(a), r), v)}
+  def mutate(a, :"[]=", _, [i, n, v], _, _) when is_list(a) and is_integer(i) and is_integer(n), do: {v, put_span(a, assigned_span(a, i, n), v)}
+  def mutate(a, :"[]=", _, [{:range, _, _, _} = r, v], _, _) when is_list(a), do: {v, put_span(a, assigned_span(a, r), v)}
 
   def mutate(a, :slice!, _, args, _, env) when is_list(a) do
     got = arr(a, :"[]", "[]", args, nil, env)
@@ -848,7 +873,12 @@ defmodule Corundum.Builtins do
   defp slice_span(a, len, {i, n}) when i <= len, do: Enum.slice(a, i, n)
   defp slice_span(_, _, _), do: nil
 
-  defp put_span(_a, nil, _v), do: err("IndexError", "index out of range")
+  # the span `a[i, n] = v` and `a[range] = v` write to: before the first element is an error
+  defp assigned_span(_, _i, n) when n < 0, do: err("IndexError", "negative length (#{n})")
+  defp assigned_span(a, i, n), do: span(length(a), i, n) || err("IndexError", "index #{i} too small for array; minimum: -#{length(a)}")
+
+  defp assigned_span(a, {:range, from, to, ex} = r),
+    do: span(length(a), r) || err("RangeError", "#{from}#{if ex, do: "...", else: ".."}#{to} out of range")
 
   defp put_span(a, {i, c}, v) do
     v = if is_list(v), do: v, else: [v]
@@ -2315,14 +2345,12 @@ defmodule Corundum.Builtins do
   defp string(s, :inspect, _, [], _, _), do: Corundum.Str.inspect(s)
 
   # Ruby character sets ("a-z", "^0-9"): every set must match (intersection)
-  defp string(s, :delete, _, [_ | _] = sets, _, _) when is_binary(hd(sets)) do
-    cs = csets(sets)
-    l = :lists.filter(&(not in_sets?(&1, cs)), cps(s))
-    from_cps(l, s)
-  end
+  # (count and delete read the string in place: no list of its characters)
+  defp string(s, :delete, _, [_ | _] = sets, _, _) when is_binary(hd(sets)),
+    do: delete_scan(s, s, cmask(csets(sets)), 0)
 
   defp string(s, :count, _, [_ | _] = sets, _, _) when is_binary(hd(sets)),
-    do: count_in(cps(s), csets(sets), 0)
+    do: count_in(s, cmask(csets(sets)), 0)
   # runs of the same character (in the sets, when given) collapse to one
   defp string(s, :squeeze, _, sets, _, _) when sets == [] or is_binary(hd(sets)),
     do: s |> cps() |> squeeze(if(sets == [], do: nil, else: csets(sets)), nil, []) |> from_cps(s)
@@ -4041,8 +4069,40 @@ defmodule Corundum.Builtins do
   defp pad_side(:rjust), do: :left
   defp pad_side(:center), do: :both
 
-  defp count_in([c | t], cs, n), do: count_in(t, cs, if(in_sets?(c, cs), do: n + 1, else: n))
-  defp count_in([], _, n), do: n
+  # (a byte that isn't part of a UTF-8 character counts as itself)
+  defp count_in(<<c, rest::binary>>, cs, n) when c < 128, do: count_in(rest, cs, if(in_cmask?(c, cs), do: n + 1, else: n))
+  defp count_in(<<c::utf8, rest::binary>>, cs, n), do: count_in(rest, cs, if(in_cmask?(c, cs), do: n + 1, else: n))
+  defp count_in(<<c, rest::binary>>, cs, n), do: count_in(rest, cs, if(in_cmask?(c, cs), do: n + 1, else: n))
+  defp count_in(<<>>, _, n), do: n
+
+  # (the characters kept appended to a binary, which grows in place. Each clause calls itself on the rest: through a helper, the
+  # match context was lost and every character made a sub-binary)
+  defp delete_in(<<c, rest::binary>>, s, cs, acc) when c < 128,
+    do: delete_in(rest, s, cs, if(in_cmask?(c, cs), do: acc, else: <<acc::binary, c>>))
+
+  defp delete_in(<<c::utf8, rest::binary>>, s, cs, acc),
+    do: delete_in(rest, s, cs, if(in_cmask?(c, cs), do: acc, else: <<acc::binary, c::utf8>>))
+
+  defp delete_in(<<c, rest::binary>>, s, cs, acc),
+    do: delete_in(rest, s, cs, if(in_cmask?(c, cs), do: acc, else: <<acc::binary, c>>))
+
+  defp delete_in(<<>>, _, _, acc), do: acc
+
+  # (up to the first character deleted nothing is built: s itself when none is)
+  defp delete_scan(<<c, rest::binary>>, s, cs, i) when c < 128,
+    do: if(in_cmask?(c, cs), do: delete_in(rest, s, cs, binary_part(s, 0, i)), else: delete_scan(rest, s, cs, i + 1))
+
+  defp delete_scan(<<c::utf8, rest::binary>>, s, cs, i),
+    do: if(in_cmask?(c, cs), do: delete_in(rest, s, cs, binary_part(s, 0, i)), else: delete_scan(rest, s, cs, i + utf8_size(c)))
+
+  defp delete_scan(<<c, rest::binary>>, s, cs, i),
+    do: if(in_cmask?(c, cs), do: delete_in(rest, s, cs, binary_part(s, 0, i)), else: delete_scan(rest, s, cs, i + 1))
+
+  defp delete_scan(<<>>, s, _, _), do: s
+
+  defp utf8_size(c) when c < 0x800, do: 2
+  defp utf8_size(c) when c < 0x10000, do: 3
+  defp utf8_size(_), do: 4
 
   # (cs nil: every character squeezes)
   defp squeeze([c | t], cs, c, acc) when cs == nil, do: squeeze(t, cs, c, acc)

@@ -22,6 +22,7 @@ defmodule Corundum.ParserOracleTest do
     "a&.b&.c(1)",
     "h = {a: 1, \"b\" => 2, c:}; h[:a] = 3; h[:b] += 1; h[:c] ||= 4",
     "o.x = 1; o.y += 2; o.z ||= 3",
+    "a = 1, 2; b = *a, 3; c = [*a], 4; o.x = 5, 6; o[1..2] = *a, 7; d = *a; A = 1, 2",
     "x = [1, *rest, 3]; f(*x, k: 1, **opts, &blk)",
     "attr_reader :x, :y\nraise ArgumentError, \"bad\" unless ok",
     "if a then 1 elsif b then 2 else 3 end",

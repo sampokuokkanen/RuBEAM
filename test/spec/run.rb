@@ -32,6 +32,8 @@ def rewrite(src)
      .gsub(/\.should(_not)?\.(?!same\?)([a-z_]+\?)\(/, '.should\1.ask(:\2, ')
      .gsub(/\.should(_not)?\.(?!same\?)([a-z_]+\?) +(?=[^\s#;}])/, '.should\1.ask :\2, ')
      .gsub(/\.should(_not)?\.(?!same\?)([a-z_]+\?)(?=\s|$|;|\})/, '.should\1.ask(:\2)')
+     # `eval("(2..)")`, for Rubies that couldn't parse it: the code itself
+     .gsub(/\beval\("(\([-\d. ]+\)[^"#\\]*)"\)/, '\1')
 end
 
 # (always the same place: a compiled program is cached under its path. A cache

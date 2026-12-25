@@ -62,6 +62,37 @@ defmodule Corundum.GemfileTest do
              Gemfile.parse(@lock)
   end
 
+  test "a gem comes before those it depends on, as in Bundler's load path", %{gems: gems} do
+    assert Enum.map(Gemfile.libs([gems]), &elem(&1, 0)) == ~w(ours nokogiri billing text absent)
+  end
+
+  test "what Bundler.require requires", %{root: root} do
+    gemfile = Path.join(root, "app/Gemfile")
+
+    File.write!(gemfile, """
+    source "https://rubygems.org"
+    git_source(:github) { |repo| "https://github.com/\#{repo}.git" }
+    gem "text", "~> 1.2"
+    gem "billing", github: "shop/engines", require: "billing/all"
+    gem "quiet", require: false
+    gem "two", require: ["two/a", "two/b"]
+    gem "console", group: :development
+    group :development, :test do
+      gem "tools"
+    end
+    """)
+
+    base = [{"text", :default}, {"billing", ["billing/all"]}, {"two", ["two/a", "two/b"]}]
+    assert Gemfile.requires(["default", "production"]) == base
+    assert Gemfile.requires(["default", "development"]) == base ++ [{"console", :default}, {"tools", :default}]
+    assert Gemfile.requires(["test"]) == [{"tools", :default}]
+
+    File.write!(gemfile, "gem \"text\"\neval_gemfile \"more.rb\"\n")
+    assert_raise Corundum.Loader.Error, ~r/Gemfile:2: the Gemfile is read, not run/, fn -> Gemfile.requires(["default"]) end
+    File.write!(gemfile, "gem \"text\", require: ENV[\"X\"]\n")
+    assert_raise Corundum.Loader.Error, ~r/`require:` of the gem text isn't a literal/, fn -> Gemfile.requires(["default"]) end
+  end
+
   test "each gem's lib, the locked version's", %{root: root, gems: gems} do
     libs = Map.new(Gemfile.libs([gems]), fn {n, _, lib} -> {n, lib && Path.relative_to(lib, root)} end)
 

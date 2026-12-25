@@ -147,10 +147,34 @@ defmodule Corundum.Lower do
 
   defp take_hooks(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = n, path, sites) when t in ["class_node", "module_node"] do
     {stmts, found} = Enum.map_reduce(stmts, [], fn st, acc -> {st, f} = take_hooks(st, path ++ [Map.put_new(n, "superclass", nil)], sites); {st, acc ++ f} end)
-    {if(found == [], do: n, else: %{n | "body" => %{b | "body" => stmts}}), found}
+    {%{n | "body" => %{b | "body" => stmts}}, found}
+  end
+
+  # `initializer "x" do ActiveSupport.on_load(:active_storage_blob) { def … } end`
+  # (Action Text's engine): methods can only be added by reopening. The block's
+  # variables aren't there then, so a hook using one stays
+  defp take_hooks(%{"type" => "call_node", "receiver" => nil, "name" => "initializer", "block" => %{"type" => "block_node", "body" => %{"body" => stmts} = b} = blk} = n, path, sites) do
+    {stmts, found} =
+      Enum.map_reduce(stmts, [], fn
+        %{"type" => "call_node", "name" => "on_load", "block" => %{"body" => %{"body" => body}}} = st, acc ->
+          cond do
+            not Enum.any?(body, &(&1["type"] in ["def_node", "class_node", "module_node"])) or free_locals(st["block"]) != [] -> {st, acc}
+            # (no class of the program runs this hook)
+            not is_map_key(sites, hook_name(st)) -> {%{"type" => "nil_node", "line" => st["line"]}, acc}
+            true -> (fn {st, f} -> {st, acc ++ f} end).(take_hooks(st, path, sites))
+          end
+
+        st, acc ->
+          {st, acc}
+      end)
+
+    {%{n | "block" => %{blk | "body" => %{b | "body" => stmts}}}, found}
   end
 
   defp take_hooks(n, _, _), do: {n, []}
+
+  defp hook_name(%{"arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}}), do: hook
+  defp hook_name(_), do: nil
 
   defp declares?(%{"type" => t}) when t in ["def_node", "singleton_class_node", "alias_method_node", "alias_node"], do: true
   defp declares?(%{"type" => "call_node", "receiver" => nil, "name" => n}),
@@ -345,6 +369,14 @@ defmodule Corundum.Lower do
         "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
         "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
     end
+  end
+
+  # `ClassHash = Module.new do … end`
+  defp class_new(%{"name" => name, "value" => %{"type" => "call_node", "name" => "new", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Module"},
+                                                "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body}}}} = w) do
+    l = w["line"]
+    %{"type" => "module_node", "line" => l, "name" => name, "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
+      "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
   end
 
   defp class_new(_), do: nil
@@ -946,7 +978,7 @@ defmodule Corundum.Lower do
 
     Process.put({__MODULE__, :lits, owner}, Map.merge(Process.get({__MODULE__, :lits, owner}, %{}), lits))
     stmts = mark_private(stmts)
-    %{b | "body" => Enum.flat_map(stmts, fn st -> (body_stmt(st, owner) ++ back_writer(st)) |> keep_private(st) |> keep_clex(st) end)}
+    %{b | "body" => Enum.flat_map(stmts, fn st -> (body_stmt(st, owner) ++ walk(back_writer(st), owner)) |> keep_private(st) |> keep_clex(st) end)}
   end
 
   # private and protected methods marked as such ("__private" => :private or
@@ -1060,6 +1092,22 @@ defmodule Corundum.Lower do
     if Corundum.Mutation.plain_key?(key) and Regex.match?(~r/\A[a-z_]\w*\z/, name) do
       val = %{"type" => "local_variable_read_node", "name" => "__v", "line" => l}
       write = %{read | "name" => "[]=", "arguments" => %{args | "arguments" => [key, val]}}
+      ps = %{"type" => "parameters_node", "line" => l, "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil,
+             "block" => nil, "requireds" => [%{"type" => "required_parameter_node", "name" => "__v", "line" => l}]}
+
+      [%{d | "name" => "__back_#{name}=", "parameters" => ps, "body" => %{body | "body" => [write]}}]
+    else
+      []
+    end
+  end
+
+  # `def subscribers = @@subscribers ||= []`, for the instances or the class
+  # (ActiveSupport::Subscriber's `subscribers << subscriber`)
+  defp back_writer(%{"type" => "def_node", "parameters" => nil, "name" => name, "line" => l,
+                     "body" => %{"body" => [%{"type" => t, "name" => cv}]} = body} = d)
+       when t in ["class_variable_read_node", "class_variable_or_write_node"] do
+    if Regex.match?(~r/\A[a-z_]\w*\z/, name) do
+      write = %{"type" => "class_variable_write_node", "name" => cv, "line" => l, "value" => %{"type" => "local_variable_read_node", "name" => "__v", "line" => l}}
       ps = %{"type" => "parameters_node", "line" => l, "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil,
              "block" => nil, "requireds" => [%{"type" => "required_parameter_node", "name" => "__v", "line" => l}]}
 

@@ -137,11 +137,18 @@ from their callers, so that `Type::Integer#deserialize(value)` can see what `val
 - A require that isn't on the load path is looked up as under Bundler when there's a `Gemfile.lock` (`BUNDLE_GEMFILE`'s,
   or the nearest one from the current directory up): in the gems it names, at those versions, `git:` and `path:` ones
   too (`Corundum.Gemfile`). A gem it doesn't name isn't there, and the error says so. Install them with CRuby's
-  `bundle install`. Without a lock it's looked up as RubyGems does: the newest installed gem
+  `bundle install`. A file that two gems have is the one of the gem that depends on the other, as in Bundler's load path.
+  `require "bundler/setup"` does nothing, and `Bundler.require(*Rails.groups)` becomes the requires of the Gemfile's gems for
+  `RAILS_ENV` as it was when compiling. The Gemfile is read, not run: `gem`, `group`, `source`, `git_source`, `ruby`,
+  with literal arguments; anything else raises. Without a lock it's looked up as RubyGems does: the newest installed gem
   (`GEM_PATH`, else `ruby -e 'puts Gem.path'`) whose `lib/` has the file. Requires inside class
   bodies, methods and `begin/rescue` load up front. `require "x" if RUBY_VERSION < "3.5"` and
   `require_relative "m" unless defined?(Rack::Multipart)` are decided at compile time. Requires
   under a runtime condition stay unloaded.
+- `require "resolv"` is a shim over the system's resolver, through OTP: `getaddress`, `getaddresses`,
+  the address patterns and the errors. `Resolv::DNS` isn't there.
+- `alias $LONG $x` at the top level (all that `require "English"` is) renames the variable in the
+  whole program.
 - An autoloaded file goes where Ruby's lazy load would have run it: after the files it uses as it
   loads, including those that files it needs but that aren't loaded yet will use (each is parsed
   once more for that: about 7% more loading time). `ActiveSupport.on_load` blocks and

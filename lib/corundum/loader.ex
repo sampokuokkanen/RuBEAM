@@ -47,12 +47,36 @@ defmodule Corundum.Loader do
     # (for loaded?: a shim has no path)
     Process.put(:corundum_files, for("shim:" <> _ = k <- seen, into: files(), do: {k, true}))
     stmts = if MapSet.member?(seen, "corundum/views"), do: stmts ++ [Process.delete(:corundum_views_base) | Corundum.Views.helpers(stmts)], else: stmts
-    stmts = Corundum.KeptQueries.run(stmts)
+    stmts = stmts |> global_aliases() |> Corundum.KeptQueries.run()
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
+    |> update_in(["statements"], &Corundum.Compiler.Structs.attr_lists/1)
     |> Corundum.Desugar.run()
     |> Corundum.Lower.run()
   end
+
+  # `alias $CHILD_STATUS $?` (all there is in Ruby's English.rb): the one name
+  # for the other, in the whole program
+  defp global_aliases(stmts) do
+    {aliases, rest} = Enum.split_with(stmts, &match?(%{"type" => "alias_node", "new_name" => "$" <> _}, &1))
+    names = Map.new(aliases, &{&1["new_name"], &1["old_name"]})
+    if names == %{}, do: stmts, else: rename_globals(rest, names)
+  end
+
+  defp rename_globals(%{"type" => "global_variable_" <> _ = t, "name" => g} = n, names) do
+    n = Map.new(n, fn {k, v} -> {k, rename_globals(v, names)} end)
+
+    case names[g] do
+      nil -> n
+      # (`$MATCH`: `$&` is read from the last match, not a variable)
+      "$" <> c = old when t == "global_variable_read_node" and c in ["&", "`", "'", "+"] -> %{n | "type" => "back_reference_read_node", "name" => old}
+      old -> %{n | "name" => old}
+    end
+  end
+
+  defp rename_globals(%{} = n, names) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, rename_globals(v, names)} end)
+  defp rename_globals(l, names) when is_list(l), do: Enum.map(l, &rename_globals(&1, names))
+  defp rename_globals(x, _), do: x
 
   defp expand_stmts(stmts, file, load_path, seen) do
     prev = Process.put(:corundum_loader_at, {file, load_path})
@@ -98,11 +122,64 @@ defmodule Corundum.Loader do
           "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "string_node", "unescaped" => path, "line" => l}]}}
       end
     else
-      _ -> nil
+      _ -> literal_requires(c)
+    end
+  end
+
+  defp glob_requires(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "array_node"}} = c, _file), do: literal_requires(c)
+
+  # `Bundler.require(*Rails.groups)`: the requires of the Gemfile's gems
+  defp glob_requires(%{"type" => "call_node", "name" => "require", "receiver" => %{"type" => "constant_read_node", "name" => "Bundler"}} = c, file) do
+    if Corundum.Gemfile.lock_path() == nil, do: raise(Error, message: "#{file}:#{c["line"]}: Bundler.require: no Gemfile.lock here (BUNDLE_GEMFILE, or the current directory up)")
+    l = c["line"]
+
+    groups =
+      Enum.flat_map((c["arguments"] || %{})["arguments"] || [], fn
+        %{"type" => t, "unescaped" => g} when t in ["symbol_node", "string_node"] -> [g]
+        # (`*Rails.groups`)
+        %{"type" => "splat_node"} -> Corundum.Gemfile.groups()
+        _ -> raise Error, message: "#{file}:#{l}: Bundler.require takes names of groups, or *Rails.groups"
+      end)
+
+    for {gem, files} <- Corundum.Gemfile.requires(if(groups == [], do: ["default"], else: groups)), f <- gem_requires(gem, files, file) do
+      %{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "line" => l,
+        "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "string_node", "unescaped" => f, "line" => l}]}}
     end
   end
 
   defp glob_requires(_, _), do: nil
+
+  # `%w[active_record/railtie …].each { |r| begin; require r; rescue LoadError; end }`
+  # (rails/all): a require for each, in order, loaded when found if it's rescued
+  defp literal_requires(%{"type" => "call_node", "name" => "each",
+                       "receiver" => %{"type" => "array_node", "elements" => [_ | _] = names},
+                       "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => var}]}}, "body" => body}} = c) do
+    {body, optional?} =
+      case body do
+        # (a do block's own rescue, or a begin … end in it)
+        %{"type" => "begin_node", "rescue_clause" => %{}} = b -> {b["statements"], true}
+        %{"body" => [%{"type" => "begin_node", "rescue_clause" => %{}} = b]} -> {b["statements"], true}
+        b -> {b, false}
+      end
+
+    with %{"body" => [%{"type" => "call_node", "receiver" => nil, "name" => req, "block" => nil,
+                        "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => ^var}]}} = call]} when req in ["require", "require_relative"] <- body,
+         true <- Enum.all?(names, &(&1["type"] == "string_node")) do
+      for name <- names do
+        call = %{call | "arguments" => %{call["arguments"] | "arguments" => [Map.put(name, "line", c["line"])]}}
+        if optional?, do: Map.put(call, "__optional", true), else: call
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp literal_requires(_), do: nil
+
+  # a gem's own file, or the one with a / for each -; a gem with neither has
+  # nothing to require, as Bundler has it
+  defp gem_requires(gem, :default, file), do: [gem, String.replace(gem, "-", "/")] |> Enum.filter(&resolve("require", &1, file, [])) |> Enum.take(1)
+  defp gem_requires(_, files, _), do: files
 
   # (the parser has already made `__dir__` a string)
   defp glob_pattern(%{"type" => "string_node", "unescaped" => p}, file), do: {:ok, Path.expand(p, Path.dirname(file))}
@@ -165,7 +242,10 @@ defmodule Corundum.Loader do
               {[], seen}
 
             nil ->
-              raise Error, message: "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)#{Corundum.Gemfile.why(with_ext(name), glob_gem_file(with_ext(name)), gem_dirs())}"
+              message = "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)#{Corundum.Gemfile.why(with_ext(name), glob_gem_file(with_ext(name)), gem_dirs())}"
+              # CORUNDUM_DEBUG_MISSING=1: every file that can't be loaded, in one run
+              if System.get_env("CORUNDUM_DEBUG_MISSING"), do: IO.puts(:stderr, "[missing] " <> message), else: raise(Error, message: message)
+              {[], seen}
 
             path ->
               expand_path(path, load_path, seen)
@@ -181,14 +261,41 @@ defmodule Corundum.Loader do
       # `#: (Integer) -> String` comments are checked in the program's own code; a
       # library's are documentation (Rails has them, and its tests don't run them)
       opts = [offset: line_offset(path), signatures: not library?(path, load_path)]
-      stmts = (replacement || read!(path)) |> Parser.parse!(path, opts) |> body()
+      stmts = (replacement || read!(path)) |> parse(path, opts) |> body()
       # (the appended code's lines are its own file's, not the gem file's: its
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
-      expand_stmts(stmts, path, load_path, MapSet.put(seen, path))
+      expand_file(stmts, path, load_path, MapSet.put(seen, path))
     end
   end
+
+  # `return unless defined?(Puma::Server)` at the top of a file: decided when the
+  # lines before it have loaded
+  defp expand_file(stmts, path, load_path, seen) do
+    case Enum.split_while(stmts, &(file_return(&1) == nil)) do
+      {_, []} ->
+        expand_stmts(stmts, path, load_path, seen)
+
+      {before, [st | rest]} ->
+        {loaded, seen} = expand_stmts(before, path, load_path, seen)
+
+        case file_return(st) do
+          :always -> {loaded, seen}
+          {type, pred} ->
+            case static_version_test(pred) || static_defined_test(pred) do
+              nil -> raise Error, message: "#{path}:#{elem(decode_line(st["line"]), 1)}: `return` at the top of a file: whether it returns must be known when compiling (`defined?(X)`, RUBY_VERSION)"
+              v when v == (type == "if_node") -> {loaded, seen}
+              _ -> (fn {more, seen} -> {loaded ++ more, seen} end).(expand_file(rest, path, load_path, seen))
+            end
+        end
+    end
+  end
+
+  defp file_return(%{"type" => "return_node"}), do: :always
+  defp file_return(%{"type" => t, "predicate" => p, "statements" => %{"body" => [%{"type" => "return_node"}]}} = n) when t in ["if_node", "unless_node"],
+    do: if(n["subsequent"] == nil and n["else_clause"] == nil, do: {t, p})
+  defp file_return(_), do: nil
 
   @doc "is this line of a gem or of a load path's file"
   def library_line?(l) do
@@ -198,7 +305,9 @@ defmodule Corundum.Loader do
     end
   end
 
-  defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/")
+  defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/") or
+      # (Ruby's standard library, found without being on the load path)
+      ((dir = :persistent_term.get(:corundum_ruby_lib, nil)) not in [nil, :unset] and String.starts_with?(path, dir <> "/"))
 
   # defs in a patch's appended code replace the gem's (see Namespaces.merge_classes)
   defp mark_patch(%{"type" => "def_node"} = d), do: Map.put(d, "__patch", true)
@@ -594,11 +703,41 @@ defmodule Corundum.Loader do
           {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{i, c, p}]}
 
         _ ->
-          {st, found} = strip_autoloads(st, [])
-          {st, acc ++ Enum.map(Enum.reverse(found), fn {c, p} -> {i, c, p} end)}
+          {stripped, found} = strip_autoloads(st, [])
+          {stripped, acc ++ for({c, p} <- Enum.reverse(found) ++ engine_files(st), do: {i, c, p})}
       end
     end)
   end
+
+  # `class Engine < Rails::Engine` in a gem's lib: the files in the gem's app/*
+  # and app/*/concerns, each declaring the constant its path names, as Zeitwerk
+  # has it. Each opens the module it's in, so what uses one may be loaded before
+  # the engine (ActionText::Content includes ContentHelper of app/helpers).
+  defp engine_files(%{"type" => "class_node", "superclass" => %{} = s} = n) do
+    with name when name in ["Rails::Engine", "::Rails::Engine"] <- Corundum.Compiler.Namespaces.path_name(s),
+         {file, _} when is_binary(file) <- decode_line(n["line"]),
+         [_, _ | _] = parts <- String.split(file, "/lib/") do
+      app = (parts |> Enum.drop(-1) |> Enum.join("/lib/")) <> "/app"
+
+      for dir <- Path.wildcard(app <> "/*") ++ Path.wildcard(app <> "/*/concerns"),
+          Path.basename(dir) not in ["assets", "javascript", "views"],
+          f <- Path.wildcard(dir <> "/**/*.rb"),
+          rel = f |> Path.relative_to(dir) |> Path.rootname(),
+          not String.starts_with?(rel, "concerns/") do
+        {mods, [c]} = rel |> String.split("/") |> Enum.map(&Macro.camelize/1) |> Enum.split(-1)
+        Process.put({:corundum_autoload_in, c, f}, [Enum.join(mods, "::")])
+        Process.put(:corundum_top_autoloads, MapSet.put(Process.get(:corundum_top_autoloads, MapSet.new()), {c, f}))
+        {c, f}
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp engine_files(%{"type" => t, "body" => %{"body" => stmts}}) when t in ["module_node", "class_node"] and is_list(stmts),
+    do: Enum.flat_map(stmts, &engine_files/1)
+
+  defp engine_files(_), do: []
 
   # ctx: {module path (for ActiveSupport::Autoload's default paths), under, at}
   defp strip_autoloads(n, acc), do: strip_autoloads(n, acc, {[], nil, nil})
@@ -776,6 +915,12 @@ defmodule Corundum.Loader do
     end
   end
 
+  defp parse(src, path, opts) do
+    Parser.parse!(src, path, opts)
+  rescue
+    e -> if System.get_env("CORUNDUM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[unparsed] #{path}: #{Exception.message(e)}"); nil), else: reraise(e, __STACKTRACE__)
+  end
+
   # {statement with nested requires replaced by nil, [require nodes]}
   defp take_nested_requires(%{"type" => _} = st) do
     if requires?(st) do
@@ -823,6 +968,19 @@ defmodule Corundum.Loader do
     r = strip_requires_in(n, acc, true)
     Process.put(:corundum_in_def, outer)
     r
+  end
+
+  # a railtie's `generators do … end`, `rake_tasks do … end`: run by those
+  # commands only, and what they need (Thor, Rake) isn't for a server
+  defp strip_requires(%{"type" => "call_node", "receiver" => nil, "name" => name, "block" => %{"type" => "block_node"}} = n, acc)
+       when name in ~w(generators rake_tasks console runner),
+       do: {n, acc}
+
+  # `on_load(:action_dispatch_system_test_case) { require … }`: for tests, which
+  # load what they need themselves
+  defp strip_requires(%{"type" => "call_node", "name" => "on_load", "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}} = n, acc)
+       when is_binary(hook) do
+    if String.ends_with?(hook, ["_test_case", "_integration_test"]), do: {n, acc}, else: strip_requires_in(n, acc, false)
   end
 
   defp strip_requires(%{"type" => t} = n, acc) when t in ~w(rescue_node begin_node),
@@ -919,7 +1077,8 @@ defmodule Corundum.Loader do
               |> Enum.all?(fn st ->
                 case required(st) do
                   nil -> true
-                  {kind, name} -> loadable?(resolve(kind, name, path, load_path), load_path)
+                  # (`begin; require "sentry/rake"; rescue LoadError; end`: as if Rake weren't installed)
+                  {kind, name} -> not tooling?(name) and loadable?(resolve(kind, name, path, load_path), load_path)
                 end
               end)
 

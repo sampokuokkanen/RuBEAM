@@ -32,7 +32,14 @@ route. It boots through railties' initializers. What railties needs that a scrip
   application. `Rails::Paths` keeps only its root's path in each path, not the root
   (`rails/paths.after.rb`): back references made every copy of the tree hold the whole tree.
 - **Tooling stays in CRuby.** A `require` of rake, thor, irb, minitest or the rails commands inside
-  a method raises `LoadError` saying so; at the top of a file it is followed as any other.
+  a method raises `LoadError` saying so; at the top of a file it is followed as any other, unless
+  that file's own `require` is rescued: then the rescue is taken. What a railtie's `generators do`,
+  `rake_tasks do`, `console do` and `runner do` blocks require isn't loaded.
+- **An engine's `app/`** (`class Engine < Rails::Engine` in a gem's `lib`): each file under `app/*` and
+  `app/*/concerns` declares the constant its path names, as an `autoload` does, and is compiled when
+  something names it. The application's own `app/` isn't loaded this way yet.
+- **Routes load at boot in development too** (`rails/engine/lazy_route_set.rb`): they're compiled in, so
+  there's nothing to put off to the first request.
 - **What Rails loads at run time is loaded at compile time.** A `require` at run time of a file the
   program has loaded returns false; of any other, it raises saying to require it at the top of a
   file. Patches load what Rails would find by name or autoload late: the cache stores, the session

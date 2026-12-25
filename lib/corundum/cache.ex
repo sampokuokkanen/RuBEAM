@@ -44,7 +44,7 @@ defmodule Corundum.Cache do
   # the compile context's file, in an entry's directory
   @ctx "ctx"
 
-  def enabled?, do: System.get_env("CORUNDUM_NO_CACHE") in [nil, "", "0"]
+  def enabled?, do: System.get_env("CORUNDUM_NO_CACHE") in [nil, "", "0"] and not Corundum.Compiler.collect?()
 
   def dir do
     case System.get_env("CORUNDUM_CACHE_DIR") do

@@ -105,7 +105,6 @@ fails	string/byteslice	String#byteslice with Range (:byteslice) raises a RangeEr
 fails	string/byteslice	String#byteslice with Range (:byteslice) raises a type error if a range is passed with a length
 fails	string/byteslice	String#byteslice with Range (:byteslice) returns nil if the beginning of the range falls outside of self
 fails	string/byteslice	String#byteslice with Range (:byteslice) works with Range subclasses
-fails	string/byteslice	String#byteslice with Range (:byteslice) works with endless ranges
 fails	string/byteslice	String#byteslice with index, length (:byteslice) raises a RangeError if the index or length is too big
 fails	string/byteslice	String#byteslice with index, length (:byteslice) raises a RangeError if the index or length is too small
 fails	string/byteslice	String#byteslice with index, length (:byteslice) returns a string with the same encoding as self
@@ -323,7 +322,6 @@ fails	string/element_reference	String#[] with Range (:[]) calls to_int on range 
 fails	string/element_reference	String#[] with Range (:[]) raises a RangeError if one of the bound is too big
 fails	string/element_reference	String#[] with Range (:[]) raises a type error if a range is passed with a length
 fails	string/element_reference	String#[] with Range (:[]) works with Range subclasses
-fails	string/element_reference	String#[] with Range (:[]) works with endless ranges
 fails	string/element_reference	String#[] with Regexp, group (:[]) returns the innermost capture for nested duplicate names
 fails	string/element_reference	String#[] with Regexp, group (:[]) returns the last capture for duplicate names
 fails	string/element_reference	String#[] with Regexp, index (:[]) returns nil if the index is larger than the number of captures
