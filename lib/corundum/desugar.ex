@@ -24,6 +24,9 @@ defmodule Corundum.Desugar do
 
   defp self_chain(_), do: nil
 
+  # what may have `x.y = v` as its value (see setter_value)
+  @holds_setter ~w(call_node or_node and_node parentheses_node if_node unless_node)
+
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
   def run(%{"type" => "def_node", "name" => n} = d) when not is_map_key(d, "__named"),
@@ -639,11 +642,11 @@ defmodule Corundum.Desugar do
   # none yet when the lambda is made. It's made by a function given itself:
   #     walk = (mk = ->(mk2) { ->(t) { me = mk2.call(mk2); … me.call(x) … } }; mk.call(mk))
   # `a = x.y = v`, `@root = paths.path = v`: see setter_value
-  def run(%{"type" => "local_variable_write_node", "value" => %{"type" => "call_node"} = v} = w) when not is_map_key(w, "__set"),
+  def run(%{"type" => "local_variable_write_node", "value" => %{"type" => t} = v} = w) when t in @holds_setter and not is_map_key(w, "__set"),
     do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
 
-  def run(%{"type" => t, "value" => %{"type" => "call_node"} = v} = w)
-      when t in ~w(instance_variable_write_node class_variable_write_node constant_write_node constant_path_write_node) and not is_map_key(w, "__set"),
+  def run(%{"type" => t, "value" => %{"type" => vt} = v} = w)
+      when vt in @holds_setter and t in ~w(instance_variable_write_node class_variable_write_node constant_write_node constant_path_write_node) and not is_map_key(w, "__set"),
       do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
 
   def run(%{"type" => "local_variable_write_node", "name" => x, "value" => v} = w) do
@@ -668,6 +671,10 @@ defmodule Corundum.Desugar do
 
     %{w | "value" => run(v)}
   end
+
+  # `a || self.b = 1`, wherever it stands
+  def run(%{"type" => t, "right" => r} = n) when t in ["or_node", "and_node"] and not is_map_key(n, "__set"),
+    do: run(%{n | "right" => setter_value(r)} |> Map.put("__set", true))
 
   # `p(x.y = 5)`: an argument's value too (see setter_value)
   def run(%{"type" => "call_node", "arguments" => %{"arguments" => [_ | _] = as} = args} = c) when not is_map_key(c, "__set") do
@@ -704,14 +711,24 @@ defmodule Corundum.Desugar do
     end
   end
 
+  # the value of these is that of an expression in them
+  # (`Fiber[:config] || self.config = Config.new`)
+  defp setter_value(%{"type" => t, "right" => r} = n) when t in ["or_node", "and_node"], do: %{n | "right" => setter_value(r)}
+  defp setter_value(%{"type" => "parentheses_node", "body" => %{} = b} = n), do: %{n | "body" => setter_tail(b)}
+  defp setter_value(%{"type" => "else_node", "statements" => %{} = b} = n), do: %{n | "statements" => setter_tail(b)}
+
+  defp setter_value(%{"type" => t, "statements" => b} = n) when t in ["if_node", "unless_node"] do
+    n = %{n | "statements" => setter_tail(b)}
+    Enum.reduce(["subsequent", "else_clause"], n, fn k, n -> if is_map(n[k]), do: %{n | k => setter_value(n[k])}, else: n end)
+  end
+
   defp setter_value(n), do: n
 
   # a method's value is its last expression's
   defp setter_tail(%{"type" => "statements_node", "body" => [_ | _] = b} = s),
     do: %{s | "body" => List.update_at(b, -1, &setter_value/1)}
 
-  defp setter_tail(%{"type" => "call_node"} = c), do: setter_value(c)
-  defp setter_tail(other), do: other
+  defp setter_tail(other), do: setter_value(other)
 
   # reading it twice is the same as once
   defp pure?(%{"type" => t}) when t in ~w(local_variable_read_node instance_variable_read_node class_variable_read_node

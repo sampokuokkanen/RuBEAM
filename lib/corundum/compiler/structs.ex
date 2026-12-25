@@ -74,23 +74,6 @@ defmodule Corundum.Compiler.Structs do
     {expand_delegators(c, n, values), consts}
   end
 
-  # `attr_reader :port, *REQUIRED`, with REQUIRED a literal constant of the body
-  defp forwardable(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args} = as} = c, consts)
-       when n in ~w(attr_reader attr_accessor attr_writer) do
-    args =
-      Enum.flat_map(args, fn
-        %{"type" => "splat_node", "expression" => %{"type" => "constant_read_node", "name" => k}} = splat ->
-          case consts[k] do
-            [_ | _] = names -> if Enum.all?(names, &is_binary/1), do: for(s <- names, do: %{"type" => "symbol_node", "unescaped" => s, "line" => c["line"]}), else: [splat]
-            _ -> [splat]
-          end
-
-        a -> [a]
-      end)
-
-    {[%{c | "arguments" => %{as | "arguments" => args}}], consts}
-  end
-
   # `attr :name` is the old spelling of attr_reader
   defp forwardable(%{"type" => "call_node", "receiver" => nil, "name" => "attr", "arguments" => %{"arguments" => args}} = c, consts) do
     if Enum.all?(args, &(&1["type"] in ["symbol_node", "string_node"])),
@@ -99,6 +82,50 @@ defmodule Corundum.Compiler.Structs do
   end
 
   defp forwardable(st, consts), do: {[run(st)], consts}
+
+  @doc """
+  `attr_reader :port, *REQUIRED`, with REQUIRED a list of names the class body
+  gives (a literal, or `ALL - %i[type]`): the names in its place. Before
+  Desugar and Lower, which expand attr_writer.
+  """
+  def attr_lists(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
+    do: %{n | "body" => body |> Enum.map_reduce(%{}, &attr_list/2) |> elem(0)}
+
+  def attr_lists(n), do: n
+
+  defp attr_list(%{"type" => t, "body" => %{} = b} = n, consts) when t in ["class_node", "module_node", "singleton_class_node"],
+    do: {%{n | "body" => attr_lists(b)}, consts}
+
+  defp attr_list(%{"type" => "constant_write_node", "name" => name, "value" => v} = cw, consts) do
+    lit = names(unfreeze(v), consts)
+    {cw, if(is_list(lit), do: Map.put(consts, name, lit), else: Map.delete(consts, name))}
+  end
+
+  defp attr_list(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args} = as} = c, consts)
+       when n in ~w(attr_reader attr_accessor attr_writer) do
+    args =
+      Enum.flat_map(args, fn
+        %{"type" => "splat_node", "expression" => %{"type" => "constant_read_node", "name" => k}} = splat ->
+          names = consts[k] || []
+          if names != [] and Enum.all?(names, &is_binary/1), do: for(s <- names, do: %{"type" => "symbol_node", "unescaped" => s, "line" => c["line"]}), else: [splat]
+
+        a ->
+          [a]
+      end)
+
+    {%{c | "arguments" => %{as | "arguments" => args}}, consts}
+  end
+
+  defp attr_list(st, consts), do: {st, consts}
+
+  # a literal, or `ALL - %i[type level]`, `READ + WRITE` of literals
+  defp names(%{"type" => "constant_read_node", "name" => k}, consts), do: consts[k]
+
+  defp names(%{"type" => "call_node", "name" => op, "receiver" => %{} = a, "arguments" => %{"arguments" => [b]}}, consts) when op in ["-", "+"] do
+    with [_ | _] = a <- names(a, consts), [_ | _] = b <- names(b, consts), do: if(op == "-", do: Enum.reject(a, &(&1 in b)), else: a ++ b), else: (_ -> nil)
+  end
+
+  defp names(v, _), do: literal(v)
 
   defp unfreeze(%{"type" => "call_node", "name" => "freeze", "receiver" => r}), do: r
   defp unfreeze(v), do: v

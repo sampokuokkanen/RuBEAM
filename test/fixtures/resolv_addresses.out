@@ -1,0 +1,27 @@
+["127.0.0.1", "::1"]
+["127.0.0.1"]
+["::1"]
+[]
+[]
+[]
+Resolv::ResolvError
+"no address for no-such-host.invalid"
+StandardError
+Timeout::Error
+1.2.3.4 true false true
+256.1.1.1 false false false
+1.2.3 false false false
+01.2.3.4 false false false
+::1 false true true
+:: false true true
+fe80::1 false true true
+fe80::1%en0 false true true
+1:2:3:4:5:6:7:8 false true true
+1:2:3:4:5:6:7 false false false
+::ffff:1.2.3.4 false true true
+1::2::3 false false false
+a.b false false false
+1:2:3:4:5:6:1.2.3.4 false true true
+12345::1 false false false
+"127.0.0.1"
+Socket::ResolutionError

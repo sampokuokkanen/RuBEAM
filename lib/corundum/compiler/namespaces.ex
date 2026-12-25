@@ -1148,6 +1148,13 @@ defmodule Corundum.Compiler.Namespaces do
 
           %{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}} = sc ->
             {sdefs, consts} = sclass_parts(sc, lex)
+
+            sdefs =
+              Enum.map(sdefs, fn
+                %{"type" => "call_node", "name" => "extend", "arguments" => %{"arguments" => mods}} -> %{"type" => "__module_extend", "mods" => mods, "__lex" => lex}
+                d -> d
+              end)
+
             {Enum.reverse(sdefs) ++ defs, hoisted ++ consts}
 
           %{"type" => "singleton_class_node"} = sc ->
@@ -1252,7 +1259,7 @@ defmodule Corundum.Compiler.Namespaces do
 
   defp split_body(body, lex) do
     full = hd(lex)
-    stmts = body |> body_list() |> static_branches() |> locals_to_consts()
+    stmts = body |> body_list() |> static_branches() |> locals_to_consts() |> Enum.map(&own_singleton(&1, full))
 
     # the class's own singleton methods: a constant's value calling one
     # (`SEPS = separator_regexps(".")`) calls it on the class
@@ -1887,6 +1894,13 @@ defmodule Corundum.Compiler.Namespaces do
         [st]
     end)
   end
+
+  # `class HTTP; class << HTTP`: the class itself, as `class << self`
+  defp own_singleton(%{"type" => "singleton_class_node", "expression" => %{"type" => "constant_read_node", "name" => n} = e} = sc, full) do
+    if n == full |> String.split("::") |> List.last(), do: %{sc | "expression" => %{"type" => "self_node", "line" => e["line"]}}, else: sc
+  end
+
+  defp own_singleton(st, _), do: st
 
   defp static_case(n, value) do
     Enum.reduce_while(n["conditions"], nil, fn w, _ ->

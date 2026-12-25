@@ -256,9 +256,10 @@ module ActiveRecord
       own = public_instance_methods(false) - CORUNDUM_DELEGATED
       want = [QueryMethods, SpawnMethods].flat_map { |klass| klass.public_instance_methods(false) } - own - [:select] +
         [:scoping, :values, :values_for_merge, :load_async]
-      unless (want - CORUNDUM_DELEGATED).empty? && (CORUNDUM_DELEGATED - want).empty?
+      # (one this Rails doesn't have, being older or newer, is a NoMethodError when it's called)
+      unless (want - CORUNDUM_DELEGATED).empty?
         raise NotImplementedError, "Corundum: CollectionProxy's delegated methods changed in Rails " \
-          "(new: #{(want - CORUNDUM_DELEGATED).inspect}, gone: #{(CORUNDUM_DELEGATED - want).inspect}): " \
+          "(new: #{(want - CORUNDUM_DELEGATED).inspect}): " \
           "update shims/patches/active_record/associations/collection_proxy.after.rb"
       end
     end
