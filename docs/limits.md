@@ -45,6 +45,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
   `@@subscribers ||= []` returned. The subscriptions themselves are made.
 
+An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby
+gives the file, line and method (`test/fixtures/exception_full_message.rb`).
+
 Persistent vectors for every `Array` (only vec-mode locals have them) and a map-backed `Hash`, static type errors at compile
 time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
 inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
