@@ -1,4 +1,4 @@
-# Corundum: as in Rails, but for `scope_chain_items.inject(klass_scope, &:merge!)`,
+# RuBEAM: as in Rails, but for `scope_chain_items.inject(klass_scope, &:merge!)`,
 # whose result Rails drops: klass_scope itself has to change here, or a join of
 # an association with a scope leaves the scope out.
 module ActiveRecord
@@ -40,7 +40,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: a reflection works out its class, keys and inverse when they're first
+# RuBEAM: a reflection works out its class, keys and inverse when they're first
 # asked for, and remembers them. It's a value here: what a copy remembers is gone
 # with the copy, and `author.posts` made "Post" from "posts" with the inflector
 # several times a call. The first record to use an association has the class

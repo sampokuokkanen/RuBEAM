@@ -1,7 +1,7 @@
-defmodule Corundum.HeartbeatTest do
+defmodule RuBEAM.HeartbeatTest do
   # (the process has a name, the whole VM's)
   use ExUnit.Case, async: false
-  alias Corundum.Native.Heartbeat
+  alias RuBEAM.Native.Heartbeat
 
   setup do
     pid = Heartbeat.start()

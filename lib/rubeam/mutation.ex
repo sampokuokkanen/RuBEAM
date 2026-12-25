@@ -1,0 +1,662 @@
+defmodule RuBEAM.Mutation do
+  @moduledoc """
+  Swift-style mutating methods, inferred for the whole program.
+
+  Objects are values. A method may still assign instance variables, like a
+  Swift `mutating func`; the caller then rebinds the receiver to the updated
+  copy (`cb.discard_a(e)` rebinds `cb`). A method that mutates one of its
+  parameters (`list << x`, `cb.match(e)`, passing it on to another inout
+  position) without reassigning it gets an inout parameter: the final value is
+  handed back and the caller rebinds the argument variable.
+
+  Ruby code that mutates objects therefore keeps working. What changes is
+  aliasing: two variables never share one object, so mutating through one is
+  never visible through the other.
+
+  The result is keyed by method name (dispatch is by name):
+  `%{name => %{self: boolean, inout: [positional index]}}`, holding only the
+  names that mutate something. Every method with such a name uses the
+  mutating calling convention.
+
+  `blk: true` on a name: some object calls it on itself with a block that
+  changes that object (`def save = with_transaction { @saved = true }`). The
+  method and its block then work on one object through two variables, so the
+  method keeps its self in step with the block's around every use of the block
+  (see Compiler.share_self).
+  """
+
+  @sends ~w(send public_send __send__)
+  # (the last three: dup and clone run them on the copy, see Runtime.copied)
+  @mutators ~w(__extend << push append unshift prepend concat []= pop shift delete delete_at clear store update replace
+               insert fill sort! map! select! reject! uniq! compact! flatten! shuffle! reverse! rotate! keep_if delete_if
+               transform_values! transform_keys! merge! filter! instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__
+               initialize_copy initialize_dup initialize_clone)
+  # (of the above, the ones Object has: handled where they're called, not as data)
+  @object_mutators ~w(__extend instance_eval instance_exec set_backtrace instance_variable_set remove_instance_variable send public_send __send__)
+  @not_setters ~w(== != <= >= === =~ !)
+  @ivar_writes ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
+                  instance_variable_and_write_node instance_variable_target_node)
+  @index_writes ~w(index_operator_write_node index_or_write_node index_and_write_node call_operator_write_node
+                   call_or_write_node call_and_write_node)
+  @local_writes ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
+                   local_variable_and_write_node local_variable_target_node)
+
+  @key :rubeam_mut
+
+  def put(info), do: Process.put(@key, info)
+  def get, do: Process.get(@key, %{})
+  def lookup(name), do: Map.get(get(), name)
+
+  # A `!` name mutates when a builtin's method of the name does (`map!`), or
+  # when the program defines no method of the name: the call reaches
+  # method_missing or a method defined at run time (ActiveModel's
+  # `title_will_change!`), which may change the receiver. One the program
+  # defines (`save!`, `fetch_value_at!`) mutates only as its definitions do,
+  # which the analysis sees.
+  def mutator?("__extended:" <> _), do: true
+
+  def mutator?(name) do
+    name in @mutators or RuBEAM.MethodTables.core_bang?(name) or undefined_bang?(name) or
+      (String.ends_with?(name, "=") and name not in @not_setters)
+  end
+
+  @bangs :rubeam_defined_bangs
+
+  @doc "Records the `!` names among the program's method names (see mutator?/1)"
+  def put_defined(names), do: Process.put(@bangs, MapSet.new(for n <- names, String.ends_with?(n, "!"), do: n))
+
+  # (before put_defined: every `!` name)
+  def undefined_bang?(name),
+    do: String.ends_with?(name, "!") and name != "!" and not MapSet.member?(Process.get(@bangs) || MapSet.new(), name)
+
+  @doc "Analyze a list of top-level statements (classes, modules, defs anywhere inside)."
+  def analyze(stmts) do
+    defs = collect(stmts, [])
+    base = with_core(dynamic_mutators(stmts), defs)
+    fix(defs, base, base, block_uses(defs, stmts))
+  end
+
+  # Methods that exist only once the program boots, compiled from source text,
+  # which callers must still treat as changing self: ActiveSupport's
+  # `_run_<name>_callbacks` (define_callbacks' module_eval), which run
+  # callbacks that update the object
+  @dynamic_mutator ~r/\A_run_\w+_callbacks!?\z/
+
+  defp dynamic_mutators(stmts) do
+    names = stmts |> call_names(MapSet.new()) |> Enum.filter(&Regex.match?(@dynamic_mutator, &1))
+    # (they pass their block to run_callbacks on self, in code the analysis
+    # doesn't see: it shares the block too, and so what it passes it on to)
+    names = if names != [], do: ["run_callbacks" | names], else: names
+    Map.new(names, &{&1, %{self: true, inout: [], blk: true}})
+  end
+
+  # A name a core class mutates its receiver with (`push`, `delete`, `map!`)
+  # that the program also defines: the program's definitions add to what the
+  # core's does, they don't replace it. (`Bag#push(a)` changing only its
+  # argument made every `list.push(x)` lose the element.)
+  defp with_core(info, defs) do
+    for d <- defs, n = d["name"], (n in @mutators and n not in @object_mutators) or match?("__extended:" <> _, n) or RuBEAM.MethodTables.core_bang?(n), reduce: info do
+      acc -> Map.update(acc, n, %{self: true, inout: []}, &Map.put(&1, :self, true))
+    end
+  end
+
+  defp call_names(%{"type" => "call_node", "name" => n} = c, acc), do: c |> children() |> call_names(MapSet.put(acc, n))
+  defp call_names(%{"type" => _} = n, acc), do: n |> children() |> call_names(acc)
+  defp call_names(list, acc) when is_list(list), do: Enum.reduce(list, acc, &call_names/2)
+  defp call_names(_, acc), do: acc
+
+  @doc "Methods compiled later (a runtime module_eval), on top of the program's table."
+  def analyze_more(stmts, known) do
+    defs = collect(stmts, [])
+    known = with_core(known, defs)
+    fix(defs, known, known, block_uses(defs, stmts))
+  end
+
+  # Operators: equality, arithmetic; hashing and printing are queries: never treated as mutating, even
+  # when some class's version happens to touch state (it would make every
+  # `a == b` in the program a mutating call)
+  @queries ~w(+ - * / % ** | & ^ ~ ! < > <= >= == != eql? equal? hash <=> === =~ inspect to_s to_str nil? is_a? kind_of? instance_of? respond_to?)
+
+  @typing :rubeam_mut_typing
+  @owner :rubeam_mut_owner
+  @inst_owner :rubeam_mut_inst_owner
+  @def :rubeam_mut_def
+
+  @doc """
+  `analyze/1` where some instance variables' classes are known
+  (Compiler.IvarTypes): `@x.m(…)` with `@x` a Set changes what Set's `m` changes,
+  not what every class's `m` does. `typing` is `%{ivars: %{"@x" => classes},
+  resolve: fn class, name -> {:def, def} | :builtin | :unknown end}`.
+  Returns `{info, effects}`, effects being each def's own `{self?, inout}`
+  (`typed_effect/3` reads them).
+  """
+  def analyze_typed(stmts, typing) do
+    defs = owned_defs(stmts, "Object", [])
+    base = with_core(dynamic_mutators(stmts), defs)
+    uses = block_uses(defs, stmts)
+    Process.put(@typing, {typing, %{}})
+
+    try do
+      typed_fix(defs, base, base, uses, typing, %{})
+    after
+      Process.delete(@typing)
+      Process.delete(@owner)
+      Process.delete(@inst_owner)
+      Process.delete(@def)
+    end
+  end
+
+  # each round starts from the effects the last one found for each def, from
+  # none: they only grow, as the names do
+  # one fixpoint over the names and each def's effects together: a round reads
+  # the effects the last one found
+  defp typed_fix(defs, info, base, uses, typing, effects) do
+    Process.put(@typing, {typing, effects})
+    {new, found} = round(defs, info, base, uses)
+
+    if new == info and found == effects,
+      do: {info, effects},
+      else: typed_fix(defs, new, base, uses, typing, found)
+  end
+
+  # a module's methods are copied into each class including it: each copy is
+  # its own def (its ivars may hold other things there)
+  def def_key(d), do: def_key(d, d["__owner"])
+  def def_key(d, owner), do: {owner, d["line"], d["name"]}
+
+  # defs, each with the class whose code it is (as `collect/2`)
+  # (each def's owner: the class around it. "__inst_owner" too when self in the
+  # def is surely an instance of that class or of a subclass: a def without a
+  # receiver right in the class's body, not in a module, `class << self`, a
+  # block (`included do`, `class_eval do`) or another def)
+  defp owned_defs(n, o, acc) when is_binary(o), do: owned_defs(n, {o, nil}, acc)
+  defp owned_defs(%{"type" => "class_node", "name" => c} = n, _, acc), do: n |> children() |> owned_defs({c, c}, acc)
+  defp owned_defs(%{"type" => "def_node", "name" => "initialize"} = d, {o, _}, acc), do: d |> children() |> owned_defs({o, nil}, acc)
+
+  defp owned_defs(%{"type" => "def_node"} = d, {o, inst}, acc) do
+    d2 = Map.put(d, "__owner", o)
+    d2 = if inst != nil and d["receiver"] == nil, do: Map.put(d2, "__inst_owner", inst), else: d2
+    d |> children() |> owned_defs({o, nil}, [d2 | acc])
+  end
+
+  defp owned_defs(%{"type" => t} = n, {o, _}, acc) when t in ~w(module_node singleton_class_node block_node lambda_node),
+    do: n |> children() |> owned_defs({o, nil}, acc)
+
+  defp owned_defs(%{"type" => _} = n, o, acc), do: n |> children() |> owned_defs(o, acc)
+  defp owned_defs(list, o, acc) when is_list(list), do: Enum.reduce(list, acc, &owned_defs(&1, o, &2))
+  defp owned_defs(_, _, acc), do: acc
+
+  @doc """
+  What a call on a typed ivar changes, `{self?, inout}`, from the methods it can
+  reach; nil when the receiver isn't a typed ivar or some class it may hold has
+  no method of that name the compiler knows (one defined at run time).
+  """
+  def typed_effect(call, typing, effects, owner, defk \\ nil)
+
+  def typed_effect(%{"type" => "call_node", "name" => name, "receiver" => r}, typing, effects, owner, defk)
+      when typing != nil and owner != nil do
+    case recv_type(r, name, typing, owner, defk) do
+      %MapSet{} = classes ->
+        classes
+        |> Enum.reduce_while({false, []}, fn c, {s, io} ->
+          case typing.resolve.(c, name) do
+            {:def, d, downer} ->
+              {s2, io2} = Map.get(effects, def_key(d, downer), {false, []})
+              {:cont, {s or s2, Enum.sort(Enum.uniq(io ++ io2))}}
+
+            :builtin ->
+              {:cont, {s or mutator?(name) or RuBEAM.Builtins.mutator?(name), io}}
+
+            :unknown ->
+              {:halt, nil}
+          end
+        end)
+
+      _ ->
+        nil
+    end
+  end
+
+  def typed_effect(_, _, _, _, _), do: nil
+
+  defp recv_type(%{"type" => "instance_variable_read_node", "name" => iv}, _, typing, owner, _),
+    do: RuBEAM.Compiler.IvarTypes.type_of(typing.ivars, owner, iv)
+
+  defp recv_type(%{"type" => "local_variable_read_node", "name" => p}, _, typing, owner, defk) when defk != nil,
+    do: RuBEAM.Compiler.IvarTypes.param_type(typing.ivars, owner, defk, p)
+
+  # self in a core value class's method (`class String; def blank? = empty? || …`).
+  # A name no class of the program defines must be the core class's own: a bare
+  # `format(…)` is Kernel's, which isn't typed
+  defp recv_type(r, name, typing, owner, _) when r == nil or :erlang.map_get("type", r) == "self_node" do
+    case RuBEAM.Compiler.IvarTypes.self_type(typing.ivars, owner) do
+      %MapSet{} = t ->
+        if typing.resolve.(owner, name) != :builtin or RuBEAM.MethodTables.responds?(owner, name) == true, do: t
+
+      # (self in an instance method of one of the program's classes, during
+      # the analysis: the class and its subclasses. `tag` in
+      # I18n::Locale::Tag::Simple is its attr_reader, not whatever some other
+      # class's `tag` does, and its `to_sym` (`= tag`) changes nothing)
+      nil ->
+        if owner != nil and Map.get(typing, :inst_owner) == owner,
+          do: RuBEAM.Compiler.IvarTypes.class_self_type(typing.ivars, owner)
+    end
+  end
+
+  defp recv_type(%{"type" => "constant_read_node", "name" => c}, _, typing, owner, _),
+    do: RuBEAM.Compiler.IvarTypes.const_type(typing.ivars, owner, c)
+
+  defp recv_type(_, _, _, _, _), do: nil
+
+  defp typed_effect(c) do
+    case Process.get(@typing) do
+      {typing, effects} -> typed_effect(c, Map.put(typing, :inst_owner, Process.get(@inst_owner)), effects, Process.get(@owner), Process.get(@def))
+      nil -> nil
+    end
+  end
+
+  # per instance method: {name, does it use its block, its calls on self that get
+  # a block: {name, the block's body, or :own for the method's own block}}
+  defp block_uses(defs, stmts) do
+    per_def =
+      for %{"receiver" => nil, "name" => n} = d <- defs, n not in @queries do
+        b = block_param(d)
+        {n, uses_block?(d["body"], b), self_block_calls(d["body"], n, b, [])}
+      end
+
+    # and blocks outside any method, which instance_exec may run on an object
+    # (`draw { scope(:x) { get "/" } }`)
+    [{nil, false, loose_calls(stmts, false, [])} | per_def]
+  end
+
+  defp loose_calls(%{"type" => "def_node"}, _, acc), do: acc
+  defp loose_calls(%{"type" => t} = n, _, acc) when t in ~w(class_node module_node singleton_class_node), do: n |> children() |> loose_calls(false, acc)
+  defp loose_calls(%{"type" => "block_node", "body" => body}, false, acc), do: loose_calls(body, true, acc)
+
+  defp loose_calls(%{"type" => _} = n, in?, acc) do
+    acc =
+      case in? && self_call_name(n, nil) do
+        name when is_binary(name) -> if match?(%{"type" => "block_node"}, n["block"]), do: [{name, n["block"]["body"]} | acc], else: acc
+        _ -> acc
+      end
+
+    n |> children() |> loose_calls(in?, acc)
+  end
+
+  defp loose_calls(list, in?, acc) when is_list(list), do: Enum.reduce(list, acc, &loose_calls(&1, in?, &2))
+  defp loose_calls(_, _, acc), do: acc
+
+  def block_param(d), do: get_in(d, ["parameters", "block", "name"])
+
+  def uses_block?(body, b), do: any?(body, &own_block_use?(&1, b))
+
+  @doc "a node that runs (or passes on) the method's own block"
+  def own_block_use?(%{"type" => "yield_node"}, _), do: true
+  def own_block_use?(%{"type" => t, "block" => nil}, _) when t in ["super_node", "forwarding_super_node"], do: true
+  def own_block_use?(%{"block" => %{"type" => "block_argument_node", "expression" => e}}, b), do: e == nil or own_block?(e, b)
+  def own_block_use?(%{"type" => "call_node", "receiver" => r, "name" => n}, b) when n in ["call", "()", "yield", "[]"], do: own_block?(r, b)
+  def own_block_use?(_, _), do: false
+
+  defp own_block?(%{"type" => "local_variable_read_node", "name" => b}, b) when b != nil, do: true
+  defp own_block?(_, _), do: false
+
+  defp self_block_calls(%{"type" => t}, _, _, acc) when t in ~w(def_node class_node module_node singleton_class_node), do: acc
+
+  defp self_block_calls(%{"type" => _} = n, m, b, acc) do
+    acc =
+      case self_call_name(n, m) do
+        nil -> acc
+        name ->
+          case n["block"] do
+            # (a `super` in the block is the method's: named, for mutates_self?)
+            %{"type" => "block_node", "body" => body} -> [{name, name_supers(body, m)} | acc]
+            _ -> if own_block_use?(n, b), do: [{name, :own} | acc], else: acc
+          end
+      end
+
+    n |> children() |> Enum.reduce(acc, &self_block_calls(&1, m, b, &2))
+  end
+
+  defp self_block_calls(_, _, _, acc), do: acc
+
+  defp name_supers(%{"type" => t} = n, m) when t in ["super_node", "forwarding_super_node"], do: Map.put_new(n, "__super_name", m)
+  defp name_supers(%{"type" => t} = n, _m) when t in ~w(def_node class_node module_node singleton_class_node), do: n
+  defp name_supers(%{} = n, m), do: Map.new(n, fn {k, v} -> {k, name_supers(v, m)} end)
+  defp name_supers(l, m) when is_list(l), do: Enum.map(l, &name_supers(&1, m))
+  defp name_supers(x, _m), do: x
+
+  @doc "the method a node calls on self (`super` in method `m`: m), or nil"
+  def self_call_name(%{"type" => "call_node", "name" => n, "receiver" => r}, _) when r == nil or :erlang.map_get("type", r) == "self_node", do: n
+  def self_call_name(%{"type" => t} = n, m) when t in ["super_node", "forwarding_super_node"], do: n["__super_name"] || m
+  def self_call_name(_, _), do: nil
+
+  # names called on self with a block that changes self, and the methods of those
+  # names that use their block
+  defp share(info, uses) do
+    shared? = fn n -> match?(%{blk: true}, info[n]) end
+
+    targets =
+      for {n, uses?, calls} <- uses, {name, body} <- calls, not shared?.(name),
+          (if body == :own, do: uses? and shared?.(n), else: mutates_self?(body, info) or (shared?.(n) and any?(body, &match?(%{"type" => "yield_node"}, &1)))),
+          into: MapSet.new(), do: name
+
+    for {n, true, _} <- uses, MapSet.member?(targets, n), reduce: info do
+      acc -> Map.update(acc, n, %{self: true, inout: [], blk: true}, &Map.merge(&1, %{self: true, blk: true}))
+    end
+  end
+
+  defp fix(defs, info, base, uses) do
+    {new, _} = round(defs, info, base, uses)
+    if new == info, do: info, else: fix(defs, new, base, uses)
+  end
+
+  # the names that mutate, given what `info` says of the calls in them; and what
+  # each def does on its own ({self?, inout}, by def_key)
+  defp round(defs, info, base, uses) do
+    {new, found} =
+      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), {base, %{}}, fn d, {acc, found} ->
+        {self?, inout} = scan(d, info)
+
+        if (dbg = System.get_env("RUBEAM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
+          do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(RuBEAM.Loader.decode_line(d["line"]))} in #{d["__owner"]} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
+
+        acc =
+          if self? or inout != [] do
+            Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
+              Map.merge(old, %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))})
+            end)
+          else
+            acc
+          end
+
+        {acc, if(self? or inout != [], do: Map.put(found, def_key(d), {self?, inout}), else: found)}
+      end)
+
+    # (what's shared stays so: each round starts from the base again)
+    shared = for {n, %{blk: true}} <- info, reduce: new do
+      acc -> Map.update(acc, n, %{self: true, inout: [], blk: true}, &Map.merge(&1, %{self: true, blk: true}))
+    end
+
+    {share(shared, uses), found}
+  end
+
+  defp collect(%{"type" => "def_node", "name" => "initialize"} = d, acc), do: collect_children(d, acc)
+  defp collect(%{"type" => "def_node"} = d, acc), do: collect_children(d, [d | acc])
+  defp collect(%{"type" => _} = n, acc), do: collect_children(n, acc)
+  defp collect(list, acc) when is_list(list), do: Enum.reduce(list, acc, &collect/2)
+  defp collect(_, acc), do: acc
+  defp collect_children(n, acc), do: n |> children() |> collect(acc)
+
+  # {mutates self?, inout positions} for one def
+  defp scan(d, info) do
+    if Map.has_key?(d, "__owner"), do: (Process.put(@owner, d["__owner"]); Process.put(@def, {d["line"], d["name"]}); Process.put(@inst_owner, d["__inst_owner"]))
+    req = req_params(d)
+    body = d["body"]
+    # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
+    # mutates self as the overridden method does
+    self? = mutates_self?(body, info) or (mutator?(d["name"]) and any?(body, &(&1["type"] in ["super_node", "forwarding_super_node"]))) or
+        any?(body, &(&1["type"] == "super_node" and is_binary(&1["__super_name"]) and mutator?(&1["__super_name"])))
+    reassigned = writes(body, MapSet.new())
+
+    inout =
+      for {p, i} <- Enum.with_index(req),
+          not MapSet.member?(reassigned, p),
+          mutates_local?(body, p, info),
+          do: i
+
+    {self?, inout}
+  end
+
+  # positional parameters (required, then optional), in call order
+  def req_params(%{"parameters" => %{"requireds" => reqs} = ps}) when is_list(reqs),
+    do: for(%{"type" => "required_parameter_node", "name" => n} <- reqs, do: n) ++ for(%{"name" => n} <- ps["optionals"] || [], do: n)
+
+  def req_params(_), do: []
+
+  defp mutates_self?(node, info), do: any?(node, &self_mut_node?(&1, info))
+
+  defp self_mut_node?(%{"type" => t}, _) when t in @ivar_writes, do: true
+
+  defp self_mut_node?(%{"type" => t, "receiver" => %{"type" => "instance_variable_read_node"}}, _) when t in @index_writes,
+    do: true
+
+  defp self_mut_node?(%{"type" => "call_node"} = c, info) do
+    case typed_effect(c) do
+      nil ->
+        untyped_self_mut?(c, info)
+
+      # (the receiver changing is self changing only when it's self or its ivar)
+      {s, inout} ->
+        (s and (c["receiver"] == nil or c["receiver"]["type"] in ["instance_variable_read_node", "self_node"])) or
+          Enum.any?(inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1))) or
+          (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1)))
+    end
+  end
+
+  # `super` in method m: m on self
+  defp self_mut_node?(%{"type" => t, "__super_name" => m}, info) when t in ["super_node", "forwarding_super_node"],
+    do: match?(%{self: true}, info[m])
+
+  defp self_mut_node?(_, _), do: false
+
+  defp untyped_self_mut?(%{"name" => name, "receiver" => r} = c, info) do
+    recv_self = r == nil or match?(%{"type" => "self_node"}, r)
+    recv_ivar = match?(%{"type" => "instance_variable_read_node"}, r)
+    m = Map.get(info, name)
+
+    (recv_ivar and (mutator?(name) or (m != nil and m.self))) or
+      (recv_self and m != nil and m.self) or
+      # a bare builtin mutator (`store(k, v)`, `clear` in a `Hash` subclass)
+      (r == nil and name in @mutators) or
+      (r != nil and match?(%{"type" => "self_node"}, r) and mutator?(name)) or
+      (m != nil and Enum.any?(m.inout, &match?(%{"type" => t} when t in ["instance_variable_read_node", "self_node"], arg_at(c, &1)))) or
+      # `validator.public_send(scope, self)`: the target may update self
+      (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "self_node"}, &1))) or
+      # `errors.add(x)`, `@a.list << x`: written back through the reader
+      ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
+         reader_root(r) in [:self] ++ [:ivar] and not fresh_value?(r) and not computed_reader?(r))
+  end
+
+  # `to_a` in `to_a.any?`, called on self where self's classes are known
+  # (analyze_typed), and in each of them a def nothing goes back through
+  defp computed_reader?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => nil, "block" => nil})
+       when r == nil or :erlang.map_get("type", r) == "self_node" do
+    with {typing, _} <- Process.get(@typing),
+         %MapSet{} = classes <- recv_type(nil, n, Map.put(typing, :inst_owner, Process.get(@inst_owner)), Process.get(@owner), nil) do
+      Enum.all?(classes, fn k ->
+        case typing.resolve.(k, n) do
+          {:def, d, _} -> not RuBEAM.Compiler.reader_writes_back?(n, d, match?({:def, _, _}, typing.resolve.(k, "__back_" <> n <> "=")))
+          _ -> false
+        end
+      end)
+    else
+      _ -> false
+    end
+  end
+
+  defp computed_reader?(_), do: false
+
+  defp mutates_local?(node, p, info), do: any?(node, &local_mut_node?(&1, p, info))
+
+  defp local_mut_node?(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => p}}, p, _)
+       when t in @index_writes,
+       do: true
+
+  defp local_mut_node?(%{"type" => "call_node", "receiver" => r} = c, p, info) do
+    case typed_effect(c) do
+      nil -> untyped_local_mut?(c, p, info)
+      {s, inout} -> (s and match?(%{"type" => "local_variable_read_node", "name" => ^p}, r)) or
+                      Enum.any?(inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1))) or
+                      (c["name"] in @sends and Enum.any?(args_of(c), &match?(%{"type" => "local_variable_read_node", "name" => ^p}, &1)))
+    end
+  end
+
+  defp local_mut_node?(_, _, _), do: false
+
+  defp untyped_local_mut?(%{"name" => name, "receiver" => r} = c, p, info) do
+    m = Map.get(info, name)
+
+    (match?(%{"type" => "local_variable_read_node", "name" => ^p}, r) and (mutator?(name) or (m != nil and m.self))) or
+      (m != nil and Enum.any?(m.inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1)))) or
+      (name in @sends and Enum.any?(args_of(c), &match?(%{"type" => "local_variable_read_node", "name" => ^p}, &1))) or
+      # `record.errors.add(x)`: written back through the reader into p
+      ((mutator?(name) or (m != nil and m.self)) and match?(%{"type" => "call_node"}, r) and
+         reader_root(r) == {:local, p} and not fresh_value?(r))
+  end
+
+  @doc """
+  The variable a reader chain starts from (`record` in `record.errors`):
+  {:local, name}, :ivar, :self or :const; nil when it isn't a plain reader chain.
+  """
+  def reader_root(%{"type" => "local_variable_read_node", "name" => n}), do: {:local, n}
+  def reader_root(%{"type" => "instance_variable_read_node"}), do: :ivar
+  def reader_root(%{"type" => "self_node"}), do: :self
+  def reader_root(nil), do: :self
+  # `ActiveSupport.event_reporter.subscribe(s)`: class-level state, back
+  # through the class's writer
+  def reader_root(%{"type" => t}) when t in ["constant_read_node", "constant_path_node"], do: :const
+
+  def reader_root(%{"type" => "call_node", "name" => r, "arguments" => nil, "block" => nil} = c) do
+    if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, r), do: reader_root(c["receiver"])
+  end
+
+  def reader_root(_), do: nil
+
+  @doc """
+  a key that's evaluated again to store an element back: a variable, a literal,
+  or argument-free calls on one (`attribute.to_sym`, `Process.pid`)
+  """
+  def plain_key?(%{"type" => t})
+      when t in ~w(local_variable_read_node symbol_node string_node integer_node instance_variable_read_node nil_node constant_read_node),
+      do: true
+
+  def plain_key?(%{"type" => "call_node", "receiver" => r, "arguments" => nil, "block" => nil}) when r != nil, do: plain_key?(r)
+  def plain_key?(_), do: false
+
+  defp args_of(%{"arguments" => %{"arguments" => [_ | args]}}), do: args
+  defp args_of(_), do: []
+
+  def arg_at(%{"arguments" => %{"arguments" => args}}, i) when is_list(args), do: Enum.at(args, i)
+  def arg_at(_, _), do: nil
+
+  # `p ||= default` only rebinds when the caller passed nil: p can still be inout
+  @doc "the locals a method body assigns (`p ||= x` aside), not looking into nested definitions"
+  def reassigned(body), do: writes(body, MapSet.new())
+
+  defp writes(%{"type" => "local_variable_or_write_node"} = node, acc), do: writes_children(node, acc)
+  defp writes(%{"type" => t, "name" => n} = node, acc) when t in @local_writes, do: writes_children(node, MapSet.put(acc, n))
+  defp writes(%{"type" => t}, acc) when t in ~w(def_node class_node module_node), do: acc
+  defp writes(%{"type" => _} = node, acc), do: writes_children(node, acc)
+  defp writes(list, acc) when is_list(list), do: Enum.reduce(list, acc, &writes/2)
+  defp writes(_, acc), do: acc
+  defp writes_children(node, acc), do: node |> children() |> writes(acc)
+
+  # walk a method body, not descending into nested definitions
+  defp any?(%{"type" => t}, _) when t in ~w(def_node class_node module_node singleton_class_node), do: false
+  defp any?(%{"type" => _} = n, f), do: f.(n) or Enum.any?(children(n), &any?(&1, f))
+  defp any?(list, f) when is_list(list), do: Enum.any?(list, &any?(&1, f))
+  defp any?(_, _), do: false
+
+  @doc """
+  `a << x << y` -> `a << x; a << y; a`, for a variable `a`. `<<` returns its
+  receiver (Array, String, Set, and by convention user classes), so every
+  append lands on `a`; with value semantics the chained form would append to
+  a temporary. nil when the chain doesn't start at a variable.
+  """
+  def append_chain(n) do
+    case chain(n, []) do
+      {%{"type" => t} = base, [_, _ | _] = args} when t in ~w(local_variable_read_node instance_variable_read_node) ->
+        appends =
+          Enum.map(args, fn arg ->
+            %{"type" => "call_node", "name" => "<<", "receiver" => base, "block" => nil, "line" => n["line"],
+              "arguments" => %{"type" => "arguments_node", "arguments" => [arg]}}
+          end)
+
+        %{"type" => "statements_node", "body" => appends ++ [base], "line" => n["line"]}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp chain(%{"type" => "call_node", "name" => "<<", "block" => nil, "receiver" => r, "arguments" => %{"arguments" => [arg]}}, acc)
+       when r != nil,
+       do: chain(r, [arg | acc])
+
+  defp chain(base, acc), do: {base, acc}
+
+  @doc """
+  `h[k] << x` / `@grid[i][j] = v` / `@items[i].incr`: mutation through an index
+  expression is `t = h[k]; t << x; h[k] = t` (the container is rebound in turn).
+  Returns the rewritten node, or nil when `n` isn't such a call.
+  """
+  def index_chain(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "call_node", "name" => "[]"} = r} = n) do
+    m = lookup(name)
+
+    if (mutator?(name) or (m != nil and m.self)) and root(r) != nil and plain_args?(r) do
+      l = n["line"]
+      u = RuBEAM.Fresh.id(l)
+      idx = Enum.with_index(r["arguments"]["arguments"], fn a, j -> {"__ix#{u}_#{j}", a} end)
+      {t, res} = {"__it#{u}", "__ir#{u}"}
+      w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
+      rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
+      args = fn list -> %{"type" => "arguments_node", "arguments" => list, "line" => l} end
+      call = fn recv, nm, list -> %{"type" => "call_node", "receiver" => recv, "name" => nm, "arguments" => args.(list), "block" => nil, "line" => l} end
+      ixs = Enum.map(idx, fn {nm, _} -> rd.(nm) end)
+
+      orig = "__io#{u}"
+
+      # written back only when the element changed: a by-name guess (`to_i`
+      # mutates in some class) mustn't write into a MatchData/frozen value
+      back = %{
+        "type" => "unless_node",
+        "line" => l,
+        "predicate" => call.(rd.(t), "equal?", [rd.(orig)]),
+        "statements" => %{"type" => "statements_node", "line" => l, "body" => [call.(r["receiver"], "[]=", ixs ++ [rd.(t)])]},
+        "else_clause" => nil
+      }
+
+      stmts =
+        Enum.map(idx, fn {nm, a} -> w.(nm, a) end) ++
+          [
+            w.(t, call.(r["receiver"], "[]", ixs)),
+            w.(orig, rd.(t)),
+            w.(res, %{n | "receiver" => rd.(t)}),
+            back,
+            rd.(res)
+          ]
+
+      %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
+    end
+  end
+
+  def index_chain(_), do: nil
+
+  defp plain_args?(%{"arguments" => %{"arguments" => [_ | _] = a}}), do: Enum.all?(a, &(&1["type"] not in ["splat_node", "keyword_hash_node"]))
+  defp plain_args?(_), do: false
+
+  # methods whose result is a new value no one else holds
+  @fresh ~w(keys values to_a entries map collect flat_map select filter reject sort sort_by min_by max_by uniq compact
+            flatten reverse dup clone split chars bytes lines codepoints grapheme_clusters + - * & | zip each_slice
+            each_cons group_by partition take drop take_while drop_while first last sample shuffle rotate
+            transform_values transform_keys slice except merge invert to_s to_str inspect join downcase upcase
+            capitalize swapcase strip lstrip rstrip gsub sub tr squeeze chomp chop center ljust rjust format sprintf)
+
+  @doc "Does the expression produce a fresh value (a call returning a new array/hash/string)?"
+  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
+  def fresh_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: fresh_value?(e)
+  def fresh_value?(_), do: false
+
+  @doc "Variable at the root of an index chain (`@a` in `@a[i][j]`), or nil."
+  def root(%{"type" => t} = n) when t in ["local_variable_read_node", "instance_variable_read_node"], do: n
+  def root(%{"type" => "call_node", "name" => "[]", "receiver" => r}) when r != nil, do: root(r)
+  def root(_), do: nil
+
+  defp children(%{} = node) do
+    Enum.flat_map(node, fn
+      {_k, %{"type" => _} = c} -> [c]
+      {_k, list} when is_list(list) -> Enum.filter(list, &match?(%{"type" => _}, &1))
+      _ -> []
+    end)
+  end
+end

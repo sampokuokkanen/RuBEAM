@@ -1,5 +1,5 @@
-# Attribute readers compiled from a schema cache (Corundum.SchemaReaders):
-# test/rails/run.sh compiles this with CORUNDUM_SCHEMA_CACHE set to
+# Attribute readers compiled from a schema cache (RuBEAM.SchemaReaders):
+# test/rails/run.sh compiles this with RUBEAM_SCHEMA_CACHE set to
 # ar_schema_readers.schema_cache.yml, which Rails loads too. DUMP=1 (CRuby)
 # writes it anew.
 require "active_record"

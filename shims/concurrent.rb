@@ -1,4 +1,4 @@
-# `require "concurrent"`: the parts of concurrent-ruby Corundum provides.
+# `require "concurrent"`: the parts of concurrent-ruby RuBEAM provides.
 require "concurrent/array"
 require "concurrent/hash"
 require "concurrent/map"

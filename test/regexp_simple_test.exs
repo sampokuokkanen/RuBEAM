@@ -3,10 +3,10 @@ defmodule RegexpSimpleTest do
   # back (:fallback). Random patterns of the shapes it takes, on random
   # subjects at every offset, against PCRE on the same translated pattern.
   use ExUnit.Case, async: true
-  alias Corundum.Regexp.Simple
+  alias RuBEAM.Regexp.Simple
 
   defp pcre(src, flags, s, off) do
-    case :re.run(s, Corundum.Regexp.compile({:regex, src, flags}), [{:offset, off}, {:capture, :first, :index}]) do
+    case :re.run(s, RuBEAM.Regexp.compile({:regex, src, flags}), [{:offset, off}, {:capture, :first, :index}]) do
       {:match, [m]} -> [m]
       :nomatch -> :nomatch
     end

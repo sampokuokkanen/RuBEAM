@@ -1,12 +1,12 @@
 
-# Corundum: Rails aliases these to Rack's methods before Http::Cache::Response
+# RuBEAM: Rails aliases these to Rack's methods before Http::Cache::Response
 # replaces them; an alias of an included method finds the replacement here.
 # The response is one object for the controller, its callbacks and the body.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   class Response
-    include Corundum::Holder
+    include RuBEAM::Holder
 
     # (typed, so @headers stays a Rack::Headers and its calls compile direct)
     #: (Rack::Headers) -> void

@@ -1,4 +1,4 @@
-# `require "singleton"` for Corundum. Objects are values, so `instance` can
+# `require "singleton"` for RuBEAM. Objects are values, so `instance` can
 # return a fresh one: every instance of a class with no state is equal.
 module Singleton
   def self.included(base)

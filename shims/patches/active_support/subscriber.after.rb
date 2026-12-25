@@ -1,5 +1,5 @@
 
-# Corundum: the subscription a subscriber keeps for each pattern holds the
+# RuBEAM: the subscription a subscriber keeps for each pattern holds the
 # subscriber it calls: a copy here, with all the earlier ones in it, doubling
 # each time. The one that's called doesn't need them.
 module ActiveSupport

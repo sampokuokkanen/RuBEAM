@@ -34,7 +34,7 @@ BEAM variable and every method call target is known at compile time.
   to a type test or a match on the class and its subclasses (includes are tracked, so mixins
   count).
 - **Arrays.** Locals indexed in loops are kept as vecs: a tuple up to 32 elements, then a
-  32-way persistent vector (`lib/corundum/pvec.ex`, 2–3 `elem` calls per read). Vec-ness
+  32-way persistent vector (`lib/rubeam/pvec.ex`, 2–3 `elem` calls per read). Vec-ness
   flows through calls to functions, module functions and methods with optional parameters.
 - **Types.** A per-scope fixpoint infers `:int`/`:float`/`:str`/`:bool` for locals. Known
   integer arithmetic compiles to raw `:erlang.+`. Unknown operands get an inline
@@ -51,7 +51,7 @@ BEAM variable and every method call target is known at compile time.
   clause for anything else, and a check on the return value. Ruby sees an ordinary comment,
   so the file still runs under `ruby`.
 - **Fallback.** Constructs the compiler doesn't handle yet raise `Compiler.Unsupported`, and
-  the CLI runs the program on the interpreter instead (`CORUNDUM_VERBOSE=1` says why).
+  the CLI runs the program on the interpreter instead (`RUBEAM_VERBOSE=1` says why).
   Every test snippet runs on both backends and the output must match.
 
 ## Instance variable types
@@ -73,7 +73,7 @@ An ivar written in a way the pass can't follow is untyped and keeps the protocol
 assigned value of unknown class (a parameter, most method results). A `instance_variable_set` with
 a computed name isn't seen; if it puts in something whose method does change it, the call raises
 (`RuntimeError: @set.include? changed @set … compiled as a read`) rather than lose the change.
-`CORUNDUM_DEBUG_IVAR=@a,@b` prints what each write of those ivars was typed as.
+`RUBEAM_DEBUG_IVAR=@a,@b` prints what each write of those ivars was typed as.
 
 In Rails it removes the box and dynamic dispatch from `Mime::Mimes#valid_symbols?` (105 times a
 request), but most ivars Rails reads are set from parameters, so the effect so far is small: 2.6%
@@ -130,13 +130,13 @@ from their callers, so that `Type::Integer#deserialize(value)` can see what `val
   made for the class the object is seen to be made of (`x = C.new; x.extend(M)`), or, where that
   isn't known, for each class with the methods M calls on self or through `super`. Any other object
   raises when it's extended, saying what to do, and so does one whose state is shared
-  (`Corundum::Holder`). `singleton_class` and `def obj.x` on an object aren't supported.
+  (`RuBEAM::Holder`). `singleton_class` and `def obj.x` on an object aren't supported.
 - `alias`/`alias_method`, `undef`, `private :name`, `module X; end unless defined?(X)`, and
   `unless 0.respond_to?(...)` backport guards are resolved statically.
 - Modules are compiler-only: the interpreter still rejects them.
 - A require that isn't on the load path is looked up as under Bundler when there's a `Gemfile.lock` (`BUNDLE_GEMFILE`'s,
   or the nearest one from the current directory up): in the gems it names, at those versions, `git:` and `path:` ones
-  too (`Corundum.Gemfile`). A gem it doesn't name isn't there, and the error says so. Install them with CRuby's
+  too (`RuBEAM.Gemfile`). A gem it doesn't name isn't there, and the error says so. Install them with CRuby's
   `bundle install`. A file that two gems have is the one of the gem that depends on the other, as in Bundler's load path.
   `require "bundler/setup"` does nothing, and `Bundler.require(*Rails.groups)` becomes the requires of the Gemfile's gems for
   `RAILS_ENV` as it was when compiling. The Gemfile is read, not run: `gem`, `group`, `source`, `git_source`, `ruby`,
@@ -160,53 +160,53 @@ from their callers, so that `Type::Integer#deserialize(value)` can see what `val
 - `Struct.new(:a, :b, keyword_init:)`, `Forwardable` (`def_delegators`), `class X < Hash`/`Array`/`String`,
   `instance_eval`/`instance_exec` DSL blocks and static `defined?` are expanded at compile time.
 
-**Code for one engine.** `if RUBY_ENGINE == "corundum"` (or `!=`, `unless`, `elsif`, a modifier)
+**Code for one engine.** `if RUBY_ENGINE == "rubeam"` (or `!=`, `unless`, `elsif`, a modifier)
 is decided by the parser, which leaves the branch that counts in its place. So a class, a `require` or
-a test can be there for Corundum alone, or for CRuby alone, and the other branch need not compile. A
+a test can be there for RuBEAM alone, or for CRuby alone, and the other branch need not compile. A
 branch that sets a local variable stays an `if`, as the variable is nil after it.
 
 ## The parser
 
 The parser emits Prism-shaped nodes. `test/parser_oracle_test.exs` diffs our AST against
 Prism's; it is the only thing that uses `ruby`, and it skips itself when `ruby` isn't installed.
-The parser accepts Ruby constructs Corundum rejects (globals, `@@vars`, `module`, …) so the
+The parser accepts Ruby constructs RuBEAM rejects (globals, `@@vars`, `module`, …) so the
 runtime can explain the conversion instead of printing a bare syntax error.
 
 ## The compile cache
 
-Compiled programs are cached in `~/.cache/corundum` (by entry file, load path and Corundum build; a changed source file is noticed); the first run of a
+Compiled programs are cached in `~/.cache/rubeam` (by entry file, load path and RuBEAM build; a changed source file is noticed); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
 
 After an edit, only the classes whose generated code changed are compiled again. The whole program is
 parsed, analysed and its code generated as before, then a class whose code hashes to what it was at the
 last compile takes its modules from the old cache entry, so no dependencies are tracked. This needs
 generated names (temporaries, throw tags, hidden methods) to be the same at each compile:
-`Corundum.Fresh` makes them from the source line or the class they're in, never from a VM-wide
+`RuBEAM.Fresh` makes them from the source line or the class they're in, never from a VM-wide
 counter. For `test/rails/views_basic.rb` (1,113 modules; load average 5-11, so not an idle machine):
 52 s from scratch, 21 s after an edit to `ActionDispatch::Response` (1 module compiled), 31 s after
 one to a helper that `ActionView::Base` includes (9 modules, one of them the biggest). An edit that makes a method name mutating changes the code
-of every class calling that name. `CORUNDUM_TIME=1` says how many modules were as they were.
+of every class calling that name. `RUBEAM_TIME=1` says how many modules were as they were.
 
-A new build of Corundum does the same with the cache entry of the build before it: it generates all
+A new build of RuBEAM does the same with the cache entry of the build before it: it generates all
 the code again, and compiles the classes for which it now generates something else. The hash covers
-what else a compiled class depends on: Corundum's structs, the compiler's options, Elixir and OTP. An
+what else a compiled class depends on: RuBEAM's structs, the compiler's options, Elixir and OTP. An
 Action Controller app (1,115 modules) after a change to the runtime alone: 15 s, 43 s from scratch
 (load average 10); the modules are byte for byte those of a compile from scratch. All 32 Rails
 scripts, 4 at a time: 227 s, 1,105 s from scratch (load average 33-47, their own). The methods the
 boot compiles (`class_eval` of text) are reused the same way.
 
-`CORUNDUM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
+`RUBEAM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
 to one needs no `mix escript.build`.
 
 **Modules load when they're first called.** An entry is an index and a directory of its modules, a
 compressed `.beam` file each. The directory is on the VM's code path, so a run loads a module the first
 time something calls it: a boot of the bench app and two of its pages call 268 of 2,030 modules, and 2,534 of
-123,199 functions. `CORUNDUM_EAGER_LOAD=1` loads them all before the program starts, as Rails'
-`config.eager_load` does (`CORUNDUM_PROFILE` does too: it counts calls of loaded modules).
+123,199 functions. `RUBEAM_EAGER_LOAD=1` loads them all before the program starts, as Rails'
+`config.eager_load` does (`RUBEAM_PROFILE` does too: it counts calls of loaded modules).
 
 The bench app's server from the cache, three alternating rounds, load average 7-8 (32 clients for 5 s):
 
-| | everything loaded, before | loaded when called | `CORUNDUM_EAGER_LOAD=1` |
+| | everything loaded, before | loaded when called | `RUBEAM_EAGER_LOAD=1` |
 |---|---:|---:|---:|
 | boot, s | 2.5-2.6 | 2.1-2.2 | 2.6 |
 | memory when ready, MB | 517-532 | 248-258 | 496-515 |
@@ -220,7 +220,7 @@ The bench app's server from the cache, three alternating rounds, load average 7-
 - The VM says a module that isn't loaded has no such function, so the runtime asks through
   `Runtime.exported?`, which loads it first. Use that, not `function_exported?`, for a class's module.
 - A running program needs its directory. A new compile makes a new one, and one isn't deleted while a
-  process that runs from it is alive: each leaves its number in `running/`. Deleting `~/.cache/corundum`
+  process that runs from it is alive: each leaves its number in `running/`. Deleting `~/.cache/rubeam`
   by hand under a running server breaks it.
 - File names on a Mac don't tell case apart (`JSON`, `Json`): the second one's module gets a file of another
   name, and is loaded at the start.
@@ -236,26 +236,26 @@ The bench app's warm start, load average 7-9, best of three alternating rounds: 
 
 ## Where things are
 
-- `lib/corundum/lexer.ex`: Ruby lexer (heredocs, `%w`, interpolation, regex/division disambiguation)
-- `lib/corundum/parser.ex`: recursive descent + Pratt parser; tracks locals like Ruby does; collects `#:` signatures
-- `lib/corundum/compiler.ex`: AST → Elixir quoted modules
-- `lib/corundum/compiler/types.ex`: signature parsing, guards, local type inference
-- `lib/corundum/runtime.ex`: helpers called by compiled code (slow paths, binding, errors)
-- `lib/corundum/interpreter.ex`: `ev(node, env) :: {value, env}`; also the slow-path dispatcher
-- `lib/corundum/builtins.ex`: core library + the copy-on-write `mutate/5` table
-- `lib/corundum/values.ex`: value representation (symbols are `{:sym, s}`, ivars are atoms)
-- `lib/corundum/pvec.ex`: persistent vector, the large form of vec-mode arrays
-- `lib/corundum/encoding.ex`, `priv/encodings/`: `String#encode` (UTF-8 only inside)
-- `lib/corundum/mutation.ex`: mutating-method and inout-parameter inference
-- `lib/corundum/native.ex`, `lib/corundum/native/`, `shims/`: native shims (Nokogiri, Set,
+- `lib/rubeam/lexer.ex`: Ruby lexer (heredocs, `%w`, interpolation, regex/division disambiguation)
+- `lib/rubeam/parser.ex`: recursive descent + Pratt parser; tracks locals like Ruby does; collects `#:` signatures
+- `lib/rubeam/compiler.ex`: AST → Elixir quoted modules
+- `lib/rubeam/compiler/types.ex`: signature parsing, guards, local type inference
+- `lib/rubeam/runtime.ex`: helpers called by compiled code (slow paths, binding, errors)
+- `lib/rubeam/interpreter.ex`: `ev(node, env) :: {value, env}`; also the slow-path dispatcher
+- `lib/rubeam/builtins.ex`: core library + the copy-on-write `mutate/5` table
+- `lib/rubeam/values.ex`: value representation (symbols are `{:sym, s}`, ivars are atoms)
+- `lib/rubeam/pvec.ex`: persistent vector, the large form of vec-mode arrays
+- `lib/rubeam/encoding.ex`, `priv/encodings/`: `String#encode` (UTF-8 only inside)
+- `lib/rubeam/mutation.ex`: mutating-method and inout-parameter inference
+- `lib/rubeam/native.ex`, `lib/rubeam/native/`, `shims/`: native shims (Nokogiri, Set,
   StringScanner, CGI, Time, StringIO, URI, the HTTP server) and `shims/patches/` (gem file patches)
-- `lib/corundum/compiler/structs.ex`: `Struct.new` and `Forwardable` expansion
-- `lib/corundum/lower.ex`: compile-time lowering of class-level state and ActiveSupport macros
-- `lib/corundum/pack.ex`: `Array#pack` / `String#unpack`
-- `lib/corundum/native/files.ex`: `File`/`Dir` class methods; `lib/corundum/method_tables.ex`: builtin `respond_to?`
-- `lib/corundum/views.ex`, `lib/corundum/native/view.ex`: ERB templates compiled with the program, iodata output
-- `lib/corundum/holder.ex`: objects with identity (state in the process dictionary)
-- `lib/corundum/cache.ex`, `lib/corundum/fresh.ex`: compiled programs on disk, and the stable names that let unchanged classes be reused
-- `lib/corundum/method_cache.ex`: dynamic dispatch's lookups; `lib/corundum/sealed.ex`: core methods that can't be redefined
-- `lib/corundum/timing.ex`: `CORUNDUM_TIME`, `CORUNDUM_PROFILE`, `CORUNDUM_PROFILE_CALLS`
+- `lib/rubeam/compiler/structs.ex`: `Struct.new` and `Forwardable` expansion
+- `lib/rubeam/lower.ex`: compile-time lowering of class-level state and ActiveSupport macros
+- `lib/rubeam/pack.ex`: `Array#pack` / `String#unpack`
+- `lib/rubeam/native/files.ex`: `File`/`Dir` class methods; `lib/rubeam/method_tables.ex`: builtin `respond_to?`
+- `lib/rubeam/views.ex`, `lib/rubeam/native/view.ex`: ERB templates compiled with the program, iodata output
+- `lib/rubeam/holder.ex`: objects with identity (state in the process dictionary)
+- `lib/rubeam/cache.ex`, `lib/rubeam/fresh.ex`: compiled programs on disk, and the stable names that let unchanged classes be reused
+- `lib/rubeam/method_cache.ex`: dynamic dispatch's lookups; `lib/rubeam/sealed.ex`: core methods that can't be redefined
+- `lib/rubeam/timing.ex`: `RUBEAM_TIME`, `RUBEAM_PROFILE`, `RUBEAM_PROFILE_CALLS`
 - `test/rails/`: Rails scripts and CRuby's output for them (`run.sh`); `bench/rails/`: the HTML app benchmark

@@ -1,6 +1,6 @@
 # Third-party code
 
-Corundum is under the MIT license (`LICENSE`). Some files are adapted from other projects, or are
+RuBEAM is under the MIT license (`LICENSE`). Some files are adapted from other projects, or are
 parts of them, changed to compile here. Those parts stay under their own licenses, below.
 
 ## Ruby on Rails
@@ -84,7 +84,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## erubi
 
-Used in: `shims/patches/erubi.rb`; `lib/corundum/views.ex` follows its scanner
+Used in: `shims/patches/erubi.rb`; `lib/rubeam/views.ex` follows its scanner
 
 ```
 copyright(c) 2006-2011 kuwata-lab.com all rights reserved.

@@ -1,5 +1,5 @@
-# `require "json"` for Corundum: the json gem's API on a native parser and
-# generator (Corundum::Native::JSON, OTP's :json). Output matches the gem.
+# `require "json"` for RuBEAM: the json gem's API on a native parser and
+# generator (RuBEAM::Native::JSON, OTP's :json). Output matches the gem.
 module JSON
   class JSONError < StandardError; end
   class ParserError < JSONError; end

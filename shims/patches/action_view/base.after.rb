@@ -12,10 +12,10 @@ end
 
 # A view is one object for the templates and helpers that render with it (an
 # `@title` set in a template is seen by its layout), as in Ruby.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionView
   class Base
-    include Corundum::Holder
+    include RuBEAM::Holder
   end
 end

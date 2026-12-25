@@ -1,5 +1,5 @@
 
-# corundum: locale/en.rb, compiled in (I18n would eval it)
+# rubeam: locale/en.rb, compiled in (I18n would eval it)
 I18n::Backend::Base.register_rb_translations(File.expand_path("locale/en.rb", __dir__),
 {
   en: {

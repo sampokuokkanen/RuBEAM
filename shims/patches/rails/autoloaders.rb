@@ -1,7 +1,7 @@
 # frozen_string_literal: true
-# Corundum: Rails' autoloaders without Zeitwerk. Zeitwerk loads a constant's
+# RuBEAM: Rails' autoloaders without Zeitwerk. Zeitwerk loads a constant's
 # file the first time the constant is read, by decorating Kernel#require and
-# registering Module#autoload: a program that grows at run time. Corundum
+# registering Module#autoload: a program that grows at run time. RuBEAM
 # compiles a closed program, so everything an app can reach is loaded already,
 # and "autoloading" and "eager loading" have nothing left to do. The loaders
 # keep their configuration (dirs, ignored paths, callbacks) so the
@@ -44,7 +44,7 @@ module Zeitwerk
     def on_setup(&block) = block.call
 
     def enable_reloading
-      raise NotImplementedError, "code reloading isn't supported under Corundum: the program is compiled; " \
+      raise NotImplementedError, "code reloading isn't supported under RuBEAM: the program is compiled; " \
         "set config.enable_reloading = false and restart to pick up changes"
     end
 

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: activesupport 8.1.4.1's descendants_tracker.rb (MIT). The class
+# RuBEAM: activesupport 8.1.4.1's descendants_tracker.rb (MIT). The class
 # hierarchy is closed and known at compile time, and nothing is reloaded, so
 # this is Class#subclasses / #descendants (computed from the program).
 module ActiveSupport

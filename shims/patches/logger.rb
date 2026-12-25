@@ -368,18 +368,18 @@ require_relative 'logger/errors'
 # {Time#strftime}[https://docs.ruby-lang.org/en/master/Time.html#method-i-strftime].
 #
 class Logger
-  # corundum: what the RCS-keyword computation gives (a class body has no locals)
+  # rubeam: what the RCS-keyword computation gives (a class body has no locals)
   ProgName = "logger.rb/v#{VERSION}"
 
   include Severity
 
   # Logging severity threshold (e.g. <tt>Logger::INFO</tt>).
-  # (Corundum: the override `with_level` sets is per thread (per Fiber in
+  # (RuBEAM: the override `with_level` sets is per thread (per Fiber in
   # Ruby), so it is kept in the process, under a key fixed when the logger was
   # made: on the logger it went to a copy, `ActiveRecord::Base.logger.with_level
   # { … }`, and the readers of the logger never saw it)
   def level
-    (@__corundum_override_key && Thread.current[@__corundum_override_key]) || @level
+    (@__rubeam_override_key && Thread.current[@__rubeam_override_key]) || @level
   end
 
   # Sets the log level; returns +severity+.
@@ -404,10 +404,10 @@ class Logger
   #     logger.debug { "Hello" }
   #   end
   def with_level(severity)
-    key = @__corundum_override_key
+    key = @__rubeam_override_key
     prev = level
     Thread.current[key] = Severity.coerce(severity)
-    # (Corundum: a level of this process's own; which subscribers hear an event
+    # (RuBEAM: a level of this process's own; which subscribers hear an event
     # isn't read from, or kept for, every process meanwhile: Native::Notify)
     __native__(:Notify, :local, :with_level, true)
     begin
@@ -607,7 +607,7 @@ class Logger
     self.formatter = formatter
     @logdev = nil
     @level_override = {}
-    @__corundum_override_key = :"logger_level_override_#{object_id}"
+    @__rubeam_override_key = :"logger_level_override_#{object_id}"
     if logdev && logdev != File::NULL
       @logdev = LogDevice.new(logdev, shift_age: shift_age,
         shift_size: shift_size,

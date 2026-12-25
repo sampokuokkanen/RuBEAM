@@ -10,7 +10,7 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 
 ## The rules
 
-| Ruby                                   | Corundum                                                       |
+| Ruby                                   | RuBEAM                                                       |
 |----------------------------------------|----------------------------------------------------------------|
 | `b << 3` mutates the object `a` and `b` share | rebinds `b` to a new array; `a` is untouched (value semantics) |
 | `h[:k] = v`, `s.upcase!`, `p.x = 1`    | copy-on-write + rebind the variable                            |
@@ -26,9 +26,9 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 | a method mutates an argument (`list << x`, `cb.match(e)`) | the parameter is **inout**: its final value comes back and the caller's variable is rebound |
 | `d = c; d.incr` changes `c` too        | `c` is untouched: no two variables share an object (the one place Ruby code behaves differently) |
 | `h[k] << x`, `@grid[i][j] = v`         | same as Ruby: `t = h[k]; t << x; h[k] = t`, rebinding each container in turn |
-| objects have identity                  | equality is structural; equal values are the same value (a bare `Object.new` sentinel is the exception: each is distinct) . A class's own `==`, `eql?` and `hash` are asked too, in arrays, hashes and sets as in Ruby (`[a] == [b]`, `include?`, `uniq`, `h[b]`), once the contents turn out to differ (`Corundum.Equal`); so an `==` that says no to an object with the same contents isn't heard there, just as Ruby doesn't ask it of the same object. `compare_by_identity` compares contents only |
+| objects have identity                  | equality is structural; equal values are the same value (a bare `Object.new` sentinel is the exception: each is distinct) . A class's own `==`, `eql?` and `hash` are asked too, in arrays, hashes and sets as in Ruby (`[a] == [b]`, `include?`, `uniq`, `h[b]`), once the contents turn out to differ (`RuBEAM.Equal`); so an `==` that says no to an object with the same contents isn't heard there, just as Ruby doesn't ask it of the same object. `compare_by_identity` compares contents only |
 | reopen a class                         | adds to it (methods, `include`s); a redefinition replaces the earlier method, in load order, and `alias_method` copies the one current at that point (ActiveSupport's `alias_method :x_without_y, :x` chains). All resolved at compile time |
-| redefine a basic operation of a core class (`Integer#+`, `String#==`, `Array#each`, `Hash#fetch`, `is_a?`), `equal?` in any class, or `==`, `!=`, `superclass` on a class (`def self.==`) | a `RuntimeError`, as in ZRuby: compiled code does these inline (list: `lib/corundum/sealed.ex`; `a.equal?(b)` is a match, 126 -> 7 ns). Any other core method can be redefined, and any class of the program's own can define them on its instances |
+| redefine a basic operation of a core class (`Integer#+`, `String#==`, `Array#each`, `Hash#fetch`, `is_a?`), `equal?` in any class, or `==`, `!=`, `superclass` on a class (`def self.==`) | a `RuntimeError`, as in ZRuby: compiled code does these inline (list: `lib/rubeam/sealed.ex`; `a.equal?(b)` is a match, 126 -> 7 ns). Any other core method can be redefined, and any class of the program's own can define them on its instances |
 | `private`, `protected`, `public_send`  | same as Ruby: a call with a receiver of a private method raises `NoMethodError` (or goes to `method_missing`), `self.x` is allowed, and `send` reaches everything. Which names are private somewhere is known when compiling, so only calls of those names are checked, and those by the receiver's class: any other call costs what it did |
 | redefine in `Object`, `Kernel` or `BasicObject` a method every object has (`nil?`, `inspect`, `dup`), or `<`, `<=`, `>`, `>=` in `Comparable` | a `RuntimeError`, as in ZRuby: core values would have it at some calls and not at others. Adding methods there is fine |
 | `$globals`                             | don't exist, except read-only `$stdout`/`$stderr`/`$stdin` (and `STDOUT`/`STDERR`/`STDIN`), `$0`/`$PROGRAM_NAME`, and `$LOAD_PATH`/`$:` (the `-I` directories; changing it changes nothing loaded, as every require was resolved at compile time) |
@@ -44,7 +44,7 @@ Locals can still be rebound in their own scope, so `while` loops with `i += 1` w
 ## Mutation: Swift-style value semantics
 
 Objects are values, but Ruby code that mutates them keeps working. A whole-program pass
-(`lib/corundum/mutation.ex`, shared by both backends) works out, per method name:
+(`lib/rubeam/mutation.ex`, shared by both backends) works out, per method name:
 
 - **mutating methods**: the method assigns ivars (`@hunk << e`, `@n += 1`, `@cache[k] ||= v`) or
   calls a mutating method on `self`. It returns `{value, new_self}`, and the call site rebinds
@@ -103,12 +103,12 @@ tag and cost 55 µs a page.
 
 Core methods given arguments they don't take raise CRuby's errors, after its conversions (`to_str`,
 `to_int`, …). `tool/core_args.rb` asks CRuby what each method takes and writes
-`lib/corundum/core_args.txt`, which is read only once a call has failed: requests take as long as
-before. A call that Ruby takes and Corundum doesn't yet says "Corundum doesn't have String#tr_s …".
+`lib/rubeam/core_args.txt`, which is read only once a call has failed: requests take as long as
+before. A call that Ruby takes and RuBEAM doesn't yet says "RuBEAM doesn't have String#tr_s …".
 
 ## Strings are UTF-8
 
-Corundum follows [ZRuby](https://github.com/tenderlove/zruby)'s rule: a string is UTF-8 or binary,
+RuBEAM follows [ZRuby](https://github.com/tenderlove/zruby)'s rule: a string is UTF-8 or binary,
 and nothing else. There is no per-string tag; `encoding` is `UTF-8` for valid UTF-8 and
 `BINARY (ASCII-8BIT)` otherwise. Other encodings exist only at the edges, through `encode`:
 
@@ -163,7 +163,7 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
 subject (≈500 with Unicode options); CRuby's whole `match?` takes ≈60. A regexp without groups,
 alternation or `\b` (literals, `.`, `\s\d\w\h` and their negations, bracket classes with ranges and
 `[:space:]`, `^ $ \A \z \Z`, greedy and lazy quantifiers, flags `i` and `m`) is compiled once into a
-list of items (`lib/corundum/regexp_simple.ex`) and matched by a backtracking loop over the binary.
+list of items (`lib/rubeam/regexp_simple.ex`) and matched by a backtracking loop over the binary.
 Start positions come from a loop over the bytes that tests the first item, and an `/i` literal
 (`/XMLHttpRequest/i`) compares 7 bytes at a time with the case bit masked. A match it can't decide as
 PCRE would (a non-ASCII subject under `/i`, which PCRE folds by Unicode's tables, or invalid UTF-8

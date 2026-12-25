@@ -1,4 +1,4 @@
-# `require "io/console/size"` for Corundum: io-console's fallback, which is
+# `require "io/console/size"` for RuBEAM: io-console's fallback, which is
 # all there is here (no terminal to ask). Action Dispatch's route inspector
 # sizes its table by it.
 class IO

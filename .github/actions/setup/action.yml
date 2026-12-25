@@ -1,4 +1,4 @@
-name: Set up Corundum
+name: Set up RuBEAM
 description: OTP, Elixir master at the pinned commit, Ruby and the test gems, and the built escript
 runs:
   using: composite
@@ -30,7 +30,7 @@ runs:
       with:
         ruby-version: ${{ env.RUBY_VERSION }}
         bundler-cache: true
-    # where Corundum looks for gems, and `ruby` outside bundler too
+    # where RuBEAM looks for gems, and `ruby` outside bundler too
     - shell: bash
       run: echo "GEM_PATH=$(bundle exec ruby -e 'print Gem.dir')" >> "$GITHUB_ENV"
 

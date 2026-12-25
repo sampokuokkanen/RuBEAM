@@ -1,13 +1,13 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder).
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder).
 #
 # The records in a transaction run their callbacks as it ends, each once
 # (see Transactions#with_transaction_returning_status).
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActiveRecord
   module ConnectionAdapters
     class TransactionState
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       # (a savepoint's records are settled with the transaction around it)
       def full_commit!
@@ -19,7 +19,7 @@ module ActiveRecord
     end
 
     class Transaction
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       def add_record(record, ensure_finalize = true)
         @records = (@records || []) + [record] if ensure_finalize
@@ -81,7 +81,7 @@ module ActiveRecord
     end
 
     class TransactionManager
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       # (no Thread#raise or Thread#kill here, so no interrupts to guard against)
       def within_new_transaction(isolation: nil, joinable: true)

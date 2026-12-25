@@ -1,4 +1,4 @@
-# Corundum: a logger is a value, and its tags belong to the one it was made as,
+# RuBEAM: a logger is a value, and its tags belong to the one it was made as,
 # in all its copies (a request has one, a block another). Rails finds them by the
 # formatter's object_id, which its copies here don't share and equal formatters
 # do, and changes the array it finds in place. So the tags are kept, for each

@@ -1,5 +1,5 @@
-# `require "date"` for Corundum (the date gem is a C extension). A Date is a
-# Julian Day Number; the calendar math is native (Corundum::Native::Time, OTP
+# `require "date"` for RuBEAM (the date gem is a C extension). A Date is a
+# Julian Day Number; the calendar math is native (RuBEAM::Native::Time, OTP
 # :calendar, proleptic Gregorian). DateTime adds a time of day and a UTC offset.
 require "time"
 

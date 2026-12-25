@@ -1,7 +1,7 @@
-# Corundum: an application's executor and reloader are subclasses of
+# RuBEAM: an application's executor and reloader are subclasses of
 # ActiveSupport::Executor and ::Reloader, made for each application with
 # `Class.new(…)` at run time, so the callbacks the app installs on them stay
-# its own. Corundum's classes are compiled, and a class made at run time has
+# its own. RuBEAM's classes are compiled, and a class made at run time has
 # no compiled methods or class-level state of its own. A process here runs one
 # application, so the subclasses are named and compiled; initialize is Rails'
 # with those two lines changed. A second application in the same process
@@ -42,11 +42,11 @@ module Rails
       @revision          = nil
       @revision_initialized = false
 
-      if Executor.instance_variable_get(:@__corundum_app)
-        raise NotImplementedError, "a second Rails application in one process isn't supported under Corundum: " \
+      if Executor.instance_variable_get(:@__rubeam_app)
+        raise NotImplementedError, "a second Rails application in one process isn't supported under RuBEAM: " \
           "its executor and reloader would be the first one's (Rails::Application::Executor, ::Reloader)"
       end
-      Executor.instance_variable_set(:@__corundum_app, true)
+      Executor.instance_variable_set(:@__rubeam_app, true)
 
       @executor          = Executor
       @reloader          = Reloader
@@ -61,7 +61,7 @@ module Rails
   end
 end
 
-# Corundum: once initialized, the application (a holder, see
+# RuBEAM: once initialized, the application (a holder, see
 # rails/railtie.after.rb) and every holder it reaches are published, so the
 # processes that serve requests read the state the initializers built.
 module Rails

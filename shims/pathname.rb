@@ -1,4 +1,4 @@
-# `require "pathname"` for Corundum: path arithmetic on strings, and the file
+# `require "pathname"` for RuBEAM: path arithmetic on strings, and the file
 # system through File and Dir (Rails::Paths asks `exist?`, `glob`, `realpath`).
 class Pathname
   attr_reader :path

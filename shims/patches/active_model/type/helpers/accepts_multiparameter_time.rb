@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: `include AcceptsMultiparameterTime.new(defaults: …)` (a Module
+# RuBEAM: `include AcceptsMultiparameterTime.new(defaults: …)` (a Module
 # subclass instance built at boot) is a plain module here; each including type
 # gives its defaults with `multiparameter_defaults` (see the type patches).
 module ActiveModel

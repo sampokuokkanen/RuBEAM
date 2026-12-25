@@ -1,5 +1,5 @@
 
-# Corundum: which route a node belongs to, and a parameter's requirement, were
+# RuBEAM: which route a node belongs to, and a parameter's requirement, were
 # for the automaton.
 module ActionDispatch
   module Journey

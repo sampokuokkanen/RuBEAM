@@ -1,4 +1,4 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # select list is worked out by a lambda, after the joins.
 #
 # And the records of a joined result are built from the leaves up. Rails goes
@@ -6,12 +6,12 @@
 # here, so what its parent holds has to be complete. Each parent's rows are
 # known first (group_by), then its children are built from theirs. As in Rails,
 # a child that several parents share is built once, from all of its rows.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActiveRecord
   module Associations
     class JoinDependency
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       # (Rails fills the Hash it has just put in another one)
       def self.make_tree(associations) = walk_tree(associations, {})

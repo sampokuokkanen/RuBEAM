@@ -1,5 +1,5 @@
 require "active_record"
-DB = File.join(ENV["TMPDIR"] || "/tmp", "corundum_pool_test.sqlite3")
+DB = File.join(ENV["TMPDIR"] || "/tmp", "rubeam_pool_test.sqlite3")
 [DB, DB + "-wal", DB + "-shm"].each { |f| File.delete(f) if File.exist?(f) }
 ActiveRecord::Base.establish_connection(adapter: "sqlite3", database: DB, pool: 2, checkout_timeout: 0.3)
 ActiveRecord::Schema.verbose = false

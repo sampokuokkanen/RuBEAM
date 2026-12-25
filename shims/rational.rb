@@ -1,4 +1,4 @@
-# Rational (core), for Corundum: an exact fraction kept in lowest terms with
+# Rational (core), for RuBEAM: an exact fraction kept in lowest terms with
 # a positive denominator. Plain Ruby on Integer arithmetic; Integer and Float
 # operands meet it through coerce, as in CRuby.
 class Rational < Numeric

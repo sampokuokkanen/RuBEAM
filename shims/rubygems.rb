@@ -1,4 +1,4 @@
-# Gem::Version for Corundum: libraries compare versions with it as they load.
+# Gem::Version for RuBEAM: libraries compare versions with it as they load.
 module Gem
   # no gem directories: programs are compiled from their load path
   def self.path = []

@@ -1,0 +1,238 @@
+defmodule RuBEAM.CLI do
+  @moduledoc """
+  rubeam [--interp | --show-elixir] FILE.rb
+  rubeam [--interp | --show-elixir] -e 'code'
+  rubeam serve [config.ru] [-p PORT] [-o HOST]
+
+  `serve` runs a Rack app (config.ru, default ./config.ru) on RuBEAM's OTP
+  HTTP server.
+
+  Programs are compiled to BEAM bytecode by default. Programs using constructs the
+  compiler doesn't support yet fall back to the interpreter (with a notice when
+  RUBEAM_VERBOSE is set).
+  """
+  alias RuBEAM.{Compiler, Interpreter, Parser, RubyError}
+
+  def main(argv) do
+    # (the escript starts no application of its own, mix.exs: Elixir's Logger
+    # formats what libraries log, the rest start where they're used, the server
+    # its own, the pool db_connection)
+    {:ok, _} = Application.ensure_all_started(:logger)
+    # the command line uses the compile cache (RuBEAM.Cache); library callers
+    # (tests) compile every time unless they ask for it
+    {opts, rest} = flags(argv, %{mode: :auto, show: false, load_path: [], cache: RuBEAM.Cache.enabled?()})
+
+    status =
+      case rest do
+        ["serve" | args] -> serve(args, opts)
+        ["-e", code | _] -> run_source(code, "-e", opts)
+        [path | _] -> run_file(path, opts)
+        _ -> (IO.puts(:stderr, "usage: rubeam [--interp|--show-elixir] FILE.rb | -e CODE"); 2)
+      end
+
+    if status != 0, do: System.halt(status)
+  end
+
+  defp flags(["--interp" | rest], o), do: flags(rest, %{o | mode: :interp})
+  defp flags(["--compile" | rest], o), do: flags(rest, %{o | mode: :compile})
+  defp flags(["--show-elixir" | rest], o), do: flags(rest, %{o | show: true})
+  defp flags(["--views", dir | rest], o), do: flags(rest, Map.update(o, :views, [dir], &(&1 ++ [dir])))
+  defp flags(["-I", dir | rest], o), do: flags(rest, %{o | load_path: o.load_path ++ [dir]})
+  defp flags(["-I" <> dir | rest], o) when dir != "", do: flags(rest, %{o | load_path: o.load_path ++ [dir]})
+  defp flags(rest, o), do: {o, rest}
+
+  @doc """
+  `rubeam serve config.ru`: the rackup file becomes the block of a
+  Rack::Builder, at compile time (no eval), and the app runs on
+  RuBEAM::Server. Line numbers in config.ru are unchanged.
+  """
+  def serve(args, opts) do
+    {port, host, rest} = serve_flags(args, "9292", "0.0.0.0", [])
+    path = List.first(rest) || "config.ru"
+
+    case File.read(path) do
+      {:ok, src} ->
+        code =
+          ~s(require "rack"; require "rubeam/server"; ::RuBEAM::Server.run\(::Rack::Builder.new do; ) <>
+            src <> ~s(\nend.to_app, Port: #{String.to_integer(port)}, Host: #{inspect(host)}\))
+
+        run_source(code, path, opts)
+
+      {:error, _} ->
+        IO.puts(:stderr, "rubeam serve: no #{path}")
+        2
+    end
+  end
+
+  defp serve_flags([f, p | rest], _port, host, acc) when f in ["-p", "--port"], do: serve_flags(rest, p, host, acc)
+  defp serve_flags([f, h | rest], port, _host, acc) when f in ["-o", "--host"], do: serve_flags(rest, port, h, acc)
+  defp serve_flags([x | rest], port, host, acc), do: serve_flags(rest, port, host, acc ++ [x])
+  defp serve_flags([], port, host, acc), do: {port, host, acc}
+
+  def run_file(path, opts \\ %{}) do
+    views = RuBEAM.Views.dirs(path, opts)
+
+    run(fn -> Process.put(:rubeam_views, views); path |> Parser.parse_file!() |> RuBEAM.Loader.expand(path, Map.get(opts, :load_path, [])) end, path,
+      cache_opts(opts, {:file, Path.expand(path)}, views))
+  end
+
+  def run_source(code, label \\ "-e", opts \\ %{}) do
+    base = Path.expand(label)
+    views = RuBEAM.Views.dirs(base, opts)
+
+    run(fn -> Process.put(:rubeam_views, views); code |> Parser.parse_string!(label) |> RuBEAM.Loader.expand(base, Map.get(opts, :load_path, [])) end, label,
+      cache_opts(opts, {:src, base, code}, views))
+  end
+
+  # compiled runs only (--interp and --show-elixir need the source)
+  # (the view directories and their templates' names are part of the key: a
+  # template added or removed compiles again; edits are seen as a file's are)
+  defp cache_opts(opts, entry, views) do
+    key_entry = if views == [], do: entry, else: {entry, views, Enum.map(RuBEAM.Views.templates(views), &elem(&1, 0))}
+
+    if Map.get(opts, :cache) && Map.get(opts, :mode, :auto) != :interp && !Map.get(opts, :show),
+      do: Map.merge(opts, %{cache_key: RuBEAM.Cache.key(key_entry, Map.get(opts, :load_path, [])), cache_entry: entry}),
+      else: opts
+  end
+
+  defp run(parse, label, opts) do
+    mode = Map.get(opts, :mode, :auto)
+    # $0: the script being run
+    :persistent_term.put(:rubeam_program_name, label)
+    RuBEAM.Fresh.reset()
+
+    try do
+      cached = opts[:cache_key] && RuBEAM.Timing.phase("load cached", fn -> RuBEAM.Cache.load(opts[:cache_key]) end)
+
+      case cached do
+        {:ok, main} ->
+          run_main(main, opts)
+
+        _ ->
+          ast = RuBEAM.Timing.phase("parse + load + lower", parse)
+
+          case mode do
+            :interp -> Interpreter.run(ast)
+            _ -> compiled(ast, label, opts)
+          end
+      end
+
+      0
+    rescue
+      e in Parser.SyntaxError ->
+        IO.puts(:stderr, e.message)
+        1
+
+      e in RuBEAM.Loader.Error ->
+        IO.puts(:stderr, e.message)
+        1
+
+      e in Compiler.Unsupported ->
+        IO.puts(:stderr, "#{label}: cannot compile: #{RuBEAM.Loader.locate_lines(e.message)}")
+        1
+
+      e ->
+        exc = Interpreter.to_exception(e)
+        line = error_line(__STACKTRACE__, label)
+        IO.puts(:stderr, "#{RuBEAM.Loader.location(label, line)}: #{exc.ivars[:"@message"]} (#{exc.class})")
+
+        if System.get_env("RUBEAM_DEBUG") && (System.get_env("RUBEAM_DEBUG") == "all" or not is_struct(e, RubyError)),
+          do: IO.puts(:stderr, Exception.format(:error, e, __STACKTRACE__))
+
+        1
+    catch
+      :throw, {:rubeam_exit, code} ->
+        code
+
+      :throw, {:rubeam_break, _, _, _} ->
+        IO.puts(:stderr, "#{label}: break from proc-closure (LocalJumpError)")
+        1
+
+      :throw, {:rubeam_next, _, _} ->
+        IO.puts(:stderr, "#{label}: next used outside of a block or loop (SyntaxError)")
+        1
+    end
+  end
+
+  defp compiled(ast, label, opts) do
+    collect? = Compiler.collect?()
+
+    case try_compile(ast, label, opts) do
+      # (what doesn't compile was left out: it's neither run nor kept)
+      {:ok, _} when collect? ->
+        IO.puts(:stderr, "#{label}: not run: RUBEAM_DEBUG_MISSING lists what's missing")
+        throw({:rubeam_exit, 1})
+
+      {:ok, main} ->
+        if opts[:cache_key], do: RuBEAM.Cache.store(opts[:cache_key], main, opts[:cache_entry]), else: Process.delete(:rubeam_beams)
+        run_main(main, opts)
+
+      {:fallback, reason} ->
+        if Map.get(opts, :mode) == :compile, do: raise(Compiler.Unsupported, message: reason)
+
+        if System.get_env("RUBEAM_VERBOSE"),
+          do: IO.puts(:stderr, "rubeam: interpreting (compiler: #{RuBEAM.Loader.locate_lines(reason)})")
+
+        Interpreter.run(ast)
+    end
+  end
+
+  # what the boot compiled (module_eval) joins the cache entry, even when the
+  # run then fails
+  defp run_main(main, opts) do
+    # (8 MB to start with: a big program spent half its time collecting garbage
+    # from a heap that kept being shrunk to fit)
+    Process.flag(:min_heap_size, 1_000_000)
+    # $LOAD_PATH: what the program was compiled with
+    :persistent_term.put(:rubeam_load_path, Enum.map(Map.get(opts, :load_path, []), &Path.expand/1))
+    # (which program RuBEAM.Cache.compiled adds to)
+    :persistent_term.put(:rubeam_cached_main, opts[:cache_key] && main)
+    # (what compiling needed isn't kept while the program runs)
+    :erlang.garbage_collect()
+    RuBEAM.Timing.memory("loaded")
+    RuBEAM.Timing.phase("run", fn -> RuBEAM.Timing.profile(fn -> main.run() end) end)
+  after
+    RuBEAM.Timing.memory("done")
+    if opts[:cache_key], do: (RuBEAM.Cache.store_evals(main); RuBEAM.Cache.done(main))
+  end
+
+  defp try_compile(ast, label, opts) do
+    main = opts[:cache_key] && RuBEAM.Cache.main_module(opts[:cache_key])
+    {main, quoted, diags} = Compiler.compile!(ast, label, main, opts[:show] == true)
+
+    if opts[:show], do: IO.puts(:stderr, show(quoted))
+
+    # Elixir's type checker also flags dead branches of generated code (fallback
+    # paths, fast paths), so these are opt-in; signatures are checked at runtime.
+    for d <- diags,
+        System.get_env("RUBEAM_TYPE_WARNINGS"),
+        d.severity == :warning,
+        String.contains?(d.message, ["incompatible", "will never", "always"]) do
+      IO.puts(:stderr, "#{label}: type warning: #{String.split(d.message, "\n") |> hd()}")
+    end
+
+    {:ok, main}
+  rescue
+    e in Compiler.Unsupported -> {:fallback, e.message}
+  end
+
+  # Operator methods (`rb_+`) print as invalid source, which the formatter rejects.
+  defp show(quoted) do
+    src = Macro.to_string(quoted)
+
+    try do
+      src |> Code.format_string!() |> IO.iodata_to_binary()
+    rescue
+      _ -> src
+    end
+  end
+
+  # Line of the innermost compiled-program frame, else the interpreter's last line.
+  defp error_line(stack, label) do
+    Process.delete(:rubeam_err_line) ||
+      Enum.find_value(stack, fn
+      {_m, _f, _a, info} -> if to_string(info[:file]) == label, do: info[:line]
+      _ -> nil
+    end) || Process.get(:rubeam_line, "?")
+  end
+end

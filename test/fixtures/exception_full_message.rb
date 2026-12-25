@@ -1,5 +1,5 @@
 # Exception#full_message and #detailed_message. (Without a backtrace CRuby names the
-# line that asks, and Corundum the script: `at` leaves that out.)
+# line that asks, and RuBEAM the script: `at` leaves that out.)
 def at(s) = s.sub(/\A[^:]*(:\d+:in '[^']*')?: /, "")
 p ArgumentError.new("").detailed_message, ArgumentError.new("").detailed_message(highlight: true), RuntimeError.new("").detailed_message(highlight: true)
 p ArgumentError.new(nil).detailed_message, ArgumentError.new.detailed_message, RuntimeError.new("a\n\nb\n").detailed_message(highlight: true), RuntimeError.new("a\n\nb\n").detailed_message

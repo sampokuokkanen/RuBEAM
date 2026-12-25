@@ -7,7 +7,7 @@ module Rails
   class Railtie; end
 end
 
-# (the schema cache: Corundum compiles the models' attribute readers from it,
+# (the schema cache: RuBEAM compiles the models' attribute readers from it,
 # and Rails reads the tables' columns from it. DUMP_SCHEMA=1 writes it anew;
 # NO_SCHEMA_CACHE=1 leaves Rails to ask the database, for a build that can't
 # read it)

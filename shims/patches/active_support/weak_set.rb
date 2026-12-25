@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: ActiveSupport::WeakSet as a plain set. Values have no identity to
+# RuBEAM: ActiveSupport::WeakSet as a plain set. Values have no identity to
 # hold weakly; the members (connection pools) live as long as the program.
 require "set"
 

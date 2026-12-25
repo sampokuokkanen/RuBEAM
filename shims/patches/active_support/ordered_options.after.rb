@@ -1,4 +1,4 @@
-# Corundum: a class's options (AbstractController::Base.inherited) are an
+# RuBEAM: a class's options (AbstractController::Base.inherited) are an
 # InheritableOptions over its superclass's. In Ruby @parent is that object, so
 # a setting made on the superclass later (`ActionController::Base.logger = l`
 # after the app's controllers loaded) is seen by every subclass. Here @parent
@@ -23,23 +23,23 @@ module ActiveSupport
     end
 
     def to_h
-      __corundum_parent.to_h.merge(self)
+      __rubeam_parent.to_h.merge(self)
     end
 
     def key?(key)
-      super || __corundum_parent.key?(key)
+      super || __rubeam_parent.key?(key)
     end
 
     def keys
-      __corundum_parent.keys | super
+      __rubeam_parent.keys | super
     end
 
     def overridden?(key)
-      parent = __corundum_parent
+      parent = __rubeam_parent
       !!(parent && parent.key?(key) && own_key?(key.to_sym))
     end
 
-    def __corundum_parent
+    def __rubeam_parent
       @__owner ? @__owner.config : @parent
     end
   end

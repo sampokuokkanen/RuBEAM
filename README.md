@@ -1,9 +1,8 @@
-# Corundum
+# Ruby on BEAM
 
-[![CI](https://github.com/sampokuokkanen/corundum/actions/workflows/ci.yml/badge.svg)](https://github.com/sampokuokkanen/corundum/actions/workflows/ci.yml)
+[![CI](https://github.com/sampokuokkanen/RuBEAM/actions/workflows/ci.yml/badge.svg)](https://github.com/sampokuokkanen/RuBEAM/actions/workflows/ci.yml)
 
-Ruby syntax, immutable semantics, compiled to the BEAM.
-(Ruby is a variety of corundum: same crystal, different character.)
+RuBEAM (Ruby on BEAM): Ruby syntax, immutable semantics, compiled to the BEAM.
 
 ```ruby
 a = [1]
@@ -12,7 +11,7 @@ b << 2
 p a   # => [1]
 ```
 
-Corundum is written in Elixir. It parses Ruby itself, turns it into Elixir code and compiles that to
+RuBEAM is written in Elixir. It parses Ruby itself, turns it into Elixir code and compiles that to
 BEAM modules. No Ruby is needed to run it. The goal is to run Rails master, unmodified, as fast as
 possible.
 
@@ -23,10 +22,10 @@ versions, and what Rails needs.
 
 ```sh
 mix deps.get && mix escript.build
-./corundum examples/value_semantics.rb
-./corundum -e 'puts "hello"'
-./corundum serve config.ru                    # a Rack app, on port 9292
-./corundum --show-elixir bench/fib_typed.rb   # the generated Elixir
+./rubeam examples/value_semantics.rb
+./rubeam -e 'puts "hello"'
+./rubeam serve config.ru                    # a Rack app, on port 9292
+./rubeam --show-elixir bench/fib_typed.rb   # the generated Elixir
 ```
 
 The first run of a Rails program compiles for a minute or two. Later runs come from a cache and load
@@ -37,7 +36,7 @@ in about a second.
 **Two variables never share an object.** Everything is a value, as in Swift. Most Ruby code doesn't
 notice, because a change goes back to the variable it was made through:
 
-| Ruby | Corundum |
+| Ruby | RuBEAM |
 |---|---|
 | `b = a; b << 3` | `b` changes, `a` doesn't |
 | `h[:k] = v`, `s.upcase!`, `p.x = 1` | copies, then rebinds the variable |
@@ -50,7 +49,7 @@ notice, because a change goes back to the variable it was made through:
 | redefining `Integer#+` and other basic core methods | raises |
 
 Objects that must be shared, such as a database connection, a request or a record, opt in with
-`include Corundum::Holder`.
+`include RuBEAM::Holder`.
 
 What can't work under these rules should raise and say what to do instead. The cases known to differ
 silently are listed in [Not yet](docs/limits.md). [What Ruby means here](docs/semantics.md) has every
@@ -73,7 +72,7 @@ CRuby's.
 | **Action Cable** | over WebSockets, a BEAM process for each: 3-6 times Puma's broadcasts (one process of each) |
 | **Railties** | `initialize!`, the middleware stack, the logger |
 
-[Rails on Corundum](docs/rails.md) says how each part works. Rack, Loofah and other pure-Ruby gems run
+[Rails on RuBEAM](docs/rails.md) says how each part works. Rack, Loofah and other pure-Ruby gems run
 unmodified. Gems with C extensions, such as Nokogiri, are [replaced by shims](docs/gems.md).
 
 ## Speed
@@ -81,7 +80,7 @@ unmodified. Gems with C extensions, such as Nokogiri, are [replaced by shims](do
 A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple M1 Pro in December
 2026. Puma and Falcon run CRuby 4.0 with YJIT in 8 processes:
 
-| requests/s | Corundum | Puma | Falcon |
+| requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
 | a list of 10 posts, 32 connections | 8,800 | 12,500 | 13,300 |
 | one post, 32 connections | 10,500 | 14,700 | 16,100 |
@@ -99,11 +98,11 @@ what each optimization gained.
 - [Setting up and testing](docs/setup.md)
 - [What Ruby means here](docs/semantics.md): the rules, mutation, strings, regexps
 - [How the compiler works](docs/compiler.md): types, modules, the cache, where things are
-- [Rails on Corundum](docs/rails.md)
+- [Rails on RuBEAM](docs/rails.md)
 - [Rack, gems and native shims](docs/gems.md)
 - [Performance](docs/performance.md)
 - [Not yet](docs/limits.md): what's missing or differs from CRuby
-- [AGENTS.md](AGENTS.md): working on Corundum: commands, debugging, measuring
+- [AGENTS.md](AGENTS.md): working on RuBEAM: commands, debugging, measuring
 
 ## License
 

@@ -16,7 +16,7 @@ ActiveJob::Base.queue_adapter = :inline
 ActiveStorage.logger = Logger.new(nil)
 ActiveStorage.verifier = ActiveSupport::MessageVerifier.new("secret")
 ActiveStorage.analyze = :lazily
-GlobalID.app = "corundum"
+GlobalID.app = "rubeam"
 SignedGlobalID.verifier = ActiveSupport::MessageVerifier.new("gid")
 ActiveRecord::Base.include GlobalID::Identification
 ActiveRecord::Base.include ActiveStorage::Attached::Model

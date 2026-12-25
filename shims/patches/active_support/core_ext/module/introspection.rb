@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: activesupport 8.1.4.1's core_ext/module/introspection.rb (MIT),
+# RuBEAM: activesupport 8.1.4.1's core_ext/module/introspection.rb (MIT),
 # without the per-class @parent_name cache (classes carry no state) and the
 # `$`` match global (no globals): the parent name is everything before the
 # last "::".

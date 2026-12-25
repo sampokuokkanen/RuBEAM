@@ -1,4 +1,4 @@
-# Corundum: Rails prepends this module to Rack's parser at boot, from an
+# RuBEAM: Rails prepends this module to Rack's parser at boot, from an
 # initializer, unless `config.action_dispatch.allow_rack_multipart_encoding`;
 # a class's ancestors are fixed when the program is compiled. So it is
 # prepended here, and does what Rails' does only once `apply` has run.

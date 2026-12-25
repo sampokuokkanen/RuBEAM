@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# corundum: the state lives in the process dictionary (Thread.current[…] is
+# rubeam: the state lives in the process dictionary (Thread.current[…] is
 # per process, and a request runs in its own process), not on a Thread or
 # Fiber object
 module ActiveSupport
@@ -16,7 +16,7 @@ module ActiveSupport
 
     def self.scope = Thread
 
-    # (each key its own entry, Corundum::Native::ExecutionState: one Hash
+    # (each key its own entry, RuBEAM::Native::ExecutionState: one Hash
     # rebuilt and stored back on every write cost a few calls a read)
     def self.[](key) = __native__(:ExecutionState, :get, key)
     def self.[]=(key, value) = __native__(:ExecutionState, :put, key, value)

@@ -1,4 +1,4 @@
-# ActiveSupport's JSON of plain values (Corundum encodes them natively) and of others
+# ActiveSupport's JSON of plain values (RuBEAM encodes them natively) and of others
 require "active_support"
 require "active_support/json"
 require "active_support/core_ext/string/output_safety"

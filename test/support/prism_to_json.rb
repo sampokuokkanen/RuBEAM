@@ -1,4 +1,4 @@
-# Test-only: dumps Prism's AST in the same shape Corundum.Parser produces.
+# Test-only: dumps Prism's AST in the same shape RuBEAM.Parser produces.
 require "prism"
 require "json"
 

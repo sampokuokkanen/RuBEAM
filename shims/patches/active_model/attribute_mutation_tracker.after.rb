@@ -1,4 +1,4 @@
-# Corundum: only the attributes that may have changed are asked (see
+# RuBEAM: only the attributes that may have changed are asked (see
 # attribute_set.after.rb)
 module ActiveModel
   class AttributeMutationTracker

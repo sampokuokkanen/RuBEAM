@@ -1,4 +1,4 @@
-# Corundum patch of crass/parser.rb (crass 1.0.8): each `input.collect do ... end`
+# RuBEAM patch of crass/parser.rb (crass 1.0.8): each `input.collect do ... end`
 # (a block that advances `input` and fills captured hashes, relying on aliasing)
 # is inlined as `start = input.pos; ...; input.tokens[start...input.pos]`.
 # Generated mechanically from the gem's source; otherwise unchanged.

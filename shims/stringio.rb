@@ -1,5 +1,5 @@
-# `require "stringio"` for Corundum: an in-memory IO over a string. Reads and
-# writes advance the position; like any Corundum object it's a value, so a
+# `require "stringio"` for RuBEAM: an in-memory IO over a string. Reads and
+# writes advance the position; like any RuBEAM object it's a value, so a
 # method that reads from or writes to a StringIO passed to it hands the
 # advanced one back (inout).
 class StringIO

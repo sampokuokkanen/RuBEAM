@@ -1,11 +1,11 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): its
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): its
 # subscriptions and channels hold the connection, and change it.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionCable
   module Connection
     class Base
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end

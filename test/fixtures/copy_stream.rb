@@ -1,6 +1,6 @@
 require "stringio"
 require "pathname"
-dir = "/tmp/corundum_copy_stream_#{Process.pid}"
+dir = "/tmp/rubeam_copy_stream_#{Process.pid}"
 Dir.mkdir(dir)
 path = File.join(dir, "a.txt")
 io = StringIO.new("hello, world")

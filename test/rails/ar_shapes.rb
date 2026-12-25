@@ -1,4 +1,4 @@
-# Queries of the same shape with other values, run twice and more (Corundum keeps
+# Queries of the same shape with other values, run twice and more (RuBEAM keeps
 # their SQL by shape), and shapes that look alike but aren't
 require "active_record"
 

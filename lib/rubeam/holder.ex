@@ -1,0 +1,313 @@
+defmodule RuBEAM.Holder do
+  require RuBEAM.PD, as: PD
+  @moduledoc """
+  Objects whose state lives outside the value: an internal tool for shims and
+  patches, not a language feature. A class that includes `RuBEAM::Holder`
+  (shims/rubeam/holder.rb) keeps its instance variables in the process
+  dictionary; the object itself is a small handle, so every copy of it sees the
+  same state.
+
+  It is for the few library objects that are identities, not values: a database
+  connection, its transactions. The model is Ecto's: DBConnection gives a
+  process a `pool_ref`, keeps the connection's state in a table behind it, and
+  each operation reads the state there and writes it back. As there, the state
+  belongs to one process at a time; `give/1` and `take/1` move it when a
+  connection goes to or from its pool.
+
+  Only programs with such a class have holder-aware instance variable code
+  (`mode/1`); in the others nothing changes.
+  """
+  alias RuBEAM.Obj
+
+  @doc "The ivars map of a new holder-backed object."
+  def new(ivars \\ %{}) do
+    id = make_ref()
+    PD.put({:rubeam_holder, id}, ivars)
+    %{__holder__: id}
+  end
+
+  def state(%{__holder__: id}), do: state_of(id)
+  def state(ivars), do: ivars
+
+  @doc "An ivar the object's own map doesn't have: in its holder, or nil."
+  # (the dictionary read here, not through state_of: every holder ivar read of
+  # compiled code comes here, a few hundred a request; ~34 -> 32 ns. Inlined
+  # into the compiled read instead it was 30 ns, with 1.6% more code and no
+  # request measurably faster)
+  def miss(%{__holder__: id}, key) do
+    case :erlang.get({:rubeam_holder, id}) do
+      %{^key => v} -> v
+      x when x in [:undefined, nil] -> shared_miss(id, key)
+      _ -> nil
+    end
+  end
+
+  def miss(_, _), do: nil
+
+  # (state published for every process, Holder.publish: this one has no copy)
+  defp shared_miss(id, key) do
+    case :persistent_term.get({:rubeam_holder, id}, %{}) do
+      %{^key => v} -> v
+      _ -> nil
+    end
+  end
+
+  def get(ivars, key), do: Map.get(state(ivars), key)
+  def key?(ivars, key), do: is_map_key(state(ivars), key)
+
+  # (most writes put back what was there: a call that may have changed the ivar)
+  def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
+    case state_of(id) do
+      %{^key => ^v} -> o
+      st -> (PD.put({:rubeam_holder, id}, Map.put(st, key, v)); o)
+    end
+  end
+
+  def put(%Obj{ivars: iv} = o, key, v) do
+    case iv do
+      %{^key => ^v} -> o
+      _ -> %{o | ivars: Map.put(iv, key, v)}
+    end
+  end
+
+  @doc "put/3 of several ivars ([{key, value}], later ones win): one write"
+  def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
+    PD.put({:rubeam_holder, id}, :maps.merge(state_of(id), :maps.from_list(kvs)))
+    o
+  end
+
+  def put_many(%Obj{ivars: iv} = o, kvs), do: %{o | ivars: :maps.merge(iv, :maps.from_list(kvs))}
+
+  def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
+    k = {:rubeam_holder, id}
+    PD.put(k, Map.delete(state_of(id), key))
+    o
+  end
+
+  def drop(%Obj{ivars: iv} = o, key), do: %{o | ivars: Map.delete(iv, key)}
+
+  def merge(%{__holder__: id} = iv, new) do
+    k = {:rubeam_holder, id}
+    PD.put(k, Map.merge(state_of(id), new))
+    iv
+  end
+
+  def merge(iv, new), do: Map.merge(iv, new)
+
+  def holder?(%Obj{ivars: %{__holder__: _}}), do: true
+  def holder?(_), do: false
+
+  def dup(%Obj{ivars: %{__holder__: _} = iv} = o), do: %{o | ivars: new(state(iv))}
+
+  @doc "Forget an object's state (its handles read as empty)."
+  def release(%Obj{ivars: %{__holder__: id}}), do: (PD.delete({:rubeam_holder, id}); nil)
+  def release(_), do: nil
+
+  defp state_of(id) do
+    case PD.get({:rubeam_holder, id}) do
+      nil -> :persistent_term.get({:rubeam_holder, id}, %{})
+      st -> st
+    end
+  end
+
+  @doc """
+  Make an object's state (and that of every holder reachable from it) readable
+  in every process: for what's set up at boot and then only read, like a route
+  set. A process that changes it changes its own copy.
+  """
+  def publish(v) do
+    RuBEAM.Native.SharedMap.share(v)
+
+    for {id, st} <- collect(v, %{}) do
+      :persistent_term.put({:rubeam_holder, id}, st)
+      PD.delete({:rubeam_holder, id})
+    end
+
+    RuBEAM.Native.Notify.bump()
+
+    v
+  end
+
+  # --- moving between processes -------------------------------------------
+  # A connection's state is big (types, schema, configuration) and goes to the
+  # pool and back for every request, nearly all of it unchanged. So the first
+  # time it's given back it is published as the base, read by every process
+  # without copying, and from then on only what differs from the base travels.
+  # When the difference has grown (statements prepared since), it becomes part
+  # of a new base: rarely, as replacing one makes the VM scan every process.
+  @rebase_words 20_000
+
+  @doc """
+  Take the state of v (and of every holder reachable from it) out of this
+  process, for another one to `take/1`.
+  """
+  def give(%Obj{ivars: %{__holder__: root}} = v) do
+    case PD.delete({:rubeam_held, root}) do
+      nil ->
+        publish_base(v, root, @rebase_words)
+        {v, %{}}
+
+      {ids, limit} = held ->
+        delta = changes(ids)
+
+        if map_size(delta) > 0 and :erts_debug.flat_size(delta) > limit do
+          publish_base(v, root, limit * 2)
+          {v, %{}}
+        else
+          RuBEAM.Native.SharedMap.share(delta)
+          forget(held, delta)
+          {v, delta}
+        end
+    end
+  end
+
+  @doc "Install what `give/1` returned in this process."
+  def take({%Obj{ivars: %{__holder__: root}} = v, delta}) do
+    PD.put({:rubeam_held, root}, :persistent_term.get({:rubeam_base, root}))
+
+    for {id, {changed, dropped}} <- delta do
+      st = :persistent_term.get({:rubeam_holder, id}, %{}) |> Map.merge(changed) |> Map.drop(dropped)
+      PD.put({:rubeam_holder, id}, st)
+    end
+
+    v
+  end
+
+  @doc "Remove v's state from this process for good (a connection that's closed)."
+  def drop_held(%Obj{ivars: %{__holder__: root}} = v) do
+    case PD.delete({:rubeam_held, root}) do
+      nil -> for {id, _} <- collect(v, %{}), do: PD.delete({:rubeam_holder, id})
+      {ids, _} = held -> forget(held, changes(ids)); erase_base(v)
+    end
+
+    nil
+  end
+
+  @doc "Remove the base of a connection that's gone."
+  def erase_base(%Obj{ivars: %{__holder__: root}}) do
+    with {ids, _} <- :persistent_term.get({:rubeam_base, root}, nil) do
+      :persistent_term.erase({:rubeam_base, root})
+      for id <- ids, do: :persistent_term.erase({:rubeam_holder, id})
+    end
+
+    nil
+  end
+
+  defp publish_base(v, root, limit) do
+    RuBEAM.Native.SharedMap.share(v)
+    old = case :persistent_term.get({:rubeam_base, root}, nil) do
+      {ids, _} -> ids
+      nil -> []
+    end
+
+    # (a holder another owner published, like a route set, stays its own)
+    own = for {id, st} <- collect(v, %{}), id in old or PD.get({:rubeam_holder, id}) != nil, do: {id, st}
+
+    for {id, st} <- own do
+      :persistent_term.put({:rubeam_holder, id}, st)
+      PD.delete({:rubeam_holder, id})
+    end
+
+    RuBEAM.Native.Notify.bump()
+
+    ids = Enum.map(own, &elem(&1, 0))
+    for id <- old -- ids, do: :persistent_term.erase({:rubeam_holder, id})
+    :persistent_term.put({:rubeam_base, root}, {ids, limit})
+  end
+
+  defp forget({ids, _}, delta) do
+    for id <- ids, do: PD.delete({:rubeam_holder, id})
+    for {id, _} <- delta, do: PD.delete({:rubeam_holder, id})
+  end
+
+  # id => {instance variables set since the base, those removed}
+  defp changes(ids), do: Enum.reduce(ids, %{}, &changed/2)
+
+  defp changed(id, delta) do
+    with false <- is_map_key(delta, id), st when st != nil <- PD.get({:rubeam_holder, id}) do
+      base = :persistent_term.get({:rubeam_holder, id}, %{})
+      set = :maps.filter(fn k, v -> not match?(%{^k => ^v}, base) end, st)
+      gone = for {k, _} <- base, not is_map_key(st, k), do: k
+
+      if set == %{} and gone == [] do
+        delta
+      else
+        # what's new may hold holders the base doesn't know
+        Enum.reduce(inner(set, []), Map.put(delta, id, {set, gone}), &changed/2)
+      end
+    else
+      _ -> delta
+    end
+  end
+
+  defp inner(%Obj{ivars: %{__holder__: id}}, acc), do: [id | acc]
+  defp inner(%_{} = s, acc), do: inner(Map.from_struct(s), acc)
+  defp inner(m, acc) when is_map(m), do: :maps.fold(fn k, v, acc -> inner(v, inner(k, acc)) end, acc, m)
+  defp inner([h | t], acc), do: inner(t, inner(h, acc))
+  defp inner(t, acc) when is_tuple(t), do: t |> Tuple.to_list() |> inner(acc)
+  defp inner(_, acc), do: acc
+
+  defp collect(%Obj{ivars: %{__holder__: id} = iv}, seen) do
+    if is_map_key(seen, id) do
+      seen
+    else
+      st = state(iv)
+      collect(st, Map.put(seen, id, st))
+    end
+  end
+
+  defp collect(%_{} = s, seen), do: collect(Map.from_struct(s), seen)
+  defp collect(%{} = m, seen), do: Enum.reduce(m, seen, fn {k, v}, seen -> collect(v, collect(k, seen)) end)
+  defp collect([h | t], seen), do: collect(t, collect(h, seen))
+  defp collect(t, seen) when is_tuple(t), do: t |> Tuple.to_list() |> Enum.reduce(seen, &collect/2)
+  defp collect(_, seen), do: seen
+
+  # --- a process that lives on ---------------------------------------------
+  @doc """
+  Forget the state of every holder nothing in this process refers to. The BEAM
+  collects a handle, not the state kept under it: a request's ends with its
+  process, but a WebSocket's process would keep every record it ever loaded.
+  Only for when no Ruby is running, as what the stack refers to isn't seen:
+  the roots are the process dictionary's other entries.
+
+  Any reference met counts as a holder's, so an id kept on its own keeps its state.
+  """
+  def sweep do
+    {holders, roots} = Enum.split_with(:erlang.get(), &match?({{:rubeam_holder, _}, _}, &1))
+    held = for {{_, id}, st} <- holders, into: %{}, do: {id, st}
+    dead = mark(roots, held)
+    for id <- Map.keys(dead), do: PD.delete({:rubeam_holder, id})
+    map_size(dead)
+  end
+
+  # `left`: the holders not met yet. (Each is walked once: its state is taken out
+  # of the map as it's met.)
+  defp mark([h | t], left), do: mark(t, mark(h, left))
+
+  defp mark(ref, left) when is_reference(ref) do
+    case left do
+      %{^ref => st} -> mark(st, Map.delete(left, ref))
+      _ -> left
+    end
+  end
+
+  # (a program's class table, in a block's environment: no state of this process)
+  defp mark(%{classes: _, main: _}, left), do: left
+  defp mark(%{} = m, left), do: :maps.fold(fn k, v, left -> mark(v, mark(k, left)) end, left, m)
+  defp mark(t, left) when is_tuple(t), do: mark_tuple(t, tuple_size(t), left)
+
+  defp mark(f, left) when is_function(f) do
+    {:env, env} = :erlang.fun_info(f, :env)
+    mark(env, left)
+  end
+
+  defp mark(_, left), do: left
+
+  defp mark_tuple(_, 0, left), do: left
+  defp mark_tuple(t, i, left), do: mark_tuple(t, i - 1, mark(:erlang.element(i, t), left))
+
+  # --- code generation -----------------------------------------------------
+  @doc "Is the program being compiled one with holder classes?"
+  def mode, do: PD.get(:rubeam_holders, false)
+  def mode(on?), do: PD.put(:rubeam_holders, on?)
+end

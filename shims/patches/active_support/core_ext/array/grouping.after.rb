@@ -1,5 +1,5 @@
 
-# corundum: the original appends a group, then pads it through a second
+# rubeam: the original appends a group, then pads it through a second
 # reference (`groups << last_group = slice(...)`; `last_group << fill_with`);
 # with values, the padding is done before the group goes in
 class Array

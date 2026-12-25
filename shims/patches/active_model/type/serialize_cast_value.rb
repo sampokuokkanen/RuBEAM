@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: the default serialize_cast_value lives in the module itself (CRuby
+# RuBEAM: the default serialize_cast_value lives in the module itself (CRuby
 # includes DefaultImplementation from an `included` hook unless the class has
 # one), and the fast path is off: serialize_cast_value_compatible? compares
 # where methods are defined in the ancestor chain, which compiled classes

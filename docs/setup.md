@@ -9,7 +9,7 @@ Versions, the test suites and what each needs. [AGENTS.md](../AGENTS.md) has the
   C compiler is needed (Xcode command line tools on macOS).
 - `mix test`: the compiler, interpreter and parser tests. The parser oracle test uses `ruby` (Prism)
   and skips itself without it.
-- **For Rails:** a checkout of Rails master, by default at `~/corundum-vendor/rails-master`
+- **For Rails:** a checkout of Rails master, by default at `~/rubeam-vendor/rails-master`
   (`RAILS=…` elsewhere). Rails is used as it is, never edited: what doesn't suit is in
   `shims/patches/`. Tested at `fa4220e52bb9` (2026-12-15). `zsh test/rails/run.sh` runs every
   script in `test/rails/` and compares its output with CRuby's, recorded in the `.out` files.

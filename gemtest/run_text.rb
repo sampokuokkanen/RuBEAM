@@ -1,7 +1,7 @@
 require "text"
 
 words = %w[kitten sitting saturday sunday rosettacode raisethysword
-           corundum ruby elixir erlang beam immutable mutable value semantics
+           rubeam ruby elixir erlang beam immutable mutable value semantics
            levenshtein distance algorithm implementation unicode codepoint]
 p Text::Levenshtein.distance("kitten", "sitting")
 p words.map { |w| Text::Soundex.soundex(w) }

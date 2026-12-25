@@ -1,6 +1,6 @@
 # StringScanner (`strscan` is a C extension in CRuby). Positions are byte offsets.
 # The scanner is a value: scanning methods update it in place (Swift-style),
-# like any Corundum object with mutating methods.
+# like any RuBEAM object with mutating methods.
 class StringScanner
   class Error < StandardError; end
 

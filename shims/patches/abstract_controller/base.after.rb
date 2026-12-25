@@ -1,4 +1,4 @@
-# Corundum: a subclass's options read the superclass's as they are when read,
+# RuBEAM: a subclass's options read the superclass's as they are when read,
 # not as they were when the subclass was made (see InheritableOptions in
 # shims/patches/active_support/ordered_options.after.rb).
 module AbstractController

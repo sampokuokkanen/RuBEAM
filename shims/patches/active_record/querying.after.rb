@@ -1,6 +1,6 @@
 
-# Corundum: the compiler turns `Post.where(id: x).order(:id).to_a` into a call
-# of __kept_query with the chain in a block (Corundum.KeptQueries), and the same
+# RuBEAM: the compiler turns `Post.where(id: x).order(:id).to_a` into a call
+# of __kept_query with the chain in a block (RuBEAM.KeptQueries), and the same
 # for `first`, `exists?` and `count`. Its statement is kept as find's are, in the
 # statement cache of the model's schema context, and later runs only bind the
 # values.
@@ -95,9 +95,9 @@ class Object
   end
 end
 
-# Corundum: a load with no inheritance column and no find or
+# RuBEAM: a load with no inheritance column and no find or
 # initialize callbacks builds its records in one native call
-# (Corundum.Native.Record.build_rows): each is the class's template with a copy
+# (RuBEAM.Native.Record.build_rows): each is the class's template with a copy
 # of the first row's attribute set, holding its own row. What Rails does for
 # each row (the callback checks and the template's key in the patch of
 # instantiate_instance_of, the attribute set's initialize) is done once a load.
@@ -114,7 +114,7 @@ module ActiveRecord
       payload = { record_count: result_set.length, class_name: name }
       ActiveSupport::Notifications.instrumenter.instrument("instantiation.active_record", payload) do
         builder = attributes_builder
-        rows, indexes = result_set.__corundum_laid_out(builder.indexes)
+        rows, indexes = result_set.__rubeam_laid_out(builder.indexes)
         key = [primary_key, strict_loading_by_default, strict_loading_mode]
         records = __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
           rows.map { |row| instantiate_instance_of(self, row, indexes) }
@@ -126,13 +126,13 @@ module ActiveRecord
   end
 
   class Result
-    def __corundum_laid_out(column_map) # :nodoc:
+    def __rubeam_laid_out(column_map) # :nodoc:
       layout = RowLayout.new(@columns, column_map, @column_types)
-      [layout.__corundum_as_is? ? @rows : @rows.map { |row| layout.build(row) }, layout.indexes]
+      [layout.__rubeam_as_is? ? @rows : @rows.map { |row| layout.build(row) }, layout.indexes]
     end
 
     class RowLayout
-      def __corundum_as_is? = @shuffle_lut.nil? # :nodoc:
+      def __rubeam_as_is? = @shuffle_lut.nil? # :nodoc:
     end
   end
 end

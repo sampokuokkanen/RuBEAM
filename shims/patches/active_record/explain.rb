@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails master's activerecord/lib/active_record/explain.rb without
+# RuBEAM: Rails master's activerecord/lib/active_record/explain.rb without
 # the singleton `inspect` on the returned String (a value can't carry
 # methods); `explain` output in the console prints with quotes.
 

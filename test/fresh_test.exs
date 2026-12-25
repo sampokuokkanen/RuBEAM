@@ -1,6 +1,6 @@
-defmodule Corundum.FreshTest do
+defmodule RuBEAM.FreshTest do
   use ExUnit.Case, async: true
-  alias Corundum.Fresh
+  alias RuBEAM.Fresh
 
   # each name is an atom, kept for good: with the class in them, compiling a
   # Rails app came to 87% of the VM's limit

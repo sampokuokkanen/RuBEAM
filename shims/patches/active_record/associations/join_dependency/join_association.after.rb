@@ -1,4 +1,4 @@
-# Corundum: as in Rails, but the last join is taken out, given the other
+# RuBEAM: as in Rails, but the last join is taken out, given the other
 # constraints and put back: `append_constraints(joins.last, …)` changes a copy here,
 # as does `right = join.right; right.expr = …`. And the scope gets the tracker
 # itself, where Rails gives it the tracker's Hash.

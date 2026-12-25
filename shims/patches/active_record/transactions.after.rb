@@ -1,5 +1,5 @@
 
-# Corundum: a transaction keeps only the records with transactional callbacks
+# RuBEAM: a transaction keeps only the records with transactional callbacks
 # (see ConnectionAdapters::Transaction). Another that began the transaction it's
 # saved in is brought up to date right after; one saved in a
 # `transaction do … end` around it remembers which, and reads the outcome there.

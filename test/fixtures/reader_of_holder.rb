@@ -1,6 +1,6 @@
-require "corundum/holder"
+require "rubeam/holder"
 class Req
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_reader :env
   def initialize = @env = {}
 end

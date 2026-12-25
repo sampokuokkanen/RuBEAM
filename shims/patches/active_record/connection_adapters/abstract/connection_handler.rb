@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Corundum: Rails' connection handler over a registry of immutable pool objects
-# that every process reads (Corundum.Native.Pool), as Ecto keeps its repos'.
+# RuBEAM: Rails' connection handler over a registry of immutable pool objects
+# that every process reads (RuBEAM.Native.Pool), as Ecto keeps its repos'.
 # The API is Rails' own; pool managers, their locks and fork handling are gone.
 module ActiveRecord
   module ConnectionAdapters

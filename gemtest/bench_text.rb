@@ -1,6 +1,6 @@
 require "text"
 
-WORDS = %w[kitten sitting saturday sunday rosettacode raisethysword corundum ruby
+WORDS = %w[kitten sitting saturday sunday rosettacode raisethysword rubeam ruby
            elixir erlang beam immutable mutable value semantics levenshtein distance
            algorithm implementation unicode codepoint generalization conditional
            happiness relational hopeful goodness electricity adjustable]

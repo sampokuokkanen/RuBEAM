@@ -1,5 +1,5 @@
-# concurrent-ruby's Concurrent::Map, for Corundum: an identity (see
-# Corundum::Native::SharedMap), so what's put in it through one reference is
+# concurrent-ruby's Concurrent::Map, for RuBEAM: an identity (see
+# RuBEAM::Native::SharedMap), so what's put in it through one reference is
 # there through every other, and in every process once it's reachable from a
 # constant or a class.
 module Concurrent

@@ -1,9 +1,9 @@
 #!/bin/zsh
-# Corundum's server against Puma and Falcon (CRuby with YJIT), on the same app.
-#   zsh bench/rails/servers.sh [corundum puma falcon]     (SECS=3 a measurement)
-# Puma and Falcon run N=8 processes, Puma with THREADS=3 each; Corundum is one
+# RuBEAM's server against Puma and Falcon (CRuby with YJIT), on the same app.
+#   zsh bench/rails/servers.sh [rubeam puma falcon]     (SECS=3 a measurement)
+# Puma and Falcon run N=8 processes, Puma with THREADS=3 each; RuBEAM is one
 # process. Database connections: 5 a process for Puma and Falcon, 16 a core for
-# Corundum, which are Rails' default and Corundum's (POOL=n sets another).
+# RuBEAM, which are Rails' default and RuBEAM's (POOL=n sets another).
 # For each server:
 #   /posts, /posts/3   with 1, 32 and 256 connections
 #   /wait              50 ms of sleeping, 256 connections: how much waits at once
@@ -13,11 +13,11 @@
 #   memory             of all its processes, before and after the load
 # wrk runs on the same machine and takes its share of the cores.
 cd "${0:A:h}/../.."
-V=${RAILS:-~/corundum-vendor/rails-master}
+V=${RAILS:-~/rubeam-vendor/rails-master}
 I=(-I $V/activesupport/lib -I $V/activemodel/lib -I $V/activerecord/lib -I $V/actionview/lib -I $V/actionpack/lib)
 export APP_DB=$(mktemp -d)/app.db
 U=http://127.0.0.1:9378 N=${N:-8} S=${SECS:-3}s
-[ $# -eq 0 ] && set -- corundum puma falcon
+[ $# -eq 0 ] && set -- rubeam puma falcon
 ruby $I -e 'require "./bench/rails/app"' || exit 1
 
 # resident memory of a process and everything under it, in MB
@@ -42,7 +42,7 @@ for s in $@; do
   # (ONLY=wait: just the measurements whose name has it)
   LOG=$(mktemp)
   case $s in
-    corundum) SEED=0 ${BIN:-./corundum} $I serve bench/rails/servers.ru -p 9378 -o 127.0.0.1 ;;
+    rubeam) SEED=0 ${BIN:-./rubeam} $I serve bench/rails/servers.ru -p 9378 -o 127.0.0.1 ;;
     puma) SEED=0 RACK_ENV=production ruby --yjit $I -S puma --no-config -e production -w $N -t ${THREADS:-3}:${THREADS:-3} -b tcp://127.0.0.1:9378 bench/rails/servers.ru ;;
     falcon) SEED=0 RACK_ENV=production ruby --yjit $I -r ./bench/rails/fibers -S falcon serve -b $U -n $N -c bench/rails/servers.ru ;;
   esac > $LOG 2>&1 </dev/null &
