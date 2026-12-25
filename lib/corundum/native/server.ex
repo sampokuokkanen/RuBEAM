@@ -27,7 +27,7 @@ defmodule Corundum.Native.Server do
     Corundum.Native.SharedMap.share(handler)
 
     bandit = [
-      plug: {__MODULE__, {self(), handler}},
+      plug: {__MODULE__, {self(), handler, request_heap()}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -119,13 +119,13 @@ defmodule Corundum.Native.Server do
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, {server, handler}) do
+  def call(conn, {server, handler, heap}) do
     conn =
       case read_body(conn) do
         {:ok, body, conn} ->
           if Bandit.Headers.header_contains_token?(conn.req_headers, "upgrade", "websocket"),
             do: maybe_websocket(conn, handler, body),
-            else: answer(conn, respond_apart(handler, request(conn, body)))
+            else: answer(conn, respond_apart(handler, request(conn, body), heap))
 
         {:too_large, conn} ->
           Plug.Conn.send_resp(conn, 413, "")
@@ -187,13 +187,33 @@ defmodule Corundum.Native.Server do
     }
   end
 
+  # The heap a request's process starts with, in words. A /posts request grows
+  # its heap to about 1 MB from 20,000 words, and each request running holds its
+  # own: 256 at once peaked at 506-569 MB, 11,167-11,919 requests/s. From 2,000,
+  # it collects more as it goes: 377-397 MB, 9,248-10,202 (load average 14-18).
+  # CORUNDUM_REQUEST_HEAP chooses, for an app short of memory.
+  @request_heap 20_000
+
+  defp request_heap do
+    case System.get_env("CORUNDUM_REQUEST_HEAP") do
+      v when v in [nil, ""] ->
+        @request_heap
+
+      v ->
+        case Integer.parse(v) do
+          {n, ""} when n > 0 -> n
+          _ -> RubyError.raise!("ArgumentError", "CORUNDUM_REQUEST_HEAP must be a positive number of words (8 bytes each), not #{inspect(v)}")
+        end
+    end
+  end
+
   # Each request runs in a process of its own: all it made (Rails makes a lot)
   # goes at once when it ends, most often without a garbage collection, and
   # nothing is left over for the connection's next request.
-  defp respond_apart(handler, req) do
+  defp respond_apart(handler, req, heap) do
     me = self()
     tag = make_ref()
-    {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: 20_000])
+    {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: heap])
 
     receive do
       {^tag, resp} ->
