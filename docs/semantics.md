@@ -63,6 +63,9 @@ In `User.first.post.touch`, where `touch` changes the post, the post goes back t
 What the chain starts with is evaluated once and kept for that (`Compiler.hold_receiver`). It's read
 again only when the call's own block or arguments change the variable it starts from.
 
+Arguments run before the call takes its receiver, when they change it: in `via(name)`, with `def name = @name ||= …`,
+`via` sees the `@name` just set, and `s + s.slice!(0)` adds to what's left of `s` (`test/fixtures/arg_order.rb`).
+
 A block may change the variable its call is made on (`@h.fetch(k) { @h[k] = v }`): what the block wrote stays,
 unless the call itself changed the receiver, whose value then wins.
 

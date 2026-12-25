@@ -47,6 +47,8 @@ module ActiveRecord
         def reload_schema_contexts_from_cache
           __rails_reload_schema_contexts_from_cache
           initialize_find_by_cache unless self == Base
+          # (they hold their route, made of the primary key)
+          clear_reflections_cache
         end
     end
   end

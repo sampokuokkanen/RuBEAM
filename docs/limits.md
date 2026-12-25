@@ -40,6 +40,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   count.
 - A program that runs from the cache needs its files there until it ends ([modules load when they're first
   called](compiler.md#the-compile-cache)).
+- An association's `extend:` methods aren't there (`has_many :posts, extend: Totals`): calling one raises
+  NoMethodError. Make them class methods or scopes of the model.
+- An association added to a class that already has subclasses raises when it's used (`undefined method
+  '__class_attr__reflections_owner'`). Declare it in the class's first body.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
