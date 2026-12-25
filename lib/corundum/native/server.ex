@@ -95,6 +95,28 @@ defmodule Corundum.Native.Server do
   @doc "Socket.gethostname"
   def hostname, do: (({:ok, h} = :inet.gethostname()); List.to_string(h))
 
+  @doc """
+  The addresses the system's resolver (/etc/hosts, then DNS) has for a host, as
+  strings; an address is its own, and [] is none. Resolv and IPSocket.
+  """
+  def addresses(host) when is_binary(host) do
+    h = String.to_charlist(host)
+
+    case {:inet.parse_strict_address(h), :inet.parse_address(h)} do
+      {{:ok, _}, _} -> [host]
+      # (`127.1`, `2130706433`: C's short forms, which Resolv finds no address for)
+      {_, {:ok, _}} -> []
+      _ -> for family <- [:inet, :inet6], {:ok, ips} <- [:inet.getaddrs(h, family)], ip <- Enum.uniq(ips), not mapped?(ip), do: List.to_string(:inet.ntoa(ip))
+    end
+  rescue
+    # (not a host name at all)
+    ArgumentError -> []
+  end
+
+  # an IPv4 address in IPv6's clothes, which some systems answer when there's no other
+  defp mapped?({0, 0, 0, 0, 0, 0xFFFF, _, _}), do: true
+  defp mapped?(_), do: false
+
   @doc "Concurrent.processor_count"
   def schedulers, do: System.schedulers_online()
 

@@ -183,7 +183,10 @@ defmodule Corundum.Compiler do
           {:ok, Corundum.Timing.phase("codegen + elixir compile", fn -> compile_modules(stmts, ctx, env, file, keep?) end)}
         rescue
           e in Unsupported -> reraise e, __STACKTRACE__
-          e -> {:error, e}
+          e ->
+            # (where in the compiler it was)
+            if System.get_env("CORUNDUM_DEBUG"), do: IO.puts(:stderr, Exception.format_stacktrace(__STACKTRACE__))
+            {:error, e}
         end
       end)
 
@@ -3596,6 +3599,15 @@ defmodule Corundum.Compiler do
     {quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q))), ctx}
   end
 
+  # `ActiveStorage::VIPS_AVAILABLE = true` inside begin or if
+  defp node("constant_path_write_node", %{"target" => %{"parent" => parent, "name" => name}} = n, ctx) do
+    owner = if parent, do: const_path(parent, ctx), else: ""
+
+    if owner == nil or ctx.method != nil,
+      do: unsupported(n, "constant assignment in #{if ctx.method, do: "a method", else: "a computed module"}"),
+      else: node("constant_write_node", %{"name" => if(owner == "", do: name, else: owner <> "::" <> name), "value" => n["value"], "line" => n["line"], "__lex" => ctx.lex, "__forced" => true}, ctx)
+  end
+
   defp node("constant_path_node", n, ctx) do
     case {n["parent"], n["name"]} do
       {%{"name" => "Math"}, "PI"} -> {:math.pi(), ctx}
@@ -3753,6 +3765,11 @@ defmodule Corundum.Compiler do
         flag({:break, ctx.block_tag})
         t = tmp()
         {block([quote(do: unquote(t) = unquote(q))] ++ store_box(ctx) ++ [quote(do: throw({:corundum_break, unquote(ctx.block_tag), unquote(t), nil}))]), ctx}
+
+      # the block as instance_exec runs it: what it changed in self would be lost.
+      # (The same block called with `yield` breaks as usual)
+      ctx.self_block ->
+        {quote(do: RT.raise_error("NotImplementedError", "`break` in a block run by instance_eval or instance_exec isn't supported by Corundum: use `next`")), ctx}
 
       true ->
         unsupported(n, "break outside a block or loop")
@@ -5290,6 +5307,10 @@ defmodule Corundum.Compiler do
   end
 
   # self's writer is its class's (or, in a module, whatever includes it has)
+  # a class's: some other class's accessor says nothing of it, and write_through
+  # finds its writer, or the variable behind its reader
+  defp own_attr_setter?(%{kind: :class}, rr, _attr) when rr == nil or :erlang.map_get("type", rr) == "self_node", do: false
+
   defp own_attr_setter?(ctx, rr, attr) do
     if (rr == nil or rr["type"] == "self_node") and ctx.kind == :instance and is_map_key(ctx.classes, ctx.class) do
       case find_method(ctx, ctx.class, attr) do

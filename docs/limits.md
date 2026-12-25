@@ -9,6 +9,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
+- `x.y = v` has the value `v`, except as the last line of a block (`map { |o| o.y = v }`), where it's
+  what `y=` returned. So has `x[k] = v` everywhere, when the class defines its own `[]=`.
+- `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it

@@ -145,6 +145,10 @@ from their callers, so that `Type::Integer#deserialize(value)` can see what `val
   bodies, methods and `begin/rescue` load up front. `require "x" if RUBY_VERSION < "3.5"` and
   `require_relative "m" unless defined?(Rack::Multipart)` are decided at compile time. Requires
   under a runtime condition stay unloaded.
+- `require "resolv"` is a shim over the system's resolver, through OTP: `getaddress`, `getaddresses`,
+  the address patterns and the errors. `Resolv::DNS` isn't there.
+- `alias $LONG $x` at the top level (all that `require "English"` is) renames the variable in the
+  whole program.
 - An autoloaded file goes where Ruby's lazy load would have run it: after the files it uses as it
   loads, including those that files it needs but that aren't loaded yet will use (each is parsed
   once more for that: about 7% more loading time). `ActiveSupport.on_load` blocks and
