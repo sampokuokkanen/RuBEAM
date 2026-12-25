@@ -852,6 +852,33 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   about 1 µs, too little for request timing to show (`/posts` 451–466 µs before, 449–459 after).
   Inlining the whole read into compiled code was 30 ns, but made the bench app's code 1.6% bigger.
 
+## Core methods on large data
+
+Found with the Duel suite (`bench/duel`), whose `strings` and `collections` were 4.3 and 2.3 times
+YJIT's CPU time once startup was taken off. Each step alone, load average 4-6:
+
+- **Lists are built in reverse.** `Array#map`, `flat_map`, `select`/`filter`, `reject` and
+  `filter_map` with a block used `Enum`, whose `:lists.map` builds on the stack: a block over
+  2,000,000 elements left that many frames, and every minor collection on the way scanned them
+  all. `xs.map { |x| x * 3 }` took 482 ms in a process whose heap was still small, 57 ms in one
+  whose heap had grown; now 65 ms either way (YJIT 62). A large default heap (`+hms`) hid it too.
+  Building in reverse and turning the list round once (`Builtins.lmap`) is never slower: 21 against
+  27 ns an element at 5 elements, 16 against 34 at 1,000.
+- **`split` on whitespace is a byte loop.** `split`, `split(nil)` and `split(" ")` were
+  `String.split/1` (6.5 µs for `"alpha beta 7"`) or two regexes (2.5 µs); now 0.2 µs (YJIT
+  0.3). `lines.flat_map { |l| l.split(" ") }` over 200,000 lines 570 → 61 ms (YJIT 76). It splits
+  on ASCII whitespace alone, as Ruby does: `String.split/1` split on U+3000 and no-break spaces
+  too. `split(nil, limit)` raised, and a positive limit that wasn't reached dropped the empty
+  field after trailing whitespace.
+- **`tally` counts in the process dictionary**, under a key of its own call: a small map with
+  string keys copies its values at every write. 600,000 strings into 21 keys 105 → 46-55 ms (YJIT
+  29). An element that may have an `eql?` of its own (an object, an array) sends it back to the
+  map, which counts such elements as one.
+
+The whole programs under Duel, CPU time a process (load average 4-5): `collections` 1,375 → 851 ms
+(YJIT 385), `strings` 1,619 → 761 ms (YJIT 267). Less the 470 ms an empty program takes to start,
+that's 381 and 291 ms: about YJIT's.
+
 ## Next
 
 Types for parameters and method results, so that more ivars type.
