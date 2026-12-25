@@ -102,6 +102,14 @@ with 256 clients, peak memory during 8 s, four alternating rounds (load average 
 With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
 7,286-8,837 requests/s.
 
+**The main process, once serving.** Writing the compile cache at the start of serving left the
+main process at 23 MB; it only waits from then on, so a collection first brings it to its live
+9.5 MB (the process dictionary the boot filled). It also no longer hears of each request (a
+message the tests' `max_requests` counts), which woke it 10,000 times a second under load. RSS,
+five rounds alternated at load average 9-11, ready 246-267 MB against 258-272 and after load
+276-285 against 278-300: within the noise, the freed heap staying with the VM's allocator for the
+requests to use. `CORUNDUM_TIME=1` prints the memory at both points.
+
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
@@ -911,7 +919,20 @@ alternated, load average 2.3-4.6:
 | `partition` | 922 | 403 | 177 |
 | `slice!` | 830 | 300-319 | 154 |
 
-`count` and `delete` are still 6-7 times YJIT's: they go through a charlist.
+`count` and `delete` read the string in place, and test an ASCII character against a mask of
+the sets (three words of 43 bits, small integers: 128 bits would be a bignum, and building one took
+300 ns a call against 70). Checking a character by walking the sets' ranges had taken 18 ns.
+`delete` builds nothing until the first character it removes, then appends what it keeps to a
+binary that grows in place; a helper between two clauses of its loop had lost the match context, a
+sub-binary for every character. Same line, alternated, load average 4.5-6.6:
+
+| | before | after | YJIT |
+|---|---:|---:|---:|
+| `count("aeiou")` | 960-966 | 395-402 | 148 |
+| `delete("aeiou")` | 1,398-1,429 | 803-845 | 196 |
+
+About 300 ns of each is the call itself; `delete`, a name that mutates elsewhere, also tries
+`Builtins.mutate` first (70 ns).
 ## Core methods on large data
 
 Found with the Duel suite (`bench/duel`), whose `strings` and `collections` were 4.3 and 2.3 times

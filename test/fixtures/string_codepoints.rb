@@ -35,3 +35,5 @@ p [1,2,3][-4..], [1,2,3][-5..1], [1,2,3][-3..], [1,2,3][-4...2]
 a = [1, 2, 3]
 p a[3, 1], a[4, 1], a[-4, 2], a[0, -1], a[1, 9], a[3..], a[4..], a[1..0], a[-2..], a[..-2], a[...1], a[1, 0], a.slice(2..9), [][0..], [][1..], [][0, 1]
 b = [1, 2, 3, 4]; p b.slice!(1..2), b
+p "hello world".count("lo"), "hello".count("a-y", "^l"), "héllo".count("é"), "héllo".delete("é"), "hello".delete("l", "lo"), "hello".delete("x"), "".delete("a"), "aaa".delete("a"), "abc".delete("^b"), "héllo wörld".delete("a-z"), "a-b".delete("-"), "a\\b".delete("\\\\"), "abc".count(""), "hello".delete("lh")
+p "éx".count("́"), "éx".delete("́"), "^a^".delete("^"), "ab^".count("^a")

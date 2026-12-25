@@ -27,7 +27,8 @@ defmodule Corundum.Native.Server do
     Corundum.Native.SharedMap.share(handler)
 
     bandit = [
-      plug: {__MODULE__, {self(), handler, request_heap()}},
+      # (only a server that counts its requests hears of each one)
+      plug: {__MODULE__, {if(opts["max_requests"], do: self()), handler, request_heap()}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -56,6 +57,10 @@ defmodule Corundum.Native.Server do
     # (now: a server is mostly stopped by a signal, which nothing runs after)
     if main = :persistent_term.get(:corundum_cached_main, nil), do: (Corundum.Cache.store_evals(main); Corundum.Cache.store_served(main))
 
+    # (what the boot left that it no longer needs: the main process only waits
+    # from here on, and would keep it)
+    :erlang.garbage_collect()
+    Corundum.Timing.memory("waiting")
     wait(opts["max_requests"], 0)
 
     Supervisor.stop(server)
@@ -153,7 +158,7 @@ defmodule Corundum.Native.Server do
           Plug.Conn.send_resp(conn, 413, "")
       end
 
-    send(server, :served)
+    if server, do: send(server, :served)
     conn
   end
 
