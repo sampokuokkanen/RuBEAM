@@ -26,7 +26,7 @@ module ActiveRecord
           key = [adapter.class, adapter.prepared_statements, @prepare, @allow_retry, @arel] if @binds.empty?
           found = key ? __native__(:Memo, :get, :sql, key) : :__missing__
 
-          if found == :__missing__
+          if :__missing__ == found
             @raw_sql, @binds, @prepare, @allow_retry = adapter.to_sql_and_binds(@arel, @binds, @prepare, @allow_retry)
             __native__(:Memo, :put, :sql, key, [@raw_sql, @prepare, @allow_retry]) if key && @binds.empty?
           else

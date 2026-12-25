@@ -111,7 +111,7 @@ module ActiveRecord
 
           key = [self.class, table.name, values.keys, returning]
           sql = __native__(:Memo, :get, :insert, key)
-          if sql == :__missing__
+          if :__missing__ == sql
             manager = Arel::InsertManager.new(table)
             manager.insert(values.transform_keys { |column| table[column] })
             manager.returning(returning.map { |column| Arel.sql(quote_column_name(column)) })
@@ -137,7 +137,7 @@ module ActiveRecord
           key = [self.class, table.name, values&.keys, constraints.map(&:name)]
           binds = sets + constraints
           sql = __native__(:Memo, :get, :change, key)
-          if sql == :__missing__
+          if :__missing__ == sql
             manager = values ? Arel::UpdateManager.new(table) : Arel::DeleteManager.new(table)
             manager.set(values.transform_keys { |column| table[column] }) if values
             manager.wheres = constraints.map { |bind| table[bind.name].eq(bind) }
@@ -209,7 +209,7 @@ module ActiveRecord
           def __select_sql(arel, binds, preparable, allow_retry)
             key = [self.class, true, preparable, allow_retry, arel] if binds.empty?
             found = key ? __native__(:Memo, :get, :sql, key) : :__missing__
-            if found != :__missing__
+            if :__missing__ != found
               sql, preparable, allow_retry = found
               return [sql, binds, preparable, allow_retry]
             end

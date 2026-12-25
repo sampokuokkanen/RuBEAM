@@ -43,7 +43,7 @@ module ActiveRecord
         # (the generation before the question: a change meanwhile starts another)
         key = [pool.key, __native__(:Pool, :reg_get, [:schema_generation, pool.key]), kind, name]
         found = __native__(:Memo, :get, :schema, key)
-        return found if found != :__missing__
+        return found if :__missing__ != found
         found = yield
         __native__(:Memo, :put, :schema, key, found) unless found.nil?
         found
