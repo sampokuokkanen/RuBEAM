@@ -30,14 +30,27 @@ defmodule Corundum.Holder do
   def state(ivars), do: ivars
 
   @doc "An ivar the object's own map doesn't have: in its holder, or nil."
+  # (the dictionary read here, not through state_of: every holder ivar read of
+  # compiled code comes here, a few hundred a request; ~34 -> 32 ns. Inlined
+  # into the compiled read instead it was 30 ns, with 1.6% more code and no
+  # request measurably faster)
   def miss(%{__holder__: id}, key) do
-    case state_of(id) do
+    case :erlang.get({:corundum_holder, id}) do
       %{^key => v} -> v
+      x when x in [:undefined, nil] -> shared_miss(id, key)
       _ -> nil
     end
   end
 
   def miss(_, _), do: nil
+
+  # (state published for every process, Holder.publish: this one has no copy)
+  defp shared_miss(id, key) do
+    case :persistent_term.get({:corundum_holder, id}, %{}) do
+      %{^key => v} -> v
+      _ -> nil
+    end
+  end
 
   def get(ivars, key), do: Map.get(state(ivars), key)
   def key?(ivars, key), do: is_map_key(state(ivars), key)
