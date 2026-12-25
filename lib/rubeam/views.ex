@@ -44,6 +44,26 @@ defmodule RuBEAM.Views do
     end
   end
 
+  # A template writes to the buffer it's given: @output_buffer is the same one, but
+  # each read of it goes to the view's state, in the process dictionary. Not in a
+  # block, which `with_output_buffer` may run with another in its place, nor in a
+  # template that sets either itself.
+  defp given_buffer(d) do
+    if sets_buffer?(d["body"]), do: d, else: Map.update!(d, "body", &from_argument/1)
+  end
+
+  @blocks ~w(block_node lambda_node def_node)
+  defp from_argument(%{"type" => t} = n) when t in @blocks, do: n
+  defp from_argument(%{"type" => "instance_variable_read_node", "name" => "@output_buffer"} = n), do: %{n | "type" => "local_variable_read_node", "name" => "output_buffer"}
+  defp from_argument(%{} = n), do: Map.new(n, fn {k, v} -> {k, from_argument(v)} end)
+  defp from_argument(l) when is_list(l), do: Enum.map(l, &from_argument/1)
+  defp from_argument(x), do: x
+
+  defp sets_buffer?(%{"type" => t, "name" => n}) when n in ["@output_buffer", "output_buffer", "output_buffer="] and t not in ["instance_variable_read_node", "local_variable_read_node"], do: true
+  defp sets_buffer?(%{} = n), do: Enum.any?(n, fn {_, v} -> sets_buffer?(v) end)
+  defp sets_buffer?(l) when is_list(l), do: Enum.any?(l, &sets_buffer?/1)
+  defp sets_buffer?(_), do: false
+
   @doc "the template's method name"
   def method_name(path), do: "__tpl_" <> (:crypto.hash(:sha256, path) |> Base.encode16(case: :lower) |> binary_part(0, 16))
 
@@ -55,7 +75,7 @@ defmodule RuBEAM.Views do
       Enum.map(tpls, fn {path, virtual} ->
         src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(File.read!(path)) <> "\nend\n"
 
-        src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> locals()
+        src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> given_buffer() |> locals()
       end)
 
     table = Enum.map_join(tpls, ", ", fn {path, _} -> "#{inspect(path)} => :#{method_name(path)}" end)

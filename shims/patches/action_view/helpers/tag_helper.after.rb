@@ -36,3 +36,18 @@ end
 
 # (TAG_TYPES as a map for the natives above, once)
 __native__(:View, :load_tag_types, ActionView::Helpers::TagHelper::TAG_TYPES)
+
+# RuBEAM: the check of a tag's name, which each tag makes, without a regexp
+module ActionView
+  module Helpers
+    module TagHelper
+      private
+        def ensure_valid_html5_tag_name(name)
+          ok = __native__(:View, :html5_tag_name, name)
+          ok = /\A[a-zA-Z][^\s\/>]*\z/.match?(name) if :__rubeam_fallback__ == ok
+          raise ArgumentError, "Invalid HTML5 tag name: #{name.inspect}" unless ok
+        end
+        module_function :ensure_valid_html5_tag_name
+    end
+  end
+end
