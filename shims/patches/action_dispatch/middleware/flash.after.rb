@@ -1,12 +1,12 @@
 
-# Corundum: the request's flash is one object for the controller, its views and
+# RuBEAM: the request's flash is one object for the controller, its views and
 # the middleware; as a value, `flash[:notice] = x` changed the controller's copy.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   class Flash
     class FlashHash
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       # Made at each call: kept, a copy of the flash (commit_flash's) would
       # still have the original's.

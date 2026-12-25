@@ -1,5 +1,5 @@
 
-# Corundum: the registry is a value; store it back after adding to it. One
+# RuBEAM: the registry is a value; store it back after adding to it. One
 # instrumenter per process, for the notifier it was made for (comparing it with
 # the shared one is a pointer comparison; as a hash key it'd be hashed whole).
 module ActiveSupport
@@ -18,7 +18,7 @@ module ActiveSupport
   end
 end
 
-# Corundum: an instrumenter made for the global notifier reads it when it
+# RuBEAM: an instrumenter made for the global notifier reads it when it
 # instruments. It kept the notifier it was given, which here is a copy: an
 # adapter's instrumenter, made when the connection opened, never saw a
 # subscription made later (Notifications.subscribe changes the module's
@@ -33,10 +33,10 @@ module ActiveSupport
         @__global = notifier.equal?(ActiveSupport::Notifications.notifier)
       end
 
-      # (the global notifier's built-in groups: Fanout#__corundum_start)
+      # (the global notifier's built-in groups: Fanout#__rubeam_start)
       def instrument(name, payload = {})
-        notifier = __corundum_notifier
-        started = notifier.__corundum_start(name, @id, payload) if notifier.is_a?(Fanout)
+        notifier = __rubeam_notifier
+        started = notifier.__rubeam_start(name, @id, payload) if notifier.is_a?(Fanout)
         if started
           begin
             yield payload if block_given?
@@ -45,14 +45,14 @@ module ActiveSupport
             payload[:exception_object] = e
             raise e
           ensure
-            notifier.__corundum_finish(started, name, @id, payload)
+            notifier.__rubeam_finish(started, name, @id, payload)
           end
         else
-          __corundum_instrument_handle(name, payload) { |pl| yield pl if block_given? }
+          __rubeam_instrument_handle(name, payload) { |pl| yield pl if block_given? }
         end
       end
 
-      def __corundum_instrument_handle(name, payload)
+      def __rubeam_instrument_handle(name, payload)
         handle = build_handle(name, payload)
         handle.start
         begin
@@ -67,23 +67,23 @@ module ActiveSupport
       end
 
       def build_handle(name, payload)
-        __corundum_notifier.build_handle(name, @id, payload)
+        __rubeam_notifier.build_handle(name, @id, payload)
       end
 
       def start(name, payload)
-        __corundum_notifier.start name, @id, payload
+        __rubeam_notifier.start name, @id, payload
       end
 
       def finish(name, payload)
-        __corundum_notifier.finish name, @id, payload
+        __rubeam_notifier.finish name, @id, payload
       end
 
       def finish_with_state(listeners_state, name, payload)
-        __corundum_notifier.finish name, @id, payload, listeners_state
+        __rubeam_notifier.finish name, @id, payload, listeners_state
       end
 
       private
-        def __corundum_notifier
+        def __rubeam_notifier
           @__global ? ActiveSupport::Notifications.notifier : @notifier
         end
     end

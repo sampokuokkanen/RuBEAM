@@ -1,11 +1,11 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # stream handlers a channel gives the adapter hold the channel.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionCable
   module Channel
     class Base
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end

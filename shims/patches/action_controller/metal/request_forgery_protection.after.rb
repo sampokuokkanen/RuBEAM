@@ -1,4 +1,4 @@
-# Corundum: `request.env` is a copy, so the request's CSRF token is kept with
+# RuBEAM: `request.env` is a copy, so the request's CSRF token is kept with
 # set_header and delete_header, which change the request's own. And strings have
 # no encoding tag: a decoded token is random bytes, some of which look like UTF-8
 # characters, so it's measured and cut in bytes.

@@ -1,17 +1,17 @@
 
-# Corundum: shared, changing state behind a handle (see Corundum::Holder).
-require "corundum/holder"
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder).
+require "rubeam/holder"
 
 module ActiveRecord
   module ConnectionAdapters
     class QueryIntent
-      include Corundum::Holder
+      include RuBEAM::Holder
       attr_writer :arel
     end
   end
 end
 
-# Corundum: SQL compiled from an Arel tree is kept by value (Corundum::Native::Memo):
+# RuBEAM: SQL compiled from an Arel tree is kept by value (RuBEAM::Native::Memo):
 # an Arel tree is a value here, and its SQL follows from it, the adapter's class
 # and whether statements are prepared. Building it took 40 µs of a 300 µs query.
 # Kept only when the SQL has no bound values (with them, the tree holds values

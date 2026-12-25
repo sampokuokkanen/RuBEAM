@@ -1,4 +1,4 @@
-# Corundum: ActionController's railtie changes ActionController::Base from a
+# RuBEAM: ActionController's railtie changes ActionController::Base from a
 # load hook at boot: `include app.routes.mounted_helpers`, `extend
 # AbstractController::Railties::RoutesHelpers.with(app.routes)`. A class's
 # ancestors are fixed when the program is compiled, so both modules are

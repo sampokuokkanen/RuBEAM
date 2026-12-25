@@ -1,8 +1,8 @@
-# Corundum: the run and complete hooks share state through the wrapper
+# RuBEAM: the run and complete hooks share state through the wrapper
 # (`target.send(:hook_state)[hook] = hook.run`), a hash changed in place on
 # whatever hook_state returned. Here that is a copy, so complete hooks never
 # saw what run hooks stored and never ran. The state is a cell
-# (Corundum.Native.Cell), which every copy of the wrapper shares.
+# (RuBEAM.Native.Cell), which every copy of the wrapper shares.
 module ActiveSupport
   class ExecutionWrapper
     class RunHook # :nodoc:

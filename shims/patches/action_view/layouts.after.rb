@@ -1,5 +1,5 @@
 
-# Corundum: Rails writes each controller a `_layout` method from source text
+# RuBEAM: Rails writes each controller a `_layout` method from source text
 # (`class_eval`) when the class is made and when `layout` is called. Here one
 # method reads the same settings — the class's `layout`, its conditions, the
 # name it implies — and goes on to the superclass where the generated code

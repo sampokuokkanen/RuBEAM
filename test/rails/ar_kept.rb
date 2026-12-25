@@ -1,5 +1,5 @@
-# Queries written out in the program: Corundum keeps their statements
-# (Corundum.KeptQueries). Each chain runs several times, with the values and
+# Queries written out in the program: RuBEAM keeps their statements
+# (RuBEAM.KeptQueries). Each chain runs several times, with the values and
 # models that must not be answered from a kept statement among them.
 require "active_record"
 

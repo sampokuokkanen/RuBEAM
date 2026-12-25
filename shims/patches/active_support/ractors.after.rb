@@ -1,4 +1,4 @@
-# Corundum has no Ractor, so Rails takes its branch that locks a Mutex on every
+# RuBEAM has no Ractor, so Rails takes its branch that locks a Mutex on every
 # read (LogSubscriber.event_method_for, 4 a subscriber check: 635 ns, CRuby 54).
 # A class's state is read whole, as a value, so a read needs no lock: only
 # filling a missing key takes it, as Rails' own branch for Ractor does.

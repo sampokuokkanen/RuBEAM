@@ -1,4 +1,4 @@
-# Corundum: no finalizer. Rails removes an inline template's method once the
+# RuBEAM: no finalizer. Rails removes an inline template's method once the
 # template is collected; a value has no identity to be collected on its own, so
 # the method stays (as it would in Rails if the template were kept).
 module ActionView

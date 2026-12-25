@@ -1,4 +1,4 @@
-# Corundum: a group's start keeps state in the group (a timed group's start
+# RuBEAM: a group's start keeps state in the group (a timed group's start
 # time, an event-object group's Event) for its finish. With values, the block
 # given to iterate_guarding_exceptions changed a copy, and finish saw none of
 # it: an event-object subscriber crashed on a nil event. The started groups
@@ -20,16 +20,16 @@ module ActiveSupport
             end
             group
           end
-          __corundum_raise_guarded(exceptions) if exceptions
+          __rubeam_raise_guarded(exceptions) if exceptions
         end
 
-        # (Corundum) the payload the event finishes with: the adapter fills
+        # (RuBEAM) the payload the event finishes with: the adapter fills
         # in its own copy after the query started
         def payload=(payload)
           @payload = payload
         end
 
-        def __corundum_raise_guarded(exceptions)
+        def __rubeam_raise_guarded(exceptions)
           exceptions = exceptions.flat_map do |exception|
             exception.is_a?(InstrumentationSubscriberError) ? exception.exceptions : [exception]
           end
@@ -44,7 +44,7 @@ module ActiveSupport
   end
 end
 
-# Corundum: Fanout#start pushed the handle onto the stack in the execution
+# RuBEAM: Fanout#start pushed the handle onto the stack in the execution
 # state through a local (`handle_stack = (state[:k] ||= []); handle_stack << h`),
 # which changes a copy here: #finish popped nil (Instrumenter#start/#finish, the
 # non-block API, raised NoMethodError). The stack is stored back, with the
@@ -69,7 +69,7 @@ module ActiveSupport
   end
 end
 
-# Corundum: Instrumenter#instrument's block form without a Handle and an
+# RuBEAM: Instrumenter#instrument's block form without a Handle and an
 # object per group (and their guarded iterations, nested): what a built-in
 # group keeps between start and finish (an Event, a start time) is handed
 # back to the instrumenter, and finish gets the payload as the block left it
@@ -78,33 +78,33 @@ end
 module ActiveSupport
   module Notifications
     class Fanout
-      CORUNDUM_PLAIN_GROUPS = [EventObjectGroup, EventedGroup, MonotonicTimedGroup, TimedGroup].freeze
+      RUBEAM_PLAIN_GROUPS = [EventObjectGroup, EventedGroup, MonotonicTimedGroup, TimedGroup].freeze
 
       # [[group class, listeners, its state]], or nil for a Handle
-      def __corundum_start(name, id, payload)
+      def __rubeam_start(name, id, payload)
         groups = groups_for(name)
-        return nil unless groups.each_key.all? { |k| CORUNDUM_PLAIN_GROUPS.include?(k) }
+        return nil unless groups.each_key.all? { |k| RUBEAM_PLAIN_GROUPS.include?(k) }
 
         exceptions = nil
         started = groups.map do |klass, listeners|
-          [klass, listeners, __corundum_group_start(klass, listeners, name, id, payload)]
+          [klass, listeners, __rubeam_group_start(klass, listeners, name, id, payload)]
         rescue Exception => e
           (exceptions ||= []) << e
           [klass, listeners, nil]
         end
-        __corundum_raise_all(exceptions) if exceptions
+        __rubeam_raise_all(exceptions) if exceptions
         started
       end
 
-      def __corundum_finish(started, name, id, payload)
+      def __rubeam_finish(started, name, id, payload)
         iterate_guarding_exceptions(started) do |entry|
           klass, listeners, state = entry
-          __corundum_group_finish(klass, listeners, state, name, id, payload)
+          __rubeam_group_finish(klass, listeners, state, name, id, payload)
         end
       end
 
       private
-        def __corundum_group_start(klass, listeners, name, id, payload)
+        def __rubeam_group_start(klass, listeners, name, id, payload)
           if klass == EventObjectGroup
             event = ActiveSupport::Notifications::Event.new(name, nil, nil, id, nil)
             event.start!
@@ -119,7 +119,7 @@ module ActiveSupport
           end
         end
 
-        def __corundum_group_finish(klass, listeners, state, name, id, payload)
+        def __rubeam_group_finish(klass, listeners, state, name, id, payload)
           if klass == EventObjectGroup
             event = state
             event.payload = payload
@@ -133,7 +133,7 @@ module ActiveSupport
           end
         end
 
-        def __corundum_raise_all(exceptions)
+        def __rubeam_raise_all(exceptions)
           exceptions = exceptions.flat_map do |exception|
             exception.is_a?(InstrumentationSubscriberError) ? exception.exceptions : [exception]
           end
@@ -147,7 +147,7 @@ module ActiveSupport
   end
 end
 
-# Corundum: Fanout keeps what groups_for worked out (below), until a setting
+# RuBEAM: Fanout keeps what groups_for worked out (below), until a setting
 # it depends on changes: its own subscriptions here, the rest where they change
 # (logger.after.rb, active_support/logger_thread_safe_level.after.rb,
 # event_reporter.after.rb, …).
@@ -158,7 +158,7 @@ module ActiveSupport
 
       def initialize
         __rails_fanout_initialize
-        @__corundum_heard = Concurrent::Map.new
+        @__rubeam_heard = Concurrent::Map.new
       end
 
       alias_method :__rails_clear_cache, :clear_cache
@@ -171,47 +171,47 @@ module ActiveSupport
   end
 end
 
-# Corundum: groups_for leaves out a subscriber whose event nobody would hear
+# RuBEAM: groups_for leaves out a subscriber whose event nobody would hear
 # (active_support/structured_event_subscriber.after.rb).
 module ActiveSupport
   module Notifications
     class Fanout
       def groups_for(name) # :nodoc:
-        # (Corundum) kept by name and settings version: working it out asks
-        # every silenceable subscriber, ~10 us an event (Corundum::Native::Notify)
-        return __corundum_heard_groups(name) if __native__(:Notify, :local?)
+        # (RuBEAM) kept by name and settings version: working it out asks
+        # every silenceable subscriber, ~10 us an event (RuBEAM::Native::Notify)
+        return __rubeam_heard_groups(name) if __native__(:Notify, :local?)
 
         version = __native__(:Notify, :version)
-        kept = @__corundum_heard[name]
+        kept = @__rubeam_heard[name]
         return kept[1] if kept && kept[0] == version
 
         __native__(:Notify, :begin_answer)
-        groups = __corundum_heard_groups(name)
-        @__corundum_heard[name] = [version, groups] unless __native__(:Notify, :tainted?)
+        groups = __rubeam_heard_groups(name)
+        @__rubeam_heard[name] = [version, groups] unless __native__(:Notify, :tainted?)
         groups
       end
 
       # Rails' own subscribers, whose silenced? reads only settings that bump
       # Native::Notify's version or mark the process (a logger's level, the
       # event reporter's subscribers and debug mode, EXPLAIN collecting)
-      CORUNDUM_KNOWN_SILENCERS = %w[ActiveSupport::LogSubscriber ActiveSupport::StructuredEventSubscriber
+      RUBEAM_KNOWN_SILENCERS = %w[ActiveSupport::LogSubscriber ActiveSupport::StructuredEventSubscriber
                                     ActionView::StructuredEventSubscriber::Start ActiveRecord::ExplainRegistry::Subscriber].freeze
 
-      def __corundum_known_silencer?(subscription) # :nodoc:
+      def __rubeam_known_silencer?(subscription) # :nodoc:
         subscriber = subscription.respond_to?(:delegate) ? subscription.delegate : subscription
-        subscriber.class.ancestors.any? { |a| CORUNDUM_KNOWN_SILENCERS.include?(a.name) }
+        subscriber.class.ancestors.any? { |a| RUBEAM_KNOWN_SILENCERS.include?(a.name) }
       end
 
-      def __corundum_heard_groups(name) # :nodoc:
+      def __rubeam_heard_groups(name) # :nodoc:
         silenceable_groups, groups = @groups_for.compute_if_absent(name) do
           listeners = all_listeners_for(name)
           listeners.partition(&:silenceable).map { |l| group_listeners(l) }
         end
 
         silenceable_groups.each do |group_class, subscriptions|
-          # (Corundum: a subscriber whose silenced? is its own may read anything:
+          # (RuBEAM: a subscriber whose silenced? is its own may read anything:
           # its answer is asked each time, as in Rails)
-          subscriptions.each { |s| __native__(:Notify, :taint) unless __corundum_known_silencer?(s) }
+          subscriptions.each { |s| __native__(:Notify, :taint) unless __rubeam_known_silencer?(s) }
           active = subscriptions.reject { |s| s.silenced?(name) || (s.respond_to?(:__unheard?) && s.__unheard?(name)) }
           next if active.empty?
 

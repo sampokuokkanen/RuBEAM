@@ -1,5 +1,5 @@
 
-# corundum: strings carry no encoding tag, so bytes read from a binary file
+# rubeam: strings carry no encoding tag, so bytes read from a binary file
 # that happen to be valid UTF-8 count as characters; the check is a byte count
 module TZInfo
   module DataSources

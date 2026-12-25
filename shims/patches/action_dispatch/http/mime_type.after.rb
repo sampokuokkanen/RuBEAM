@@ -1,4 +1,4 @@
-# Corundum: LookupContext#formats= validates every format per render, usually
+# RuBEAM: LookupContext#formats= validates every format per render, usually
 # all of them (35 Set#include? calls, 14 us); the native checks them in one pass.
 module Mime
   class Mimes

@@ -1,4 +1,4 @@
-# Corundum: `each(&method(:<<))` hands each initializer to a Method object,
+# RuBEAM: `each(&method(:<<))` hands each initializer to a Method object,
 # which holds a copy of the collection: the copy got them, the collection
 # stayed empty. A block that calls `self << i` changes the collection itself.
 module Rails

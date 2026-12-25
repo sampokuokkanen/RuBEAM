@@ -1,4 +1,4 @@
-# Corundum: Rails' HTML error pages for development, as plain text.
+# RuBEAM: Rails' HTML error pages for development, as plain text.
 module ActionDispatch
   class DebugView # :nodoc:
     def initialize(assigns)

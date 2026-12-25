@@ -1,5 +1,5 @@
-# `require "socket"` for Corundum: the constants and errors pure-Ruby code
-# (ipaddr, resolv) refers to. Networking is OTP's (see corundum/server).
+# `require "socket"` for RuBEAM: the constants and errors pure-Ruby code
+# (ipaddr, resolv) refers to. Networking is OTP's (see rubeam/server).
 class SocketError < StandardError; end
 
 class BasicSocket < IO; end

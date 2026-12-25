@@ -1,4 +1,4 @@
-# Corundum: ActiveJob keeps a job's arguments as an array, whose last Hash is
+# RuBEAM: ActiveJob keeps a job's arguments as an array, whose last Hash is
 # marked as keywords (Hash.ruby2_keywords_hash) when it was passed as them, and
 # `perform(*arguments)` turns it back. A Hash is a value here, with no mark: it's
 # passed as keywords when perform takes some and has its positional ones without it.

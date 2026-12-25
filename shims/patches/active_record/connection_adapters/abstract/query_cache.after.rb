@@ -1,12 +1,12 @@
 
-# Corundum: shared, changing state behind a handle (see Corundum::Holder).
-require "corundum/holder"
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder).
+require "rubeam/holder"
 
 module ActiveRecord
   module ConnectionAdapters
     module QueryCache
       class Store
-        include Corundum::Holder
+        include RuBEAM::Holder
       end
     end
   end

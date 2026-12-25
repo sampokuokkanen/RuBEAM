@@ -1,4 +1,4 @@
-# RbConfig: the build configuration of the Ruby that Corundum mirrors (4.0).
+# RbConfig: the build configuration of the Ruby that RuBEAM mirrors (4.0).
 module RbConfig
   TOPDIR = nil
   CONFIG = {

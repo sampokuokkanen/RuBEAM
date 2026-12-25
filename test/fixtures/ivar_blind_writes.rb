@@ -1,10 +1,10 @@
 # Runs of ivar writes whose values call methods of self: the writes are gathered
 # only when no value can see the object's state. Holders (as in Rails) and value
 # objects alike.
-require "corundum/holder"
+require "rubeam/holder"
 
 class Clock
-  include Corundum::Holder
+  include RuBEAM::Holder
 
   def initialize
     @n = 0
@@ -67,7 +67,7 @@ module Stamp
 end
 
 class Paper
-  include Corundum::Holder
+  include RuBEAM::Holder
   include Stamp
   def stamp = (@x || 0) + 1
   def show = [@x, @y].inspect
@@ -90,7 +90,7 @@ end
 puts Plain.new.go!.show
 
 class Timer
-  include Corundum::Holder
+  include RuBEAM::Holder
   def now = 9
   def start!
     @t = now

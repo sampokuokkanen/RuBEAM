@@ -1,4 +1,4 @@
-# Corundum: as in Rails, with the buffer always reached as @src.
+# RuBEAM: as in Rails, with the buffer always reached as @src.
 
 require "erubi"
 

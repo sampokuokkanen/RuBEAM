@@ -4,7 +4,7 @@ class Module
   # Marks the named method as intended to be redefined, if it exists.
   # Suppresses the Ruby method redefinition warning. Prefer
   # #redefine_method where possible.
-  # Corundum: only silences a warning, and alias_method of a method to itself
+  # RuBEAM: only silences a warning, and alias_method of a method to itself
   # (an attr, say) has nothing to do here
   def silence_redefinition_of_method(method)
   end

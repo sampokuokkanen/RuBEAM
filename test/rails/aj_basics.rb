@@ -3,7 +3,7 @@
 require "active_job"
 ActiveJob::Base.logger = nil
 ActiveJob::Base.queue_adapter = :inline
-GlobalID.app = "corundum"
+GlobalID.app = "rubeam"
 
 class Person
   include GlobalID::Identification

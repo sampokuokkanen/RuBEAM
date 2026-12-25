@@ -2,7 +2,7 @@
 # /ping through the stack from each middleware down, each request in a fresh
 # process (BEAM process; a thread in CRuby). A middleware's own cost is its
 # row minus the next one.
-#   ./corundum --compile <-I flags, with railties> bench/rails_app/stack.rb
+#   ./rubeam --compile <-I flags, with railties> bench/rails_app/stack.rb
 #   ruby --yjit <-I flags> bench/rails_app/stack.rb
 #   N=500 ROUNDS=5 TOP=1 (only the whole stack)
 require_relative "app"

@@ -23,7 +23,7 @@ p ActiveRecord::StructuredEventSubscriber.send(:subscriber).patterns.keys.sort
 class Recorder
   attr_reader :seen
   def initialize = @seen = []
-  # (schema lookups left out: Corundum makes one more than CRuby, see the README)
+  # (schema lookups left out: RuBEAM makes one more than CRuby, see the README)
   def call(event)
     pl = event.payload
     return if pl[:name] == "SCHEMA"

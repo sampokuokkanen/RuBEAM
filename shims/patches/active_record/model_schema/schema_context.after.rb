@@ -1,5 +1,5 @@
 
-# Corundum: in Ruby the context holds a cell which load_schema! fills, and the
+# RuBEAM: in Ruby the context holds a cell which load_schema! fills, and the
 # table being built is one object that the model's hooks read while it's filled
 # in. Here the finished table is the model's class-level state (see
 # ModelSchema::ClassMethods#loaded_mapped_table), and the one being built is

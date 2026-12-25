@@ -1,0 +1,8 @@
+# A class that includes this keeps its instance variables outside the object
+# (see RuBEAM.Holder): copies share state, as Ruby's references do. For
+# shims and patches of libraries whose objects are identities (a database
+# connection, a transaction).
+module RuBEAM
+  module Holder
+  end
+end

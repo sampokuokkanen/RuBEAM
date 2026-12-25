@@ -1,8 +1,8 @@
 
-# corundum: ActiveSupport's to_xml hands the builder around in an options hash
+# rubeam: ActiveSupport's to_xml hands the builder around in an options hash
 # and keeps writing through each copy (`options[:builder].tag!(...)`), which
 # relies on every copy sharing one output String and indent level. Here both
-# live in cells (Corundum's identity slots), so every copy of a builder writes
+# live in cells (RuBEAM's identity slots), so every copy of a builder writes
 # to the same output.
 module Builder
   class XmlBase

@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: actionview's template/types.rb (MIT). Rails replaces the constant
+# RuBEAM: actionview's template/types.rb (MIT). Rails replaces the constant
 # `Types` by Action Dispatch's `Mime` at boot; constants don't change here, so
 # `Types` asks whichever implementation was set.
 module ActionView

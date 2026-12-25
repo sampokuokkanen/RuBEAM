@@ -1,4 +1,4 @@
-benchmark            yjit       ruby     corundum       interp
+benchmark            yjit       ruby     rubeam       interp
 fib                 0.030      0.185        0.031       21.913
 fib_typed           0.029      0.185        0.023       22.033
 loop                0.428      1.084        0.275            -

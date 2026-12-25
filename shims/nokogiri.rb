@@ -1,13 +1,13 @@
-# Nokogiri for Corundum: the gem's Ruby API over a native (Elixir/OTP) document
-# instead of libxml2. See lib/corundum/native/xml.ex.
+# Nokogiri for RuBEAM: the gem's Ruby API over a native (Elixir/OTP) document
+# instead of libxml2. See lib/rubeam/native/xml.ex.
 #
 # A node is (document handle, id). As in Nokogiri, a document is a shared,
 # mutable resource: an edit through any node (`a["rel"] = "x"`, `remove`,
 # `add_child`) is seen through every other node and the document. The node
-# objects themselves are plain Corundum values; only the document is shared.
+# objects themselves are plain RuBEAM values; only the document is shared.
 
 module Nokogiri
-  VERSION = "1.18.0-corundum"
+  VERSION = "1.18.0-rubeam"
 
   class SyntaxError < StandardError; end
 
@@ -33,7 +33,7 @@ module Nokogiri
     class SyntaxError < Nokogiri::SyntaxError; end
   end
 
-  # Corundum's native document emulates libxml2's behaviour and output, so gems'
+  # RuBEAM's native document emulates libxml2's behaviour and output, so gems'
   # libxml2 code paths (e.g. Loofah's escaping workarounds) apply.
   class VersionInfo
     def self.instance = new
@@ -43,7 +43,7 @@ module Nokogiri
     def libxslt? = false
     def jruby? = false
     def windows? = false
-    def engine = "corundum"
+    def engine = "rubeam"
     def loaded_libxml_version = "2.13.9"
     def compiled_libxml_version = "2.13.9"
     def to_hash = { "nokogiri" => { "version" => Nokogiri::VERSION } }
@@ -431,7 +431,7 @@ module Nokogiri
       def to_html(options = {})
         with = options[:save_with]
         if with && with & SaveOptions::AS_HTML == 0
-          raise NotImplementedError, "to_html(save_with: #{with}): only SaveOptions with AS_HTML are supported by Corundum's nokogiri"
+          raise NotImplementedError, "to_html(save_with: #{with}): only SaveOptions with AS_HTML are supported by RuBEAM's nokogiri"
         end
         to_xml
       end
@@ -656,7 +656,7 @@ module Nokogiri
         el
       end
 
-      # Nokogiri extends nodes with these modules as it hands them out; Corundum
+      # Nokogiri extends nodes with these modules as it hands them out; RuBEAM
       # objects have no singleton classes, so they are only recorded (gems that
       # rely on them include the modules into the node classes instead).
       def decorators(key) = []

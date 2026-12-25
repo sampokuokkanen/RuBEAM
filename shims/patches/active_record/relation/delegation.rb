@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails master's activerecord/lib/active_record/relation/delegation.rb
+# RuBEAM: Rails master's activerecord/lib/active_record/relation/delegation.rb
 # without the per-model relation classes (DelegateCache, GeneratedRelationMethods,
 # ClassSpecificRelation): see DelegateCache below.
 
@@ -24,7 +24,7 @@ module ActiveRecord
       end
     end
 
-    # Corundum: no per-model Relation subclasses (Rails builds them at run time
+    # RuBEAM: no per-model Relation subclasses (Rails builds them at run time
     # with Class.new and generated delegators); every model uses the base
     # relation classes, whose method_missing forwards to the model in its scope.
     module DelegateCache # :nodoc:

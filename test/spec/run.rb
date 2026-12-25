@@ -1,7 +1,7 @@
-# Runs ruby/spec's core specs with Corundum.
+# Runs ruby/spec's core specs with RuBEAM.
 #   ruby test/spec/run.rb [string array/push …]
-# SPEC: a checkout of github.com/ruby/spec (default ~/corundum-vendor/ruby-spec).
-# BIN=ruby checks mspec.rb itself: what fails there isn't Corundum's doing.
+# SPEC: a checkout of github.com/ruby/spec (default ~/rubeam-vendor/ruby-spec).
+# BIN=ruby checks mspec.rb itself: what fails there isn't RuBEAM's doing.
 # JOBS=4 files at a time. OUT: a directory to leave each file's results in.
 #
 # known/<class>.txt lists the examples that don't pass, so that a run fails when
@@ -18,14 +18,14 @@ require "open3"
 require "etc"
 
 HERE = __dir__
-SPEC_DIR = File.expand_path(ENV["SPEC"] || "~/corundum-vendor/ruby-spec")
-BIN = ENV["BIN"] || File.expand_path("../../corundum", HERE)
+SPEC_DIR = File.expand_path(ENV["SPEC"] || "~/rubeam-vendor/ruby-spec")
+BIN = ENV["BIN"] || File.expand_path("../../rubeam", HERE)
 CLASSES = %w[string array hash integer]
 # (seconds a file may take: for what never ends. The largest compiles in 10 on a
 # laptop, and took over 40 on a CI machine)
 LIMIT = 150
 
-# `x.should.equal?(y)`: `equal?` can't be defined in Corundum, and a predicate
+# `x.should.equal?(y)`: `equal?` can't be defined in RuBEAM, and a predicate
 # every object has (`frozen?`) would be asked of the matcher itself
 def rewrite(src)
   src.gsub(/\.should(_not)?\.equal\?/, '.should\1.same?')
@@ -38,9 +38,9 @@ end
 
 # (always the same place: a compiled program is cached under its path. A cache
 # of its own: it holds a program for every file.)
-work = File.expand_path("~/.cache/corundum-spec/src")
-ENV["CORUNDUM_CACHE_DIR"] ||= File.expand_path("~/.cache/corundum-spec/programs")
-ENV["CORUNDUM_CACHE_KEEP"] ||= "2000"
+work = File.expand_path("~/.cache/rubeam-spec/src")
+ENV["RUBEAM_CACHE_DIR"] ||= File.expand_path("~/.cache/rubeam-spec/programs")
+ENV["RUBEAM_CACHE_KEEP"] ||= "2000"
 (Dir["#{SPEC_DIR}/core/**/*.rb"] + Dir["#{SPEC_DIR}/shared/**/*.rb"] + Dir["#{SPEC_DIR}/fixtures/**/*.rb"]).each do |f|
   to = f.sub(SPEC_DIR, work)
   FileUtils.mkdir_p(File.dirname(to))

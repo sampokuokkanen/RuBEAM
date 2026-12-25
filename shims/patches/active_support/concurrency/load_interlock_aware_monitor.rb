@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails makes this a deprecated-constant proxy (a Module subclass
+# RuBEAM: Rails makes this a deprecated-constant proxy (a Module subclass
 # with its methods undefined, forwarding to ::Monitor). Plainly the class here,
 # without the deprecation warning.
 require "monitor"

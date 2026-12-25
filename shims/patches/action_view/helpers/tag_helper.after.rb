@@ -1,6 +1,6 @@
-# Corundum: a tag's attributes are written natively for the common values
-# (Corundum.Native.View.tag_options; it follows tag_options and append_tag_option
-# above, and answers :__corundum_fallback__ for anything else). Each attribute
+# RuBEAM: a tag's attributes are written natively for the common values
+# (RuBEAM.Native.View.tag_options; it follows tag_options and append_tag_option
+# above, and answers :__rubeam_fallback__ for anything else). Each attribute
 # took a dozen method calls and two escapes: 5 µs of a link_to's 8.
 module ActionView
   module Helpers
@@ -10,15 +10,15 @@ module ActionView
 
         def tag_options(options, escape = true) # :nodoc:
           found = __native__(:View, :tag_options, options, escape, TAG_TYPES)
-          :__corundum_fallback__ == found ? __rails_tag_options(options, escape) : found
+          :__rubeam_fallback__ == found ? __rails_tag_options(options, escape) : found
         end
       end
     end
   end
 end
 
-# Corundum: and the whole tag, for a name and content of the common kinds
-# (Corundum.Native.View.content_tag): 2.5 µs of a link_to's 4 were this method.
+# RuBEAM: and the whole tag, for a name and content of the common kinds
+# (RuBEAM.Native.View.content_tag): 2.5 µs of a link_to's 4 were this method.
 module ActionView
   module Helpers
     module TagHelper
@@ -27,7 +27,7 @@ module ActionView
 
         def content_tag_string(name, content, options, escape = true) # :nodoc:
           found = __native__(:View, :content_tag, name, content, options, escape, TAG_TYPES)
-          :__corundum_fallback__ == found ? __rails_content_tag_string(name, content, options, escape) : found.html_safe
+          :__rubeam_fallback__ == found ? __rails_content_tag_string(name, content, options, escape) : found.html_safe
         end
       end
     end

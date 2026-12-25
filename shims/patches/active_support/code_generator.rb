@@ -1,12 +1,12 @@
 # frozen_string_literal: true
 
-# Corundum: the same API as ActiveSupport's CodeGenerator, with its state in
-# cells (Corundum's identity slots). Callers hand the generator to blocks
+# RuBEAM: the same API as ActiveSupport's CodeGenerator, with its state in
+# cells (RuBEAM's identity slots). Callers hand the generator to blocks
 # (`CodeGenerator.batch(owner) { |gen| … gen.define_cached_method(…) { |batch|
 # batch << "def …" } }`) that mutate it and the source buffers it yields;
 # objects being values, each block would mutate its own copy. Through cells,
 # every copy writes to the same state, which `execute` compiles at the end of
-# the batch (Corundum.Eval: module_eval of source text at boot).
+# the batch (RuBEAM.Eval: module_eval of source text at boot).
 module ActiveSupport
   class CodeGenerator # :nodoc:
     # an append-only list of source fragments, shared by every copy

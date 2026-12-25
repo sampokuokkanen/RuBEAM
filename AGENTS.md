@@ -1,18 +1,18 @@
-# Working on Corundum
+# Working on RuBEAM
 
-Corundum compiles Ruby, with value semantics, to the BEAM. It is written in Elixir. Read the README
+RuBEAM compiles Ruby, with value semantics, to the BEAM. It is written in Elixir. Read the README
 first, then `docs/`: `semantics.md` is the specification of what Ruby means here (the rules table),
 and the other pages record how each part works. The current goal is running Rails master, unmodified, as fast as possible.
 
 ## Standing decisions
 
-- **Rails master only**, used as it is. What doesn't suit Corundum is changed in
+- **Rails master only**, used as it is. What doesn't suit RuBEAM is changed in
   `shims/patches/<gem path>.rb` (replaces the file) or `.after.rb` (appended to it), never in the
   Rails checkout. A patch says why, in a comment.
 - **Elixir master** on OTP 29, from source, native (`file $(which erl)` must say arm64 on a Mac: an
   x86 Erlang under Rosetta segfaults, exit 139). **SQLite** through exqlite.
 - CRuby is the oracle: a Rails script's output is recorded from CRuby in `test/rails/<name>.out`,
-  and Corundum must print the same.
+  and RuBEAM must print the same.
 - When a Ruby or Rails feature can't be supported under value semantics, it raises with a message
   that says what to do instead. It never silently does something else.
 
@@ -20,22 +20,22 @@ and the other pages record how each part works. The current goal is running Rail
 
 ```sh
 export PATH=$HOME/elixir/bin:$PATH
-mix escript.build                 # ./corundum
+mix escript.build                 # ./rubeam
 mix test                          # ~20 s
 zsh test/rails/run.sh             # every Rails script vs CRuby's output, 4 at a time (JOBS=n); or: zsh test/rails/run.sh views_basic
 ```
 
 A test is its files, in no list: `test/fixtures/<name>.rb` with `<name>.out` (recorded from CRuby)
 runs compiled; `test/rails/<name>.rb` with `<name>.out` runs in `run.sh`. Only a fixture the
-interpreter runs too, or one with a test of its own, is named (in `test/corundum_test.exs`).
+interpreter runs too, or one with a test of its own, is named (in `test/rubeam_test.exs`).
 
 `ruby test/spec/run.rb [array string/split …]` runs ruby/spec's files for four core classes (3 minutes,
-2 from the cache; `git clone https://github.com/ruby/spec ~/corundum-vendor/ruby-spec` first). After
+2 from the cache; `git clone https://github.com/ruby/spec ~/rubeam-vendor/ruby-spec` first). After
 fixing a core method, `UPDATE=1` takes what passes now off the lists in `test/spec/known/`: read the
 diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` leaves each example's result and message.
 
 What to run, and when (all the Rails scripts take 10-18 minutes compiled cold on a busy laptop, about
-4 after a change to Corundum that leaves most generated code as it was; CI runs them cold in 8
+4 after a change to RuBEAM that leaves most generated code as it was; CI runs them cold in 8
 parallel jobs, about 10 minutes in all, split by the times in `test/rails/seconds.txt`):
 
 - **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
@@ -48,37 +48,37 @@ Rails scripts need `-I` flags for each Rails library;
 Give long runs `</dev/null` so nothing waits on stdin. Set
 `ERL_CRASH_DUMP=/tmp/erl_crash.dump` so crash dumps don't land in the repository.
 
-Compiled programs are cached in `~/.cache/corundum` (`CORUNDUM_CACHE_DIR`), keyed by the entry file, the load path
-and Corundum's own build; changed sources are noticed. A new build takes the classes whose generated
-code is the same from the last build's entry, so keep the cache between builds. `CORUNDUM_NO_CACHE=1`
+Compiled programs are cached in `~/.cache/rubeam` (`RUBEAM_CACHE_DIR`), keyed by the entry file, the load path
+and RuBEAM's own build; changed sources are noticed. A new build takes the classes whose generated
+code is the same from the last build's entry, so keep the cache between builds. `RUBEAM_NO_CACHE=1`
 compiles from scratch (to time a compile, or when a cached class is in doubt).
 
-While working on `shims/`, set `CORUNDUM_SHIMS=shims`: they're read from there, with no build after
+While working on `shims/`, set `RUBEAM_SHIMS=shims`: they're read from there, with no build after
 each edit. Build before the last run of the tests all the same: the build is what ships.
 
 ## Seeing what happens
 
 | | |
 |---|---|
-| `./corundum --show-elixir f.rb` | the generated Elixir (small programs) |
-| `CORUNDUM_DUMP_QUOTED=f.bin` | the quoted program as a binary term (any size); `:erlang.binary_to_term`, then `Macro.prewalk` for the `def`s you want and `Macro.to_string` |
-| `CORUNDUM_DEBUG=raise` | every Ruby exception raised, rescued or not, with an Elixir stack |
-| `CORUNDUM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
-| `CORUNDUM_DEBUG_IVAR=@a,@b` | each write of those ivars, by class, and the type it was given (`any`: untyped) |
-| `CORUNDUM_DEBUG_MISSING=1` | every file that can't be loaded or parsed, and code that can't be compiled, in one run instead of stopping at the first. The program is neither run nor cached |
-| `CORUNDUM_DEBUG_EXTEND=1` | the hidden classes made for `obj.extend(M)` (`Compiler.Extends`) |
-| `CORUNDUM_DEBUG_SCHEMA=1` | the schema cache read and the attribute readers compiled from it (`Corundum.SchemaReaders`), as Ruby source |
-| `CORUNDUM_TIME=1` | time per compilation phase |
-| `CORUNDUM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
-| `CORUNDUM_PROFILE_CALLS=1` | with `CORUNDUM_PROFILE`: every call from the first sample on, counted and timed (each function's own time, untraced callees included), with totals by layer |
-| `CORUNDUM_PROFILE_OVERHEAD_NS=<ns>` | with `CORUNDUM_PROFILE_CALLS`: takes what tracing adds to each call off each function's time. Calibrate so the total matches the untraced time ((traced − untraced) / calls; about 76 ns on an M-series laptop, OTP 29) |
-| `CORUNDUM_PROFILE_CALLERS=<runs>` | with `CORUNDUM_PROFILE`: every call into the runtime, exactly counted, by callee, by caller and by pair, per run |
-| `CORUNDUM_PROFILE_RUBY=1` | with `CORUNDUM_PROFILE_CALLERS`: compiled Ruby functions counted too (how many runtime calls each Ruby call costs). Setting the trace takes seconds: run thousands of requests and normalize by a function called once per request |
-| `CORUNDUM_PROFILE_SITES=<n>` | with `CORUNDUM_PROFILE`: each dispatch through the runtime from compiled code (`obj_value_mcall`, `call`, `core_call`, …), by calling function, method name and receiver class; prints the n busiest sites and how many dispatches saw one class only |
-| `CORUNDUM_PROFILE_DUMP=f.bin` | with `CORUNDUM_PROFILE_CALLERS`, `_CALLS` or `_SITES`: the full counts (and times) as a binary term, for your own sums. Call times minus ~100 ns a traced call (calibrate against the untraced time) estimate each function's own cost |
-| `CORUNDUM_REDUCTIONS=<n>` | the reductions (BEAM work) of each thread, averaged over the last n: compares two builds on a busy machine, where timing can't |
+| `./rubeam --show-elixir f.rb` | the generated Elixir (small programs) |
+| `RUBEAM_DUMP_QUOTED=f.bin` | the quoted program as a binary term (any size); `:erlang.binary_to_term`, then `Macro.prewalk` for the `def`s you want and `Macro.to_string` |
+| `RUBEAM_DEBUG=raise` | every Ruby exception raised, rescued or not, with an Elixir stack |
+| `RUBEAM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
+| `RUBEAM_DEBUG_IVAR=@a,@b` | each write of those ivars, by class, and the type it was given (`any`: untyped) |
+| `RUBEAM_DEBUG_MISSING=1` | every file that can't be loaded or parsed, and code that can't be compiled, in one run instead of stopping at the first. The program is neither run nor cached |
+| `RUBEAM_DEBUG_EXTEND=1` | the hidden classes made for `obj.extend(M)` (`Compiler.Extends`) |
+| `RUBEAM_DEBUG_SCHEMA=1` | the schema cache read and the attribute readers compiled from it (`RuBEAM.SchemaReaders`), as Ruby source |
+| `RUBEAM_TIME=1` | time per compilation phase |
+| `RUBEAM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
+| `RUBEAM_PROFILE_CALLS=1` | with `RUBEAM_PROFILE`: every call from the first sample on, counted and timed (each function's own time, untraced callees included), with totals by layer |
+| `RUBEAM_PROFILE_OVERHEAD_NS=<ns>` | with `RUBEAM_PROFILE_CALLS`: takes what tracing adds to each call off each function's time. Calibrate so the total matches the untraced time ((traced − untraced) / calls; about 76 ns on an M-series laptop, OTP 29) |
+| `RUBEAM_PROFILE_CALLERS=<runs>` | with `RUBEAM_PROFILE`: every call into the runtime, exactly counted, by callee, by caller and by pair, per run |
+| `RUBEAM_PROFILE_RUBY=1` | with `RUBEAM_PROFILE_CALLERS`: compiled Ruby functions counted too (how many runtime calls each Ruby call costs). Setting the trace takes seconds: run thousands of requests and normalize by a function called once per request |
+| `RUBEAM_PROFILE_SITES=<n>` | with `RUBEAM_PROFILE`: each dispatch through the runtime from compiled code (`obj_value_mcall`, `call`, `core_call`, …), by calling function, method name and receiver class; prints the n busiest sites and how many dispatches saw one class only |
+| `RUBEAM_PROFILE_DUMP=f.bin` | with `RUBEAM_PROFILE_CALLERS`, `_CALLS` or `_SITES`: the full counts (and times) as a binary term, for your own sums. Call times minus ~100 ns a traced call (calibrate against the untraced time) estimate each function's own cost |
+| `RUBEAM_REDUCTIONS=<n>` | the reductions (BEAM work) of each thread, averaged over the last n: compares two builds on a busy machine, where timing can't |
 
-Compiled Ruby methods are functions of `Corundum.Prog.<hash>.C_<Class>`: `rb_x`/`prb_x` for an
+Compiled Ruby methods are functions of `RuBEAM.Prog.<hash>.C_<Class>`: `rb_x`/`prb_x` for an
 instance method `x`, `rs_x`/`prs_x` for a class method, `orb_x` when the method is overridden. Code
 eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>` modules.
 
@@ -98,13 +98,13 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   don't overlap; if they do, run longer (`N=1000 ROUNDS=8` for `phases.rb`: rounds of 0.1 s on a busy
   machine have shown a faster build as slower). Absolute numbers, like the tables against
   CRuby, need a quiet machine.
-- **The sampler is biased.** `CORUNDUM_PROFILE` reads stacks with `Process.info`, which sees a
+- **The sampler is biased.** `RUBEAM_PROFILE` reads stacks with `Process.info`, which sees a
   process where it was descheduled: NIF calls and receives show up more than they cost. A method
   ending in a tail call isn't on the stack: profile the loop that calls it. Treat its percentages
   as hints, and confirm by timing the operation in a loop (see `bench/rails/`). It can't profile
   requests: a request's process is descheduled after a fixed number of reductions, so samples land
-  on the same few spots every time. Count calls for those (`CORUNDUM_PROFILE=prb_one
-  CORUNDUM_PROFILE_CALLERS=200` with `bench/rails/request.rb`).
+  on the same few spots every time. Count calls for those (`RUBEAM_PROFILE=prb_one
+  RUBEAM_PROFILE_CALLERS=200` with `bench/rails/request.rb`).
 - **Reductions count function calls, not their cost.** Calling `:erlang.get` instead of Elixir's
   `Process.get` (two wrapper calls) cut reductions per request by 10% and time by nothing
   measurable. A change that removes calls without removing work needs timing, not reductions.
@@ -118,12 +118,12 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   Adding a new key copies the whole table.
 - **A call whose name may mutate** (the analysis goes by name: if any class's `size` mutates, every
   `x.size` might) returns `{value, receiver, inout args}`, and the caller stores the receiver back
-  (`Corundum.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). Where the receiver's type
+  (`RuBEAM.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). Where the receiver's type
   is known (an ivar, an RBS-typed parameter, self, a constant), the call is checked by that type
   instead (`typed_read?`). It costs little: a core receiver of a name that mutates elsewhere takes
   about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), tuples between compiled methods a
   few ns.
-- **Holders** (`include Corundum::Holder`) keep an object's state in the process dictionary, so
+- **Holders** (`include RuBEAM::Holder`) keep an object's state in the process dictionary, so
   copies share it: connections, requests, controllers, views, the output buffer. A read is ~34 ns,
   nearly all of it the dictionary lookup (inlining the two calls around it saves ~4 ns; `/posts`
   reads ~350).
@@ -131,7 +131,7 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   module's function directly. Class receivers and methods defined at run time go through
   `MethodCache` (shared ETS table, versioned, published as a `persistent_term` snapshot that a
   lookup reads first; a lookup is ~140 ns, nearly all of it the snapshot's map lookup).
-- **Sealed methods** (`lib/corundum/sealed.ex`): core methods compiled inline, which a program can't
+- **Sealed methods** (`lib/rubeam/sealed.ex`): core methods compiled inline, which a program can't
   redefine. Adding to the list is how a core read gets a fast path. Rails must not redefine them.
 - **exqlite calls run on dirty schedulers** (about 1.6 µs per call): batch them.
 
@@ -144,7 +144,7 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 
 - **Commit messages:** the subject says what changed and the measured effect ("…: 7-10% more
   requests/s"). The body is a short list of the changes. Commit milestones on `main`.
-- **README:** short, for someone new: what Corundum is, the main rules, what runs, headline numbers.
+- **README:** short, for someone new: what RuBEAM is, the main rules, what runs, headline numbers.
   Details go in `docs/`.
 - **`docs/`:** keep it current. Each feature's section says how it works, what it costs, and what
   isn't supported yet, with measured numbers and the load average they were measured at. What an

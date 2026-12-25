@@ -17,12 +17,12 @@ Rack 3.2 runs **unmodified** from the installed gem: `Rack::Builder` (`use`/`map
 (`shims/patches/rack/response.after.rb`: `Response#write` appended through a bound `Method`).
 
 ```
-corundum serve [config.ru] [-p 9292] [-o 0.0.0.0]
+rubeam serve [config.ru] [-p 9292] [-o 0.0.0.0]
 ```
 
 `serve` turns `config.ru` into a `Rack::Builder` block at compile time (no `eval`) and runs it on
-`Corundum::Server` (`require "corundum/server"`; also `Rackup::Handler::Corundum`). The server is
-[Bandit](https://github.com/mtrudel/bandit), Phoenix's own, with the app as its Plug (`lib/corundum/native/server.ex`):
+`RuBEAM::Server` (`require "rubeam/server"`; also `Rackup::Handler::RuBEAM`). The server is
+[Bandit](https://github.com/mtrudel/bandit), Phoenix's own, with the app as its Plug (`lib/rubeam/native/server.ex`):
 a BEAM process per connection and one per request, HTTP/1.1 and HTTP/2 without TLS. A request body can be
 64 MB (then 413). Nothing is compressed unless the app does it (`Rack::Deflater`), as under Puma. Because values are immutable, connections share nothing and need no locks. Each request runs
 the app on its own copy, so state an app object keeps in ivars **doesn't carry over between
@@ -33,21 +33,21 @@ requests**. Constants and class-level state do.
 
 | | req/s | avg latency |
 |---|---|---|
-| Corundum (`corundum serve`) | 61.5k | 1.2 ms |
+| RuBEAM (`rubeam serve`) | 61.5k | 1.2 ms |
 | CRuby 4.0 YJIT + Falcon 0.57, 8 processes | 83.3k | 1.5 ms |
-| Corundum, bare lambda app (no Rack) | 86.0k | 0.8 ms |
+| RuBEAM, bare lambda app (no Rack) | 86.0k | 0.8 ms |
 
 ## Native shims: gems with C extensions
 
 A Ruby C extension is written against libruby (mutable objects with identity, Ruby's GC, calls
-back into the VM), so it can't be loaded on the BEAM. Corundum replaces the gem instead
-(`lib/corundum/native.ex`):
+back into the VM), so it can't be loaded on the BEAM. RuBEAM replaces the gem instead
+(`lib/rubeam/native.ex`):
 
-- `shims/<gem>.rb` is the gem's public Ruby API written in Corundum. It is compiled into
-  Corundum, and `require "<gem>"` picks it ahead of the load path.
+- `shims/<gem>.rb` is the gem's public Ruby API written in RuBEAM. It is compiled into
+  RuBEAM, and `require "<gem>"` picks it ahead of the load path.
 - It calls Elixir with `__native__(:Mod, :function, args...)`, which reaches only the modules
-  registered in `Corundum.Native` (`Corundum.Native.<Mod>`). Native functions take and return
-  Corundum values plus opaque handles, built on OTP first and a NIF only where nothing on the
+  registered in `RuBEAM.Native` (`RuBEAM.Native.<Mod>`). Native functions take and return
+  RuBEAM values plus opaque handles, built on OTP first and a NIF only where nothing on the
   BEAM fits.
 
 Pure-Ruby stdlib pieces whose CRuby versions are C or rely on identity are shims as well:
@@ -56,7 +56,7 @@ Pure-Ruby stdlib pieces whose CRuby versions are C or rely on identity are shims
 
 A gem file that leans on aliasing can be patched without editing the gem:
 `shims/patches/<gem>/<file>.rb` replaces the file whose path ends in `lib/<gem>/<file>.rb`, and
-`<file>.after.rb` is appended to it (as a file of its own, `<path> (corundum patch)`, in errors and
+`<file>.after.rb` is appended to it (as a file of its own, `<path> (rubeam patch)`, in errors and
 for its RBS comments). Besides the [ActiveSupport and tzinfo ones](rails.md#activesupport-and-compile-time-lowering), three are for Loofah's stack: crass's parser
 (`input.collect { ... input.consume ... }` inlined), Loofah's
 `const_set` of a mutated Set, and Loofah's per-document node decorators.
@@ -74,7 +74,7 @@ for its RBS comments). Besides the [ActiveSupport and tzinfo ones](rails.md#acti
   `p`/`li`/`td`/`tr`/…, raw `script`/`style`, character references, an `html`/`head`/`body`
   wrapper. It is not the full HTML5 tree-construction algorithm, so badly misnested markup can
   come out shaped differently.
-- XPath 1.0 (`native/xpath.ex`) and CSS selectors (`native/css.ex`) run on Corundum's own node
+- XPath 1.0 (`native/xpath.ex`) and CSS selectors (`native/css.ex`) run on RuBEAM's own node
   table: all axes but `namespace`, the core function library, `tag#id.class[attr^=v]`,
   combinators, and `:nth-child`/`:not`/`:first-child`/….
 - Namespaces work as in libxml2: `xmlns` declarations put elements in a namespace; XPath names
@@ -86,7 +86,7 @@ for its RBS comments). Besides the [ActiveSupport and tzinfo ones](rails.md#acti
 
 **Documents are shared, editable resources.** Ruby code edits nodes in place
 (`doc.css("a").each { |a| a["rel"] = "nofollow" }`, and Loofah's scrubbers depend on it), so
-a document is the one thing in Corundum with identity: the native side keeps it, a `Node` is a
+a document is the one thing in RuBEAM with identity: the native side keeps it, a `Node` is a
 handle (document + node id), and edits through any handle are seen through all of them. The rest
 of the program still has value semantics. The editing API is supported: `[]=`, `remove_attribute`, `name=`,
 `content=`, `inner_html=`, `children=`, `add_child`/`<<`, `prepend_child`, `add_next_sibling`/
@@ -97,7 +97,7 @@ imported.
 
 Six scripts (`test/fixtures/nokogiri_*.rb`: parsing, 76 XPath expressions, encodings, editing,
 namespaces) give output identical to the real gem (1.19.7, libxml2), recorded in the test suite.
-Corundum floats have no NaN/Infinity, so those XPath results come back as `nil`, and nodes have
+RuBEAM floats have no NaN/Infinity, so those XPath results come back as `nil`, and nodes have
 no `0x…` address in `inspect`.
 
 **Loofah runs unmodified.** `loofah` 2.25.3 with `crass` 1.0.8 (its CSS parser), straight
@@ -111,7 +111,7 @@ fix to the loop-accumulator optimization when a user class also defines `<<`. Co
 crass and the shim takes about 6 s. It took 100 s before class modules stopped each carrying a copy of the
 program's class table and a stub per method name.
 
-| 500-row HTML table | Nokogiri | corundum |
+| 500-row HTML table | Nokogiri | rubeam |
 |---|---|---|
 | parse | 2.4 ms | 13.6 ms |
 | `css("tr.r1 td.price")` + text | 1.5 ms | 5.0 ms |
@@ -120,11 +120,11 @@ program's class table and a stub per method name.
 
 ## A real gem: `text` 1.3.1
 
-`./corundum -I path/to/text/lib script.rb` with `require "text"`. **The whole gem runs unmodified**
+`./rubeam -I path/to/text/lib script.rb` with `require "text"`. **The whole gem runs unmodified**
 and gives CRuby's output for every algorithm (`gemtest/run_text.rb`, checked in the test suite).
 Times are in-program seconds from `gemtest/bench_text.rb`, median of 7:
 
-| algorithm | YJIT | corundum | |
+| algorithm | YJIT | rubeam | |
 |---|---|---|---|
 | levenshtein | 0.009 | 0.011 | 1.2× |
 | soundex | 0.041 | 0.064 | 1.6× |
@@ -151,7 +151,7 @@ What the gem needed:
 CRuby's output (`gemtest/run_lcs.rb`, in the test suite). The gem's core is mutable callback
 objects passed by reference, which [inout inference](semantics.md#mutation-swift-style-value-semantics) handles.
 
-| call (`gemtest/bench_lcs.rb`) | YJIT | corundum | |
+| call (`gemtest/bench_lcs.rb`) | YJIT | rubeam | |
 |---|---|---|---|
 | `lcs` (400 elements) ×20 | 0.0166 | 0.034 | 2.1× |
 | `diff` ×20 | 0.0205 | 0.040 | 2.0× |

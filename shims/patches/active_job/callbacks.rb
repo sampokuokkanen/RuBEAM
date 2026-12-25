@@ -20,7 +20,7 @@ module ActiveJob
     extend  ActiveSupport::Concern
     include ActiveSupport::Callbacks
 
-    # Corundum: Rails defines :execute on this module's singleton class, whose
+    # RuBEAM: Rails defines :execute on this module's singleton class, whose
     # instance is the module. Here a class of its own holds those callbacks, and
     # `singleton_class`, where the railtie sets them, answers it.
     class Execution

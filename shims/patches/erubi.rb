@@ -1,4 +1,4 @@
-# Corundum: erubi 1.13.1 with the load-time choices between Ruby versions made,
+# RuBEAM: erubi 1.13.1 with the load-time choices between Ruby versions made,
 # and the buffer always reached as @src (it had a second name in initialize).
 require "cgi/escape"
 

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
-# Corundum: what a pool is for (database, role, shard, owner). Immutable; the
-# pool's connections are kept by Corundum.Native.Pool under `key`.
+# RuBEAM: what a pool is for (database, role, shard, owner). Immutable; the
+# pool's connections are kept by RuBEAM.Native.Pool under `key`.
 module ActiveRecord
   module ConnectionAdapters
     class PoolConfig # :nodoc:

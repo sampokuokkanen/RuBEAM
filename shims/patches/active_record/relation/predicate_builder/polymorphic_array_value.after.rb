@@ -1,4 +1,4 @@
-# Corundum: Rails takes a group out of the Hash and adds ids to it there
+# RuBEAM: Rails takes a group out of the Hash and adds ids to it there
 # (`group = groups[key] ||= …; group.last << ids`). A value taken out is a copy,
 # and the ids were lost: `Note.where(about: post)` found nothing. The group goes
 # back into the Hash here.

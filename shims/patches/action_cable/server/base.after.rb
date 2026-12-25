@@ -1,16 +1,16 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): each
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): each
 # connection, channel and adapter holds the one server.
 #
 # That state is one process's. A WebSocket's process makes what it needs of it
 # the first time it's asked for, and its connection is the only one it knows;
 # what concerns every connection is sent to every WebSocket
-# (Corundum::Native::Cable).
-require "corundum/holder"
+# (RuBEAM::Native::Cable).
+require "rubeam/holder"
 
 module ActionCable
   module Server
     class Base
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       def config = @config || self.class.config
       def mutex = @mutex ||= Monitor.new

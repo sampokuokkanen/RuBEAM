@@ -1,4 +1,4 @@
-# Which subscribers hear an event is kept between events (Corundum:
+# Which subscribers hear an event is kept between events (RuBEAM:
 # Fanout#groups_for, Native::Notify) until a setting it depends on changes, or
 # while this process has one of its own: each such change shows at once.
 require "active_record"

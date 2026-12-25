@@ -13,7 +13,7 @@ def show(what, v) = puts("#{what}: #{v.inspect}")
 def attempt(what)
   show what, yield
 rescue => e
-  # (the first line: SQLite's caret under the error isn't in Corundum's message)
+  # (the first line: SQLite's caret under the error isn't in RuBEAM's message)
   show what, [e.class, e.message.lines.first.chomp.chomp(":"), e.cause.class, (e.sql if e.respond_to?(:sql))]
 end
 

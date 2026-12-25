@@ -10,8 +10,8 @@ def sum(io)
   out
 end
 p sum(StringIO.new("abcdefgh"))
-File.write("/tmp/corundum_read_buffer", "abcdefgh")
-f = File.open("/tmp/corundum_read_buffer")
+File.write("/tmp/rubeam_read_buffer", "abcdefgh")
+f = File.open("/tmp/rubeam_read_buffer")
 p sum(f)
 b = +"zz"
 p f.read(2, b)
@@ -24,4 +24,4 @@ p s.read, s.read(1), s.read(0)
 s.rewind
 p s.readpartial(2, b)
 p b
-File.delete("/tmp/corundum_read_buffer")
+File.delete("/tmp/rubeam_read_buffer")

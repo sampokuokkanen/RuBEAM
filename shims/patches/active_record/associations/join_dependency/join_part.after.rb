@@ -1,13 +1,13 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder). A
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder). A
 # join's node is given its table when the joins are made, and is asked for it
 # when the columns are selected.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActiveRecord
   module Associations
     class JoinDependency
       class JoinPart
-        include Corundum::Holder
+        include RuBEAM::Holder
       end
     end
   end

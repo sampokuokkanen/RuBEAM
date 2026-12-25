@@ -1,5 +1,5 @@
 
-# corundum: the block configures a copy of the locale's Inflections (values,
+# rubeam: the block configures a copy of the locale's Inflections (values,
 # not shared objects); it's yielded from a variable, which the block's changes
 # come back to, and stored back in the per-locale cache
 module ActiveSupport

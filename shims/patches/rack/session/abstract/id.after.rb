@@ -1,14 +1,14 @@
 
-# Corundum: `env` is a value, so a session the app changes must be an object
-# the middleware shares with it (see Corundum::Holder): it's put in `env` before
+# RuBEAM: `env` is a value, so a session the app changes must be an object
+# the middleware shares with it (see RuBEAM::Holder): it's put in `env` before
 # the app is called, and saved after.
-require "corundum/holder"
+require "rubeam/holder"
 
 module Rack
   module Session
     module Abstract
       class SessionHash
-        include Corundum::Holder
+        include RuBEAM::Holder
       end
     end
   end

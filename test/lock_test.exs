@@ -1,7 +1,7 @@
-defmodule Corundum.LockTest do
+defmodule RuBEAM.LockTest do
   # (not async: one test stops the server the others use)
   use ExUnit.Case, async: false
-  alias Corundum.Native.Lock
+  alias RuBEAM.Native.Lock
 
   # a process that holds `key` until told to let go, or killed
   defp holder(key) do

@@ -3,13 +3,13 @@ defmodule CompilerTest do
   import ExUnit.CaptureIO
 
   defp both(code) do
-    [i, c] = for mode <- [:interp, :compile], do: capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: mode}) end)
+    [i, c] = for mode <- [:interp, :compile], do: capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: mode}) end)
     assert c == i
     c
   end
 
   defp err(code, mode \\ :compile),
-    do: capture_io(:stderr, fn -> capture_io(fn -> Corundum.CLI.run_source(code, "-e", %{mode: mode}) end) end)
+    do: capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: mode}) end) end)
 
   test "while threads rebound locals, with break and next" do
     assert both(~S"""
@@ -94,7 +94,7 @@ defmodule CompilerTest do
   end
 
   test "unsupported constructs fall back to the interpreter in auto mode" do
-    assert capture_io(fn -> Corundum.CLI.run_source("class A; x = 1; end; puts :ok") end) == "ok\n"
+    assert capture_io(fn -> RuBEAM.CLI.run_source("class A; x = 1; end; puts :ok") end) == "ok\n"
   end
 
   test "lambdas keep arity and curry" do
@@ -256,7 +256,7 @@ defmodule CompilerTest do
            """) == "20\n[10, 20, 30, 40]\n100\n\"[10, 20, 30, 40]\"\n6\n2\n"
   end
 
-  test "a require that runs later, of a file Corundum supplies itself, is of one that's loaded" do
+  test "a require that runs later, of a file RuBEAM supplies itself, is of one that's loaded" do
     {out, err} = run_source(~s|require "stringio"\ncase ENV["NO_SUCH"]\nwhen "a" then 1\nelse\n  require "stringio"\n  puts StringIO.new("x").read\nend\n|)
     assert {out, err} == {"x\n", ""}
   end
@@ -264,7 +264,7 @@ defmodule CompilerTest do
   test "require/require_relative load once at compile time; modules are namespaces" do
     out =
       capture_io(fn ->
-        Corundum.CLI.run_file("test/fixtures/req/main.rb", %{mode: :compile, load_path: []})
+        RuBEAM.CLI.run_file("test/fixtures/req/main.rb", %{mode: :compile, load_path: []})
       end)
 
     assert out == "[10, 21, 32]\n80\n10\n"
@@ -282,7 +282,7 @@ defmodule CompilerTest do
     test "the unmodified text gem (all algorithms) matches CRuby" do
       out =
         capture_io(fn ->
-          Corundum.CLI.run_file("gemtest/run_text.rb", %{mode: :compile, load_path: [@text_gem]})
+          RuBEAM.CLI.run_file("gemtest/run_text.rb", %{mode: :compile, load_path: [@text_gem]})
         end)
 
       assert out == File.read!("gemtest/run_text.out")
@@ -300,7 +300,7 @@ defmodule CompilerTest do
     test "the unmodified diff-lcs gem (mutable callback objects) matches CRuby" do
       out =
         capture_io(fn ->
-          Corundum.CLI.run_file("gemtest/run_lcs.rb", %{mode: :compile, load_path: [@diff_lcs]})
+          RuBEAM.CLI.run_file("gemtest/run_lcs.rb", %{mode: :compile, load_path: [@diff_lcs]})
         end)
 
       assert out == File.read!("gemtest/run_lcs.out")
@@ -318,7 +318,7 @@ defmodule CompilerTest do
 
   if @gem_libs do
     test "loofah sanitizes like CRuby + Nokogiri" do
-      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/loofah_sanitize.rb", %{mode: :compile, load_path: @gem_libs}) end)
+      out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/loofah_sanitize.rb", %{mode: :compile, load_path: @gem_libs}) end)
       assert out == File.read!("test/fixtures/loofah_sanitize.out")
     end
   end
@@ -334,7 +334,7 @@ defmodule CompilerTest do
   if @rack_lib do
     @tag timeout: 600_000
     test "a Rack app with middleware runs like CRuby" do
-      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/rack_app.rb", %{mode: :compile, load_path: [@rack_lib]}) end)
+      out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/rack_app.rb", %{mode: :compile, load_path: [@rack_lib]}) end)
       assert out == File.read!("test/fixtures/rack_app.out")
     end
   end
@@ -350,7 +350,7 @@ defmodule CompilerTest do
   if @as_lib do
     @tag timeout: 600_000
     test "ActiveSupport core extensions run like CRuby" do
-      out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/active_support_core.rb", %{mode: :compile, load_path: [@as_lib]}) end)
+      out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/active_support_core.rb", %{mode: :compile, load_path: [@as_lib]}) end)
       assert out == File.read!("test/fixtures/active_support_core.out")
     end
   end
@@ -363,7 +363,7 @@ defmodule CompilerTest do
 
     task =
       Task.async(fn ->
-        capture_io(fn -> Corundum.CLI.run_file("test/fixtures/server_strict.rb", %{mode: :compile, load_path: []}) end)
+        capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/server_strict.rb", %{mode: :compile, load_path: []}) end)
       end)
 
     sock = Enum.find_value(1..200, fn _ ->
@@ -379,11 +379,11 @@ defmodule CompilerTest do
     end)
 
     assert resp =~ "true false String#late defined after the app booted: core classes"
-    assert resp =~ "CORUNDUM_STRICT=0"
+    assert resp =~ "RUBEAM_STRICT=0"
     assert Task.await(task, 60_000) == "true\n"
   end
 
-  test "corundum/server serves a Rack app over HTTP/1.1 (keep-alive, bodies, chunked)" do
+  test "rubeam/server serves a Rack app over HTTP/1.1 (keep-alive, bodies, chunked)" do
     {:ok, l} = :gen_tcp.listen(0, [])
     {:ok, port} = :inet.port(l)
     :gen_tcp.close(l)
@@ -391,7 +391,7 @@ defmodule CompilerTest do
 
     task =
       Task.async(fn ->
-        capture_io(fn -> Corundum.CLI.run_file("test/fixtures/server.rb", %{mode: :compile, load_path: []}) end)
+        capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/server.rb", %{mode: :compile, load_path: []}) end)
       end)
 
     sock = Enum.find_value(1..200, fn _ ->
@@ -425,20 +425,20 @@ defmodule CompilerTest do
     assert Task.await(task, 120_000) == "served\n"
   end
 
-  # (the Nokogiri and stdlib shim fixtures run with every other: corundum_test.exs)
+  # (the Nokogiri and stdlib shim fixtures run with every other: rubeam_test.exs)
 
   test "strings are UTF-8; other encodings convert at the boundary like CRuby" do
-    out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/encoding.rb", %{mode: :compile, load_path: []}) end)
+    out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/encoding.rb", %{mode: :compile, load_path: []}) end)
     assert out == File.read!("test/fixtures/encoding.out")
   end
 
   test "encoding follows ZRuby's rules where they differ from CRuby" do
-    out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/encoding_zruby.rb", %{mode: :compile, load_path: []}) end)
+    out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/encoding_zruby.rb", %{mode: :compile, load_path: []}) end)
     assert out == File.read!("test/fixtures/encoding_zruby.out")
   end
 
   test "__native__ only reaches registered native modules" do
-    out = capture_io(fn -> Corundum.CLI.run_file("test/fixtures/native_guard.rb", %{mode: :compile, load_path: []}) end)
+    out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/native_guard.rb", %{mode: :compile, load_path: []}) end)
     assert out == "NameError\nNoMethodError\n"
   end
 
@@ -1432,9 +1432,9 @@ defmodule CompilerTest do
   end
 
   defp run_source(src) do
-    path = Path.join(System.tmp_dir!(), "corundum_#{System.unique_integer([:positive])}.rb")
+    path = Path.join(System.tmp_dir!(), "rubeam_#{System.unique_integer([:positive])}.rb")
     File.write!(path, src)
     on_exit(fn -> File.rm(path) end)
-    ExUnit.CaptureIO.with_io(:stderr, fn -> capture_io(fn -> Corundum.CLI.run_file(path, %{mode: :compile, load_path: []}) end) end)
+    ExUnit.CaptureIO.with_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_file(path, %{mode: :compile, load_path: []}) end) end)
   end
 end

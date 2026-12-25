@@ -1,4 +1,4 @@
-# Corundum: the values a statement is given are mostly these, which Rails finds
+# RuBEAM: the values a statement is given are mostly these, which Rails finds
 # at the end of a row of class checks (3 µs each, and 8 more to write a time).
 module ActiveRecord
   module ConnectionAdapters

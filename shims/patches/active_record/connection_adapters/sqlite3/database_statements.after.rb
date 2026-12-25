@@ -1,4 +1,4 @@
-# Corundum: a statement runs in one native call (Corundum.Native.SQLite.run):
+# RuBEAM: a statement runs in one native call (RuBEAM.Native.SQLite.run):
 # reset, binds, every row and the changed-row count. Rails' own steps here are
 # about eight NIF calls, each on a dirty scheduler, and total_changes is asked
 # twice even for a SELECT; that was 40 of a find's 144 µs. Batches, and binds
@@ -51,7 +51,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: see select_all in abstract/database_statements.after.rb. The events,
+# RuBEAM: see select_all in abstract/database_statements.after.rb. The events,
 # their payload and the errors are Rails'.
 module ActiveRecord
   module ConnectionAdapters

@@ -2,7 +2,7 @@
 
 require "concurrent/map"
 
-# Corundum: ActiveSupport::WeakKeyMap over a Concurrent::Map: what's put in it
+# RuBEAM: ActiveSupport::WeakKeyMap over a Concurrent::Map: what's put in it
 # through one reference is there for all. Values have no identity to hold
 # weakly, so its keys stay.
 module ActiveSupport

@@ -1,4 +1,4 @@
-# Corundum patch of loofah/metahelpers.rb (loofah 2.x).
+# RuBEAM patch of loofah/metahelpers.rb (loofah 2.x).
 #
 # The original adds downcased members to each Set constant in place
 # (`constant.add(member.downcase)` on the object const_get returned). With value

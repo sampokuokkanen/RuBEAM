@@ -1,5 +1,5 @@
 # frozen_string_literal: true
-# Corundum: Rake defines #count in a class-body `begin require "etc" … else`
+# RuBEAM: Rake defines #count in a class-body `begin require "etc" … else`
 # when Etc has nprocessors, and otherwise class_evals a string of fallbacks
 # (/proc/cpuinfo, sysctl, wmic). Etc (shims/etc.rb) has it here, so this is
 # the first branch, without the run-time choice of methods.

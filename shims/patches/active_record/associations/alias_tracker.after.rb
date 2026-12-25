@@ -1,14 +1,14 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder): the
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder): the
 # joins being built count table names in the tracker they were all given. A
 # scope's own joins count in it too: Rails hands them the tracker's Hash, here
 # they get the tracker (see join_dependency/join_association.after.rb), and
 # Relation#alias_tracker counts in it.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActiveRecord
   module Associations
     class AliasTracker
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       def __aliases=(counts)
         @aliases = counts

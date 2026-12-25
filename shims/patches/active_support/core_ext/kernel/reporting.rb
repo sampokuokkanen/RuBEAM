@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: activesupport 8.1.4.1's core_ext/kernel/reporting.rb (MIT).
+# RuBEAM: activesupport 8.1.4.1's core_ext/kernel/reporting.rb (MIT).
 # There's no $VERBOSE to toggle (globals don't exist), so the warning helpers
 # just run their block.
 module Kernel

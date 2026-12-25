@@ -1,6 +1,6 @@
-# Corundum: debug mode inside `with_debug` is this process's own: while it
+# RuBEAM: debug mode inside `with_debug` is this process's own: while it
 # lasts, which subscribers hear an event is worked out each time, not read from
-# or kept for every process (Corundum::Native::Notify,
+# or kept for every process (RuBEAM::Native::Notify,
 # active_support/notifications/fanout.after.rb).
 module ActiveSupport
   class EventReporter

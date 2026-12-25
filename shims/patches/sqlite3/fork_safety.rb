@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: the sqlite3 gem closes connections inherited across fork(2); the
+# RuBEAM: the sqlite3 gem closes connections inherited across fork(2); the
 # BEAM doesn't fork, so there is nothing to track.
 module SQLite3
   module ForkSafety

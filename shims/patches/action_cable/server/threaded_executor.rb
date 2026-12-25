@@ -1,7 +1,7 @@
-# Corundum: a task runs in the process that posts it: at once, or after the one
-# that is running if the process is a WebSocket's (Corundum::Native::Cable). In
+# RuBEAM: a task runs in the process that posts it: at once, or after the one
+# that is running if the process is a WebSocket's (RuBEAM::Native::Cable). In
 # Rails a pool of threads runs it a little later; here the connections, channels
-# and subscribers it works on are that process's (see Corundum::Holder), and
+# and subscribers it works on are that process's (see RuBEAM::Holder), and
 # another one wouldn't have them.
 module ActionCable
   module Server

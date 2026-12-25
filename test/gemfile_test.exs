@@ -1,6 +1,6 @@
-defmodule Corundum.GemfileTest do
+defmodule RuBEAM.GemfileTest do
   use ExUnit.Case, async: false
-  alias Corundum.Gemfile
+  alias RuBEAM.Gemfile
 
   @lock """
   GIT
@@ -37,7 +37,7 @@ defmodule Corundum.GemfileTest do
   """
 
   setup do
-    root = Path.join(System.tmp_dir!(), "corundum_gemfile_#{System.unique_integer([:positive])}")
+    root = Path.join(System.tmp_dir!(), "rubeam_gemfile_#{System.unique_integer([:positive])}")
     write = fn path, text -> path = Path.join(root, path); File.mkdir_p!(Path.dirname(path)); File.write!(path, text) end
     write.("app/Gemfile.lock", @lock)
     write.("app/vendor/ours/ours.gemspec", "")
@@ -88,9 +88,9 @@ defmodule Corundum.GemfileTest do
     assert Gemfile.requires(["test"]) == [{"tools", :default}]
 
     File.write!(gemfile, "gem \"text\"\neval_gemfile \"more.rb\"\n")
-    assert_raise Corundum.Loader.Error, ~r/Gemfile:2: the Gemfile is read, not run/, fn -> Gemfile.requires(["default"]) end
+    assert_raise RuBEAM.Loader.Error, ~r/Gemfile:2: the Gemfile is read, not run/, fn -> Gemfile.requires(["default"]) end
     File.write!(gemfile, "gem \"text\", require: ENV[\"X\"]\n")
-    assert_raise Corundum.Loader.Error, ~r/`require:` of the gem text isn't a literal/, fn -> Gemfile.requires(["default"]) end
+    assert_raise RuBEAM.Loader.Error, ~r/`require:` of the gem text isn't a literal/, fn -> Gemfile.requires(["default"]) end
   end
 
   test "each gem's lib, the locked version's", %{root: root, gems: gems} do

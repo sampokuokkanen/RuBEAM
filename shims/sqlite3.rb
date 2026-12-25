@@ -1,9 +1,9 @@
-# The sqlite3 gem on Corundum: its C extension (sqlite3_native) is replaced by
-# Corundum.Native.SQLite (exqlite's NIF and the SQLite it bundles); the gem's
+# The sqlite3 gem on RuBEAM: its C extension (sqlite3_native) is replaced by
+# RuBEAM.Native.SQLite (exqlite's NIF and the SQLite it bundles); the gem's
 # own Ruby files (Database, Statement, Pragmas, ResultSet, errors) load on
 # top of it, from the installed gem.
 #
-# Native state lives in the NIF's handles (and Corundum.Native.SQLite's table
+# Native state lives in the NIF's handles (and RuBEAM.Native.SQLite's table
 # of flags per handle), so every copy of a Database or Statement, in any
 # process, sees the same connection, cursor and done/closed state.
 module SQLite3

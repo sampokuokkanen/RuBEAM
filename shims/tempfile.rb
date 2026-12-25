@@ -1,11 +1,11 @@
-# `require "tempfile"` for Corundum: a File in the temporary directory. In Ruby
+# `require "tempfile"` for RuBEAM: a File in the temporary directory. In Ruby
 # the garbage collector deletes one that's forgotten; here it stays until
 # `close!`, `unlink` or the end of the block of `Tempfile.create`.
 require "tmpdir"
-require "corundum/holder"
+require "rubeam/holder"
 
 class Tempfile
-  include Corundum::Holder
+  include RuBEAM::Holder
 
   def self.open(*args, **options)
     file = new(*args, **options)

@@ -1,6 +1,6 @@
 # `if RUBY_ENGINE == "…"`: one branch is compiled, in place of the whole. (CRuby
 # takes the other branches, which say the same.)
-if RUBY_ENGINE == "corundum"
+if RUBY_ENGINE == "rubeam"
   class Tag
     def name = "tag"
   end
@@ -17,7 +17,7 @@ class Post
     def title = "a title".dup
   end
 
-  unless RUBY_ENGINE == "corundum"
+  unless RUBY_ENGINE == "rubeam"
     def self.only = eval("1")
   else
     def self.only = 1

@@ -1,4 +1,4 @@
-# Corundum: `relation.merge!(other)` changes the relation through a Merger that
+# RuBEAM: `relation.merge!(other)` changes the relation through a Merger that
 # holds it, a copy here: what the copy became is taken over. (As a statement the
 # merge was lost: a preload ignored its association's scope)
 module ActiveRecord

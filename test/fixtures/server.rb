@@ -1,4 +1,4 @@
-require "corundum/server"
+require "rubeam/server"
 
 class App
   def call(env)
@@ -9,5 +9,5 @@ class App
   end
 end
 
-Corundum::Server.run(App.new, Port: ENV["PORT"].to_i, Host: "127.0.0.1", max_requests: 3, quiet: true)
+RuBEAM::Server.run(App.new, Port: ENV["PORT"].to_i, Host: "127.0.0.1", max_requests: 3, quiet: true)
 puts "served"

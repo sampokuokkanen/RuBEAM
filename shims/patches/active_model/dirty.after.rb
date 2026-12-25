@@ -1,4 +1,4 @@
-# Corundum: in Ruby the tracker and the record hold the same attributes, so a
+# RuBEAM: in Ruby the tracker and the record hold the same attributes, so a
 # tracker made by an early `changed?` sees what's assigned later. Here it held a
 # copy: what was assigned after it was left out of `changes`, and of the SQL of
 # `save`. So the tracker is made from the attributes as they are at each use, and

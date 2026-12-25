@@ -1,4 +1,4 @@
-# Corundum: see active_support/structured_event_subscriber.after.rb.
+# RuBEAM: see active_support/structured_event_subscriber.after.rb.
 module ActionView
   class StructuredEventSubscriber
     EMITS = {
