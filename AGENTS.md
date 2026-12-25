@@ -117,13 +117,19 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   Adding a new key copies the whole table.
 - **A call whose name may mutate** (the analysis goes by name: if any class's `size` mutates, every
   `x.size` might) returns `{value, receiver, inout args}`, and the caller stores the receiver back
-  (`Corundum.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). It's the main cost left in
-  Rails requests.
+  (`Corundum.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). Where the receiver's type
+  is known (an ivar, an RBS-typed parameter, self, a constant), the call is checked by that type
+  instead (`typed_read?`). It costs little: a core receiver of a name that mutates elsewhere takes
+  about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), tuples between compiled methods a
+  few ns.
 - **Holders** (`include Corundum::Holder`) keep an object's state in the process dictionary, so
-  copies share it: connections, requests, controllers, views, the output buffer.
+  copies share it: connections, requests, controllers, views, the output buffer. A read is ~34 ns,
+  nearly all of it the dictionary lookup (inlining the two calls around it saves ~4 ns; `/posts`
+  reads ~350).
 - **Dynamic dispatch** (receiver's class unknown at compile time): objects call their class
   module's function directly. Class receivers and methods defined at run time go through
-  `MethodCache` (shared ETS table, versioned; each process keeps a copy of what it read).
+  `MethodCache` (shared ETS table, versioned, published as a `persistent_term` snapshot that a
+  lookup reads first; a lookup is ~140 ns, nearly all of it the snapshot's map lookup).
 - **Sealed methods** (`lib/corundum/sealed.ex`): core methods compiled inline, which a program can't
   redefine. Adding to the list is how a core read gets a fast path. Rails must not redefine them.
 - **exqlite calls run on dirty schedulers** (about 1.6 µs per call): batch them.
