@@ -1,0 +1,14 @@
+<p>one</p>
+
+<div class="box">in &lt;div&gt;</div>
+
+<p>two <b>2</b> [elsewhere &lt;x&gt;]</p>
+<i>3</i>said
+
+<br />
+<ok />
+Invalid HTML5 tag name: &quot;a b&quot;
+Invalid HTML5 tag name: &quot;1x&quot;
+Invalid HTML5 tag name: &quot;&quot;
+Invalid HTML5 tag name: &quot;x&gt;&quot;
+<em />

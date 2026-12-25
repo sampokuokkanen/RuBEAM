@@ -528,6 +528,11 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   keep a validated list and a union natively (`Memo`, keyed by the lists), as the lists repeat
   from render to render: `prepend_formats` 55 → 3.5 µs, `render plain:` 106 → 54 µs (CRuby: 33),
   `/posts` 791 → 736 µs, `/posts/3` 582 → 554 µs.
+- **A template writes to the buffer it's given.** Rails' templates read `@output_buffer` for each piece of text,
+  and the view keeps its state in the process dictionary: 14 reads of 30-40 ns in a small partial. The same buffer
+  is the template method's argument, so it's used instead, except in a block (`with_output_buffer` may run it
+  with another). The check of a tag's name is a byte scan, not a regexp. A row of a rendered collection
+  3.8 → 3.4 µs (CRuby with YJIT: 2.4), in two alternated rounds at load average 3-4.
 
 ## Requests, events and logging
 

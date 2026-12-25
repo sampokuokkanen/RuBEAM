@@ -1,0 +1,10 @@
+<p>one</p>
+<% kept = capture do %><b><%= 1 + 1 %></b><% end %>
+<%= content_tag :div, class: "box" do %>in <%= "<div>" %><% end %>
+<% other = with_output_buffer do %>elsewhere <%= @x %><% end %>
+<p>two <%= kept %> [<%= other.to_s %>]</p>
+<%= render "buffers/inner", n: 3 %>
+<%= tag("br") %>
+<% ["ok", "a b", "1x", "", "x>", :em].each do |name| %>
+<%= begin; tag(name); rescue ArgumentError => e; e.message; end %>
+<% end %>

@@ -201,6 +201,16 @@ defmodule RuBEAM.Native.View do
     end
   end
 
+  @doc "`/\\A[a-zA-Z][^\\s\\/>]*\\z/.match?(name)`, or :__rubeam_fallback__ for what isn't a String or a Symbol"
+  def html5_tag_name({:sym, n}) when is_binary(n), do: html5_tag_name(n)
+  def html5_tag_name(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z, do: tag_rest?(rest)
+  def html5_tag_name(n) when is_binary(n), do: false
+  def html5_tag_name(_), do: @fallback
+
+  defp tag_rest?(<<c, _::binary>>) when c in [?\s, ?\t, ?\n, ?\v, ?\f, ?\r, ?/, ?>], do: false
+  defp tag_rest?(<<_, rest::binary>>), do: tag_rest?(rest)
+  defp tag_rest?(<<>>), do: true
+
   defp tag_name({:sym, n}) when is_binary(n), do: tag_name(n)
   defp tag_name("textarea"), do: nil
   defp tag_name(n) when is_binary(n), do: n
