@@ -982,11 +982,16 @@ defmodule Corundum.Compiler do
   defp program(classes, top, main, stmts) do
     base = Values.base_classes()
 
-    # where each method is defined, for caller_locations: a class module's
-    # frames carry no line of their own
+    # where each method is defined, by class module, for Runtime.def_line: a
+    # class module's frames carry no line of their own. (Compressed, as the
+    # parameter lists below: the program's table is a literal loaded with it,
+    # and these are read only for a protected call or Method#parameters. In the
+    # bench app 1.7 MB -> 355 KB, and 2.6 MB -> 277 KB)
     def_lines =
-      for {_, c} <- classes, {kind, ms} <- [i: c.methods, s: c.smethods], {m, d} <- ms,
-          is_map(d) and is_integer(d["line"]), into: %{}, do: {{c.mod, kind, m}, d["line"]}
+      for({_, c} <- classes, {kind, ms} <- [i: c.methods, s: c.smethods], {m, d} <- ms,
+          is_map(d) and is_integer(d["line"]), do: {c.mod, {{kind, m}, d["line"]}})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Map.new(fn {mod, lines} -> {mod, Values.zterm(Map.new(lines))} end)
 
     base =
       Enum.reduce(classes, base, fn {name, c}, acc ->
@@ -996,8 +1001,8 @@ defmodule Corundum.Compiler do
           mod: c.mod,
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
           module?: c[:module?] == true,
-          params: Map.new(c.methods, fn {m, d} -> {m, param_list(d)} end),
-          sparams: Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end),
+          params: Values.zterm(Map.new(c.methods, fn {m, d} -> {m, param_list(d)} end)),
+          sparams: Values.zterm(Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end)),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
           privates: visibilities(c.methods, Map.get(c, :vis, %{})),

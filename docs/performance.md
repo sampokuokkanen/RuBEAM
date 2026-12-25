@@ -102,6 +102,14 @@ with 256 clients, peak memory during 8 s, four alternating rounds (load average 
 With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
 7,286-8,837 requests/s.
 
+**The program's table, compressed where it is rarely read.** A compiled program's table of
+classes (`Env__.__env__()`, a literal loaded with the program) was 9.6 MB for the bench app. Two
+parts of it are read only now and then: each method's parameter list (`Method#parameters` and
+`arity`, 44 times in the bench app's boot and never in a request) and the line each method is
+defined on (`caller_locations`, and a protected call: `Runtime.def_line`). They are kept
+compressed, by class: parameter lists 2.6 MB → 277 KB, lines 1.7 MB → 355 KB. A parameter list
+is decompressed when read (a class's, a few µs); the lines once a process for protected calls and
+at each frame for `caller_locations`. The VM's total at "serving", warm: 157-158 → 154-155 MB.
 **The main process, once serving.** Writing the compile cache at the start of serving left the
 main process at 23 MB; it only waits from then on, so a collection first brings it to its live
 9.5 MB (the process dictionary the boot filled). It also no longer hears of each request (a

@@ -1240,18 +1240,39 @@ defmodule Corundum.Runtime do
     end
   end
 
+  # the line a compiled method is defined at (Compiler.program): a class
+  # module's table, decompressed once a process here, as a protected call may
+  # come in a loop
+  defp def_line(env, mod, kind, name) do
+    lines =
+      case :erlang.get({:corundum_def_lines, mod}) do
+        :undefined ->
+          l = def_lines(env.program, mod)
+          :erlang.put({:corundum_def_lines, mod}, l)
+          l
+
+        l ->
+          l
+      end
+
+    lines[{kind, name}]
+  end
+
+  @doc "A class module's method lines, `%{{:i | :s, name} => line}` (Compiler.program)"
+  def def_lines(program, mod), do: Values.unz((program[:def_lines] || %{})[mod] || %{})
+
   # may `me` call the receiver's protected method: is it of the class that defines it
   defp kin?(_env, nil, _recv, _name), do: false
 
   defp kin?(env, {:class, a}, {:class, b}, name) do
-    at = fn k -> if(is_map_key(k.smethods, name), do: env.program[:def_lines][{k.mod, :s, name}] || k.name) end
+    at = fn k -> if(is_map_key(k.smethods, name), do: def_line(env, k.mod, :s, name) || k.name) end
     wanted = I.find_in_chain(b, env.program, at)
     wanted != nil and I.find_in_chain(a, env.program, &(at.(&1) == wanted)) == true
   end
 
   defp kin?(env, me, recv, name) do
     has = fn k -> if(is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0), do: {k.mod, name}) end
-    at = fn k -> (h = has.(k)) && (env.program[:def_lines][{elem(h, 0), :i, name}] || h) end
+    at = fn k -> (h = has.(k)) && (def_line(env, elem(h, 0), :i, name) || h) end
     wanted = I.find_in_chain(Values.class_of(recv), env.program, at)
     wanted != nil and I.find_in_chain(Values.class_of(me), env.program, &(at.(&1) == wanted)) == true
   end

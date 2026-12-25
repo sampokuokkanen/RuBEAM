@@ -9,6 +9,8 @@ defmodule Corundum.Proc do
 end
 
 defmodule Corundum.Klass do
+  # params, sparams: each method's parameter list, by name; compiled classes
+  # keep them compressed (Values.zterm, read with Values.unz)
   # includes: mixin modules (their methods are copied in; kept for is_a?/===)
   # extends: modules the class itself extends (`extend M`, `extend self`)
   # own: names of the instance methods the class body itself defines (not
@@ -186,6 +188,16 @@ defmodule Corundum.Values do
 
   @core_includes %{"Array" => ["Enumerable"], "Hash" => ["Enumerable"], "Range" => ["Enumerable"], "Enumerator" => ["Enumerable"],
                    "String" => ["Comparable"], "Symbol" => ["Comparable"], "Numeric" => ["Comparable"]}
+
+  @doc """
+  A table of the compiled program's that is rarely read, compressed: `{:z,
+  binary}` (unz/1 reads it). An empty map stays as it is.
+  """
+  def zterm(m) when m == %{}, do: m
+  def zterm(t), do: {:z, :erlang.term_to_binary(t, compressed: 6)}
+
+  def unz({:z, b}), do: :erlang.binary_to_term(b)
+  def unz(t), do: t
 
   def base_classes,
     do: Map.new(@hierarchy, fn {n, s} -> {n, %Klass{name: n, superclass: s, includes: Map.get(@core_includes, n, [])}} end)
