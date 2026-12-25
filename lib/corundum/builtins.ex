@@ -1734,6 +1734,7 @@ defmodule Corundum.Builtins do
     do: Corundum.Native.Files.call("File", name, args)
 
   # Hash[[[k, v], ...]], Hash[k, v, ...], Hash[hash]
+  defp klass("Exception", :to_tty?, _, [], _, _), do: false
   defp klass("Hash", :"[]", _, [{:hash, _} = h], _, _), do: h
   defp klass("Hash", :"[]", _, [{:mhash, _, _} = h], _, _), do: h |> Values.hn() |> Values.mh()
   defp klass("Hash", :"[]", _, [{:dhash, p, _}], _, _), do: {:hash, p}
@@ -3401,8 +3402,16 @@ defmodule Corundum.Builtins do
     if Values.is_a?(o, "NameError", env.program), do: o.ivars[:"@name"], else: generic(o, :name, n, [], nil, env)
   end
 
-  defp obj(%Obj{} = o, n__m, n, [], _, env) when n__m in [:message, :full_message] do
-    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, n__m, n, [], nil, env)
+  defp obj(%Obj{} = o, :message, n, [], _, env) do
+    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, :message, n, [], nil, env)
+  end
+
+  defp obj(%Obj{} = o, n__m, n, args, _, env) when n__m in [:full_message, :detailed_message] and (args == [] or (tl(args) == [] and elem(hd(args), 0) == :hash)) do
+    cond do
+      not Values.is_a?(o, "Exception", env.program) -> generic(o, n__m, n, args, nil, env)
+      n__m == :full_message -> Corundum.FullMessage.full(o, List.first(args), env)
+      true -> Corundum.FullMessage.detailed(o, List.first(args), env)
+    end
   end
 
   defp obj(o, op__m, op, [x], _, env) when op__m in ~w(< > <= >=)a do
