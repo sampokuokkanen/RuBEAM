@@ -44,6 +44,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   NoMethodError. Make them class methods or scopes of the model.
 - An association added to a class that already has subclasses raises when it's used (`undefined method
   '__class_attr__reflections_owner'`). Declare it in the class's first body.
+- bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
+- Ruby code has no client sockets, so no Redis client. `require "io/wait"` and `"fcntl"` load; the methods aren't there.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what

@@ -1215,7 +1215,9 @@ defmodule Corundum.Compiler.Namespaces do
             {defs, hoisted ++ [module_stmt(call, lex)]}
 
           other ->
-            raise Unsupported, message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]
+            e = %Unsupported{message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]}
+            if Corundum.Compiler.collect?(), do: Corundum.Compiler.report(e), else: raise(e)
+            {defs, hoisted}
         end
       end)
 
@@ -1501,6 +1503,12 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => nil, "name" => "include"} = st, {ds, cs} ->
           {ds ++ [%{st | "name" => "extend"}], cs}
 
+        # `extend M` there: methods for the body to call (`extend Gem::Deprecate`).
+        # The singleton class isn't an object here, so the class gets them
+        %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => t} = m]}} = st, {ds, cs}
+        when t in ["constant_read_node", "constant_path_node"] and :erlang.map_get("name", m) != "Forwardable" ->
+          {ds ++ [st], cs}
+
         # singleton-level DSL calls run at load time with self = the class
         %{"type" => "call_node", "receiver" => nil, "name" => n} = st, {ds, cs} when n not in @class_declarations ->
           {ds, cs ++ [module_stmt(st, lex)]}
@@ -1510,7 +1518,17 @@ defmodule Corundum.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => r} = st, {ds, cs} when r != nil and :erlang.map_get("type", r) != "self_node" ->
           {ds, cs ++ [module_stmt(st, lex)]}
 
-        st, acc -> if declaration?(st), do: acc, else: raise(Unsupported, message: "class << body statement #{st["type"]} (line #{st["line"]})", line: st["line"])
+        # (its delegations have been expanded: Compiler.Structs)
+        %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => [%{"type" => "constant_read_node", "name" => "Forwardable"}]}}, acc ->
+          acc
+
+        st, acc ->
+          if not declaration?(st) do
+            e = %Unsupported{message: "class << body statement #{st["type"]} #{st["name"]} (line #{st["line"]})", line: st["line"]}
+            if Corundum.Compiler.collect?(), do: Corundum.Compiler.report(e), else: raise(e)
+          end
+
+          acc
       end)
 
     {aliases(defs, false), consts}

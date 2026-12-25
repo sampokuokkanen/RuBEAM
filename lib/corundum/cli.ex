@@ -151,7 +151,14 @@ defmodule Corundum.CLI do
   end
 
   defp compiled(ast, label, opts) do
+    collect? = Compiler.collect?()
+
     case try_compile(ast, label, opts) do
+      # (what doesn't compile was left out: it's neither run nor kept)
+      {:ok, _} when collect? ->
+        IO.puts(:stderr, "#{label}: not run: CORUNDUM_DEBUG_MISSING lists what's missing")
+        throw({:corundum_exit, 1})
+
       {:ok, main} ->
         if opts[:cache_key], do: Corundum.Cache.store(opts[:cache_key], main, opts[:cache_entry]), else: Process.delete(:corundum_beams)
         run_main(main, opts)

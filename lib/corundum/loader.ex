@@ -102,7 +102,31 @@ defmodule Corundum.Loader do
     end
   end
 
+  # `Bundler.require(*Rails.groups)`: the requires of the Gemfile's gems
+  defp glob_requires(%{"type" => "call_node", "name" => "require", "receiver" => %{"type" => "constant_read_node", "name" => "Bundler"}} = c, file) do
+    if Corundum.Gemfile.lock_path() == nil, do: raise(Error, message: "#{file}:#{c["line"]}: Bundler.require: no Gemfile.lock here (BUNDLE_GEMFILE, or the current directory up)")
+    l = c["line"]
+
+    groups =
+      Enum.flat_map((c["arguments"] || %{})["arguments"] || [], fn
+        %{"type" => t, "unescaped" => g} when t in ["symbol_node", "string_node"] -> [g]
+        # (`*Rails.groups`)
+        %{"type" => "splat_node"} -> Corundum.Gemfile.groups()
+        _ -> raise Error, message: "#{file}:#{l}: Bundler.require takes names of groups, or *Rails.groups"
+      end)
+
+    for {gem, files} <- Corundum.Gemfile.requires(if(groups == [], do: ["default"], else: groups)), f <- gem_requires(gem, files, file) do
+      %{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "line" => l,
+        "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "string_node", "unescaped" => f, "line" => l}]}}
+    end
+  end
+
   defp glob_requires(_, _), do: nil
+
+  # a gem's own file, or the one with a / for each -; a gem with neither has
+  # nothing to require, as Bundler has it
+  defp gem_requires(gem, :default, file), do: [gem, String.replace(gem, "-", "/")] |> Enum.filter(&resolve("require", &1, file, [])) |> Enum.take(1)
+  defp gem_requires(_, files, _), do: files
 
   # (the parser has already made `__dir__` a string)
   defp glob_pattern(%{"type" => "string_node", "unescaped" => p}, file), do: {:ok, Path.expand(p, Path.dirname(file))}
@@ -165,7 +189,10 @@ defmodule Corundum.Loader do
               {[], seen}
 
             nil ->
-              raise Error, message: "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)#{Corundum.Gemfile.why(with_ext(name), glob_gem_file(with_ext(name)), gem_dirs())}"
+              message = "#{file}:#{st["line"]}: cannot load such file -- #{name} (LoadError)#{Corundum.Gemfile.why(with_ext(name), glob_gem_file(with_ext(name)), gem_dirs())}"
+              # CORUNDUM_DEBUG_MISSING=1: every file that can't be loaded, in one run
+              if System.get_env("CORUNDUM_DEBUG_MISSING"), do: IO.puts(:stderr, "[missing] " <> message), else: raise(Error, message: message)
+              {[], seen}
 
             path ->
               expand_path(path, load_path, seen)
@@ -181,7 +208,7 @@ defmodule Corundum.Loader do
       # `#: (Integer) -> String` comments are checked in the program's own code; a
       # library's are documentation (Rails has them, and its tests don't run them)
       opts = [offset: line_offset(path), signatures: not library?(path, load_path)]
-      stmts = (replacement || read!(path)) |> Parser.parse!(path, opts) |> body()
+      stmts = (replacement || read!(path)) |> parse(path, opts) |> body()
       # (the appended code's lines are its own file's, not the gem file's: its
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
@@ -774,6 +801,12 @@ defmodule Corundum.Loader do
       ups = Map.get(anc, n, MapSet.new())
       MapSet.member?(ups, target) or inherits?(MapSet.to_list(ups) ++ rest, target, anc, MapSet.put(seen, n))
     end
+  end
+
+  defp parse(src, path, opts) do
+    Parser.parse!(src, path, opts)
+  rescue
+    e -> if System.get_env("CORUNDUM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[unparsed] #{path}: #{Exception.message(e)}"); nil), else: reraise(e, __STACKTRACE__)
   end
 
   # {statement with nested requires replaced by nil, [require nodes]}
