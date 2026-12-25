@@ -501,6 +501,23 @@ defmodule Corundum.Compiler do
   defp body_list(%{"type" => "statements_node", "body" => b}), do: b
   defp body_list(other), do: [other]
 
+  # CORUNDUM_DEBUG_MISSING=1: everything that can't be loaded or compiled is
+  # listed in one run, and left out, to see what a program needs
+  def collect? do
+    case Process.get(:corundum_collect) do
+      nil -> tap(System.get_env("CORUNDUM_DEBUG_MISSING") != nil, &Process.put(:corundum_collect, &1))
+      v -> v
+    end
+  end
+
+  def report(%Unsupported{} = e), do: IO.puts(:stderr, "[unsupported] " <> Corundum.Loader.locate_lines(e.message))
+
+  defp node_or_report(t, n, ctx) do
+    node(t, n, ctx)
+  rescue
+    e in Unsupported -> report(e); {nil, ctx}
+  end
+
   defp unsupported(node, what),
     do: raise(Unsupported, message: "#{what} (line #{node["line"]})", line: node["line"])
 
@@ -691,6 +708,7 @@ defmodule Corundum.Compiler do
           # `class Duration < Numeric`, `class BasicSocket < IO`: an object class
           # under a builtin one (whose methods it doesn't get as values would)
           Corundum.Values.builtin?(sup) or sup in ["Numeric", "IO", "Comparable"] -> :ok
+      collect?() -> report(%Unsupported{message: "superclass #{sup} (line #{n["line"]})", line: n["line"]})
       true -> unsupported(n, "superclass #{sup}")
     end
 
@@ -751,7 +769,20 @@ defmodule Corundum.Compiler do
        when m in ~w(private_constant private_class_method public_class_method module_function),
        do: info
 
-  defp class_stmt(n, info), do: unsupported(n, "class body statement #{n["type"]} #{n["name"]} in #{info.name}")
+  # `begin; 1.dup; rescue TypeError; def duplicable? = false; end`: the methods
+  # of an object that can't be copied. Every value can, so it defines nothing
+  defp class_stmt(%{"type" => "begin_node", "rescue_clause" => %{"subsequent" => nil}, "ensure_clause" => nil, "else_clause" => nil,
+                    "statements" => %{"body" => body}} = n, info) do
+    if Enum.all?(body, &match?(%{"type" => "call_node", "name" => "dup", "arguments" => nil}, &1)), do: info, else: refused(n, info)
+  end
+
+  defp class_stmt(n, info), do: refused(n, info)
+
+  defp refused(n, info) do
+    unsupported(n, "class body statement #{n["type"]} #{n["name"]} in #{info.name}")
+  rescue
+    e in Unsupported -> if collect?(), do: (report(e); info), else: reraise(e, __STACKTRACE__)
+  end
 
   # builtin class -> method name -> {module, plain fun, mutating fun}: the
   # methods reopened builtins (and their ancestors: Object, Comparable…) add
@@ -3119,7 +3150,7 @@ defmodule Corundum.Compiler do
   end
 
   defp c(%{"type" => t, "line" => line} = n, ctx) do
-    {q, ctx} = node(t, n, ctx)
+    {q, ctx} = if collect?(), do: node_or_report(t, n, ctx), else: node(t, n, ctx)
     {annotate(q, line), ctx}
   end
 

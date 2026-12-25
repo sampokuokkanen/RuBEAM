@@ -228,6 +228,17 @@ defmodule Corundum.Lexer do
   end
 
   # --- character literal ?a ---
+  # (escaped: ?\n, ?\s, ?\\. ?\C-a and ?\M-a aren't read, and are errors)
+  defp lex(<<"?\\", c::utf8, rest::binary>> = bin, st) when c not in [?C, ?M, ?c] do
+    if literal_ok?(st, "\\") do
+      line = st.line
+      {text, rest, _} = escape(:dq, c, rest, nil, nil, line)
+      lex(rest, emit(st, :str, {[{:s, text}], false}))
+    else
+      lex_op(bin, st)
+    end
+  end
+
   defp lex(<<"?", c::utf8, rest::binary>>, st)
        when c not in [?\s, ?\n, ?\t, ?\r] do
     next_is_word = match?(<<n, _::binary>> when n in ?a..?z or n in ?A..?Z or n in ?0..?9 or n == ?_, rest)

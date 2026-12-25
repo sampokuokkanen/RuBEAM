@@ -1076,7 +1076,13 @@ defmodule Corundum.Parser do
       {args, blk, st} = paren_args(st1)
       {call(nil, name, args, blk, l), st}
     else
-      {node("constant_read_node", l, %{"name" => name}), st1}
+      # `LOG "reading"`, `Integer x`: a call, as nothing else can follow a constant so
+      if match?([{t, _, _, true} | _] when t in [:int, :float, :str, :dsym, :ident, :const, :ivar, :cvar, :gvar], st1.toks) do
+        {args, blk, st} = command_args(st1)
+        {call(nil, name, args, blk, l), st}
+      else
+        {node("constant_read_node", l, %{"name" => name}), st1}
+      end
     end
   end
 

@@ -48,4 +48,11 @@ module Gem
       0
     end
   end
+
+  # `extend Gem::Deprecate; deprecate :old, "new", 2026, 1`: the warning that a
+  # call of the method would print is left out
+  module Deprecate
+    def deprecate(name, replacement, year, month) = nil
+    def rubygems_deprecate(name, replacement = :none, version = nil) = nil
+  end
 end

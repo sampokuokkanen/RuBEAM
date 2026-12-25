@@ -34,14 +34,84 @@ defmodule Corundum.Gemfile do
   end
 
   @doc "what the cache key of a program needs of it"
-  def digest, do: if(p = lock_path(), do: {p, :erlang.md5(File.read!(p))})
+  def digest do
+    if p = lock_path() do
+      gemfile = with({:ok, src} <- File.read(gemfile_path()), do: src)
+      {p, :erlang.md5(File.read!(p)), :erlang.phash2(gemfile), groups()}
+    end
+  end
+
+  @doc "the Gemfile the lock is of"
+  def gemfile_path do
+    p = lock_path()
+    if Path.basename(p) == "gems.locked", do: Path.join(Path.dirname(p), "gems.rb"), else: Path.rootname(p)
+  end
+
+  @doc "`Rails.groups`, as Bundler.require gets them"
+  def groups do
+    env = Enum.find_value(["RAILS_ENV", "RACK_ENV"], "development", &(System.get_env(&1) not in [nil, ""] && System.get_env(&1)))
+    ["default", env | String.split(System.get_env("RAILS_GROUPS") || "", ",", trim: true)]
+  end
+
+  @doc """
+  What `Bundler.require(*groups)` requires: [{gem, [file] | :default}] in the
+  Gemfile's order. The Gemfile is read, not run: `gem` and `group … do` with
+  literal arguments. Anything that could add a gem otherwise raises.
+  """
+  def requires(groups) do
+    path = gemfile_path()
+    %{"statements" => %{"body" => stmts}} = path |> File.read!() |> Corundum.Parser.parse!(path)
+    for {gem, files, of} <- gems(stmts, ["default"], path), files != [], Enum.any?(of, &(&1 in groups)), do: {gem, files}
+  end
+
+  defp gems(stmts, groups, path), do: Enum.flat_map(stmts, &gem_line(&1, groups, path))
+
+  defp gem_line(%{"type" => "call_node", "receiver" => nil, "name" => "gem", "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name} | rest]}}, groups, path) do
+    opts =
+      for %{"elements" => els} <- rest, %{"key" => %{"unescaped" => k}, "value" => v} <- els, k in ["require", "group", "groups"], into: %{} do
+        {k, literal(v) || raise(Corundum.Loader.Error, message: "#{path}:#{v["line"]}: `#{k}:` of the gem #{name} isn't a literal, and the Gemfile is read, not run")}
+      end
+
+    files =
+      case opts["require"] do
+        nil -> :default
+        [true] -> :default
+        [false] -> []
+        files -> files
+      end
+
+    [{name, files, opts["group"] || opts["groups"] || groups}]
+  end
+
+  defp gem_line(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => %{"body" => body}} = c, groups, path) when n in ~w(group source git path platform platforms github) do
+    of = if n == "group", do: for(a <- c["arguments"]["arguments"], g <- literal(a) || [], do: g), else: groups
+    gems((body || %{})["body"] || [], of, path)
+  end
+
+  defp gem_line(%{"type" => "call_node", "receiver" => nil, "name" => n}, _, _) when n in ~w(source git_source ruby), do: []
+
+  defp gem_line(st, _, path) do
+    raise Corundum.Loader.Error,
+      message: "#{path}:#{st["line"]}: the Gemfile is read, not run: only `gem`, `group`, `source`, `git_source` and `ruby` " <>
+                 "with literal arguments are understood. Require the gems by name in place of Bundler.require"
+  end
+
+  defp literal(%{"type" => t, "unescaped" => s}) when t in ["string_node", "symbol_node"], do: [s]
+  defp literal(%{"type" => "false_node"}), do: [false]
+  defp literal(%{"type" => "true_node"}), do: [true]
+  defp literal(%{"type" => "array_node", "elements" => els}) do
+    ls = Enum.map(els, &literal/1)
+    if Enum.all?(ls), do: Enum.concat(ls)
+  end
+  defp literal(_), do: nil
 
   @doc "[{gem's name, its lib/ or nil when it isn't installed}], or nil without a lock"
   def libs(gem_dirs) do
     if p = lock_path() do
       cached(:libs, fn ->
         dirs = bundle_dirs(Path.dirname(p)) ++ gem_dirs
-        for {name, version, source} <- parse(File.read!(p)), do: {name, version, lib(name, version, source, dirs, Path.dirname(p))}
+        text = File.read!(p)
+        for {name, version, source} <- load_order(parse(text), dependencies(text)), do: {name, version, lib(name, version, source, dirs, Path.dirname(p))}
       end)
     end
   end
@@ -90,6 +160,38 @@ defmodule Corundum.Gemfile do
 
     # (a gem locked for several platforms: the plain version or this machine's is what's installed)
     found |> Enum.reverse() |> Enum.map(fn {n, v, s} -> {n, v |> String.split("-") |> hd(), s} end) |> Enum.uniq()
+  end
+
+  # Bundler's order of the load path: a gem before those it depends on, so that
+  # a file two gems have is the dependent's (resque has its own copy of Active
+  # Job's resque_adapter.rb)
+  defp load_order(gems, deps) do
+    by_name = Map.new(gems, &{elem(&1, 0), &1})
+    {order, _} = by_name |> Map.keys() |> Enum.sort() |> Enum.reduce({[], MapSet.new()}, &visit(&1, &2, deps, by_name))
+    order
+  end
+
+  defp visit(name, {order, seen}, deps, by_name) do
+    if MapSet.member?(seen, name) or not is_map_key(by_name, name) do
+      {order, seen}
+    else
+      {order, seen} = Enum.reduce(deps[name] || [], {order, MapSet.put(seen, name)}, &visit(&1, &2, deps, by_name))
+      {[by_name[name] | order], seen}
+    end
+  end
+
+  @doc "%{gem => the gems it depends on}, from the lock"
+  def dependencies(text) do
+    text
+    |> String.split(~r/\r?\n/)
+    |> Enum.reduce({nil, %{}}, fn line, {gem, deps} ->
+      cond do
+        m = Regex.run(~r/^    ([^\s(]+) \(/, line) -> {Enum.at(m, 1), deps}
+        m = Regex.run(~r/^      ([^\s(!]+)/, line) -> {gem, Map.update(deps, gem, [Enum.at(m, 1)], &(&1 ++ [Enum.at(m, 1)]))}
+        true -> {gem, deps}
+      end
+    end)
+    |> elem(1)
   end
 
   defp source(%{kind: :gem}), do: :gem

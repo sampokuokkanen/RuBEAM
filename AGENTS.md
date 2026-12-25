@@ -65,6 +65,7 @@ each edit. Build before the last run of the tests all the same: the build is wha
 | `CORUNDUM_DEBUG=raise` | every Ruby exception raised, rescued or not, with an Elixir stack |
 | `CORUNDUM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
 | `CORUNDUM_DEBUG_IVAR=@a,@b` | each write of those ivars, by class, and the type it was given (`any`: untyped) |
+| `CORUNDUM_DEBUG_MISSING=1` | every file that can't be loaded or parsed, and code that can't be compiled, in one run instead of stopping at the first. The program is neither run nor cached |
 | `CORUNDUM_DEBUG_EXTEND=1` | the hidden classes made for `obj.extend(M)` (`Compiler.Extends`) |
 | `CORUNDUM_DEBUG_SCHEMA=1` | the schema cache read and the attribute readers compiled from it (`Corundum.SchemaReaders`), as Ruby source |
 | `CORUNDUM_TIME=1` | time per compilation phase |

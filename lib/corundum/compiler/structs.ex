@@ -101,11 +101,23 @@ defmodule Corundum.Compiler.Structs do
     else
       src =
         Enum.map_join(pairs, "\n", fn {to, m, as} ->
-          "def #{as}(*args, &block)\n  #{to}.#{m}(*args, &block)\nend"
+          delegator(to, m, as)
         end)
 
       %{"statements" => %{"body" => defs}} = Parser.parse_string!(src, "forwardable")
       Enum.map(defs, &relines(&1, c["line"]))
+    end
+  end
+
+  # (a setter and an operator are written as such: `x.comment=(*args)` isn't Ruby)
+  defp delegator(to, m, as) do
+    cond do
+      m == "[]" -> "def #{as}(*args)\n  #{to}[*args]\nend"
+      m == "[]=" -> "def #{as}(key, value)\n  #{to}[key] = value\nend"
+      Regex.match?(~r/^\w+=$/u, m) -> "def #{as}(value)\n  #{to}.#{String.trim_trailing(m, "=")} = value\nend"
+      m in ["!", "~", "+@", "-@"] -> "def #{as}\n  #{String.first(m)}#{to}\nend"
+      Regex.match?(~r/^\W+$/u, m) -> "def #{as}(other)\n  #{to} #{m} other\nend"
+      true -> "def #{as}(*args, &block)\n  #{to}.#{m}(*args, &block)\nend"
     end
   end
 
