@@ -968,6 +968,30 @@ The whole programs under Duel, CPU time a process (load average 4-5): `collectio
 (YJIT 385), `strings` 1,619 → 761 ms (YJIT 267). Less the 470 ms an empty program takes to start,
 that's 381 and 291 ms: about YJIT's.
 
+## Startup
+
+An empty program took 0.38 s (0.45 s of CPU, 119 MB): every small benchmark paid it, and it was
+most of the gap to YJIT on `fib` and `weakness_push` (bench/duel). A bare `erl` that halts takes
+0.12 s. What was on top:
+
+| | before | after |
+|---|---:|---:|
+| the VM to `CLI.main` | 172-190 ms | 121-127 ms |
+| the cache key | 142 ms | 10 ms |
+| `CLI.main` to its end | ~150 ms | ~45 ms |
+| empty program, wall | 0.38 s | 0.20-0.21 s |
+| its peak RSS | 119 MB | 96-99 MB |
+
+- **The build's id came from each module's md5**, which loaded all of them (89 of Corundum's)
+  from the escript. Running as an escript, it is the zip's central directory instead (each file's
+  name, CRC and size: the same code is the same build). `mix test` keeps the md5s.
+- **The escript started 21 applications** before `main`: Bandit, Plug, `ssl`, `public_key`,
+  `asn1`, exqlite, db_connection… (`app: nil` in mix.exs). Logger starts in `main`, the server
+  starts Bandit and the pool db_connection when they're used.
+- **No crypto NIF on the way**: the key, the build id and the sources' change check use the VM's
+  `md5` (loading crypto took 9 ms). Shims are compared with the build's only under
+  `CORUNDUM_SHIMS` (4.6 ms: their module is large).
+
 ## Next
 
 Types for parameters and method results, so that more ivars type.

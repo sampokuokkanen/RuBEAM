@@ -68,7 +68,11 @@ defmodule Corundum.Native do
   defp source(name), do: Map.get(all(), name)
 
   @doc "What the build doesn't say of the shims: their hash where they're read from disk and differ, or nil"
-  def on_disk, do: if(all() != @all, do: :crypto.hash(:sha256, :erlang.term_to_binary(all(), [:deterministic])))
+  # (without CORUNDUM_SHIMS it is the build's: nothing to read, 4.6 ms less)
+  def on_disk do
+    if System.get_env("CORUNDUM_SHIMS") not in [nil, ""] and all() != @all,
+      do: :crypto.hash(:sha256, :erlang.term_to_binary(all(), [:deterministic]))
+  end
 
   @doc """
   Patches for a gem file at `path` (…/lib/<rel>.rb) -> {replacement | nil, appended | nil}:
