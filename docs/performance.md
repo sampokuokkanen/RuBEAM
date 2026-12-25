@@ -992,6 +992,38 @@ most of the gap to YJIT on `fib` and `weakness_push` (bench/duel). A bare `erl` 
   `md5` (loading crypto took 9 ms). Shims are compared with the build's only under
   `RUBEAM_SHIMS` (4.6 ms: their module is large).
 
+## The VM's tables
+
+The BEAM has fixed limits: a million atoms (never freed: past the limit the VM stops), a million
+processes, a million ports. `RUBEAM_TIME=1` prints each with what's in use. The bench app served
+(`/posts`, `/posts/3`, `/posts/new` under wrk, 64 connections), warm, load average 9:
+
+| | ready | after load | limit |
+|---|---:|---:|---:|
+| atoms | 50,874 | 53,387, then no more | 1,048,576 |
+| processes | 594 | ~720 under load, 595 after | 1,048,576 |
+| ports | 2 | 66 under load | 1,048,576 |
+| ETS tables | 225 | 225 | none |
+| persistent terms | 2,468 | 2,907 (the first requests) | none |
+| modules | 691 | 775 (loaded as first used) | none |
+
+A cold compile leaves 120,000 atoms. Of the idle processes, 300 are Bandit's acceptors and their
+supervisors (100 acceptors, Thousand Island's default; ~2.3 MB), 160 the connection pool's slots
+(16 a scheduler, RuBEAM.Native.Pool; 0.5 MB with their ETS tables, which are 160 of the 225).
+The Action Cable registry is 20 ETS tables and 1.2 MB, started though the app has no WebSockets.
+10 acceptors instead of 100 made no difference with a connection a request (10,150-10,520 against
+9,960-10,770 req/s) and 1-3% fewer requests/s kept alive, for ~2 MB: not taken.
+
+**Names from outside.** What a program does with a name it gets at run time must not last: a
+request asking `instance_variable_get(params[:x])` made an atom for each new name, 5,000 for 5,000
+(a million crashes the server). A name that is no atom can't be an ivar that was ever set, so these
+answer without making one (`Values.existing_atom`). `respond_to?`, `send`, `public_send`,
+`method_defined?` kept a row in the method cache for each name they didn't find (20,000 names: 4-8 MB
+of ETS, up to its 100,000 rows, the table republished each half second meanwhile). A miss for a
+name that is no atom anywhere is now kept only until 5,000 of them are (1 MB): a program's own
+such names are far fewer (`superclass=`, `title_was`; not keeping them at all cost /posts 3%).
+`test/fixtures/names_from_outside.rb` and a test that 5,000 names make no atoms.
+
 ## Next
 
 Types for parameters and method results, so that more ivars type.

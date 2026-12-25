@@ -1,0 +1,17 @@
+nil
+1
+false
+true
+NameError: instance variable @zq_never_set_3 not defi
+false
+true
+false
+false
+nil
+false
+NoMethodError: zq_never_defined_6
+false
+true
+42
+7
+true

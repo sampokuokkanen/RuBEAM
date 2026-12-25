@@ -24,6 +24,8 @@ defmodule RuBEAM.MethodCache do
 
   # names can come from outside (`respond_to?(params[:x])`)
   @max 100_000
+  # misses kept for names that are no atom (keep?)
+  @max_odd 5_000
   @snap {__MODULE__, :snapshot}
   @every 500
 
@@ -83,9 +85,26 @@ defmodule RuBEAM.MethodCache do
         case find.() do
           {:dynamic_in, owner, e} -> put(t, k, v, {:dynamic_in, owner}); {:dynamic, e}
           %_{} = m -> m
-          found -> put(t, k, v, found)
+          found -> if keep?(name, found), do: put(t, k, v, found), else: found
         end
     end
+  end
+
+  @doc """
+  Whether to keep what a lookup of `name` found. A miss for a name that is no
+  atom anywhere may be someone's made-up name (`respond_to?(params[:x])`), and
+  each new one would add a row and republish the table, until it's full. The
+  program's own names that aren't atoms (`superclass=`, `title_was`: Rails asks
+  for these each request, and recomputing them cost /posts 3%) are far fewer
+  than @max_odd: those are kept until that many, and no more.
+  """
+  def keep?(name, found) when found in [nil, false, :none, :own, :missing], do: odd(name)
+  def keep?(name, {false, _}), do: odd(name)
+  def keep?(_, _), do: true
+
+  defp odd(name) do
+    RuBEAM.Values.existing_atom(name) != nil or
+      (c = elem(state(), 1); :counters.get(c, 3) < @max_odd and :counters.add(c, 3, 1) == :ok)
   end
 
   @doc "any small value that follows from the class table alone"
@@ -144,10 +163,11 @@ defmodule RuBEAM.MethodCache do
     end
   end
 
-  # (counter 1: the version; 2: rows added since the last publish)
+  # (counter 1: the version; 2: rows added since the last publish; 3: misses
+  # kept for names that are no atom)
   defp start do
     me = self()
-    c = :counters.new(2, [])
+    c = :counters.new(3, [])
 
     spawn(fn ->
       t = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])

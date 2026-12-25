@@ -24,6 +24,11 @@ defmodule RuBEAM.Timing do
       IO.puts(:stderr, "[memory] #{at}: total #{mb.(m[:total])}, code #{mb.(m[:code])}, processes #{mb.(m[:processes])}, binaries #{mb.(m[:binary])}, " <>
         "ets #{mb.(m[:ets])}, persistent_term #{mb.(pt.memory)} (#{pt.count}), atoms #{mb.(m[:atom])} (#{:erlang.system_info(:atom_count)} of #{:erlang.system_info(:atom_limit)})")
 
+      count = fn c, l -> "#{:erlang.system_info(c)} of #{:erlang.system_info(l)}" end
+
+      IO.puts(:stderr, "[memory]   modules #{length(:code.all_loaded())}, processes #{count.(:process_count, :process_limit)}, " <>
+        "ports #{count.(:port_count, :port_limit)}, ets tables #{length(:ets.all())}")
+
       for p <- Process.list() |> Enum.sort_by(&-elem(Process.info(&1, :memory) || {0, 0}, 1)) |> Enum.take(3),
           [memory: b, registered_name: n, initial_call: c] <- [Process.info(p, [:memory, :registered_name, :initial_call])],
           do: IO.puts(:stderr, "[memory]   #{inspect(p)} #{inspect(n)} #{inspect(c)} #{mb.(b)}")

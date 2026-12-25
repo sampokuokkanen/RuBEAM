@@ -359,4 +359,30 @@ defmodule RuBEAMTest do
 
     assert log =~ "500: no"
   end
+
+  test "names from outside make no atoms: ivars, respond_to?, send, method_defined?" do
+    code = """
+    class Thing
+      def initialize = @a = 1
+    end
+    t = Thing.new
+    pre = "zq\#{rand(1_000_000_000)}_"
+    5000.times do |i|
+      n = "\#{pre}\#{i}"
+      t.instance_variable_get("@\#{n}")
+      t.instance_variable_defined?("@\#{n}")
+      t.respond_to?(n)
+      Thing.respond_to?(n)
+      Thing.method_defined?(n)
+      (t.public_send(n) rescue nil)
+    end
+    p 1
+    """
+
+    # (the first run compiles, and makes the program's own atoms)
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "1\n"
+    before = :erlang.system_info(:atom_count)
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "1\n"
+    assert :erlang.system_info(:atom_count) - before < 100
+  end
 end
