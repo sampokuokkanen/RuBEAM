@@ -58,7 +58,9 @@ defmodule Corundum.Cache do
     short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), Corundum.Gemfile.digest(), System.get_env("CORUNDUM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
   end
 
-  defp short(term), do: :crypto.hash(:sha256, :erlang.term_to_binary(term)) |> Base.encode16(case: :lower) |> binary_part(0, 24)
+  # (md5, built in: crypto's NIF took 9 ms to load, for a program that may need
+  # no crypto at all)
+  defp short(term), do: :erlang.md5(:erlang.term_to_binary(term)) |> Base.encode16(case: :lower) |> binary_part(0, 24)
 
   defp program(key), do: key |> String.split("-") |> hd()
 
@@ -104,13 +106,59 @@ defmodule Corundum.Cache do
   defp build_id do
     case :persistent_term.get(:corundum_build_id, nil) do
       nil ->
-        id = :crypto.hash(:md5, :erlang.term_to_binary({Enum.map(Enum.sort(modules()), & &1.module_info(:md5)), toolchain(), Corundum.Native.on_disk()}))
+        id = :erlang.md5(:erlang.term_to_binary({code_id(), toolchain(), Corundum.Native.on_disk()}))
         :persistent_term.put(:corundum_build_id, id)
         id
 
       id ->
         id
     end
+  end
+
+  # Corundum's own code: when running as an escript, its zip's central
+  # directory, which has each module's CRC and size; else each module's md5,
+  # which loads every module (142 ms of the 380 an empty program took)
+  defp code_id do
+    with name when is_list(name) <- escript_name(),
+         dir when is_binary(dir) <- zip_directory(name) do
+      {:escript, :erlang.md5(entries(dir, []))}
+    else
+      _ -> Enum.map(Enum.sort(modules()), & &1.module_info(:md5))
+    end
+  end
+
+  # each file's name, CRC and size, not its time: a build of the same code is
+  # the same build
+  defp entries(<<0x50, 0x4B, 1, 2, _::binary-size(12), crc::binary-size(4), _csize::binary-size(4), usize::binary-size(4),
+                 nlen::little-16, elen::little-16, clen::little-16, _::binary-size(12), name::binary-size(nlen), _::binary-size(elen),
+                 _::binary-size(clen), rest::binary>>, acc),
+       do: entries(rest, [name, crc, usize | acc])
+
+  defp entries(_, acc), do: acc
+
+  # (the end-of-directory record is the file's last 22 bytes: an escript's zip
+  # has no comment)
+  defp zip_directory(name) do
+    with {:ok, f} <- :file.open(name, [:read, :binary, :raw]) do
+      try do
+        with {:ok, eof} <- :file.position(f, :eof),
+             {:ok, <<0x50, 0x4B, 5, 6, _::binary-size(8), size::little-32, offset::little-32, 0::16>>} <- :file.pread(f, eof - 22, 22),
+             {:ok, dir} <- :file.pread(f, eof - 22 - size, size),
+             true <- offset < eof,
+             do: dir,
+             else: (_ -> nil)
+      after
+        :file.close(f)
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp escript_name do
+    :escript.script_name()
+  rescue
+    _ -> nil
   end
 
   defp path(key), do: Path.join(dir(), key <> ".cache")
@@ -260,7 +308,7 @@ defmodule Corundum.Cache do
 
   defp host do
     {:ok, h} = :inet.gethostname()
-    :crypto.hash(:sha256, h) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+    :erlang.md5(h) |> Base.encode16(case: :lower) |> binary_part(0, 12)
   end
 
   @doc "The program has run: its directory may be deleted"
@@ -528,9 +576,10 @@ defmodule Corundum.Cache do
     _ -> nil
   end
 
+  # (whether a source changed: md5 is built in, crypto a NIF to load)
   defp file_hash(p) do
     case File.read(p) do
-      {:ok, b} -> :crypto.hash(:sha256, b)
+      {:ok, b} -> :erlang.md5(b)
       _ -> nil
     end
   end

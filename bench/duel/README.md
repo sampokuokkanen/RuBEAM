@@ -46,6 +46,20 @@ fourth column takes the empty program's 470 ms off Corundum's:
 | strings | 269 ms | 1,619 ms | ~1,149 ms (4.3x) | 78 -> 338 MB |
 | weakness_push | 50 ms | 542 ms | ~72 ms (1.4x) | 18 -> 115 MB |
 
+After the core-method fixes (`map`, `split`, `tally`) and the startup work
+(docs/performance.md, "Startup"): an empty program now takes 230 ms of CPU
+and 96-99 MB. Same machine, load average 2-9:
+
+| program | YJIT | Corundum | less startup | peak memory |
+|---|---:|---:|---:|---|
+| fib | 76 ms | 345 ms | ~115 ms (1.5x) | 18 -> 93-95 MB |
+| fib_typed | 77 ms | 333 ms | ~103 ms (1.3x) | 18 -> ~95 MB |
+| loop | 481 ms | 567 ms | ~337 ms (0.7x) | 18 -> 93-95 MB |
+| objects | 249 ms | 538 ms | ~308 ms (1.2x) | 18 -> 121-122 MB |
+| collections | 384 ms | 639 ms | ~409 ms (1.1x) | 65 -> 452 MB |
+| strings | 270 ms | 574 ms | ~344 ms (1.3x) | 78 -> 270 MB |
+| weakness_push | 45 ms | 316 ms | ~86 ms (1.9x) | 18 -> 100-101 MB |
+
 Duel exits 1 here, as Corundum is the candidate and slower. `duel runtimes`,
 which compares one tree on several Rubies, can't take Corundum yet: its
 in-process benchmarks run Duel's worker (sockets, `load` at run time) on

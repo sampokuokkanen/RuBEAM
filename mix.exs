@@ -10,7 +10,7 @@ defmodule Corundum.MixProject do
       # (no busy waiting: a scheduler with nothing to do sleeps at once, where it
       # would spin first in case work comes. A server with idle connections
       # spent half its CPU on that: docs/performance.md. ERL_FLAGS can turn it back on)
-      escript: [main_module: Corundum.CLI, name: "corundum", emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none"],
+      escript: [main_module: Corundum.CLI, name: "corundum", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none"],
       deps: deps()
     ]
   end

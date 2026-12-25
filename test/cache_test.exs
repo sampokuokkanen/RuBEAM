@@ -343,7 +343,7 @@ defmodule Corundum.CacheTest do
   test "a directory is kept while a process runs from it, and an entry without its files is compiled again", %{dir: dir} do
     write(dir, @lazy)
     {out, first} = run(dir)
-    host = :crypto.hash(:sha256, elem(:inet.gethostname(), 1)) |> Base.encode16(case: :lower) |> binary_part(0, 12)
+    host = :erlang.md5(elem(:inet.gethostname(), 1)) |> Base.encode16(case: :lower) |> binary_part(0, 12)
     # (a process that lives, then one that doesn't)
     port = Port.open({:spawn_executable, "/bin/sleep"}, args: ["60"])
     {:os_pid, pid} = Port.info(port, :os_pid)

@@ -14,6 +14,10 @@ defmodule Corundum.CLI do
   alias Corundum.{Compiler, Interpreter, Parser, RubyError}
 
   def main(argv) do
+    # (the escript starts no application of its own, mix.exs: Elixir's Logger
+    # formats what libraries log, the rest start where they're used, the server
+    # its own, the pool db_connection)
+    {:ok, _} = Application.ensure_all_started(:logger)
     # the command line uses the compile cache (Corundum.Cache); library callers
     # (tests) compile every time unless they ask for it
     {opts, rest} = flags(argv, %{mode: :auto, show: false, load_path: [], cache: Corundum.Cache.enabled?()})
