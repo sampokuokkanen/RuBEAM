@@ -94,13 +94,14 @@ defmodule Corundum.Native.Thread do
   end
 
   # a class module's frame: the line its method is defined on (the program's
-  # env records them: Compiler.program)
+  # env records them, compressed: Compiler.program; decompressed for each frame,
+  # as caller_locations is rare and keeping them would grow the process)
   defp def_line(m, f) do
     with [main | _] <- String.split(Atom.to_string(m), ".C_"),
          env = Module.concat([main, "Env__"]),
          true <- function_exported?(env, :__env__, 0),
          {kind, name, _block} <- ruby_fun(f) do
-      get_in(env.__env__(), [Access.key(:program), :def_lines, {m, kind, name}])
+      Corundum.Runtime.def_lines(env.__env__().program, m)[{kind, name}]
     else
       _ -> nil
     end

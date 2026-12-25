@@ -1030,7 +1030,7 @@ defmodule Corundum.Builtins do
   # (builtin methods: `*`, as for C functions with optional arguments)
   defp method_params(r, n, env) do
     {c, key} = if match?({:class, _}, r), do: {elem(r, 1), :sparams}, else: {Values.class_of(r), :params}
-    Enum.find_value(Values.ancestors(c, env.program), [rest: nil], &(is_map_key(env.program.classes, &1) && Map.get(env.program.classes[&1], key)[n]))
+    Enum.find_value(Values.ancestors(c, env.program), [rest: nil], &(is_map_key(env.program.classes, &1) && Values.unz(Map.get(env.program.classes[&1], key))[n]))
   end
 
   @floats [:infinity, :neg_infinity, {:nan}]
