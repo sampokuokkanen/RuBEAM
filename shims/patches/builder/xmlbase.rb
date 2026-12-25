@@ -182,7 +182,7 @@ module Builder
     # be handled by the new method instead of method_missing. As
     # method_missing is very slow, this speeds up document generation
     # significantly.
-    # corundum: methods can't be added to one object at runtime; method_missing
+    # rubeam: methods can't be added to one object at runtime; method_missing
     # keeps handling every tag (the cache only skipped it)
     def cache_method_call(sym)
     end

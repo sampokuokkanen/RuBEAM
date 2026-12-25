@@ -1,6 +1,6 @@
-require "corundum/holder"
+require "rubeam/holder"
 class Resp
-  include Corundum::Holder
+  include RuBEAM::Holder
   attr_accessor :headers
   def initialize = @headers = {}
 end

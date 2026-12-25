@@ -3,7 +3,7 @@ require "active_support/isolated_execution_state"
 require "active_support/notifications"
 
 # ActiveSupport::IsolatedExecutionState: per-thread state (each key its own
-# process-dictionary entry in Corundum)
+# process-dictionary entry in RuBEAM)
 S = ActiveSupport::IsolatedExecutionState
 p S[:a], S.key?(:a)
 S[:a] = 1

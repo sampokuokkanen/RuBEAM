@@ -1,4 +1,4 @@
-# Corundum: only the methods has_one_attached generates name these, in source
+# RuBEAM: only the methods has_one_attached generates name these, in source
 # text that isn't read for constants when the program is compiled.
 require "active_storage/attached/changes/create_one"
 require "active_storage/attached/changes/create_many"

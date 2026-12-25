@@ -1,11 +1,11 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder).
-require "corundum/holder"
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder).
+require "rubeam/holder"
 
 module ActionCable
   module Server
     class Socket
       class MessageBuffer
-        include Corundum::Holder
+        include RuBEAM::Holder
       end
     end
   end

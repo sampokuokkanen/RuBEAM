@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: the registry of pools is Corundum.Native.Pool's (see
+# RuBEAM: the registry of pools is RuBEAM.Native.Pool's (see
 # ConnectionHandler); there is no per-owner manager object.
 module ActiveRecord
   module ConnectionAdapters

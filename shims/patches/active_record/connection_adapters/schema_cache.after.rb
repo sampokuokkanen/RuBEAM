@@ -1,20 +1,20 @@
 
-# Corundum: shared, changing state behind a handle (see Corundum::Holder).
-require "corundum/holder"
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder).
+require "rubeam/holder"
 
 module ActiveRecord
   module ConnectionAdapters
     class SchemaReflection
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
     class SchemaCache
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end
 
 # Each request is a process with a schema cache of its own, so what one has asked
-# the database is kept for the others too (Corundum.Native.Memo), by pool.
+# the database is kept for the others too (RuBEAM.Native.Memo), by pool.
 # Clearing a cache starts a new generation, which nothing older is read from; a
 # process keeps what it has read, for the rest of its request.
 module ActiveRecord

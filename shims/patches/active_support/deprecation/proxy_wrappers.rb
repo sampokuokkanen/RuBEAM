@@ -14,8 +14,8 @@ module ActiveSupport
       # target like everything else, so that comparing or evaluating against a
       # deprecated object warns too.
       #
-      # corundum: except `equal?`, which is sealed in every class (compiled code
-      # answers it inline as identity, Corundum.Sealed): `proxy.equal?(x)` is
+      # rubeam: except `equal?`, which is sealed in every class (compiled code
+      # answers it inline as identity, RuBEAM.Sealed): `proxy.equal?(x)` is
       # the proxy's own identity, without a warning.
       [:==, :!=, :!, :instance_eval, :instance_exec].each { |m| undef_method m }
 

@@ -1,5 +1,5 @@
 
-# Corundum: Arel keeps node class -> visit method in a Hash shared by every
+# RuBEAM: Arel keeps node class -> visit method in a Hash shared by every
 # visitor of a class, filled in as it goes and corrected by a `rescue
 # NoMethodError; retry`. Here each visitor class has its own table (class-level
 # state, seen by every process), holding the method that really exists.

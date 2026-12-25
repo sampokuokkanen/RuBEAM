@@ -3,7 +3,7 @@ require "active_record"
 require "active_job"
 require "active_storage"
 require "active_storage/service/disk_service"
-root = "/tmp/corundum_active_storage_#{Process.pid}"
+root = "/tmp/rubeam_active_storage_#{Process.pid}"
 s = ActiveStorage::Service::DiskService.new(root: root)
 s.upload("abcdef", StringIO.new("hello"), checksum: OpenSSL::Digest::MD5.base64digest("hello"))
 p s.download("abcdef"), s.exist?("abcdef"), s.download_chunk("abcdef", 1..3)

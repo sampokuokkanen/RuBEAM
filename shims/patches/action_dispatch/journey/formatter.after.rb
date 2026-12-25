@@ -1,12 +1,12 @@
 
-# Corundum: its cache is shared (see Corundum::Holder), and the tree of required
+# RuBEAM: its cache is shared (see RuBEAM::Holder), and the tree of required
 # defaults is built by value (Rails fills nested hashes through references).
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   module Journey
     class Formatter
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       private
         def build_cache

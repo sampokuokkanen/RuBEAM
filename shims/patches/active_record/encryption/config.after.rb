@@ -1,4 +1,4 @@
-# Corundum: Config defines these with define_method over its attr_accessor
+# RuBEAM: Config defines these with define_method over its attr_accessor
 # readers, which are compiled; methods made at run time can't replace those, so
 # a missing credential read as nil instead of raising. The same methods, written
 # out.

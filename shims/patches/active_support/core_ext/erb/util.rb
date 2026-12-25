@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: activesupport 8.1.4.1's core_ext/erb/util.rb (MIT), with the
+# RuBEAM: activesupport 8.1.4.1's core_ext/erb/util.rb (MIT), with the
 # ERBUtil modules it prepends into ERB::Util (and its singleton class) written
 # as ERB::Util's own methods.
 
@@ -21,7 +21,7 @@ class ERB
     SAFE_XML_TAG_NAME_REGEXP = /\A[#{TAG_NAME_START_CODEPOINTS}][#{TAG_NAME_FOLLOWING_CODEPOINTS}]*\z/
     TAG_NAME_REPLACEMENT_CHAR = "_"
 
-    # (Corundum: what ActiveSupport::CoreExt::ERBUtil prepends, defined in place)
+    # (RuBEAM: what ActiveSupport::CoreExt::ERBUtil prepends, defined in place)
     def self.unwrapped_html_escape(s)
       s = s.to_s
       s.html_safe? ? s : CGI.escapeHTML(s)
@@ -125,7 +125,7 @@ class ERB
     # It follows the requirements of the specification: https://www.w3.org/TR/REC-xml/#NT-Name
     def xml_name_escape(name)
       name = name.to_s
-      # (Corundum: a plain ASCII name, as nearly every attribute name is, checked
+      # (RuBEAM: a plain ASCII name, as nearly every attribute name is, checked
       # natively instead of by the Unicode regexp)
       return name if __native__(:View, :xml_name_safe, name)
       return "" if name.blank?

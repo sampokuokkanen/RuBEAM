@@ -1,5 +1,5 @@
 
-# Corundum: the record is a value, written back where it's kept (the process's
+# RuBEAM: the record is a value, written back where it's kept (the process's
 # own state) after each change.
 module ActiveSupport
   module ExecutionContext # :nodoc:

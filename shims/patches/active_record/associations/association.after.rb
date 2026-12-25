@@ -1,18 +1,18 @@
-# Corundum: shared, changing state behind a handle (see Corundum::Holder). A
+# RuBEAM: shared, changing state behind a handle (see RuBEAM::Holder). A
 # record keeps its association in a Hash and then changes it: `comment.post =
 # Post.new` puts the target in the association, which saving the comment has to
 # find there.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActiveRecord
   module Associations
     class Association
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end
 
-# Corundum: the scope of a plain association (no scope of its own, extensions,
+# RuBEAM: the scope of a plain association (no scope of its own, extensions,
 # or default or current scopes) is the same for every owner but for the owner's
 # key, and Rails built it for each: 60 µs. It's kept with the model's find
 # statements, and the key put in. The relation is as Rails makes it.

@@ -2,7 +2,7 @@
 
 require_relative 'period'
 
-# Corundum: a log file is held by a process of its own (Corundum.Native.LogFile),
+# RuBEAM: a log file is held by a process of its own (RuBEAM.Native.LogFile),
 # because the original's File is the opener's, and its rotation replaces @dev,
 # which other copies of the logger (each request has one) wouldn't see. The
 # file's writes, rotation and reopening happen there; when to rotate and the
@@ -31,7 +31,7 @@ class Logger
   # Device used for logging messages.
   class LogDevice
     # (Period's methods are called on it: a class including a module with a bare
-    # module_function doesn't get its methods in Corundum yet)
+    # module_function doesn't get its methods in RuBEAM yet)
 
     attr_reader :dev
     attr_reader :filename

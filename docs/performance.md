@@ -19,7 +19,7 @@ post, from routes through ActionController::Base and ERB to ActiveRecord on SQLi
 `bench/rails/load.sh` serves it and loads it with `wrk` (`BIN=ruby` for CRuby with YJIT under
 Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
 
-| | Corundum | CRuby 4.0 YJIT |
+| | RuBEAM | CRuby 4.0 YJIT |
 |---|---:|---:|
 | `/posts`, one request | 0.55 ms | 0.18 ms |
 | `/posts/3`, one request | 0.46 ms | 0.14 ms |
@@ -36,12 +36,12 @@ been done so far is below, by subject. Each entry gives the times of its own day
 
 ## Against Puma and Falcon
 
-`zsh bench/rails/servers.sh` serves the same app from Corundum's server, Puma 6.5 and Falcon 0.57
+`zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.5 and Falcon 0.57
 (CRuby 4.0.10 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
 Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
 of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own included:
 
-| | Corundum | Puma | Falcon |
+| | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
 | `/posts`, 1 connection | 1,415 | 3,337 | 3,022 |
 | `/posts`, 32 connections | 8,816 (7 ms) | 12,492 (24 ms) | 13,298 (7 ms) |
@@ -57,7 +57,7 @@ of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own incl
 - **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
 - **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
   so 8 computing requests can hold all 8 of its processes; with 2 it does well. The computing is
-  200 ms by the clock, so Corundum's requests compute less in that time than the others' do.
+  200 ms by the clock, so RuBEAM's requests compute less in that time than the others' do.
 - **Database connections:** the table is from before the change below, with a pool of 16.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
@@ -75,7 +75,7 @@ requests/s, load average 10-16:
 `ERL_FLAGS="+sbwt medium"` turns it back on. The shortest setting (`very_short`) takes 3-8% off an update by a lone
 client (324-325 µs, from 335-351), and 5,000 threads that wake every 3 s then take 1.23 s of CPU in 12 s instead of 0.86.
 
-**`CORUNDUM_LOW_MEMORY=1`** is for `CORUNDUM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
+**`RUBEAM_LOW_MEMORY=1`** is for `RUBEAM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
 otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
 takes is freed, but the process stays about as big as it was at its peak. The bench app's server, three
 alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
@@ -87,7 +87,7 @@ alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
 | boot, s | 2.5-2.6 | 3.3-3.4 |
 | requests/s | 8,199-8,320 | 7,968-8,176 |
 
-**`CORUNDUM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (20,000 words, 160 KB,
+**`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (20,000 words, 160 KB,
 unless set). A request's process grows to what the request needs (about 1 MB for `/posts`), and each
 request running at the time holds its own, so the server's peak grows with how many run at once. A
 smaller start collects more often while the request runs: less memory, fewer requests/s. `/posts`
@@ -116,12 +116,12 @@ main process at 23 MB; it only waits from then on, so a collection first brings 
 message the tests' `max_requests` counts), which woke it 10,000 times a second under load. RSS,
 five rounds alternated at load average 9-11, ready 246-267 MB against 258-272 and after load
 276-285 against 278-300: within the noise, the freed heap staying with the VM's allocator for the
-requests to use. `CORUNDUM_TIME=1` prints the memory at both points.
+requests to use. `RUBEAM_TIME=1` prints the memory at both points.
 
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
-runs Ruby on one core; Corundum is one process on all of them. With 256 connections, by size of the
+runs Ruby on one core; RuBEAM is one process on all of them. With 256 connections, by size of the
 pool (load average 10-13):
 
 | database connections | requests/s | CPU a request |
@@ -141,7 +141,7 @@ wait are told when a connection is free; before, each asked again after 1, 2, 4�
 longest, and each slot had its own connection, so a steady load went round all of them: 128 SQLite
 connections opened on 8 cores, whatever the load, each with its statements and its base of shared state
 (about 190 KB, 25 MB in all), and the first 128 requests each opened one. The slots now only count
-who may have one; the connections wait in a stack of their own (`Corundum.Native.Pool`), the one given
+who may have one; the connections wait in a stack of their own (`RuBEAM.Native.Pool`), the one given
 back last on top, so as many are open as ran at once: one for requests one at a time, 16 for 16. A
 warm connection's pages and statements are reused too. Five alternating rounds, 32 clients for 5 s,
 load average 10:
@@ -158,7 +158,7 @@ which every checkout reads, `/posts/3` was 8-10% slower instead.
 **Action Cable**, `zsh bench/cable/run.sh`: a chat over WebSockets, all on one stream, one process of each
 server (Rails' `async` adapter reaches no further), the clients on the same machine. Load average 4-15:
 
-| | connections | Corundum | Puma | Falcon |
+| | connections | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|---:|
 | broadcasts in a row, messages/s delivered | 1,000 | 320,194 | 55,723 | 54,855 |
 | | 5,000 | 138,372-165,706 | 51,705 | 52,084 |
@@ -172,12 +172,12 @@ server (Rails' `async` adapter reaches no further), the clients on the same mach
 | idle, % of a core | 1,000 | 1.1-1.2 | 1.3 | 1.3 |
 | | 5,000 | 3.5-3.9 | 3.3 | 3.2 |
 
-(Corundum at 5,000: three runs or more, and one for the memory at the end; its idle and memory rows are newer than
+(RuBEAM at 5,000: three runs or more, and one for the memory at the end; its idle and memory rows are newer than
 the rest, load average 4-8.)
 
-Corundum uses more than one core for that; a process of CRuby can't.
+RuBEAM uses more than one core for that; a process of CRuby can't.
 
-**Idle connections** get Action Cable's ping every 3 s from one process (`Corundum.Native.Heartbeat`), as Rails has
+**Idle connections** get Action Cable's ping every 3 s from one process (`RuBEAM.Native.Heartbeat`), as Rails has
 one thread go through all: it writes to their sockets, and the connections' own processes stay
 hibernated. When each woke for its own, 5,000 took 33-47% of a core, and 24-30% once the VM's schedulers no longer spun
 before they sleep (`+sbwt none +sbwtdcpu none +sbwtdio none`). What's left is the writes, 0.6-0.9% without
@@ -190,7 +190,7 @@ the connection, its channels. Three things made it 37 KB and more:
 - A process woken by an event grew its heap, and kept it until it hibernated a second later. It
   now does after 100 ms.
 - The VM keeps a receive buffer for each socket, 9 KB. A WebSocket's is 1 KB.
-- The state of a `Corundum::Holder` outlives its handle, as the BEAM can't collect it: each broadcast left its
+- The state of a `RuBEAM::Holder` outlives its handle, as the BEAM can't collect it: each broadcast left its
   payload, each record an action loaded stayed. `Holder.sweep` forgets what the process no longer refers
   to, between events, once there's as much of it as of what stays, and once 3 s after an event (20-60 µs).
 
@@ -306,13 +306,13 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **SQL kept by Arel tree.** An Arel tree is a value here, and the SQL compiled from it follows
   from it, the adapter's class and whether statements are prepared. `QueryIntent#compile_arel!`
-  (patch) looks it up in `Corundum::Native::Memo`, an ETS table keyed by value, before compiling.
+  (patch) looks it up in `RuBEAM::Native::Memo`, an ETS table keyed by value, before compiling.
   Only SQL without bound values is kept (`Post.find` has them, and Rails' own statement cache), and
   nothing with identity (a holder, a function) is stored. `Post.order(:id).to_a` 284 -> 246 us,
   `/posts` about 3.5% faster.
 
 - **Queries kept by how they're written.** In `Post.where(id: x).order(:id).to_a` only `x` changes
-  from run to run. The compiler (`Corundum.KeptQueries`) passes the values and, in a block, the chain
+  from run to run. The compiler (`RuBEAM.KeptQueries`) passes the values and, in a block, the chain
   to `__kept_query` (`shims/patches/active_record/querying.after.rb`), which keeps the statement in
   the model's own statement cache, as `Post.find` does: later runs bind the values and build no
   relation or Arel tree. It takes the application's chains on a constant that end in `to_a`,
@@ -341,7 +341,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   average 8-10).
 
 - **SQL built natively from an Arel tree.** `to_sql_and_binds` (patch) hands the tree to
-  `Corundum::Native::Arel` when statements are prepared and the visitor is SQLite's own: it walks
+  `RuBEAM::Native::Arel` when statements are prepared and the visitor is SQLite's own: it walks
   the tree as a term and writes the SQL, `?` for each bind, and the binds, as Rails' visitor does
   with the adapter's collector. It knows the nodes of common reads (select, joins, where with
   comparisons, `AND`/`OR`, order, group, having, limit, offset, distinct, aggregates) by exact
@@ -360,7 +360,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   row 274 → 227 µs (CRuby 157, with YJIT 117; load average 13-26).
 
 - **A relation's SQL kept by its shape.** `Post.where(author_id: 3).order(:id).limit(2)` differs from one
-  run to the next in 3 and 2 only. `Corundum::Native::Shape` walks the relation's values, takes out what
+  run to the next in 3 and 2 only. `RuBEAM::Native::Shape` walks the relation's values, takes out what
   is sent as a bind and looks the rest up: a hit gives the SQL and its values, and no Arel tree is built
   (`shims/patches/active_record/relation.after.rb`). It works for scopes, associations and queries inside
   gems, whatever built them. Rails builds each shape's first query, and it's kept only if every value
@@ -380,7 +380,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **Records built from a template.** A record a query loads differs from the others of its class
   only in `@attributes`: everything `init_with_attributes` sets besides comes from the class.
   `instantiate_instance_of` (patch) builds the first one as Rails does, keeps its state as the
-  class's template (`Corundum::Native::Record`, in `persistent_term`), and builds the rest as the
+  class's template (`RuBEAM::Native::Record`, in `persistent_term`), and builds the rest as the
   template with their own attributes: one map write instead of eleven `init_internals` levels and
   two callback runs (4 µs a record). The template's key is what that state depends on (the primary
   key, strict loading); a model with `after_find` or `after_initialize` callbacks, or a block, goes
@@ -399,7 +399,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   shape of result: columns reordered, missing or extra, STI, `after_find`, strict loading.
 
 - **Attributes read natively.** A generated reader (`def title = _read_attribute_at!(1)`) reads
-  its slot through `Corundum.Native.Record.value_at` (patch in
+  its slot through `RuBEAM.Native.Record.value_at` (patch in
   `active_record/attribute_methods/read.after.rb`). Rails casts the row's value on the first read
   and caches it in the attribute set. Under value semantics, that cache write changes the set,
   which then went back into the record. For integer, string, float and boolean columns (types
@@ -412,7 +412,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   through the VM's undefined-function handler (85 ns alone) and the method cache.
 
 - **Readers from the schema cache.** With a schema cache, a model's readers are compiled into its
-  class (`Corundum.SchemaReaders`, see [rails.md](rails.md#activerecord-on-sqlite)), so
+  class (`RuBEAM.SchemaReaders`, see [rails.md](rails.md#activerecord-on-sqlite)), so
   `post.title` calls `C_Post.rb_title` directly. What a read needs besides the record (the column's
   slot and how its type casts) is worked out once, when the boot registers the columns
   (`Native.Record.column`): a read is the record's state, two list steps and a type check. In a loop,
@@ -432,7 +432,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **A query in one native call.** Rails' SQLite adapter ran a statement in about eight NIF calls,
   each on a dirty scheduler: `total_changes` before and after (two each), `reset!`, a step per
   chunk, and Ruby around each. `perform_query` (patch) hands the prepared statement and its binds
-  to `Corundum.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
+  to `RuBEAM.Native.SQLite.run`, which resets, binds, steps every row and counts changed rows in
   two calls for a SELECT (which can't change rows here: a connection can't call Ruby functions).
   Batches, and binds it doesn't take (a `SQLite3::Blob`, named binds), run Rails' code.
 
@@ -449,7 +449,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **Prepared statements kept.** `StatementPool` keeps a Hash per `Process.pid`, and its `[]=`
   wrote into the Hash that `cache` returned: a copy here, so no statement was kept and every query
-  prepared its own. The patch keeps one Hash (a Corundum program can't fork). With the native
+  prepared its own. The patch keeps one Hash (a RuBEAM program can't fork). With the native
   call, `Post.find(3)` 144 → 115 µs and `select_all` 104 → 78 µs in fresh threads (CRuby: 51 and
   35). The pool hands out its five connections in turn, so each prepares its own statements once.
 
@@ -463,7 +463,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `test/rails/i18n_basics.rb` looks translations up from threads as CRuby does.
 
 - **HTML escaping natively.** `CGI.escapeHTML` (shims/cgi/escape.rb) was a `gsub` with a Hash,
-  2.8 µs a call; it is `Corundum.Native.View.escape_html` for a string or a `SafeBuffer`.
+  2.8 µs a call; it is `RuBEAM.Native.View.escape_html` for a string or a `SafeBuffer`.
   `ERB::Util.xml_name_escape` returns a plain ASCII name (letters, digits, `@ : _ - .`) after a
   native check instead of its Unicode regexp. `:sym == x` compiles to plain equality
   (`Symbol#==` is sealed), not a dispatch. `/posts` 969 → 943 µs (best of three alternating
@@ -472,7 +472,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **Tag attributes natively.** The escape is one pass over the binary that returns the string
   itself when nothing needs escaping (1.4 → 0.18 µs). `TagBuilder#tag_options`
   (shims/patches/action_view/helpers/tag_helper.after.rb) writes a tag's attributes in one
-  native call (`Corundum.Native.View.tag_options`) when the keys are symbols or strings and the
+  native call (`RuBEAM.Native.View.tag_options`) when the keys are symbols or strings and the
   values are strings, `SafeBuffer`s, symbols, integers, booleans or nil. Each attribute had taken
   a dozen method calls and two escapes. Nested `data:`/`aria:` hashes, class arrays and anything
   else go back to Rails' method. `link_to` 7.9 → 4.3 µs, `content_tag` 10 → 6 µs (CRuby: 1 µs).
@@ -513,7 +513,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   scan. A template's locals are looked up once, at the top of its method. `view_context` 20.5 →
   14.1 µs (CRuby: 5.3), `/posts/3` 598 → 582 µs.
   `I18n::Locale::Fallbacks` is now native (shims/patches/i18n/locale/fallbacks.rb,
-  `Corundum.Native.I18nFallbacks`): an object holds an id, and its mappings, defaults and
+  `RuBEAM.Native.I18nFallbacks`): an object holds an id, and its mappings, defaults and
   computed chains live in persistent_term, so `I18n.fallbacks.map(…)` is seen through every
   copy and process, as in Ruby, and a chain once computed is kept, as the gem keeps it.
 
@@ -547,7 +547,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   reporter would take what they'd emit (`emitting?`: each reporter subscriber's filter, its log
   level, the logger's `debug?`): ~10 µs an event, an instrumented query 11.2 µs against CRuby's
   1.6. The answer is now kept by event name (`shims/patches/active_support/notifications/fanout.after.rb`,
-  `Corundum.Native.Notify`) with a version number, an atomics counter every process reads. Every
+  `RuBEAM.Native.Notify`) with a version number, an atomics counter every process reads. Every
   write that changes something for every process bumps it: class-level state, constants and
   published holders are written to persistent_term only there, and a logger's level, a subscriber
   list or a log subscriber's levels live in them. What a process has alone is never read from or
@@ -572,7 +572,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **Where a request's time goes.** `bench/rails/phases.rb` times each piece alone, each in a fresh
   process (µs, best of 3×300; CRuby with YJIT on the same file):
 
-  | | Corundum | CRuby |
+  | | RuBEAM | CRuby |
   |---|---:|---:|
   | `Post.find(3)` | 252 | 75 |
   | `Post.order(:id).to_a`, 10 rows | 497 | 119 |
@@ -594,7 +594,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **`IsolatedExecutionState` is the process's own state.** Rails' per-thread state (the
   connection's owner, the notifications registry, the handle stack) was one Hash in the process
   dictionary: each write built a new Hash and stored it back. Each key is now an entry of its own
-  (`Corundum.Native.ExecutionState`, through `__native__`); `key?` answers nil before the first
+  (`RuBEAM.Native.ExecutionState`, through `__native__`); `key?` answers nil before the first
   write, as Ruby's does before it makes the Hash. Reductions: `select_all` 7,545 → 7,237,
   `/posts/3` 36,741 → 36,405, `/posts` 53,086 → 52,544 (about 1%). `Fanout#start` pushed its handle
   onto the stack there through a local, a change to a copy: `Instrumenter#finish` popped nil. It
@@ -609,7 +609,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 - **A log file belongs to a process of its own.** A file closes when the process that opened it ends,
   and each request is a process, so `Logger.new(path)` keeps its file in one that lasts
-  (`Corundum.Native.LogFile`, `shims/patches/logger/log_device.rb`). Every copy of the logger writes
+  (`RuBEAM.Native.LogFile`, `shims/patches/logger/log_device.rb`). Every copy of the logger writes
   through it, so rotation (by size or period) and `reopen` in one request hold for all. A line takes
   13 µs (CRuby 5; load average 6) and is with the system when the call returns
   (`test/rails/logger_devices.rb`).
@@ -719,7 +719,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   Reductions per request: empty action 14,348 → 13,662, `/posts/3` 38,343 → 36,691, `/posts`
   55,031 → 52,650 (about 4–5%). Not timed: the machine's load average stayed above 9.
 
-- **Dispatch sites, counted.** `CORUNDUM_PROFILE_SITES` counts the runtime's dispatches from
+- **Dispatch sites, counted.** `RUBEAM_PROFILE_SITES` counts the runtime's dispatches from
   compiled code by site and receiver class. An empty action makes 303, at 154 sites; 287 only ever
   see one class there, mostly a String, Hash or Array that came in as a parameter, an untyped ivar
   or another method's result, so type inference of locals would reach a fifth of them. Sending
@@ -739,7 +739,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **A block knows its parameters; an `attr_accessor` writer is a function.** A compiled block is
   a bare function, so `Proc#arity` was -1 and `#parameters` didn't exist: Rails, which picks a
   notification subscriber's kind by them, gave `subscribe(name) { |event| … }` the event's name, not
-  the Event. The block's function now has a second clause: called with `:__corundum_params__`
+  the Event. The block's function now has a second clause: called with `:__rubeam_params__`
   (never an argument list) it answers its parameter list, and `arity`/`parameters` ask it for a
   function compiled from Ruby. And a class module had its `attr_accessor`'s reader but no writer:
   `event.payload = p` (each notification) went through `$handle_undefined_function` and
@@ -801,7 +801,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   keywords only (no optional positionals, splats, `**rest`, signature or zsuper) also gets a keyword
   entry, `krb_x(self, a, …, kw values in the parameters' order…, blk)`
   (`Compiler.kw_def`); a call site that names the class's method and passes literal keys
-  (`area(scale: 2)`) calls it with each value, or `:__corundum_nokw__` for an optional keyword it
+  (`area(scale: 2)`) calls it with each value, or `:__rubeam_nokw__` for an optional keyword it
   doesn't pass, whose default the entry evaluates. Otherwise the keywords are a list that
   `RT.bind`, `check_kw` and `kwget` take apart: 136 → 17 ns a call (CRuby: about 1). Unknown or
   missing keywords, and `**opts`, take the list path, which raises as Ruby does.
@@ -835,11 +835,11 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 - **Strict mode: core classes close when the app serves.** From the server's start until it stops,
   defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
   module into one raises, saying to do it at boot, so what the compiler decided about core
-  classes holds for every request. `CORUNDUM_STRICT=0` turns it off.
+  classes holds for every request. `RUBEAM_STRICT=0` turns it off.
 
 - **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
   `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
-  uses `Corundum.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
+  uses `RuBEAM.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
   has its `Process` calls rewritten the same way (`Compiler.pd_inline`). 10% fewer reductions per
   request, and no measurable change in time: the wrappers were cheap calls.
 
@@ -892,7 +892,7 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 String methods that went by grapheme (Elixir's `String.graphemes`, `String.reverse`,
 `String.pad_*`, `String.slice` with a range) gave other answers than Ruby on combining marks and
 emoji, and were slow: `String.graphemes` takes 6 µs for a line of 46 characters. They walk
-codepoints now (`Corundum.Str`):
+codepoints now (`RuBEAM.Str`):
 
 - **Characters by pattern matching**, one-byte strings taken from a tuple of literals: `chars`
   allocates only its list.
@@ -982,7 +982,7 @@ most of the gap to YJIT on `fib` and `weakness_push` (bench/duel). A bare `erl` 
 | empty program, wall | 0.38 s | 0.20-0.21 s |
 | its peak RSS | 119 MB | 96-99 MB |
 
-- **The build's id came from each module's md5**, which loaded all of them (89 of Corundum's)
+- **The build's id came from each module's md5**, which loaded all of them (89 of RuBEAM's)
   from the escript. Running as an escript, it is the zip's central directory instead (each file's
   name, CRC and size: the same code is the same build). `mix test` keeps the md5s.
 - **The escript started 21 applications** before `main`: Bandit, Plug, `ssl`, `public_key`,
@@ -990,7 +990,7 @@ most of the gap to YJIT on `fib` and `weakness_push` (bench/duel). A bare `erl` 
   starts Bandit and the pool db_connection when they're used.
 - **No crypto NIF on the way**: the key, the build id and the sources' change check use the VM's
   `md5` (loading crypto took 9 ms). Shims are compared with the build's only under
-  `CORUNDUM_SHIMS` (4.6 ms: their module is large).
+  `RUBEAM_SHIMS` (4.6 ms: their module is large).
 
 ## Next
 
@@ -1013,7 +1013,7 @@ is valid Ruby, and its output is checked to be identical to CRuby's before timin
 
 In-program time in seconds (median of 5; excludes VM boot and compilation):
 
-| benchmark       | ruby --yjit | ruby  | corundum | corundum --interp |
+| benchmark       | ruby --yjit | ruby  | rubeam | rubeam --interp |
 |-----------------|------------:|------:|---------:|------------------:|
 | fib(32)         | 0.030       | 0.185 | **0.031** | 21.9 |
 | fib(32), typed  | 0.029       | 0.185 | **0.023** | 22.0 |
@@ -1046,7 +1046,7 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
   statically, vec locals are passed to accepting parameters without conversion. A loop calling
   `step(a, i)` → `get(a, i) = a[i]` over 20k elements went 3.7 s → 0.9 ms (YJIT: 2.8 ms). Calls
   on other receivers (`obj.m(a)`) still convert, since they may reach builtins.
-- **Startup.** `./corundum` takes ~290 ms for an empty program: ~190 ms of BEAM boot, the rest
+- **Startup.** `./rubeam` takes ~290 ms for an empty program: ~190 ms of BEAM boot, the rest
   mostly loading the Elixir compiler. Ruby takes ~110 ms. Wall-clock results are in
   `bench/results/`. On short programs startup dominates, which matters for scripts and not
   for servers.

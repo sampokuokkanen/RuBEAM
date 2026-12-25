@@ -1,5 +1,5 @@
 
-# Corundum: routes come from the compiled clauses (see Journey::Routes#find), one
+# RuBEAM: routes come from the compiled clauses (see Journey::Routes#find), one
 # after the other in order of precedence.
 module ActionDispatch
   module Journey

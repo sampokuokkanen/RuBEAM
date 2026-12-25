@@ -1,17 +1,17 @@
 
-# corundum: hashes are values, so a translation table is read, merged and
+# rubeam: hashes are values, so a translation table is read, merged and
 # written back (CRuby merges into the shared hash `translations[locale]`)
 #
 # The backend is one object for everybody (`I18n.backend`, kept in a class
 # variable): a holder, published once its translations are loaded, so every
 # process (every request) reads them. As a value, what init_translations stored
 # went to a copy, and each lookup loaded the YAML files again (6 ms an I18n.t).
-require "corundum/holder"
+require "rubeam/holder"
 
 module I18n
   module Backend
     class Simple
-      include Corundum::Holder
+      include RuBEAM::Holder
     end
   end
 end

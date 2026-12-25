@@ -16,7 +16,7 @@
 #
 #   I18n::Backend::Simple.include(I18n::Backend::Metadata)
 #
-# Corundum: i18n 1.14.7's lib/i18n/backend/metadata.rb (MIT) with the methods
+# RuBEAM: i18n 1.14.7's lib/i18n/backend/metadata.rb (MIT) with the methods
 # its `included` hook adds to Object (through Object.class_eval) defined here.
 class Object
   def translation_metadata

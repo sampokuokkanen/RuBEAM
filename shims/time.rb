@@ -1,7 +1,7 @@
 # Time (core) and `require "time"` (httpdate, rfc2822, iso8601, parse), for
-# Corundum. A Time is epoch nanoseconds, a UTC offset in seconds and whether it
-# is UTC; the calendar math is native (Corundum::Native::Time, OTP :calendar).
-# Like everything in Corundum it's a value: `t.utc` rebinds t.
+# RuBEAM. A Time is epoch nanoseconds, a UTC offset in seconds and whether it
+# is UTC; the calendar math is native (RuBEAM::Native::Time, OTP :calendar).
+# Like everything in RuBEAM it's a value: `t.utc` rebinds t.
 class Time
   include Comparable
 

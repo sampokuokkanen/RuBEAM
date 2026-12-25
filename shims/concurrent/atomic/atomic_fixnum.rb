@@ -1,4 +1,4 @@
-# Concurrent::AtomicFixnum for Corundum: a counter in a cell, so every copy of
+# Concurrent::AtomicFixnum for RuBEAM: a counter in a cell, so every copy of
 # its owner (a connection pool's query cache version) sees the same count.
 module Concurrent
   class AtomicFixnum

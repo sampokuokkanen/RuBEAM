@@ -1,4 +1,4 @@
-# Corundum: String#blank? without its fallback for strings in other encodings
+# RuBEAM: String#blank? without its fallback for strings in other encodings
 # (`rescue Encoding::CompatibilityError` → `ENCODED_BLANKS[encoding]`). A string
 # here is UTF-8 or binary, and a binary one that isn't ASCII has no whitespace
 # beyond ASCII's, which the byte scan settles. The lookup in a Concurrent::Map

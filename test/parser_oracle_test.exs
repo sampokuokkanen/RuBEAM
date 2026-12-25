@@ -1,4 +1,4 @@
-defmodule Corundum.ParserOracleTest do
+defmodule RuBEAM.ParserOracleTest do
   @moduledoc """
   Differential test: our parser vs Prism. Every key our parser emits must match
   Prism's value. Ruby is only needed here (skipped if `ruby` with prism is absent).
@@ -88,7 +88,7 @@ defmodule Corundum.ParserOracleTest do
   defp compare(src, label \\ nil) do
     ours =
       try do
-        Corundum.Parser.parse!(src)
+        RuBEAM.Parser.parse!(src)
       rescue
         e -> {:error, Exception.message(e)}
       end

@@ -1,6 +1,6 @@
 # Where a request's time goes: each piece timed alone, each run in a fresh
 # process (thread) as a request is. Prints the best of ROUNDS per piece.
-#   APP_DB=/tmp/x.db N=300 ./corundum --compile <-I flags> bench/rails/phases.rb   (or: ruby -I…)
+#   APP_DB=/tmp/x.db N=300 ./rubeam --compile <-I flags> bench/rails/phases.rb   (or: ruby -I…)
 # APP_DB is needed: with the default :memory:, each connection opens its own empty database.
 require_relative "app"
 require "stringio"

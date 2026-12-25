@@ -1,5 +1,5 @@
 # Templates Rails compiles as they're first rendered (outside app/views, which
-# Corundum compiles with the program), inline templates, and rendering twice in
+# RuBEAM compiles with the program), inline templates, and rendering twice in
 # one process. Erubi's handler sets the buffer in its properties before a bare
 # `super`, which must pass them as they are then.
 require "action_controller"

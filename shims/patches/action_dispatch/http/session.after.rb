@@ -1,16 +1,16 @@
 
-# Corundum: the session is one object for the middleware that saves it, the
-# controller and its views (see Corundum::Holder), and so are its options
+# RuBEAM: the session is one object for the middleware that saves it, the
+# controller and its views (see RuBEAM::Holder), and so are its options
 # (`request.session_options[:skip] = true`).
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   module Http
     class Session
-      include Corundum::Holder
+      include RuBEAM::Holder
 
       class Options
-        include Corundum::Holder
+        include RuBEAM::Holder
       end
     end
   end

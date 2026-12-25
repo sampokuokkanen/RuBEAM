@@ -1,14 +1,14 @@
-# Corundum: the WebSocket is Bandit's, and its process this one
-# (Corundum::Native::Cable). Rails' version drives the websocket-driver gem over
+# RuBEAM: the WebSocket is Bandit's, and its process this one
+# (RuBEAM::Native::Cable). Rails' version drives the websocket-driver gem over
 # a hijacked socket that an event loop reads. The states, what each allows, and
 # what the event target hears are Rails'.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionCable
   module Server
     class Socket
       class ClientSocket # :nodoc:
-        include Corundum::Holder
+        include RuBEAM::Holder
 
         def self.determine_url(env)
           scheme = secure_request?(env) ? "wss:" : "ws:"
@@ -38,7 +38,7 @@ module ActionCable
 
         def rack_response
           unless __native__(:Cable, :accept, ->(event, *args) { heard(event, args) }, @protocol)
-            raise "Action Cable: this request can't become a WebSocket: it isn't Corundum's server that runs it"
+            raise "Action Cable: this request can't become a WebSocket: it isn't RuBEAM's server that runs it"
           end
           [-1, {}, []]
         end

@@ -1,4 +1,4 @@
-# Corundum: `record.x = v` for a store accessor changes the Hash it reads from the
+# RuBEAM: `record.x = v` for a store accessor changes the Hash it reads from the
 # record, which is a copy here: the changed Hash is written back.
 module ActiveRecord
   module Store

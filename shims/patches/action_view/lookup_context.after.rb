@@ -1,5 +1,5 @@
 
-# Corundum: Rails writes these methods as each detail is registered
+# RuBEAM: Rails writes these methods as each detail is registered
 # (`register_detail(:formats) { … }`); here they're spelled out.
 module ActionView
   class LookupContext
@@ -42,7 +42,7 @@ module ActionView
   end
 end
 
-# Corundum: formats= runs per render (prepend_formats), usually with every
+# RuBEAM: formats= runs per render (prepend_formats), usually with every
 # registered format (35). Rails' version dups the list and appends to it, which
 # here turns the list into a persistent vector and back each call, then
 # deduplicates and validates it (15 us, CRuby 0.5). Here a list once validated

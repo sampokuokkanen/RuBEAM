@@ -158,7 +158,7 @@ private
 end
 end
 words = %w[kitten sitting saturday sunday rosettacode raisethysword
-           corundum ruby elixir erlang beam immutable mutable value semantics
+           rubeam ruby elixir erlang beam immutable mutable value semantics
            levenshtein distance algorithm implementation unicode codepoint]
 pairs = []
 words.each { |a| words.each { |b| pairs << [a, b] } }

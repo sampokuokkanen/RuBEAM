@@ -1,4 +1,4 @@
-# `require "securerandom"` for Corundum, on OTP's :crypto.
+# `require "securerandom"` for RuBEAM, on OTP's :crypto.
 module Random::Formatter
 end
 

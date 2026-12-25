@@ -1,4 +1,4 @@
-# Corundum: templates are compiled with Erubi; Herb (a C extension) isn't here.
+# RuBEAM: templates are compiled with Erubi; Herb (a C extension) isn't here.
 module ActionView
   class Template
     module Handlers

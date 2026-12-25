@@ -1,4 +1,4 @@
-# `require "fileutils"` for Corundum: mkdir_p, rm_rf and mv (what Rails' log and
+# `require "fileutils"` for RuBEAM: mkdir_p, rm_rf and mv (what Rails' log and
 # tmp directories need); the others raise.
 module FileUtils
   def self.mkdir_p(list, **_options)
@@ -34,7 +34,7 @@ module FileUtils
 
   def self.mv(from, to, **_options) = File.rename(from.to_s, File.directory?(to.to_s) ? File.join(to.to_s, File.basename(from.to_s)) : to.to_s)
 
-  def self.copy_file(*args) = raise(NotImplementedError, "FileUtils has only mkdir_p, rm_rf, remove_entry and mv in Corundum so far")
+  def self.copy_file(*args) = raise(NotImplementedError, "FileUtils has only mkdir_p, rm_rf, remove_entry and mv in RuBEAM so far")
   def self.cp(*args) = copy_file
   def self.touch(*args) = copy_file
 end

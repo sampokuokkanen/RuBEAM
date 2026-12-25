@@ -1,4 +1,4 @@
-# Corundum: the files are declared, not found by Zeitwerk at run time: what a
+# RuBEAM: the files are declared, not found by Zeitwerk at run time: what a
 # program uses is compiled with it.
 require "active_support"
 require "active_support/rails"

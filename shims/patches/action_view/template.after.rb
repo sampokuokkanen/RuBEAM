@@ -7,16 +7,16 @@ module ActionView
   end
 end
 
-# Corundum: an ERB template of the program's view directories was compiled with
-# the program (Corundum.Views) into a method of ActionView::Base: rendering it
+# RuBEAM: an ERB template of the program's view directories was compiled with
+# the program (RuBEAM.Views) into a method of ActionView::Base: rendering it
 # runs that method instead of compiling the source. Its locals are read from
 # local_assigns, so it's one method whatever locals it's given.
-require "corundum/views"
+require "rubeam/views"
 
 module ActionView
   class Template
     def strict_locals?
-      Corundum::Views::METHODS.key?(@identifier) ? false : strict_locals!
+      RuBEAM::Views::METHODS.key?(@identifier) ? false : strict_locals!
     end
   end
 end
@@ -27,7 +27,7 @@ module ActionView
       def compile!(view)
         return if @compiled
 
-        if (m = Corundum::Views::METHODS[@identifier])
+        if (m = RuBEAM::Views::METHODS[@identifier])
           @method_name = m.to_s
           @compiled_method_container = view.compiled_method_container
           @compiled = true
@@ -51,7 +51,7 @@ module ActionView
   end
 end
 
-# Corundum: Template::Error takes the error it wraps from `$!`, and there are no
+# RuBEAM: Template::Error takes the error it wraps from `$!`, and there are no
 # global variables (template/error.after.rb): the rescued error is passed.
 module ActionView
   class Template

@@ -1,0 +1,580 @@
+defmodule RuBEAM.Obj do
+  @moduledoc "Instance of a user class. Immutable: ivars are fixed once `initialize` returns."
+  defstruct [:class, mod: nil, ivars: %{}]
+end
+
+defmodule RuBEAM.Proc do
+  @moduledoc "A block or lambda. `env` is a snapshot: closures capture values, not variables."
+  defstruct [:params, :body, :env, :break_tag, lambda: false]
+end
+
+defmodule RuBEAM.Klass do
+  # params, sparams: each method's parameter list, by name; compiled classes
+  # keep them compressed (Values.zterm, read with Values.unz)
+  # includes: mixin modules (their methods are copied in; kept for is_a?/===)
+  # extends: modules the class itself extends (`extend M`, `extend self`)
+  # own: names of the instance methods the class body itself defines (not
+  # copied from a module), for instance_methods(false)
+  defstruct [:name, :superclass, mod: nil, methods: %{}, smethods: %{}, attrs: [], includes: [], extends: [], own: nil, privates: nil, sprivates: nil, params: %{}, sparams: %{}, module?: false]
+end
+
+defmodule RuBEAM.Method do
+  defstruct [:name, :params, :body, :owner, private: false]
+end
+
+defmodule RuBEAM.Env do
+  @moduledoc """
+  Interpreter environment. Threaded through evaluation and never mutated:
+  every `ev/2` returns `{value, new_env}`.
+  """
+  defstruct locals: %{},
+            captured: MapSet.new(),
+            self: nil,
+            program: nil,
+            block: nil,
+            frame: nil,
+            ctx: nil,
+            init?: false,
+            mut?: false,
+            break_tag: nil,
+            # the slot (see Interpreter.make_block) a block writes captured variables to
+            box: nil,
+            # slots the env goes to after each statement, for `ensure`
+            ens: []
+end
+
+defmodule RuBEAM.RubyError do
+  defexception [:value]
+
+  @impl true
+  def message(%{value: %RuBEAM.Obj{class: c, ivars: iv}}), do: "#{iv[:"@message"]} (#{c})"
+
+  def raise!(class, msg) do
+    if System.get_env("RUBEAM_DEBUG") == "raise", do: trace(class, msg)
+    raise(__MODULE__, value: %RuBEAM.Obj{class: class, ivars: name_of(class, msg, %{"@message": msg})})
+  end
+
+  # NameError#name: the constant or method the error is about, which rescuers
+  # read (Rails' reflection tells a missing model from other errors by it).
+  # Every raise of these states it in the message, in Ruby's words.
+  defp name_of(c, msg, iv) when c in ["NameError", "NoMethodError"] and is_binary(msg) do
+    case Regex.run(~r/\A(?:uninitialized constant (?:\S+::)?(\S+)|undefined (?:local variable or )?method '([^']+)')/, msg) do
+      [_, k] -> Map.put(iv, :"@name", {:sym, k})
+      [_, "", m] -> Map.put(iv, :"@name", {:sym, m})
+      _ -> iv
+    end
+  end
+
+  defp name_of(_c, _msg, iv), do: iv
+
+  # RUBEAM_DEBUG=raise: where each error started, also when it's rescued
+  # and raised again elsewhere
+  defp trace(class, msg) do
+    {:current_stacktrace, [_, _, _ | st]} = Process.info(self(), :current_stacktrace)
+    IO.puts(:stderr, "[raise] #{msg} (#{class})\n" <> Exception.format_stacktrace(Enum.take(st, 8)))
+  end
+end
+
+defmodule RuBEAM.Values do
+  @moduledoc """
+  Value representation (all plain, immutable Elixir terms):
+
+    Integer/Float -> number        String -> binary        nil/true/false -> atoms
+    Symbol        -> {:sym, "s"}   (never atoms: the BEAM atom table isn't GC'd)
+    Array         -> list          Hash   -> {:hash, [{k, v}, ...]} (insertion ordered)
+                                          or {:mhash, %{k => v}, [k, ...]} (keys newest first),
+                                          for a hash grown past @big by writes (see mh/1)
+    Range         -> {:range, first, last, exclusive?}
+    Class         -> {:class, "Name"}      Future -> {:future, pid}
+    Object        -> %RuBEAM.Obj{}       Proc   -> %RuBEAM.Proc{} | {:symproc, name}
+  """
+  alias RuBEAM.{Obj, Proc, Klass}
+
+  @hierarchy [
+    {"BasicObject", nil},
+    {"Object", "BasicObject"},
+    {"Regexp", "Object"},
+    {"MatchData", "Object"},
+    {"Enumerator", "Object"},
+    {"RegexpError", "StandardError"},
+    {"Numeric", "Object"},
+    {"Integer", "Numeric"},
+    {"Float", "Numeric"},
+    {"String", "Object"},
+    {"Symbol", "Object"},
+    {"Array", "Object"},
+    {"Hash", "Object"},
+    {"Range", "Object"},
+    {"NilClass", "Object"},
+    {"TrueClass", "Object"},
+    {"FalseClass", "Object"},
+    {"Proc", "Object"},
+    {"Class", "Object"},
+    {"Module", "Object"},
+    {"Future", "Object"},
+    {"Math", "Object"},
+    {"Process", "Object"},
+    {"Exception", "Object"},
+    {"Enumerable", "Object"},
+    {"Comparable", "Object"},
+    {"Encoding", "Object"},
+    {"IO", "Object"},
+    {"Method", "Object"},
+    {"File", "IO"},
+    {"Dir", "Object"},
+    {"StandardError", "Exception"},
+    {"RuntimeError", "StandardError"},
+    {"ArgumentError", "StandardError"},
+    {"TypeError", "StandardError"},
+    {"NameError", "StandardError"},
+    {"NoMethodError", "NameError"},
+    {"ZeroDivisionError", "StandardError"},
+    {"KeyError", "StandardError"},
+    {"IndexError", "StandardError"},
+    {"LocalJumpError", "StandardError"},
+    {"NotImplementedError", "StandardError"},
+    {"RangeError", "StandardError"},
+    {"FloatDomainError", "RangeError"},
+    {"StopIteration", "IndexError"},
+    {"ClosedQueueError", "StopIteration"},
+    {"ThreadError", "StandardError"},
+    {"FiberError", "StandardError"},
+    {"NoMatchingPatternError", "StandardError"},
+    {"NoMatchingPatternKeyError", "NoMatchingPatternError"},
+    {"UncaughtThrowError", "ArgumentError"},
+    {"ScriptError", "Exception"},
+    {"LoadError", "ScriptError"},
+    {"SyntaxError", "ScriptError"},
+    {"SecurityError", "Exception"},
+    {"SignalException", "Exception"},
+    {"Interrupt", "SignalException"},
+    {"SystemExit", "Exception"},
+    {"IOError", "StandardError"},
+    {"EOFError", "IOError"},
+    {"SystemCallError", "StandardError"},
+    {"Errno::ENOENT", "SystemCallError"},
+    {"Errno::EACCES", "SystemCallError"},
+    {"Errno::EEXIST", "SystemCallError"},
+    {"Errno::EINVAL", "SystemCallError"},
+    {"Errno::EPIPE", "SystemCallError"},
+    {"Errno::ECONNRESET", "SystemCallError"},
+    {"Errno::ECONNREFUSED", "SystemCallError"},
+    {"Errno::ECONNABORTED", "SystemCallError"},
+    {"Errno::EMFILE", "SystemCallError"},
+    {"Errno::EISDIR", "SystemCallError"},
+    {"Errno::ENOTDIR", "SystemCallError"},
+    {"Errno::ETIMEDOUT", "SystemCallError"},
+    {"Errno::EAGAIN", "SystemCallError"},
+    {"Errno::EWOULDBLOCK", "SystemCallError"},
+    {"Errno::EBADF", "SystemCallError"},
+    {"Errno::ENOTEMPTY", "SystemCallError"},
+    {"Errno::EADDRINUSE", "SystemCallError"},
+    {"Errno::EPERM", "SystemCallError"},
+    {"Errno::ENOSPC", "SystemCallError"},
+    {"Errno::EINTR", "SystemCallError"},
+    {"Errno::EHOSTUNREACH", "SystemCallError"},
+    {"Errno::ENETUNREACH", "SystemCallError"},
+    {"Errno::ENOTCONN", "SystemCallError"},
+    {"Errno::ESPIPE", "SystemCallError"},
+    {"FrozenError", "RuntimeError"},
+    {"Math::DomainError", "ArgumentError"},
+    {"EncodingError", "StandardError"},
+    {"Encoding::UndefinedConversionError", "EncodingError"},
+    {"Encoding::InvalidByteSequenceError", "EncodingError"},
+    {"Encoding::ConverterNotFoundError", "EncodingError"},
+    {"Encoding::CompatibilityError", "EncodingError"},
+    {"ImmutableError", "FrozenError"}
+  ]
+
+  @core_includes %{"Array" => ["Enumerable"], "Hash" => ["Enumerable"], "Range" => ["Enumerable"], "Enumerator" => ["Enumerable"],
+                   "String" => ["Comparable"], "Symbol" => ["Comparable"], "Numeric" => ["Comparable"]}
+
+  @doc """
+  A table of the compiled program's that is rarely read, compressed: `{:z,
+  binary}` (unz/1 reads it). An empty map stays as it is.
+  """
+  def zterm(m) when m == %{}, do: m
+  def zterm(t), do: {:z, :erlang.term_to_binary(t, compressed: 6)}
+
+  def unz({:z, b}), do: :erlang.binary_to_term(b)
+  def unz(t), do: t
+
+  def base_classes,
+    do: Map.new(@hierarchy, fn {n, s} -> {n, %Klass{name: n, superclass: s, includes: Map.get(@core_includes, n, [])}} end)
+  def builtin?(name), do: List.keymember?(@hierarchy, name, 0)
+
+  @doc "Read-only globals: the standard streams and separators"
+  def special_global("$stdout"), do: {:io, :stdio}
+  def special_global("$stderr"), do: {:io, :standard_error}
+  def special_global("$stdin"), do: {:io, :stdin}
+  def special_global("$/"), do: "\n"
+  def special_global(g) when g in ["$,", "$;"], do: nil
+
+
+  def builtin_superclass(name) do
+    case List.keyfind(@hierarchy, name, 0) do
+      {_, sup} -> sup
+      nil -> nil
+    end
+  end
+
+  @doc "Is `name` a builtin exception class (user classes may subclass those)?"
+  def builtin_exception?("Exception"), do: true
+  def builtin_exception?(nil), do: false
+
+  def builtin_exception?(name) do
+    case List.keyfind(@hierarchy, name, 0) do
+      {_, sup} -> builtin_exception?(sup)
+      nil -> false
+    end
+  end
+
+  @doc "RUBY_ENGINE"
+  def engine, do: "rubeam"
+
+  # RuBEAM follows Ruby 4.0's language and core library
+  @globals %{"RUBY_VERSION" => "4.0.0", "RUBY_ENGINE" => "rubeam", "RUBY_ENGINE_VERSION" => "0.1.0",
+             "RUBY_PLATFORM" => "beam", "RUBY_DESCRIPTION" => "rubeam 0.1.0 (Ruby 4.0.0 compatible) [beam]", "RUBY_PATCHLEVEL" => 0, "RUBY_RELEASE_DATE" => "2025-12-25",
+             "RUBY_COPYRIGHT" => "rubeam - Ruby on the BEAM",
+             # IEEE 754 doubles, as in CRuby (the BEAM has no Infinity/NaN floats)
+             "Float::MAX" => 1.7976931348623157e308, "Float::MIN" => 2.2250738585072014e-308,
+             "Float::EPSILON" => 2.220446049250313e-16, "Float::DIG" => 15, "Float::MANT_DIG" => 53,
+             "Float::MAX_10_EXP" => 308, "Float::MIN_10_EXP" => -307, "Float::MAX_EXP" => 1024,
+             "Float::MIN_EXP" => -1021, "Float::RADIX" => 2,
+             "Float::INFINITY" => :infinity, "Float::NAN" => {:nan},
+             # the standard streams; the only IO objects (files are File class methods)
+             "STDOUT" => {:io, :stdio},
+             "STDERR" => {:io, :standard_error},
+             "STDIN" => {:io, :stdin},
+             "Regexp::IGNORECASE" => 1, "Regexp::EXTENDED" => 2, "Regexp::MULTILINE" => 4,
+             "Regexp::FIXEDENCODING" => 16, "Regexp::NOENCODING" => 32,
+             "File::SEPARATOR" => "/", "File::Separator" => "/", "File::ALT_SEPARATOR" => nil, "File::PATH_SEPARATOR" => ":", "File::NULL" => "/dev/null",
+             "File::FNM_NOESCAPE" => 1, "File::FNM_PATHNAME" => 2, "File::FNM_DOTMATCH" => 4, "File::FNM_CASEFOLD" => 8, "File::FNM_EXTGLOB" => 16, "File::FNM_SYSCASE" => 0,
+             # File::Constants open and flock flags (the darwin values CRuby reports)
+             "File::RDONLY" => 0, "File::WRONLY" => 1, "File::RDWR" => 2, "File::APPEND" => 8, "File::CREAT" => 512,
+             "File::EXCL" => 2048, "File::TRUNC" => 1024, "File::NONBLOCK" => 4, "File::BINARY" => 0, "File::SHARE_DELETE" => 0,
+             "File::SYNC" => 128, "File::NOCTTY" => 131_072, "File::LOCK_SH" => 1, "File::LOCK_EX" => 2, "File::LOCK_NB" => 4,
+             "File::LOCK_UN" => 8, "IO::SEEK_SET" => 0, "IO::SEEK_CUR" => 1, "IO::SEEK_END" => 2,
+             "File::SEEK_SET" => 0, "File::SEEK_CUR" => 1, "File::SEEK_END" => 2,
+             # Process.clock_gettime clocks (realtime 0; monotonic and the CPU clocks read the monotonic clock)
+             "Process::CLOCK_REALTIME" => 0, "Process::CLOCK_MONOTONIC" => 1, "Process::CLOCK_PROCESS_CPUTIME_ID" => 2,
+             "Process::CLOCK_THREAD_CPUTIME_ID" => 3}
+  def globals, do: @globals
+
+  def class_of({:regex, _, _}), do: "Regexp"
+  def class_of({:match, _, _, _}), do: "MatchData"
+  @doc "The class Ruby code sees: an extended object's is a hidden subclass, `+C+M` (Compiler.Extends)"
+  def shown_class("+" <> rest), do: rest |> :binary.split("+") |> hd()
+  def shown_class(c), do: c
+
+  def class_of({:io, dev}) when is_pid(dev), do: "File"
+  def class_of({:io, _}), do: "IO"
+
+  def class_of(v) when is_integer(v), do: "Integer"
+  def class_of(v) when is_float(v), do: "Float"
+  # Float::INFINITY and its negation: the BEAM has no infinite floats
+  def class_of(v) when v in [:infinity, :neg_infinity], do: "Float"
+  # Float::NAN: a tuple, since compiled `==` compares atoms by identity, and NaN isn't equal to itself
+  def class_of({:nan}), do: "Float"
+  def class_of(v) when is_binary(v), do: "String"
+  def class_of(nil), do: "NilClass"
+  def class_of(true), do: "TrueClass"
+  def class_of(false), do: "FalseClass"
+  def class_of(v) when is_list(v), do: "Array"
+  def class_of({:sym, _}), do: "Symbol"
+  def class_of({:encoding, _}), do: "Encoding"
+  def class_of({:hash, _}), do: "Hash"
+  def class_of({:dhash, _, _}), do: "Hash"
+  def class_of({:mhash, _, _}), do: "Hash"
+  def class_of({:enum, _, _}), do: "Enumerator"
+  def class_of({:range, _, _, _}), do: "Range"
+  def class_of({:class, _}), do: "Class"
+  def class_of({:future, _}), do: "Future"
+  def class_of(%Obj{class: c}), do: c
+  def class_of(%Proc{}), do: "Proc"
+  def class_of({:method, _, _}), do: "Method"
+  def class_of({:unbound_method, _, _, _}), do: "UnboundMethod"
+  def class_of({:symproc, _}), do: "Proc"
+  def class_of({:compose, _, _}), do: "Proc"
+  def class_of(f) when is_function(f), do: "Proc"
+
+  # a native handle kept in a shim's ivar (a database connection)
+  def class_of(v) when is_reference(v) or is_pid(v) or is_port(v), do: "Object"
+  def class_of(v), do: RuBEAM.RubyError.raise!("TypeError", "internal value leaked into Ruby code: #{Kernel.inspect(v, limit: 5, printable_limit: 80)}")
+
+  def truthy(v), do: v != nil and v != false
+
+  def ancestors(nil, _program), do: []
+
+  def ancestors(name, program) do
+    case :erlang.map_get(:classes, program) |> Map.get(name) do
+      nil -> [name]
+      %Klass{superclass: s, includes: inc} -> [name | inc] ++ ancestors(s, program)
+    end
+  end
+
+  def is_a?({:class, _}, c, _program) when c in ["Module", "Object", "Kernel", "BasicObject"], do: true
+  def is_a?({:class, k}, "Class", program), do: not module?(k, program)
+  # (`extend M`, on it or a superclass)
+  def is_a?({:class, k}, c, program), do: extends?(k, c, program)
+
+  def is_a?(v, cname, program) do
+    c = class_of(v)
+    c == cname or descends?(c, cname, program)
+  end
+
+  defp extends?(nil, _c, _program), do: false
+
+  defp extends?(k, c, program) do
+    case program.classes do
+      %{^k => %Klass{extends: ext, superclass: sup}} -> c in ext or extends?(sup, c, program)
+      _ -> false
+    end
+  end
+
+  defp descends?(c, cname, %{main: _} = program),
+    do: RuBEAM.MethodCache.static(program, {:is_a, c, cname}, fn -> cname in ancestors(c, program) end)
+
+  defp descends?(c, cname, program), do: cname in ancestors(c, program)
+
+  @doc "is the class value `{:class, name}` a module"
+  def module?(name, _program) when name in ["Kernel", "Comparable", "Enumerable", "Math", "Process"], do: true
+  def module?(name, program), do: match?(%{^name => %{module?: true}}, program.classes)
+
+  def subclass?(c, ancestor, program), do: ancestor in ancestors(c, program)
+
+  @value_bases ["Hash", "Array", "String"]
+
+  @doc """
+  The builtin value class a user class extends (`class Headers < Hash` → "Hash"),
+  or nil. Instances hold that value in the hidden `__value__` ivar; methods the
+  class doesn't define act on it.
+  """
+  def value_base(c, program) do
+    Enum.find([c | ancestors(c, program)], &(&1 in @value_bases))
+  end
+
+  def empty_value("Hash"), do: {:hash, []}
+  def empty_value("Array"), do: []
+  def empty_value("String"), do: ""
+
+  # --- ordered hash helpers ---
+  def h_get(pairs, k) do
+    case List.keyfind(pairs, k, 0) do
+      {_, v} -> {:ok, v}
+      nil -> own_get(pairs, k)
+    end
+  end
+
+  # (a key that isn't there as it is: one that's eql? to it, by its own eql?)
+  defp own_get(pairs, k) when is_struct(k, RuBEAM.Obj) or is_list(k) do
+    case own_key(pairs, k) do
+      {:ok, k1} -> {:ok, elem(List.keyfind(pairs, k1, 0), 1)}
+      :error -> :error
+    end
+  end
+
+  defp own_get(_, _), do: :error
+  defp own_key(pairs, k), do: if(RuBEAM.Equal.own?(k), do: RuBEAM.Equal.find(Enum.map(pairs, &elem(&1, 0)), k), else: :error)
+
+  @doc "List.keyfind by Ruby's eql?"
+  def h_find(pairs, k) do
+    with nil <- List.keyfind(pairs, k, 0),
+         {:ok, v} <- own_get(pairs, k),
+         do: {k, v},
+         else: (:error -> nil; pair -> pair)
+  end
+
+  def h_key?(pairs, k), do: List.keymember?(pairs, k, 0) or own_get(pairs, k) != :error
+
+  def h_put(pairs, k, v) do
+    if List.keymember?(pairs, k, 0) do
+      List.keyreplace(pairs, k, 0, {k, v})
+    else
+      # (the key that's there stays, as in Ruby)
+      case if(is_struct(k, RuBEAM.Obj) or is_list(k), do: own_key(pairs, k), else: :error) do
+        {:ok, k1} -> List.keyreplace(pairs, k1, 0, {k1, v})
+        :error -> pairs ++ [{k, v}]
+      end
+    end
+  end
+
+  def h_delete(pairs, k) do
+    case List.keymember?(pairs, k, 0) or own_key(pairs, k) do
+      {:ok, k1} -> List.keydelete(pairs, k1, 0)
+      _ -> List.keydelete(pairs, k, 0)
+    end
+  end
+
+  # --- large hashes ---
+  # A pair list costs a scan per read and a copy per write: a Rack env of 60
+  # keys took ~300 ns a read and ~720 ns a write, an Erlang map 53 and 75. A
+  # hash that writes take past @big keys becomes {:mhash, map, keys newest
+  # first}; the keys keep Ruby's insertion order. Only reads and writes by key
+  # are done on it (Builtins, compiled fast paths); everything else takes it
+  # as pairs (hn/1). Keys compare as eql?, Ruby's: 1 and 1.0 are two.
+  @big 24
+  def big, do: @big
+
+  @doc "a large hash as {:hash, pairs}: the form every Hash method takes"
+  # (`compare_by_identity`: a map whatever its size, {:mhash, map, {:id, keys}},
+  # whose keys are the same only with the same contents: no eql? is asked)
+  def hn({:mhash, m, {:id, rev}}), do: {:hash, mh_pairs(m, rev)}
+  def hn({:mhash, m, rev}), do: {:hash, mh_pairs(m, rev)}
+  def hn(h), do: h
+
+  def mh_pairs(m, rev), do: List.foldl(rev, [], fn k, acc -> [{k, :erlang.map_get(k, m)} | acc] end)
+
+  @doc "pairs past @big as a large hash; others as they are"
+  def mh({:hash, p} = h) do
+    if length(p) > @big, do: mh_from(p), else: h
+  end
+
+  def mh(h), do: h
+
+  def identity({:hash, p}) do
+    {:mhash, m, rev} = mh_from(p)
+    {:mhash, m, {:id, rev}}
+  end
+
+  def identity({:mhash, m, rev}) when is_list(rev), do: {:mhash, m, {:id, rev}}
+  def identity(h), do: h
+
+  @doc "a large hash's value: {:ok, v} or :error"
+  def mh_get({:mhash, m, rev}, k) do
+    case m do
+      %{^k => v} -> {:ok, v}
+      _ when is_list(rev) and (is_struct(k, RuBEAM.Obj) or is_list(k)) -> with({:ok, k1} <- RuBEAM.Equal.find(rev, k), do: {:ok, :erlang.map_get(k1, m)})
+      _ -> :error
+    end
+  end
+
+  def mh_from(p) do
+    {m, rev} =
+      List.foldl(p, {%{}, []}, fn {k, v}, {m, rev} ->
+        if is_map_key(m, k), do: {Map.put(m, k, v), rev}, else: {Map.put(m, k, v), [k | rev]}
+      end)
+
+    {:mhash, m, rev}
+  end
+
+  def mh_put({:mhash, m, {:id, rev}}, k, v), do: {:mhash, Map.put(m, k, v), {:id, if(is_map_key(m, k), do: rev, else: [k | rev])}}
+
+  def mh_put({:mhash, m, rev}, k, v) do
+    case is_map_key(m, k) or ((is_struct(k, RuBEAM.Obj) or is_list(k)) and RuBEAM.Equal.find(rev, k)) do
+      true -> {:mhash, Map.put(m, k, v), rev}
+      {:ok, k1} -> {:mhash, Map.put(m, k1, v), rev}
+      _ -> {:mhash, Map.put(m, k, v), [k | rev]}
+    end
+  end
+
+  def mh_delete({:mhash, m, {:id, rev}} = h, k) do
+    case m do
+      %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), {:id, :lists.delete(k, rev)}}}
+      _ -> {:error, h}
+    end
+  end
+
+  def mh_delete({:mhash, m, rev} = h, k) do
+    case m do
+      %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), :lists.delete(k, rev)}}
+      _ -> with({:ok, k1} <- RuBEAM.Equal.find(rev, k), do: mh_delete(h, k1), else: (_ -> {:error, h}))
+    end
+  end
+
+  def h_from_lists(lists), do: Enum.reduce(lists, [], fn [k, v], acc -> h_put(acc, k, v) end)
+
+  # (a String subclass stays what it is: Rails' SqlLiteral)
+  def to_list(%RuBEAM.Obj{ivars: %{__value__: v}} = o), do: if(is_binary(v), do: [o], else: to_list(v))
+  def to_list(v) when is_list(v), do: v
+  def to_list(nil), do: []
+  def to_list({:hash, pairs}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
+  def to_list({:dhash, pairs, _}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
+  def to_list({:mhash, _, _} = h), do: to_list(hn(h))
+  def to_list({:enum, a, _}), do: a
+
+  def to_list({:range, a, b, ex}) when is_integer(a) and is_integer(b) do
+    last = if ex, do: b - 1, else: b
+    if last < a, do: [], else: Enum.to_list(a..last//1)
+  end
+
+  def to_list({:range, a, b, ex}) when is_binary(a) and is_binary(b), do: RuBEAM.Str.upto(a, b, ex)
+
+  def to_list({:range, _, nil, _}),
+    do: RuBEAM.RubyError.raise!("NotImplementedError", "endless ranges can't be expanded")
+
+  def to_list(v), do: [v]
+
+  def num_to_s(n) when is_integer(n), do: Integer.to_string(n)
+  # Ruby's Float#to_s: the shortest round-trip digits, in exponent form when the
+  # decimal point is more than 15 places right or 4 left ("1.0e+16", "1.0e-05")
+  def num_to_s(f) when is_float(f) do
+    # (Erlang's shortest form is Ruby's where Ruby writes no exponent and it
+    # wrote none either: 1.2345, 100.0, -0.5; the general way is 0.8 us)
+    s = :erlang.float_to_binary(f, [:short])
+
+    if abs(f) >= 1.0e-4 and abs(f) < 1.0e15 and :binary.match(s, "e") == :nomatch,
+      do: s,
+      else: num_to_s_digits(f)
+  end
+
+  defp num_to_s_digits(f) do
+    {sign, digits, decpt} = float_digits(f)
+
+    body =
+      cond do
+        decpt > 15 or decpt < -3 ->
+          {d, rest} = String.split_at(digits, 1)
+          e = decpt - 1
+          d <> "." <> if(rest == "", do: "0", else: rest) <> "e" <> if(e < 0, do: "-", else: "+") <> String.pad_leading(Integer.to_string(abs(e)), 2, "0")
+
+        decpt <= 0 ->
+          "0." <> String.duplicate("0", -decpt) <> digits
+
+        decpt >= byte_size(digits) ->
+          digits <> String.duplicate("0", decpt - byte_size(digits)) <> ".0"
+
+        true ->
+          {i, fr} = String.split_at(digits, decpt)
+          i <> "." <> fr
+      end
+
+    sign <> body
+  end
+
+  # shortest round-trip digits (no leading/trailing zeros) and the decimal point position
+  defp float_digits(f) do
+    sign = if f < 0 or (f == 0.0 and <<f::float>> == <<-0.0::float>>), do: "-", else: ""
+    str = Float.to_string(abs(f))
+    {mant, exp} = case String.split(str, "e") do
+      [m, e] -> {m, String.to_integer(e)}
+      [m] -> {m, 0}
+    end
+    [ip, fp] = String.split(mant, ".")
+    all = ip <> fp
+    trimmed = String.trim_leading(all, "0")
+    lead = byte_size(all) - byte_size(trimmed)
+    digits = String.trim_trailing(trimmed, "0")
+
+    if digits == "",
+      do: {sign, "0", 1},
+      else: {sign, digits, byte_size(ip) + exp - lead}
+  end
+
+  def describe(nil), do: "nil"
+  def describe(true), do: "true"
+  def describe(false), do: "false"
+  def describe({:class, c}), do: "class #{c}"
+  def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main:Object"
+  def describe(v), do: "an instance of #{shown_class(class_of(v))}"
+
+  @doc "The values of `a, *b, c = v` with those for targets after the splat moved before its own."
+  def mlhs_order(v, nlefts, nafter) do
+    l = if is_list(v), do: v, else: [v]
+    {heads, rest} = Enum.split(l, nlefts)
+    {mid, last} = Enum.split(rest, max(length(rest) - nafter, 0))
+    pad(heads, nlefts) ++ pad(last, nafter) ++ mid
+  end
+
+  defp pad(l, n), do: l ++ List.duplicate(nil, n - length(l))
+end

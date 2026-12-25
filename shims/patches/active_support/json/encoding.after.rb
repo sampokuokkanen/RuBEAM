@@ -1,5 +1,5 @@
-# Corundum: a value that is all Hashes, Arrays, Strings, numbers and the like is
-# encoded and escaped in one native call (Corundum.Native.JSON.encode_plain): a
+# RuBEAM: a value that is all Hashes, Arrays, Strings, numbers and the like is
+# encoded and escaped in one native call (RuBEAM.Native.JSON.encode_plain): a
 # JSON column's Hash took 4.2 µs here, most of it a copy made by as_json and
 # another by jsonify. A value with any other object in it goes Rails' way.
 module ActiveSupport

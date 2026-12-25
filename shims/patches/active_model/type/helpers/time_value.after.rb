@@ -1,4 +1,4 @@
-# Corundum: asked about ten times as a record is saved, for each time in it,
+# RuBEAM: asked about ten times as a record is saved, for each time in it,
 # and nearly always there's nothing to cut off
 module ActiveModel
   module Type

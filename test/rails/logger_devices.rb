@@ -6,7 +6,7 @@ require "active_support"
 require "active_support/logger"
 require "active_support/broadcast_logger"
 
-DIR = File.join("/tmp", "corundum_logger_#{Process.pid}")
+DIR = File.join("/tmp", "rubeam_logger_#{Process.pid}")
 FileUtils.mkdir_p(DIR)
 def path(name) = File.join(DIR, name)
 def show(name) = File.read(path(name)).gsub(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?( [+-]\d{4})?/, "T").gsub(/#\d+\]/, "#pid]")

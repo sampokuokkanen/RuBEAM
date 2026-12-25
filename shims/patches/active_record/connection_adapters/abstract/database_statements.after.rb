@@ -1,5 +1,5 @@
 
-# Corundum: the statement with its RETURNING clause goes back into the intent;
+# RuBEAM: the statement with its RETURNING clause goes back into the intent;
 # in Ruby the intent holds the same manager.
 module ActiveRecord
   module ConnectionAdapters
@@ -25,7 +25,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: SQL from an Arel tree is built natively (Corundum::Native::Arel)
+# RuBEAM: SQL from an Arel tree is built natively (RuBEAM::Native::Arel)
 # when the visitor is SQLite's own and statements are prepared: Rails' visitor
 # took 40 µs of a 300 µs query here. The native knows the common nodes and
 # answers :fallback for the rest, and for a bind that is nil or unboundable
@@ -61,7 +61,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: the handle was given the payload when the query started, and the
+# RuBEAM: the handle was given the payload when the query started, and the
 # adapter fills in the intent's (affected_rows, row_count, an exception) after:
 # in Ruby they are one Hash, here they are two values. The handle finishes
 # with the intent's.
@@ -88,7 +88,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: a read on an open connection skips the QueryIntent. Rails makes one
+# RuBEAM: a read on an open connection skips the QueryIntent. Rails makes one
 # per query (30 instance variables), with a log handle, a retry budget and
 # checks for async, batches and reconnecting, to run one prepared statement: 79
 # of a find's 127 µs. The adapter answers nil for what it doesn't take, and

@@ -1,4 +1,4 @@
-# `require "openssl"` for Corundum: digests, HMAC and PBKDF2 on OTP's :crypto.
+# `require "openssl"` for RuBEAM: digests, HMAC and PBKDF2 on OTP's :crypto.
 # (Ciphers, keys and certificates aren't provided yet: Cipher is a stub.)
 require "digest"
 

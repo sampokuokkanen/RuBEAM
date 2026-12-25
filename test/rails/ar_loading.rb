@@ -1,6 +1,6 @@
 # Records loaded from a query, in every shape a result can have: built from
 # the class's template in one native call when the load has no block, no
-# inheritance column and no callbacks (Corundum: _load_from_sql), by Rails
+# inheritance column and no callbacks (RuBEAM: _load_from_sql), by Rails
 # otherwise; each one its own.
 require "active_record"
 

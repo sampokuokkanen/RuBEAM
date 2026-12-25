@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# Corundum: Rails master's has_and_belongs_to_many.rb with through_model
+# RuBEAM: Rails master's has_and_belongs_to_many.rb with through_model
 # raising NotImplementedError (see below).
 
 module ActiveRecord::Associations::Builder # :nodoc:
@@ -13,11 +13,11 @@ module ActiveRecord::Associations::Builder # :nodoc:
       @options = options
     end
 
-    # Corundum: the join model is an anonymous ActiveRecord::Base subclass whose
-    # methods are defined in a Class.new block at run time, which Corundum can't
+    # RuBEAM: the join model is an anonymous ActiveRecord::Base subclass whose
+    # methods are defined in a Class.new block at run time, which RuBEAM can't
     # compile yet. Declare the join model and use has_many :through instead.
     def through_model
-      raise NotImplementedError, "has_and_belongs_to_many isn't supported on Corundum yet: " \
+      raise NotImplementedError, "has_and_belongs_to_many isn't supported on RuBEAM yet: " \
         "use has_many :through with a join model"
     end
 

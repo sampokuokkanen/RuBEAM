@@ -1,5 +1,5 @@
 
-# Corundum: in Ruby @ctx is the same object as @ast.cores.last, and changes to
+# RuBEAM: in Ruby @ctx is the same object as @ast.cores.last, and changes to
 # one show in the other. With values, @ctx is the core being built, and the
 # tree is put together where it's read.
 module Arel

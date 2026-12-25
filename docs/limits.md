@@ -38,8 +38,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   that also has a default (`|a = 1, *b, last|`), and raises.
 - The VM keeps every atom, 1,048,576 at most. Compiling ActiveRecord, Action Pack and 50 models and
   controllers makes 119,000: it was 970,000 before methods shared the names of their temporaries and
-  a tag to throw was made only where something throws it (`Corundum.Fresh`). Running it from the
-  cache takes 60,000, of which a model with its controller is about 60. `CORUNDUM_TIME=1` prints the
+  a tag to throw was made only where something throws it (`RuBEAM.Fresh`). Running it from the
+  cache takes 60,000, of which a model with its controller is about 60. `RUBEAM_TIME=1` prints the
   count.
 - A program that runs from the cache needs its files there until it ends ([modules load when they're first
   called](compiler.md#the-compile-cache)).

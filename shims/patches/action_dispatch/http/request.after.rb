@@ -1,16 +1,16 @@
 
-# Corundum: a request is one object for everybody who holds it (see
-# Corundum::Holder): the router sets its parameters and script name, and the
+# RuBEAM: a request is one object for everybody who holds it (see
+# RuBEAM::Holder): the router sets its parameters and script name, and the
 # app it goes to reads them. `request.env` is a copy.
-require "corundum/holder"
+require "rubeam/holder"
 
 module ActionDispatch
   class Request
-    include Corundum::Holder
+    include RuBEAM::Holder
   end
 end
 
-# Corundum: a GET or HEAD without a body has no request parameters, but Rails
+# RuBEAM: a GET or HEAD without a body has no request parameters, but Rails
 # finds that out by asking Rack to parse the (empty) form, building the
 # parameters from no pairs and looking up the action's param_encoding: about
 # 10 us a request. Such a request gets the empty Hash that path gives, directly.

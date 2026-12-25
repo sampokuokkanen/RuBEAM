@@ -1,4 +1,4 @@
-# Corundum: the deprecated mutable format hashes (Time::DATE_FORMATS & co.) are
+# RuBEAM: the deprecated mutable format hashes (Time::DATE_FORMATS & co.) are
 # plain copies. CRuby gives each mutator a singleton method that republishes a
 # Ractor-shareable snapshot; here the copy is read directly (lookup reads
 # DEPRECATED_LIST on the main Ractor), so there's nothing to republish.

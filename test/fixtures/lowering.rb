@@ -1,4 +1,4 @@
-# Compile-time lowering (Corundum.Lower, Namespaces): @@vars, module state, mattr_*/thread_mattr_*,
+# Compile-time lowering (RuBEAM.Lower, Namespaces): @@vars, module state, mattr_*/thread_mattr_*,
 # delegate / delegate_missing_to, redefinition + alias chains, include in modules, unrolled
 # define_method / class_eval, prepend. Recorded with: ruby -I <activesupport>/lib -ractive_support
 #   -ractive_support/core_ext/module/{attribute_accessors,attribute_accessors_per_thread,delegation} -rmonitor

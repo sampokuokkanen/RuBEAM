@@ -67,7 +67,7 @@ get = fn path -> {:ok, s} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, acti
 get.("/")
 main = self()
 ready = mb.()
-# (CRuby loads most of Rails for the first connection, Corundum at boot: what a
+# (CRuby loads most of Rails for the first connection, RuBEAM at boot: what a
 # connection takes is counted from when one is open)
 one = spawn_link(fn -> Client.start(port, main) end)
 wait.(wait, :on, 1)

@@ -1,6 +1,6 @@
 /_build/
 /deps/
-/corundum
+/rubeam
 erl_crash.dump
 *.ez
 .DS_Store

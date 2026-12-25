@@ -1,5 +1,5 @@
 # What CRuby says of a core method called with the wrong arguments: writes
-# lib/corundum/core_args.txt, which Corundum.CoreArgs reads (see there).
+# lib/rubeam/core_args.txt, which RuBEAM.CoreArgs reads (see there).
 #   ruby tool/core_args.rb
 # Each method is called with 9 arguments, then none, for how many it takes, and
 # with a plain Object, then nil, in each place, for the error that gives. Then
@@ -59,4 +59,4 @@ RECEIVERS.each do |cls, recv|
     out << [cls, m, range || "*", *types.flat_map { |a, b, c| [a || "-", b || "-", c] }].join("\t")
   end
 end
-File.write(File.expand_path("../lib/corundum/core_args.txt", __dir__), out.join("\n") + "\n")
+File.write(File.expand_path("../lib/rubeam/core_args.txt", __dir__), out.join("\n") + "\n")

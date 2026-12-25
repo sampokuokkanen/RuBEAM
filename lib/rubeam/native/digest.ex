@@ -1,0 +1,60 @@
+defmodule RuBEAM.Native.Digest do
+  @moduledoc "Digest / OpenSSL::Digest / OpenSSL::HMAC for shims/digest.rb and shims/openssl.rb, on :crypto."
+
+  @algos %{"md5" => :md5, "sha1" => :sha, "sha224" => :sha224, "sha256" => :sha256, "sha384" => :sha384, "sha512" => :sha512}
+
+  defp algo(name) do
+    Map.get(@algos, String.downcase(String.replace(name, "-", ""))) ||
+      RuBEAM.RubyError.raise!("RuntimeError", "Unsupported digest algorithm (#{name})")
+  end
+
+  def digest(alg, data), do: :crypto.hash(algo(alg), data)
+  def hexdigest(alg, data), do: Base.encode16(digest(alg, data), case: :lower)
+  def hmac(alg, key, data), do: :crypto.mac(:hmac, algo(alg), key, data)
+  def pbkdf2(alg, pass, salt, iter, len), do: :crypto.pbkdf2_hmac(algo(alg), pass, salt, iter, len)
+  def length(alg), do: byte_size(digest(alg, ""))
+  def block_length(alg) when alg in ["sha384", "sha512"], do: 128
+  def block_length(_alg), do: 64
+  def secure_compare(a, b), do: :crypto.hash_equals(a, b)
+
+  @ciphers %{
+    "aes-128-gcm" => :aes_128_gcm, "aes-192-gcm" => :aes_192_gcm, "aes-256-gcm" => :aes_256_gcm,
+    "aes-128-cbc" => :aes_128_cbc, "aes-192-cbc" => :aes_192_cbc, "aes-256-cbc" => :aes_256_cbc
+  }
+
+  @doc "[the ciphertext, its tag (nil in CBC mode)]; the key and iv have the cipher's lengths"
+  def encrypt(cipher, key, iv, data, aad) do
+    if String.ends_with?(cipher, "gcm") do
+      {out, tag} = :crypto.crypto_one_time_aead(@ciphers[cipher], key, iv, data, aad, 16, true)
+      [out, tag]
+    else
+      [:crypto.crypto_one_time(@ciphers[cipher], key, iv, data, encrypt: true, padding: :pkcs_padding), nil]
+    end
+  end
+
+  @doc "the text, or nil when the tag (GCM) or the padding (CBC) is wrong"
+  def decrypt(cipher, key, iv, data, aad, tag) do
+    if String.ends_with?(cipher, "gcm") do
+      case :crypto.crypto_one_time_aead(@ciphers[cipher], key, iv, data, aad, tag, false) do
+        :error -> nil
+        text -> text
+      end
+    else
+      cbc_decrypt(@ciphers[cipher], key, iv, data)
+    end
+  end
+
+  # (unpadded here: OTP doesn't report bad padding, it returns less text)
+  defp cbc_decrypt(_, _, _, data) when data == "" or rem(byte_size(data), 16) != 0, do: nil
+
+  defp cbc_decrypt(cipher, key, iv, data) do
+    text = :crypto.crypto_one_time(cipher, key, iv, data, encrypt: false)
+    n = :binary.last(text)
+    size = byte_size(text) - n
+
+    if n in 1..16 and binary_part(text, size, n) == :binary.copy(<<n>>, n), do: binary_part(text, 0, size)
+  end
+
+  def hex(bin), do: Base.encode16(bin, case: :lower)
+  def base64(bin), do: Base.encode64(bin)
+end

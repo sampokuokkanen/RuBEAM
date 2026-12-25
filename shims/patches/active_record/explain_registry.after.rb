@@ -1,6 +1,6 @@
-# Corundum: collecting queries for EXPLAIN is this process's own: while it
+# RuBEAM: collecting queries for EXPLAIN is this process's own: while it
 # lasts, which subscribers hear an event is worked out each time, not read
-# from or kept for every process (Corundum::Native::Notify,
+# from or kept for every process (RuBEAM::Native::Notify,
 # active_support/notifications/fanout.after.rb).
 module ActiveRecord
   class ExplainRegistry
@@ -24,7 +24,7 @@ module ActiveRecord
   end
 end
 
-# Corundum: `ExplainRegistry.queries << query` appended to a copy of the
+# RuBEAM: `ExplainRegistry.queries << query` appended to a copy of the
 # registry's list, and `ExplainRegistry.start` started a copy: the registry,
 # this process's (IsolatedExecutionState), is stored back after each change.
 module ActiveRecord
@@ -32,9 +32,9 @@ module ActiveRecord
     # (the class-level calls changed a copy of the registry too: each is
     # stored back)
     class << self
-      def __corundum_add_query(query) # :nodoc:
+      def __rubeam_add_query(query) # :nodoc:
         registry = instance
-        registry.__corundum_add_query(query)
+        registry.__rubeam_add_query(query)
         ActiveSupport::IsolatedExecutionState[:active_record_explain_registry] = registry
       end
 
@@ -59,14 +59,14 @@ module ActiveRecord
       end
     end
 
-    def __corundum_add_query(query) # :nodoc:
+    def __rubeam_add_query(query) # :nodoc:
       @queries << query
     end
 
     class Subscriber
       def finish(name, id, payload)
         if ExplainRegistry.collect? && !ignore_payload?(payload)
-          ExplainRegistry.__corundum_add_query(payload.values_at(:sql, :binds))
+          ExplainRegistry.__rubeam_add_query(payload.values_at(:sql, :binds))
         end
       end
     end

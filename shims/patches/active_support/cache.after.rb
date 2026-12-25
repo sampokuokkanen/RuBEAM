@@ -1,4 +1,4 @@
-# Corundum: a store is found by a require of a name made at run time
+# RuBEAM: a store is found by a require of a name made at run time
 # (`require "active_support/cache/#{store}"` in retrieve_store_class), and
 # every file is loaded when the program is compiled. The stores that need no
 # server are loaded here, so that require finds them loaded; memcached's and

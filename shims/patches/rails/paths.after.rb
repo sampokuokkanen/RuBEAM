@@ -1,4 +1,4 @@
-# Corundum: a Path holds its Root (`Path.new(self, …)`), and the Root holds its
+# RuBEAM: a Path holds its Root (`Path.new(self, …)`), and the Root holds its
 # Paths. Under value semantics that isn't one root shared by all its paths:
 # each Path gets a copy of the Root as it was, holding the paths before it,
 # each with an older copy, so the structure doubles with every path added.
@@ -40,7 +40,7 @@ module Rails
       end
 
       def children
-        raise NotImplementedError, "Rails::Paths::Path#children isn't supported under Corundum: a path doesn't hold its root; " \
+        raise NotImplementedError, "Rails::Paths::Path#children isn't supported under RuBEAM: a path doesn't hold its root; " \
           "use the root's keys (root.keys.select { |k| k.start_with?(path) })"
       end
     end
