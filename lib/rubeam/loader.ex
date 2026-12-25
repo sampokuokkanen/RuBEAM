@@ -53,7 +53,7 @@ defmodule RuBEAM.Loader do
     stmts = stmts |> global_aliases() |> RuBEAM.KeptQueries.run()
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
-    |> update_in(["statements"], &RuBEAM.Compiler.Structs.attr_lists/1)
+    |> update_in(["statements"], &(&1 |> RuBEAM.AssociationMethods.run() |> RuBEAM.Compiler.Structs.attr_lists()))
     |> RuBEAM.Desugar.run()
     |> RuBEAM.Lower.run()
   end

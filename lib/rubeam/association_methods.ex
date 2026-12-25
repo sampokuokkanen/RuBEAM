@@ -1,0 +1,92 @@
+defmodule RuBEAM.AssociationMethods do
+  @moduledoc """
+  `has_many :memberships do def grant_to(users) … end end`, and
+  `has_many :memberships, extend: Granting`: methods of the association.
+
+  Rails makes a module of the block at run time and extends each proxy with it.
+  Here the module, and a CollectionProxy with it included, are classes of the
+  program, written before the `has_many` in the model's body:
+
+      module MembershipsAssociationExtension; def grant_to(users) … end; end
+      class MembershipsAssociationProxy < ActiveRecord::Associations::CollectionProxy
+        include MembershipsAssociationExtension
+      end
+      ActiveRecord::Associations::CollectionProxy.rubeam_extended(self, :memberships, MembershipsAssociationProxy)
+      has_many :memberships
+
+  CollectionProxy.create (shims/patches) uses that class for the association.
+  """
+  alias RuBEAM.Compiler.Namespaces
+
+  def run(%{"type" => "statements_node", "body" => stmts} = b), do: %{b | "body" => Enum.map(stmts, &in_class/1)}
+  def run(other), do: other
+
+  defp in_class(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = n) when t in ["class_node", "module_node"] do
+    stmts = Enum.flat_map(stmts, fn st -> if t == "class_node", do: association(in_class(st)), else: [in_class(st)] end)
+    %{n | "body" => %{b | "body" => stmts}}
+  end
+
+  defp in_class(n), do: n
+
+  defp association(%{"type" => "call_node", "receiver" => nil, "name" => "has_many", "line" => l,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | rest]} = args} = c) do
+    {mods, rest} = extend_option(rest)
+
+    block =
+      case c["block"] do
+        %{"type" => "block_node", "parameters" => nil, "body" => %{"type" => "statements_node", "body" => defs}} -> defs
+        _ -> nil
+      end
+
+    if mods == [] and block == nil do
+      [c]
+    else
+      base = Macro.camelize(name)
+      own = if block, do: ["#{base}AssociationExtension"], else: []
+      included = Enum.map_join(own ++ mods, "\n", &"include #{&1}")
+
+      made =
+        """
+        #{if block, do: "module #{hd(own)}\nend"}
+        class #{base}AssociationProxy < ::ActiveRecord::Associations::CollectionProxy
+          #{included}
+        end
+        ::ActiveRecord::Associations::CollectionProxy.rubeam_extended(self, :#{name}, #{base}AssociationProxy)
+        """
+        |> RuBEAM.Parser.parse_string!("(association methods)")
+        |> get_in(["statements", "body"])
+        |> reline(l)
+        |> Enum.map(fn
+          %{"type" => "module_node"} = m -> %{m | "body" => %{"type" => "statements_node", "line" => l, "body" => block}}
+          st -> st
+        end)
+
+      made ++ [%{c | "block" => if(block, do: nil, else: c["block"]), "arguments" => %{args | "arguments" => [hd(args["arguments"]) | rest]}}]
+    end
+  end
+
+  defp association(st), do: [st]
+
+  # {the modules of `extend: A` or `extend: [A, B]`, the arguments without it}
+  defp extend_option(args) do
+    Enum.reduce(args, {[], []}, fn
+      %{"type" => "keyword_hash_node", "elements" => els} = kw, {mods, out} ->
+        {ext, els} = Enum.split_with(els, &match?(%{"key" => %{"unescaped" => "extend"}}, &1))
+        named = for %{"value" => v} <- ext, m <- if(v["type"] == "array_node", do: v["elements"], else: [v]), do: Namespaces.path_name(m)
+
+        cond do
+          # (computed: left as it is, and Rails' extend raises)
+          nil in named -> {mods, out ++ [kw]}
+          els == [] -> {mods ++ named, out}
+          true -> {mods ++ named, out ++ [%{kw | "elements" => els}]}
+        end
+
+      a, {mods, out} ->
+        {mods, out ++ [a]}
+    end)
+  end
+
+  defp reline(%{} = n, l), do: Map.new(n, fn {k, v} -> {k, if(k == "line", do: l, else: reline(v, l))} end)
+  defp reline(list, l) when is_list(list), do: Enum.map(list, &reline(&1, l))
+  defp reline(x, _), do: x
+end
