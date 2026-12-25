@@ -102,6 +102,14 @@ with 256 clients, peak memory during 8 s, four alternating rounds (load average 
 With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
 7,286-8,837 requests/s.
 
+**The main process, once serving.** Writing the compile cache at the start of serving left the
+main process at 23 MB; it only waits from then on, so a collection first brings it to its live
+9.5 MB (the process dictionary the boot filled). It also no longer hears of each request (a
+message the tests' `max_requests` counts), which woke it 10,000 times a second under load. RSS,
+five rounds alternated at load average 9-11, ready 246-267 MB against 258-272 and after load
+276-285 against 278-300: within the noise, the freed heap staying with the VM's allocator for the
+requests to use. `CORUNDUM_TIME=1` prints the memory at both points.
+
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
