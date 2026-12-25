@@ -95,7 +95,7 @@ class Object
   end
 end
 
-# Corundum: a load with no block, no inheritance column and no find or
+# Corundum: a load with no inheritance column and no find or
 # initialize callbacks builds its records in one native call
 # (Corundum.Native.Record.build_rows): each is the class's template with a copy
 # of the first row's attribute set, holding its own row. What Rails does for
@@ -106,7 +106,7 @@ module ActiveRecord
     alias_method :__rails_load_from_sql, :_load_from_sql
 
     def _load_from_sql(result_set, &block) # :nodoc:
-      if block || result_set.empty? || result_set.includes_column?(inheritance_column) ||
+      if result_set.empty? || result_set.includes_column?(inheritance_column) ||
           !_find_callbacks.empty? || !_initialize_callbacks.empty?
         return __rails_load_from_sql(result_set, &block)
       end
@@ -116,8 +116,11 @@ module ActiveRecord
         builder = attributes_builder
         rows, indexes = result_set.__corundum_laid_out(builder.indexes)
         key = [primary_key, strict_loading_by_default, strict_loading_mode]
-        __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
+        records = __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
           rows.map { |row| instantiate_instance_of(self, row, indexes) }
+        # (with no callbacks to run after it, the block may as well run last)
+        records.each(&block) if block
+        records
       end
     end
   end

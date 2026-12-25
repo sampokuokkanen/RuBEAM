@@ -2515,6 +2515,98 @@ defmodule Corundum.Compiler do
     end
   end
 
+  defp hoist_args?(n, args) do
+    before_last = args |> Enum.flat_map(&arg_values/1) |> Enum.drop(-1)
+
+    Enum.any?(before_last, &(MapSet.size(assigned(&1)) > 0)) or
+      (on_self?(n["receiver"]) and Enum.any?(args, &MapSet.member?(assigned(&1), "__self__"))) or
+      changes_receiver?(n, args)
+  end
+
+  # `s + s.slice!(0)`, `r.items.push(r.items.pop)`: the receiver is the object the
+  # argument changes. (Assigned anew instead, `x + (x = 1)`, it's the old one; and
+  # `x.size + x.pop` reads the size first.)
+  defp changes_receiver?(%{"receiver" => %{"type" => "local_variable_read_node", "name" => l}}, args), do: changes_local?(l, args)
+
+  defp changes_receiver?(%{"receiver" => %{"type" => "call_node", "arguments" => nil} = r, "name" => name}, args) do
+    changes? = mutator?(name) or match?(%{^name => %{self: true}}, Process.get(:corundum_mut, %{}))
+
+    case changes? && Corundum.Mutation.reader_root(r) do
+      {:local, l} -> changes_local?(l, args)
+      _ -> false
+    end
+  end
+
+  defp changes_receiver?(_, _), do: false
+
+  defp changes_local?(l, args), do: MapSet.member?(assigned(args), l) and not writes_local?(args, l)
+
+  defp writes_local?(%{"type" => t, "name" => l}, l)
+       when t in ~w(local_variable_write_node local_variable_operator_write_node local_variable_or_write_node
+                    local_variable_and_write_node local_variable_target_node), do: true
+
+  defp writes_local?(%{"type" => _} = n, l), do: n |> Types.children() |> writes_local?(l)
+  defp writes_local?(ns, l) when is_list(ns), do: Enum.any?(ns, &writes_local?(&1, l))
+  defp writes_local?(_, _), do: false
+
+  defp on_self?(nil), do: true
+  defp on_self?(%{"type" => "self_node"}), do: true
+  defp on_self?(_), do: false
+
+  # the expressions of an argument, in the order they run (`**h` and `n: v`
+  # are one node; `&b` runs after them all)
+  defp arg_values(%{"type" => "keyword_hash_node", "elements" => es}), do: Enum.flat_map(es, &arg_values/1)
+  defp arg_values(%{"type" => "assoc_node", "key" => k, "value" => v}), do: [k, v]
+  defp arg_values(%{"type" => "assoc_splat_node", "value" => v}), do: List.wrap(v)
+  defp arg_values(%{"type" => t}) when t in ["block_argument_node", "forwarding_arguments_node"], do: []
+  defp arg_values(%{"type" => "splat_node", "expression" => e}), do: List.wrap(e)
+  defp arg_values(a), do: [a]
+
+  # {writes to temporaries, the arguments reading them}
+  defp hoist_args(args) do
+    {reads, writes} =
+      Enum.map_reduce(args, [], fn a, writes ->
+        case a do
+          %{"type" => "keyword_hash_node", "elements" => es} ->
+            {es, writes} =
+              Enum.map_reduce(es, writes, fn
+                %{"type" => t, "value" => %{} = v} = e, writes when t in ["assoc_node", "assoc_splat_node"] ->
+                  {r, w} = hoist_arg(v)
+                  {%{e | "value" => r}, w ++ writes}
+
+                e, writes ->
+                  {e, writes}
+              end)
+
+            {%{a | "elements" => es}, writes}
+
+          %{"type" => "splat_node", "expression" => %{} = e} ->
+            {r, w} = hoist_arg(e)
+            {%{a | "expression" => r}, w ++ writes}
+
+          %{"type" => t} when t in ["block_argument_node", "splat_node", "forwarding_arguments_node"] ->
+            {a, writes}
+
+          _ ->
+            {r, w} = hoist_arg(a)
+            {r, w ++ writes}
+        end
+      end)
+
+    {Enum.reverse(writes), reads}
+  end
+
+  # (the read keeps the argument it stands for: a changed argument goes back to
+  # it too, `build_joins(arel.join_sources, aliases)`)
+  defp hoist_arg(%{"type" => t} = a) when t in ["symbol_node", "string_node", "integer_node", "nil_node", "true_node", "false_node"], do: {a, []}
+
+  defp hoist_arg(a) do
+    t = "__arg#{Corundum.Fresh.id()}"
+
+    {%{"type" => "local_variable_read_node", "name" => t, "line" => a["line"], "__orig" => a},
+     [%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => a["line"]}]}
+  end
+
   # `x << 1`, `h[k] = v`, `o.a = 1` rebind their receiver variable
   defp assigned_call(%{"receiver" => %{"type" => rt} = r, "name" => name} = node)
        when rt in ["local_variable_read_node", "instance_variable_read_node"] do
@@ -3787,25 +3879,17 @@ defmodule Corundum.Compiler do
 
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
   # temporaries in order: Elixir doesn't share bindings between sibling args.
-  defp node("call_node", %{"arguments" => %{"arguments" => [_, _ | _] = args}} = n, ctx)
+  # One that changes self is too when the call is on self (`via(name)`, where
+  # `name` is `@name ||= …`): the call would take self as it was before.
+  defp node("call_node", %{"arguments" => %{"arguments" => [_ | _] = args}} = n, ctx)
        when not is_map_key(n, "__hoisted") do
-    if Enum.any?(Enum.drop(args, -1), &(MapSet.size(assigned(&1)) > 0)) and
-         not Enum.any?(args, &(&1["type"] in ["splat_node", "keyword_hash_node", "block_argument_node"])) do
-      {writes, reads} =
-        args
-        |> Enum.map(fn a ->
-          t = "__arg#{Corundum.Fresh.id()}"
-          # (the read keeps the argument it stands for: a changed argument goes
-          # back to it too, `build_joins(arel.join_sources, aliases)`)
-          {%{"type" => "local_variable_write_node", "name" => t, "value" => a, "line" => a["line"]},
-           %{"type" => "local_variable_read_node", "name" => t, "line" => a["line"], "__orig" => a}}
-        end)
-        |> Enum.unzip()
+    n = Map.put(n, "__hoisted", true)
 
-      call = n |> put_in(["arguments", "arguments"], reads) |> Map.put("__hoisted", true)
-      c_list(writes ++ [call], ctx, false)
+    if hoist_args?(n, args) do
+      {writes, reads} = hoist_args(args)
+      c_list(writes ++ [put_in(n, ["arguments", "arguments"], reads)], ctx, false)
     else
-      node("call_node", Map.put(n, "__hoisted", true), ctx)
+      node("call_node", n, ctx)
     end
   end
 
@@ -4146,6 +4230,18 @@ defmodule Corundum.Compiler do
          b -> RT.yield_block(env(), b, unquote(args))
        end
      end, ctx}
+  end
+
+  # (a super is on self: see the hoisting of a call's arguments)
+  defp node("super_node", %{"arguments" => %{"arguments" => [_ | _] = args}} = n, ctx) when not is_map_key(n, "__hoisted") do
+    n = Map.put(n, "__hoisted", true)
+
+    if hoist_args?(%{"receiver" => nil}, args) do
+      {writes, reads} = hoist_args(args)
+      c_list(writes ++ [put_in(n, ["arguments", "arguments"], reads)], ctx, false)
+    else
+      node("super_node", n, ctx)
+    end
   end
 
   defp node("super_node", n, ctx) do

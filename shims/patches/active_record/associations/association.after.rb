@@ -11,3 +11,103 @@ module ActiveRecord
     end
   end
 end
+
+# Corundum: the scope of a plain association (no scope of its own, extensions,
+# or default or current scopes) is the same for every owner but for the owner's
+# key, and Rails built it for each: 60 µs. It's kept with the model's find
+# statements, and the key put in. The relation is as Rails makes it.
+#
+# Loading one built the scope only to ask it whether the statement kept for the
+# association will do. For these it always does.
+module ActiveRecord
+  module Associations
+    class Association
+      alias_method :__rails_scope, :scope
+      alias_method :__rails_reset_scope, :reset_scope
+      alias_method :__rails_find_target, :find_target
+
+      def scope(routes = nil)
+        __kept_scope(routes) || __rails_scope(routes)
+      end
+
+      def reset_scope
+        @__scope_key = nil
+        __rails_reset_scope
+      end
+
+      private
+        def __kept_scope(routes)
+          # (Rails' own, once made, keeps the owner's key of then)
+          return if @association_scope || owner.new_record? || !__plain?
+
+          routes ||= reflection.association_route_chain(origin_class: owner.class, destination_class: klass)
+          kept = klass.schema_context.find_by_statement_cache[true]
+          key = [:scope, reflection.__statement_key(owner.class, routes[0])]
+          template = kept[key]
+          if template.nil?
+            template = __scope_template(routes) || false
+            kept[key] = template
+          end
+          return unless template
+
+          values, column, origin = template
+          @__scope_key = owner.read_attr(origin) if @__scope_key.nil?
+          return unless filled = __native__(:Shape, :fill_scope, values, column, @__scope_key)
+
+          relation = AssociationRelation.create(klass, self)
+          relation.instance_variable_set(:@values, filled)
+          relation
+        end
+
+        def __scope_template(routes)
+          origin, column = routes[0].reference_origin_key&.name, routes[0].reference_destination_key&.name
+          constrained = false
+          routes[0].each_constraint { constrained = true }
+          # (a composite key's name is an Array)
+          return unless String === origin && String === column && !constrained
+
+          values = __rails_scope(routes).instance_variable_get(:@values)
+          reset_scope
+          [values, column, origin] if __native__(:Shape, :scope_template, values, column, owner.read_attr(origin))
+        end
+
+        def __plain?
+          reflection.__plain? && !disable_joins && !klass.scope_attributes? && !klass.global_current_scope
+        end
+
+        def find_target(async: false)
+          return __rails_find_target(async: async) if async || !__plain? || reflection.active_record.has_default_scope?
+
+          if violates_strict_loading?
+            Base.strict_loading_violation!(owner: owner.class, reflection: reflection)
+          end
+
+          routes = reflection.association_route_chain(origin_class: owner.class, destination_class: klass)
+          # (making the scope, Rails takes the owner's key: it's this one until a reset)
+          origin = routes[0].reference_origin_key&.name
+          @__scope_key = owner.read_attr(origin) if @__scope_key.nil? && String === origin
+          klass.with_connection do |c|
+            sc = reflection.association_scope_cache(klass, routes, c) do |params|
+              as = AssociationScope.create { |_, column| params.bind(column) }
+              target_scope.merge!(as.scope(self, routes))
+            end
+
+            if reflection.inverse_of || __marks_strict_loading?
+              sc.execute(->(name) { owner.read_attr(name) }, c) do |record|
+                set_inverse_instance(record)
+                set_strict_loading(record)
+              end
+            else
+              sc.execute(->(name) { owner.read_attr(name) }, c)
+            end
+          end
+        end
+
+        # whether set_strict_loading would change a record just loaded
+        def __marks_strict_loading?
+          klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
+            owner.strict_loading_mode != klass.strict_loading_mode
+        end
+    end
+  end
+end

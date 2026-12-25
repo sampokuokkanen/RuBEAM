@@ -267,7 +267,26 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   | `pluck` | 202-205 | 162-164 | 104 | 38 |
   | `author.notes.where.order.limit.to_a` | 500-501 | 455-462 | 118 | 43 |
 
-  The last is mostly the association's own scope, built again for each query.
+  The last was mostly the association's own scope, built again for each query: see the next.
+
+- **Associations: what a reflection remembers is kept.** A reflection works out its class, keys and inverse once and
+  remembers them. As a value it forgot them with each copy, and `author.notes` made `Note` from "notes" with the
+  inflector several times a call. The class keeps the reflection with those filled in when a record first uses the
+  association (`shims/patches/active_record/reflection.after.rb`). It also took a fix in the compiler: in
+  `_klass(class_name)`, what working out the argument changed in self was lost (`test/fixtures/arg_order.rb`).
+  For an association with no scope of its own, extension, or default or current scope, the scope is kept with the
+  model's `find` statements and the owner's key put in, and loading it doesn't build the scope at all; its records are
+  built natively, as those of any other query are (`associations/association.after.rb`,
+  `test/rails/ar_association_scopes.rb`). µs, the best of two runs of
+  five rounds, the builds alternating (CRuby: one run), M1 Pro, load average 4-7:
+
+  | | before | now | CRuby | YJIT |
+  |---|---:|---:|---:|---:|
+  | `author.notes` | 44 | 1.6 | 0.5 | 0.2 |
+  | `author.notes.where(live: true)`, built | 302 | 25 | 17 | 6.6 |
+  | `author.notes.where(live: true).order(:id).limit(3)`, built | 311 | 35 | 26 | 10 |
+  | `author.notes.where(live: true).to_a`, 10 records | 517 | 168 | 124 | 43 |
+  | `Author.find(1).notes.to_a`, 20 records | 1,424 | 240 | 215 | 73 |
 
 - **SQL kept by Arel tree.** An Arel tree is a value here, and the SQL compiled from it follows
   from it, the adapter's class and whether statements are prepared. `QueryIntent#compile_arel!`

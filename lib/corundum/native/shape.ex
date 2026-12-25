@@ -185,4 +185,42 @@ defmodule Corundum.Native.Shape do
   end
 
   def plain_order(_), do: false
+
+  # --- an association's scope ----------------------------------------------
+
+  @doc """
+  Whether a relation's `@values` hold the owner's key in one place: a
+  `column = key` of its where clause. (An other predicate with the same value,
+  a type's name, isn't on that column.)
+  """
+  def scope_template(values, column, key) do
+    kind(key) != nil and key != nil and Memo.plain?(values) and
+      case where(values) do
+        ps when is_list(ps) -> Enum.count(ps, &on?(&1, column)) == 1 and Enum.any?(ps, &template?({&1, {column, key}}))
+        _ -> false
+      end
+  end
+
+  @doc "Those values with another owner's key; nil when it isn't one plain value"
+  def fill_scope({:hash, vs}, column, key) do
+    if key != nil and kind(key) != nil do
+      {:hash,
+       Enum.map(vs, fn
+         {{:sym, "where"} = k, %Obj{ivars: %{"@predicates": ps} = iv} = w} ->
+           {k, %{w | ivars: %{iv | "@predicates": Enum.map(ps, &if(on?(&1, column), do: hd(fill([&1], [key])), else: &1))}}}
+
+         kv ->
+           kv
+       end)}
+    end
+  end
+
+  defp where({:hash, vs}) do
+    with {_, %Obj{ivars: %{"@predicates": ps}}} <- List.keyfind(vs, {:sym, "where"}, 0), do: ps
+  end
+
+  defp where(_), do: nil
+
+  defp on?(%Obj{class: "Arel::Nodes::Equality", ivars: %{"@left": %Obj{ivars: %{"@name": n}}}}, column), do: n == column
+  defp on?(_, _), do: false
 end
