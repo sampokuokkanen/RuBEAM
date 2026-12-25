@@ -100,10 +100,28 @@ pool (load average 10-13):
 | 256 | 9,483 | 714 µs |
 
 So the default is now 16 a core (`ConnectionPool#configured_connections`). They're opened as they're
-needed, and 128 took no more memory than 40 did (about 720 MB, the server's own included). An app that sets
+needed. An app that sets
 `pool` or `max_connections` gets what it asks for, and the `database.yml` Rails generates does: it says
 `ENV.fetch("RAILS_MAX_THREADS") { 5 }`. **Set `RAILS_MAX_THREADS` to 16 times the cores there.** Requests that do
 wait are told when a connection is free; before, each asked again after 1, 2, 4… ms.
+
+**The last connection given back goes out first.** `DBConnection` hands out the slot that has been idle
+longest, and each slot had its own connection, so a steady load went round all of them: 128 SQLite
+connections opened on 8 cores, whatever the load, each with its statements and its base of shared state
+(about 190 KB, 25 MB in all), and the first 128 requests each opened one. The slots now only count
+who may have one; the connections wait in a stack of their own (`Corundum.Native.Pool`), the one given
+back last on top, so as many are open as ran at once: one for requests one at a time, 16 for 16. A
+warm connection's pages and statements are reused too. Five alternating rounds, 32 clients for 5 s,
+load average 10:
+
+| | before | after |
+|---|---:|---:|
+| memory after the load, MB | 300-321 | 276-281 |
+| `/posts`, requests/s | 10,006-10,219 | 10,923-11,119 |
+| `/posts/3`, requests/s | 13,033-13,282 | 13,306-13,607 |
+
+The stack is an ETS table of its own, written at every checkout and checkin: in the pools' registry,
+which every checkout reads, `/posts/3` was 8-10% slower instead.
 
 **Action Cable**, `zsh bench/cable/run.sh`: a chat over WebSockets, all on one stream, one process of each
 server (Rails' `async` adapter reaches no further), the clients on the same machine. Load average 4-15:

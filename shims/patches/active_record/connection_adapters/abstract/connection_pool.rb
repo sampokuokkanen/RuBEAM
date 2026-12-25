@@ -269,9 +269,12 @@ module ActiveRecord
       end
 
       def stat
-        idle, waiting = __native__(:Pool, :stat, key)
+        free, waiting, idle = __native__(:Pool, :stat, key)
         started = __native__(:Pool, :started, key)
-        { size: size, connections: started ? size : 0, busy: started ? size - idle : 0, dead: 0, idle: idle, waiting: waiting, checkout_timeout: checkout_timeout }
+        # (connections are opened as needed and the last given back is used
+        # first, so fewer than size may be open: Corundum.Native.Pool)
+        busy = started ? size - free : 0
+        { size: size, connections: busy + idle, busy: busy, dead: 0, idle: idle, waiting: waiting, checkout_timeout: checkout_timeout }
       end
 
       def pin_connection!(_lock_thread) # :nodoc:
