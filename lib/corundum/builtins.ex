@@ -29,6 +29,27 @@ defmodule Corundum.Builtins do
   # copies of a longer one)
   defp times(s, n) when n > 256 and byte_size(s) < 256, do: <<:binary.copy(:binary.copy(s, 256), div(n, 256))::binary, :binary.copy(s, rem(n, 256))::binary>>
   defp times(s, n), do: :binary.copy(s, n)
+  # Array methods that build a list do it in reverse and turn it round at the
+  # end, as Enum and :lists build theirs on the stack: a block over 2,000,000
+  # elements left that many frames, and each minor collection on the way
+  # scanned them all (`xs.map { |x| x * 3 }` 482 ms -> ~60, as Enum did with
+  # the list already big). Never slower: 21 against 27 ns an element at 5.
+  @doc false
+  def lmap(l, f), do: lmap(l, f, [])
+  defp lmap([h | t], f, acc), do: lmap(t, f, [f.(h) | acc])
+  defp lmap([], _, acc), do: :lists.reverse(acc)
+
+  @doc false
+  def lfilter(l, f), do: lfilter(l, f, [])
+  defp lfilter([h | t], f, acc), do: lfilter(t, f, if(f.(h), do: [h | acc], else: acc))
+  defp lfilter([], _, acc), do: :lists.reverse(acc)
+
+  # (each part reversed onto the result: :lists.reverse(part, acc))
+  @doc false
+  def lflat_map(l, f), do: lflat_map(l, f, [])
+  defp lflat_map([h | t], f, acc), do: lflat_map(t, f, :lists.reverse(f.(h), acc))
+  defp lflat_map([], _, acc), do: :lists.reverse(acc)
+
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
 
@@ -2166,8 +2187,11 @@ defmodule Corundum.Builtins do
     Enum.each(string(s, :lines, "lines", args, nil, env), &yield1(blk, &1, env))
     s
   end
-  defp string(s, :split, _, [], _, _), do: String.split(s)
-  defp string(s, :split, _, [nil], _, _), do: String.split(s)
+  # (nil and " " split on runs of ASCII whitespace, as Ruby does: not on
+  # U+3000 or a no-break space, which String.split/1 took for whitespace too)
+  defp string(s, :split, _, [], _, _), do: awk_split(s, 0)
+  defp string(s, :split, _, [nil], _, _), do: awk_split(s, 0)
+  defp string(s, :split, _, [nil, limit], _, _) when is_integer(limit), do: awk_split(s, limit)
   defp string(s, :split, _, [sep], _, _) when is_binary(sep), do: string(s, :split, "split", [sep, 0], nil, nil)
 
   # limit > 0: at most `limit` fields; < 0: keep trailing empty fields; 0: drop them.
@@ -2175,8 +2199,8 @@ defmodule Corundum.Builtins do
   defp string(s, :split, _, [sep, limit], _, _) when is_binary(sep) and is_integer(limit) do
     parts =
       cond do
+        sep == " " -> awk_split(s, limit)
         limit == 1 -> if s == "", do: [], else: [s]
-        sep == " " -> awk_split(String.trim_leading(s), limit)
         sep == "" and limit > 0 -> chars_split(s, limit)
         sep == "" -> String.codepoints(s)
         limit > 0 -> String.split(s, sep, parts: limit)
@@ -2185,6 +2209,7 @@ defmodule Corundum.Builtins do
 
     cond do
       s == "" -> []
+      sep == " " -> parts
       limit == 0 -> drop_trailing_empty(parts)
       true -> parts
     end
@@ -2552,13 +2577,13 @@ defmodule Corundum.Builtins do
   # the pending operation, so `.with_index { }` / `.each_with_index { }` apply it
   defp arr(a, n__m, n, [], nil, _) when n__m in [:select, :filter, :reject, :filter_map, :flat_map, :find, :partition, :group_by, :min_by, :max_by, :sort_by],
     do: {:enum, a, n}
-  defp arr(a, n__m, _n, [], blk, env) when n__m in [:map, :collect], do: Enum.map(a, &yield1(blk, &1, env))
-  defp arr(a, :flat_map, _, [], blk, env), do: Enum.flat_map(a, &flat_part(yield1(blk, &1, env), env))
-  defp arr(a, n__m, _n, [], blk, env) when n__m in [:select, :filter, :find_all], do: Enum.filter(a, &t?(yield1(blk, &1, env)))
-  defp arr(a, :reject, _, [], blk, env), do: Enum.reject(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, n__m, _n, [], blk, env) when n__m in [:map, :collect], do: lmap(a, &yield1(blk, &1, env))
+  defp arr(a, :flat_map, _, [], blk, env), do: lflat_map(a, &flat_part(yield1(blk, &1, env), env))
+  defp arr(a, n__m, _n, [], blk, env) when n__m in [:select, :filter, :find_all], do: lfilter(a, &t?(yield1(blk, &1, env)))
+  defp arr(a, :reject, _, [], blk, env), do: lfilter(a, &(not t?(yield1(blk, &1, env))))
 
   defp arr(a, :filter_map, _, [], blk, env),
-    do: Enum.flat_map(a, fn x -> (v = yield1(blk, x, env)) |> t?() |> if(do: [v], else: []) end)
+    do: lflat_map(a, fn x -> (v = yield1(blk, x, env)) |> t?() |> if(do: [v], else: []) end)
 
   # one element at a time, so `$~` in the block is that element's match
   defp arr(a, n__m, n, [pat], blk, env) when n__m in [:grep, :grep_v] do
@@ -2679,7 +2704,41 @@ defmodule Corundum.Builtins do
   defp arr(a, :partition, _, [], blk, env),
     do: a |> Enum.split_with(&t?(yield1(blk, &1, env))) |> Tuple.to_list()
 
+  # (counted in the process dictionary, under a key of this call's own, where
+  # no element can have an eql? of its own: a small map with string keys copies
+  # its values at every write. 600,000 strings into 21 keys, 105 -> ~50 ms; CRuby
+  # 29. Nothing it calls can raise, so no key is left behind)
   defp arr(a, :tally, _, [], _, _) do
+    r = make_ref()
+
+    case pd_tally(a, r, []) do
+      :own ->
+        tally_eql(a)
+
+      order ->
+        order = :lists.reverse(order)
+        {:hash, Enum.map(order, &{&1, :erlang.erase({r, &1})})}
+    end
+  end
+
+  defp pd_tally([x | t], r, order) do
+    if is_struct(x, Corundum.Obj) or is_list(x) do
+      # (one that may have an eql? of its own: counted as before, from the start)
+      for k <- order, do: :erlang.erase({r, k})
+      :own
+    else
+      k = {r, x}
+
+      case :erlang.get(k) do
+        :undefined -> :erlang.put(k, 1); pd_tally(t, r, [x | order])
+        c -> :erlang.put(k, c + 1); pd_tally(t, r, order)
+      end
+    end
+  end
+
+  defp pd_tally([], _, order), do: order
+
+  defp tally_eql(a) do
     {m, order, _} =
       Enum.reduce(a, {%{}, [], %{}}, fn x, {m, order, own} ->
         {x, own} = Equal.first(x, own)
@@ -3924,20 +3983,49 @@ defmodule Corundum.Builtins do
   defp const_str(s) when is_binary(s), do: s
 
 
-  defp awk_split(s, limit) when limit > 0 do
-    case limit do
-      1 -> if s == "", do: [], else: [s]
-      _ ->
-        case Regex.run(~r/\A(\S*)\s+(.*)\z/s, s) do
-          [_, field, rest] -> [field | awk_split(rest, limit - 1)]
-          nil -> if s == "", do: [], else: [s]
-        end
+  # Ruby's awk-style split (`split`, `split(nil)`, `split(" ")`): fields between
+  # runs of ASCII whitespace, leading whitespace skipped. A positive limit makes
+  # the rest of the string, from its next field on, the last field (1: the
+  # string as it is); any limit keeps the empty field after trailing
+  # whitespace. A byte loop:
+  # the two regexes it was took 2.5 us for "alpha beta 7", String.split/1 6.5,
+  # this 0.2.
+  defp awk_split("", _), do: []
+  defp awk_split(s, 1), do: [s]
+  defp awk_split(s, limit), do: awk_split(s, limit, 0, 0, byte_size(s), false, 0, [])
+
+  # (start: of the field being read, or where whitespace began; in: inside a field)
+  defp awk_split(s, limit, start, i, n, inf, count, acc) when i < n do
+    c = :binary.at(s, i)
+
+    cond do
+      c in ~c" \t\n\v\f\r" ->
+        if inf,
+          do: awk_split(s, limit, i + 1, i + 1, n, false, count + 1, [binary_part(s, start, i - start) | acc]),
+          else: awk_split(s, limit, i + 1, i + 1, n, false, count, acc)
+
+      inf ->
+        awk_split(s, limit, start, i + 1, n, true, count, acc)
+
+      # a field starts: the last one a limit allows takes the rest
+      limit > 0 and count == limit - 1 ->
+        :lists.reverse([binary_part(s, i, n - i) | acc])
+
+      true ->
+        awk_split(s, limit, i, i + 1, n, true, count, acc)
     end
   end
 
-  defp awk_split(s, _limit) do
-    fields = String.split(s, ~r/\s+/)
-    if String.match?(s, ~r/\s\z/), do: List.replace_at(fields, -1, ""), else: fields
+  defp awk_split(s, limit, start, n, n, inf, _count, acc) do
+    acc =
+      cond do
+        inf -> [binary_part(s, start, n - start) | acc]
+        # (whitespace at the end: an empty field, kept unless there's no limit)
+        limit != 0 -> ["" | acc]
+        true -> acc
+      end
+
+    :lists.reverse(acc)
   end
 
   defp pad_side(:ljust), do: :right

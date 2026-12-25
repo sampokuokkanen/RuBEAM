@@ -87,6 +87,21 @@ alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
 | boot, s | 2.5-2.6 | 3.3-3.4 |
 | requests/s | 8,199-8,320 | 7,968-8,176 |
 
+**`CORUNDUM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (20,000 words, 160 KB,
+unless set). A request's process grows to what the request needs (about 1 MB for `/posts`), and each
+request running at the time holds its own, so the server's peak grows with how many run at once. A
+smaller start collects more often while the request runs: less memory, fewer requests/s. `/posts`
+with 256 clients, peak memory during 8 s, four alternating rounds (load average 14-18):
+
+| words | peak, MB | requests/s |
+|---:|---:|---:|
+| 20,000 | 506-569 | 11,167-11,919 |
+| 2,000 | 377-397 | 9,248-10,202 |
+| 233 (the VM's default) | 391-416 | 9,037-10,237 |
+
+With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
+7,286-8,837 requests/s.
+
 **Waiting for a connection.** From 32 connections to 256 the list page dropped from 8,300-8,800
 requests/s to 6,000-6,600. The cores were as busy at both (6.8 of 8): each request took more CPU,
 because waiting for a database connection costs some. Rails' default of 5 is meant for a process that
@@ -878,6 +893,32 @@ alternated, load average 2.3-4.6:
 | `slice!` | 830 | 300-319 | 154 |
 
 `count` and `delete` are still 6-7 times YJIT's: they go through a charlist.
+## Core methods on large data
+
+Found with the Duel suite (`bench/duel`), whose `strings` and `collections` were 4.3 and 2.3 times
+YJIT's CPU time once startup was taken off. Each step alone, load average 4-6:
+
+- **Lists are built in reverse.** `Array#map`, `flat_map`, `select`/`filter`, `reject` and
+  `filter_map` with a block used `Enum`, whose `:lists.map` builds on the stack: a block over
+  2,000,000 elements left that many frames, and every minor collection on the way scanned them
+  all. `xs.map { |x| x * 3 }` took 482 ms in a process whose heap was still small, 57 ms in one
+  whose heap had grown; now 65 ms either way (YJIT 62). A large default heap (`+hms`) hid it too.
+  Building in reverse and turning the list round once (`Builtins.lmap`) is never slower: 21 against
+  27 ns an element at 5 elements, 16 against 34 at 1,000.
+- **`split` on whitespace is a byte loop.** `split`, `split(nil)` and `split(" ")` were
+  `String.split/1` (6.5 µs for `"alpha beta 7"`) or two regexes (2.5 µs); now 0.2 µs (YJIT
+  0.3). `lines.flat_map { |l| l.split(" ") }` over 200,000 lines 570 → 61 ms (YJIT 76). It splits
+  on ASCII whitespace alone, as Ruby does: `String.split/1` split on U+3000 and no-break spaces
+  too. `split(nil, limit)` raised, and a positive limit that wasn't reached dropped the empty
+  field after trailing whitespace.
+- **`tally` counts in the process dictionary**, under a key of its own call: a small map with
+  string keys copies its values at every write. 600,000 strings into 21 keys 105 → 46-55 ms (YJIT
+  29). An element that may have an `eql?` of its own (an object, an array) sends it back to the
+  map, which counts such elements as one.
+
+The whole programs under Duel, CPU time a process (load average 4-5): `collections` 1,375 → 851 ms
+(YJIT 385), `strings` 1,619 → 761 ms (YJIT 267). Less the 470 ms an empty program takes to start,
+that's 381 and 291 ms: about YJIT's.
 
 ## Next
 
