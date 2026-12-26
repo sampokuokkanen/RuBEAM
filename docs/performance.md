@@ -709,6 +709,14 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   (`head :ok`) ran 1,236 compiled Ruby functions and 5,100 runtime functions: the runtime calls,
   not the Ruby code, were the time. Several layers did at run time what the compiler knows:
   - the name's atom is passed to `RT.call`/`RT.core_call` too (not only `obj_value_mcall`);
+    later also from the sites still passing only the string: a call on self that isn't an
+    object of a compiled class, `x[k] ||= v` and `x.a ||= v`, an attribute's `&&=`/`+=`, a
+    Regexp's `match?` on a non-String, and a String or Hash subclass's call into the builtin
+    (`super`, a method that may mutate), which now turns the name into an atom once instead of
+    twice. That was 123 conversions (~30 ns each) on route + controller alone, and the views
+    make more: `/posts` 448–450 → 425–427 µs, `/posts/3` 380–384 → 361–367 µs, the index without
+    its layout 263–266 → 246–248 µs (`phases.rb`, best of 8×1000, four alternated rounds, load
+    average 2–7);
   - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
     (`RT.call_plain`; the look, `ext`, was about 110 ns);
   - a call on an object of a class the compiler can't tell calls the class module's function
