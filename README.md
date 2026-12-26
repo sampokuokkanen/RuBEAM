@@ -82,13 +82,13 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 10,000 | 11,700 | 12,600 |
-| one post, 32 connections | 10,400 | 14,000 | 15,700 |
-| the list, while 2 other requests compute | 8,400 | 9,300 | 9,200 |
-| the list, while 8 other requests compute | 5,800 | 1,500 | 130-3,200 |
-| memory after the load | 330 MB | 760 MB | 860 MB |
+| a list of 10 posts, 32 connections | 10,100 | 12,100 | 13,500 |
+| one post, 32 connections | 11,400 | 14,400 | 16,000 |
+| the list, while 2 other requests compute | 9,300 | 10,400 | 11,200 |
+| the list, while 8 other requests compute | 7,700 | 3,500 | 3,900 |
+| memory after the load | 302 MB | 780 MB | 875 MB |
 
-One request alone takes 2-2.6 times as long as on YJIT: 0.41 ms for the list, against 0.19.
+One request alone takes 2.2-2.7 times as long as on YJIT: 0.46 ms for the list, against 0.21.
 
 In small benchmarks, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
 collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and

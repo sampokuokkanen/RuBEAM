@@ -6,6 +6,8 @@
 # RuBEAM, which are Rails' default and RuBEAM's (POOL=n sets another).
 # For each server:
 #   /posts, /posts/3   with 1, 32 and 256 connections
+#   /posts, first      the first load of 256 connections, after a warmup with 32
+#                      (the others are warmed up with as many as they measure)
 #   /wait              50 ms of sleeping, 256 connections: how much waits at once
 #   /posts, 2, 8 busy  its latency while 2 or 8 other connections ask for 200 ms of
 #                      computing (by the clock: a server that shares a core between
@@ -28,6 +30,9 @@ mem() {
 load() { # name, path, connections
   [[ $1 == *${ONLY}* ]] || return
   local t=$(( $3 < 4 ? $3 : 4 ))
+  # (warm at this many connections: the first load of 256 opens database
+  # connections and fills caches, which is the "first" line's to measure)
+  [ -n "$4" ] || { wrk -t$t -c$3 -d1s $U$2 >/dev/null; sleep 0.5; }
   wrk -t$t -c$3 -d$S --latency $U$2 | awk -v n="$1" '
     /50%/ {a=$2} /99%/ {b=$2} /Requests\/sec/ {r=$2} /Non-2xx|Socket errors/ {e=e " " $0}
     END {printf "  %-24s %8.0f req/s   p50 %-9s p99 %-9s%s\n", n, r, a, b, e}'
@@ -54,6 +59,7 @@ for s in $@; do
   sleep 2
   echo "$s (pages $(grep -v "^/posts/99" $LOG.pages | cksum | cut -d" " -f1)), at start $(mem $P), load average $(uptime | sed 's/.*averages*: //')"
   for u in posts posts/3; do wrk -t4 -c32 -d2s $U/$u >/dev/null; done   # warm up: YJIT compiles, connections open
+  load "/posts, 256, first" /posts 256 cold
   for u in posts posts/3; do for c in 1 32 256; do load "/$u, $c conn." /$u $c; done; done
   load "/wait, 256 conn." /wait 256
   for b in 2 8; do

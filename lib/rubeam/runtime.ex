@@ -1080,7 +1080,7 @@ defmodule RuBEAM.Runtime do
 
         nil ->
           how = missing_how(env, mod, fun, s, mut)
-          :persistent_term.put(key, {v, how})
+          RuBEAM.Once.put(key, {v, how})
           how
 
         _stale ->
