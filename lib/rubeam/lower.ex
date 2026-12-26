@@ -88,7 +88,7 @@ defmodule RuBEAM.Lower do
       |> Enum.with_index()
       |> Enum.map_reduce([], fn {st, i}, moved ->
         {st, found} = take_hooks(st, [], sites)
-        new = for {hook, reopen} <- found, {c, at} <- Enum.uniq(sites[hook]), do: {max(i, at), reopen.(c)}
+        new = for {hook, reopen} <- found, {c, at} <- Enum.uniq(sites[hook]), node = reopen.(c), uniq: true, do: {max(i, at), node}
         {st, moved ++ new}
       end)
 
@@ -128,18 +128,22 @@ defmodule RuBEAM.Lower do
                     "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook}]}} = n, path, sites) do
     if is_map_key(sites, hook) and Enum.any?(body, &declares?/1) do
       l = n["line"]
+      # (a class in a block is defined where the block is written, not in the class the hook runs on)
+      {defs, body} = Enum.split_with(body, &(&1["type"] in ["class_node", "module_node"]))
 
-      reopen = fn c ->
-        cls = %{"type" => "class_node", "line" => l, "name" => c |> String.split("::") |> List.last(), "superclass" => nil,
-                "constant_path" => rooted_path(c, l), "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
-
-        Enum.reduce(Enum.reverse(path), cls, fn outer, inner ->
+      within = fn node ->
+        Enum.reduce(Enum.reverse(path), node, fn outer, inner ->
           %{Map.take(outer, ["type", "name", "constant_path", "line", "superclass"]) | "superclass" => nil}
           |> Map.put("body", %{"type" => "statements_node", "line" => l, "body" => [inner]})
         end)
       end
 
-      {%{"type" => "nil_node", "line" => l}, [{hook, reopen}]}
+      reopen = fn c ->
+        within.(%{"type" => "class_node", "line" => l, "name" => c |> String.split("::") |> List.last(), "superclass" => nil,
+                  "constant_path" => rooted_path(c, l), "body" => %{"type" => "statements_node", "line" => l, "body" => body}})
+      end
+
+      {%{"type" => "nil_node", "line" => l}, Enum.map(defs, &{hook, fn _ -> within.(&1) end}) ++ if(body == [], do: [], else: [{hook, reopen}])}
     else
       {n, []}
     end
@@ -171,12 +175,36 @@ defmodule RuBEAM.Lower do
     {%{n | "block" => %{blk | "body" => %{b | "body" => stmts}}}, found}
   end
 
+  # A startup file (config/initializers/x.rb, a block of RuBEAM.Native.Startup):
+  # what a hook declares reopens the class, the rest runs when the file does
+  defp take_hooks(%{"type" => "call_node", "receiver" => nil, "name" => "__native__",
+                    "arguments" => %{"arguments" => [%{"unescaped" => "Startup"}, _, _, %{"type" => "lambda_node", "body" => %{"body" => stmts}}]}} = n, path, sites) do
+    {stmts, found} =
+      Enum.flat_map_reduce(stmts, [], fn
+        %{"type" => "call_node", "name" => "on_load", "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body} = b} = blk} = st, acc ->
+          {declared, rest} = Enum.split_with(body, &declares?/1)
+
+          if declared == [] or not is_map_key(sites, hook_name(st)) or free_locals(blk) != [] do
+            {[st], acc}
+          else
+            with_body = &%{st | "block" => %{blk | "body" => %{b | "body" => &1}}}
+            {_, f} = take_hooks(with_body.(declared), path, sites)
+            {if(rest == [], do: [], else: [with_body.(rest)]), acc ++ f}
+          end
+
+        st, acc ->
+          {[st], acc}
+      end)
+
+    {put_in(n, ["arguments", "arguments", Access.at(3), "body", "body"], stmts), found}
+  end
+
   defp take_hooks(n, _, _), do: {n, []}
 
   defp hook_name(%{"arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}}), do: hook
   defp hook_name(_), do: nil
 
-  defp declares?(%{"type" => t}) when t in ["def_node", "singleton_class_node", "alias_method_node", "alias_node"], do: true
+  defp declares?(%{"type" => t}) when t in ["def_node", "singleton_class_node", "alias_method_node", "alias_node", "class_node", "module_node"], do: true
   defp declares?(%{"type" => "call_node", "receiver" => nil, "name" => n}),
     do: n in ~w(include extend prepend attr_reader attr_writer attr_accessor class_attribute delegate define_method alias_method cattr_accessor mattr_accessor)
   defp declares?(_), do: false

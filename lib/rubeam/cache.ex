@@ -40,7 +40,7 @@ defmodule RuBEAM.Cache do
   RUBEAM_NO_CACHE=1 turns the cache off.
   """
 
-  @version 5
+  @version 6
   # the compile context's file, in an entry's directory
   @ctx "ctx"
 
@@ -55,7 +55,7 @@ defmodule RuBEAM.Cache do
 
   @doc "Cache key of a program: its entry (file path or -e source), load path and Gemfile.lock"
   def key(entry, load_path) do
-    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), System.get_env("RUBEAM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE")}) <> "-" <> short(build_id())
   end
 
   # (md5, built in: crypto's NIF took 9 ms to load, for a program that may need
@@ -174,6 +174,7 @@ defmodule RuBEAM.Cache do
 
     with %{version: @version} = e <- index(path(key)),
          true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end),
+         true <- Enum.all?(e.globs, fn {g, h} -> glob_hash(Path.wildcard(g)) == h end),
          d = Path.join(dir(), e.dir),
          :ok <- mark(d),
          # (again: it may have been pruned before it was marked)
@@ -399,6 +400,7 @@ defmodule RuBEAM.Cache do
       units: Process.get(:rubeam_units, []),
       file_table: files,
       files: for(p <- sources, File.regular?(p), into: %{}, do: {p, file_hash(p)}),
+      globs: Process.delete(:rubeam_globs) || %{},
       own_methods: :persistent_term.get({:rubeam_own_methods, main}),
       memo: :persistent_term.get({:rubeam_memo_readers, main}, %{}),
       evals: %{}
@@ -575,6 +577,15 @@ defmodule RuBEAM.Cache do
   rescue
     _ -> nil
   end
+
+  @doc "Path.wildcard for the application's folders: a file added to one compiles the program again"
+  def glob(pattern) do
+    found = Path.wildcard(pattern)
+    Process.put(:rubeam_globs, Map.put(Process.get(:rubeam_globs, %{}), pattern, glob_hash(found)))
+    found
+  end
+
+  defp glob_hash(paths), do: paths |> Enum.sort() |> :erlang.term_to_binary() |> :erlang.md5()
 
   # (whether a source changed: md5 is built in, crypto a NIF to load)
   defp file_hash(p) do

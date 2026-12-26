@@ -1,0 +1,8 @@
+[[:req, :host], [:opt, :port], [:rest, :rest], [:key, :open_timeout], [:keyrest, :opts], [:block, :blk]]
+-2
+:initialize
+[[:req, :a]]
+1
+:call
+Conn
+3

@@ -3299,10 +3299,12 @@ defmodule RuBEAM.Compiler do
         {quote(do: Enum.concat(unquote(chunks))), ctx}
 
       # a table with calls in it (marcel's 500 magic numbers): in parts, each a
-      # function of its own. A BEAM function has at most 1024 values at a time
+      # function of its own. A BEAM function has at most 1024 values at a time,
+      # and its validator takes minutes over one so large. (Not called here: the
+      # Erlang compiler would inline them)
       length(elems) > @array_part and MapSet.size(assigned(n["elements"])) == 0 and literal(n) == :error ->
-        parts = elems |> Enum.chunk_every(@array_part) |> Enum.map(&quote(do: (fn -> unquote(&1) end).()))
-        {quote(do: Enum.concat(unquote(parts))), ctx}
+        parts = elems |> Enum.chunk_every(@array_part) |> Enum.map(&quote(do: fn -> unquote(&1) end))
+        {quote(do: RT.array_parts(unquote(parts))), ctx}
 
       true ->
         {elems, ctx}
@@ -8049,10 +8051,15 @@ defmodule RuBEAM.Compiler do
   defp index_through_reader?(_), do: false
 
   defp memo_readers(classes) do
+    # (a class's own readers, `def self.auth_classes = @classes ||= {}`: only the ivar)
+    own =
+      for {c, k} <- classes, {m, %{"type" => "def_node", "parameters" => nil, "body" => body}} <- k.smethods,
+          %{"name" => iv} <- [memo_body(body)], iv != "@" <> m, into: %{}, do: {{{:class, c}, m}, String.to_atom(iv)}
+
     # (one with a writer of its own may take parameters: `delegate :headers` is `def headers(...)`)
     for {c, k} <- classes, {m, %{"type" => "def_node", "parameters" => ps, "body" => body}} <- k.methods,
         ps == nil or is_map_key(k.methods, "__back_" <> m <> "="),
-        back = reader_kind(m, body, k.methods), back != nil, into: %{}, do: {{c, m}, back}
+        back = reader_kind(m, body, k.methods), back != nil, into: own, do: {{c, m}, back}
   end
 
   # where a changed value goes back: the memoized ivar, a hidden writer of one

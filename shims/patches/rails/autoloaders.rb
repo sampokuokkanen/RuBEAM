@@ -11,6 +11,9 @@ require_relative "autoloaders/inflector"
 
 module Zeitwerk
   class Loader
+    # (`Rails.autoloaders.main.ignore(…)`: the one loader, not a copy)
+    include RuBEAM::Holder
+
     attr_accessor :tag, :inflector, :logger
 
     def self.eager_load_all; end

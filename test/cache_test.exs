@@ -371,4 +371,16 @@ defmodule RuBEAM.CacheTest do
     [a, a2, b] = for unit <- ["A", "A", "B"], do: RuBEAM.Fresh.scoped(unit, fn -> RuBEAM.Fresh.id() end)
     assert a == a2 and a != b
   end
+
+  test "a file added to a folder the program requires compiles it again", %{dir: dir} do
+    # (a process of its own each: the loader remembers which files there are)
+    fresh = fn -> fn -> run(dir) end |> Task.async() |> Task.await(:infinity) end
+    File.mkdir_p!(Path.join(dir, "ext"))
+    File.write!(Path.join(dir, "ext/a.rb"), ~s(puts "a"\n))
+    File.write!(Path.join(dir, "main.rb"), ~S[Dir.glob("#{__dir__}/ext/*.rb") { |f| require f }] <> "\n")
+    assert {"a\n", _} = fresh.()
+
+    File.write!(Path.join(dir, "ext/b.rb"), ~s(puts "b"\n))
+    assert {"a\nb\n", _} = fresh.()
+  end
 end

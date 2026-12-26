@@ -40,10 +40,22 @@ route. It boots through railties' initializers. What railties needs that a scrip
   something names it. One that can't load (its gem isn't installed) is left out, and naming its
   constant raises its LoadError.
 - **The application's `app/`, and `lib/` with `config.autoload_lib`,** are all compiled, as production
-  loads them, right after `Rails.application.initialize!`. A file another one needs as it loads goes
+  loads them, inside `Rails.application.initialize!`: after the initializers, before the
+  `to_prepare` and `after_initialize` blocks. A file another one needs as it loads goes
   before that one. A folder without a file of its own is a module, and `inflect.acronym "HTTP"` in
-  `config/initializers/inflections.rb` counts. `config/initializers` and `config/routes.rb` aren't
-  compiled in yet.
+  `config/initializers/inflections.rb` counts.
+- **`config/`: `environments/<env>.rb`, `initializers/**/*.rb` and `routes.rb`**, the application's and its
+  engines', are compiled in too. Each is a block kept under its path (`Native.Startup`), which runs when
+  Rails loads that path, so in Rails' order. The environment is the one at compile time (`RAILS_ENV`,
+  `RACK_ENV`, or development) and is in the cache's key. Classes, modules, methods, `X.prepend M` and
+  required files can't be in a block, so they're defined before the application boots. A loop that
+  requires a folder's files (`Dir["#{Rails.root}/lib/ext/*"].each { |f| require … }`) is followed when
+  its paths can be worked out at compile time. What `ActiveSupport.on_load(:x) { … }` and
+  `Rails.autoloaders.main.on_load("X") { |c| … }` declare reopens the class (`railtie_startup`).
+  Not yet: route files drawn by name (`draw(:admin)`).
+- **The application's route helpers** (`posts_path`) are in every controller and view, through
+  `Rails.application.routes` (`shims/rubeam/app_routes.rb`). Rails' own controllers its routes name
+  (`rails/health`, `rails/pwa`, `rails/welcome`) are loaded; development's `/rails/info` pages aren't.
 - **`Bundler.require` skips web servers** (puma, falcon, unicorn, thruster): RuBEAM's is Bandit.
 - **Routes load at boot in development too** (`rails/engine/lazy_route_set.rb`): they're compiled in, so
   there's nothing to put off to the first request.

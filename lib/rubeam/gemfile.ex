@@ -47,10 +47,12 @@ defmodule RuBEAM.Gemfile do
     if Path.basename(p) == "gems.locked", do: Path.join(Path.dirname(p), "gems.rb"), else: Path.rootname(p)
   end
 
+  @doc "`Rails.env`"
+  def env, do: Enum.find_value(["RAILS_ENV", "RACK_ENV"], "development", &(System.get_env(&1) not in [nil, ""] && System.get_env(&1)))
+
   @doc "`Rails.groups`, as Bundler.require gets them"
   def groups do
-    env = Enum.find_value(["RAILS_ENV", "RACK_ENV"], "development", &(System.get_env(&1) not in [nil, ""] && System.get_env(&1)))
-    ["default", env | String.split(System.get_env("RAILS_GROUPS") || "", ",", trim: true)]
+    ["default", env() | String.split(System.get_env("RAILS_GROUPS") || "", ",", trim: true)]
   end
 
   @doc """

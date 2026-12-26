@@ -9,7 +9,12 @@ class IPSocket < BasicSocket
       raise(Socket::ResolutionError, "getaddrinfo: nodename nor servname provided, or not known")
   end
 end
-class TCPSocket < IPSocket; end
+class TCPSocket < IPSocket
+  # (libraries ask for its parameters as they load: net/protocol)
+  def initialize(host, port, local_host = nil, local_port = nil, resolv_timeout: nil, connect_timeout: nil, open_timeout: nil)
+    raise NotImplementedError, "RuBEAM can't open a TCP connection yet (to #{host}:#{port})"
+  end
+end
 class TCPServer < TCPSocket; end
 class UDPSocket < IPSocket; end
 

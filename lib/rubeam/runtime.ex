@@ -1564,6 +1564,11 @@ defmodule RuBEAM.Runtime do
         set_civar(env.program.main, outer, String.to_atom("@" <> r), new)
         {nil, outer, :same}
 
+      # `def self.auth_classes = @classes ||= {}`
+      iv = memo_ivar(:persistent_term.get({:rubeam_memo_readers, env.program.main}, %{}), outer, r, env) ->
+        if :persistent_term.get({:rubeam_civar, env.program.main, c, iv}, :__rubeam_undef__) !== new, do: set_civar(env.program.main, outer, iv, new)
+        {nil, outer, :same}
+
       kind == :maybe ->
         {nil, outer, :same}
 
@@ -1584,6 +1589,12 @@ defmodule RuBEAM.Runtime do
   defp memo_ivar(memo, %Obj{class: c}, r, env) do
     RuBEAM.MethodCache.static(env.program, {:memo_ivar, c, r}, fn ->
       Enum.find_value(RuBEAM.Values.ancestors(c, env.program), &memo[{&1, r}])
+    end)
+  end
+
+  defp memo_ivar(memo, {:class, c}, r, env) do
+    RuBEAM.MethodCache.static(env.program, {:memo_ivar, {:class, c}, r}, fn ->
+      Enum.find_value(RuBEAM.Values.ancestors(c, env.program), &memo[{{:class, &1}, r}])
     end)
   end
 
@@ -1715,6 +1726,9 @@ defmodule RuBEAM.Runtime do
   def to_s(_env, s) when is_binary(s), do: s
   def to_s(_env, i) when is_integer(i), do: Integer.to_string(i)
   def to_s(env, v), do: I.to_s(v, env)
+
+  @doc "a big array literal, compiled as functions of a part each"
+  def array_parts(parts), do: Enum.flat_map(parts, & &1.())
 
   def to_list(v), do: Values.to_list(v)
   def splat(env, v), do: I.splat(v, env)

@@ -17,5 +17,9 @@ module Rails
     def ==(other) = other.class == self.class
     def eql?(other) = other.class == self.class
     def hash = self.class.hash
+
+    # (`config.active_storage.previewers = […]` in an engine's body: the config it
+    # changed is stored again. Rails has this writer in Application only)
+    attr_writer :config
   end
 end

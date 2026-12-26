@@ -570,6 +570,9 @@ defmodule RuBEAM.Lexer do
   defp scan_code(<<"\\", c::utf8, rest::binary>>, line, d, acc) when c != ?\n,
     do: scan_code(rest, line, d, [<<"\\", c::utf8>> | acc])
 
+  # ($' and $/ are variables)
+  defp scan_code(<<"$", c, rest::binary>>, line, d, acc) when c in [?', ?", ?/], do: scan_code(rest, line, d, [<<"$", c>> | acc])
+
   defp scan_code(<<q, rest::binary>>, line, d, acc) when q in [?", ?'] do
     {lit, rest} = raw_string(rest, q, [<<q>>])
     scan_code(rest, line, d, [lit | acc])
