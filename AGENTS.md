@@ -35,8 +35,9 @@ fixing a core method, `UPDATE=1` takes what passes now off the lists in `test/sp
 diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` leaves each example's result and message.
 
 What to run, and when (all the Rails scripts take 10-18 minutes compiled cold on a busy laptop, about
-4 after a change to RuBEAM that leaves most generated code as it was; CI runs them cold in 8
-parallel jobs, about 10 minutes in all, split by the times in `test/rails/seconds.txt`):
+4 after a change to RuBEAM that leaves most generated code as it was; CI runs them in 8
+parallel jobs, split by the times in `test/rails/seconds.txt`: on `main` compiled cold, 15-28 minutes a job; on a
+pull request with the classes that are as they were taken from main's last run):
 
 - **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
   (`zsh test/rails/run.sh ar_basics ar_dirty`).
