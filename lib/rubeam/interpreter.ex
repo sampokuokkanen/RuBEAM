@@ -882,8 +882,41 @@ defmodule RuBEAM.Interpreter do
           {[v | pos], kw, env}
       end)
 
-    {Enum.reverse(pos), kw, env}
+    {pos, kw} = as_left(list, Enum.reverse(pos), kw, env)
+    {pos, kw, env}
   end
+
+  # `f(io, io.next)`: the first argument is the object as the later ones left it
+  # (Compiler.changes_earlier?)
+  defp as_left([_] = list, pos, kw, _) when kw == nil or list == [], do: {pos, kw}
+
+  defp as_left(list, pos, kw, env) do
+    if Enum.any?(list, &(&1["type"] == "splat_node")) do
+      {pos, kw}
+    else
+      {pos_nodes, kw_nodes} = Enum.split_with(list, &(&1["type"] != "keyword_hash_node"))
+      kw_values = for %{"elements" => es} <- kw_nodes, e <- es, do: e["value"]
+      nodes = pos_nodes ++ kw_values
+
+      # (`**opts` is any number of pairs)
+      if length(pos_nodes) != length(pos) or length(kw_values) != length(kw || []) do
+        {pos, kw}
+      else
+        vs = pos ++ Enum.map(kw || [], &elem(&1, 1))
+        vs = left_values(nodes, vs, env)
+        {pos, kvs} = Enum.split(vs, length(pos))
+        {pos, kw && Enum.zip_with(kw, kvs, fn {k, _}, v -> {k, v} end)}
+      end
+    end
+  end
+
+  defp left_values([%{"type" => t} = a | later], [v | vs], env) when t in ["local_variable_read_node", "instance_variable_read_node", "self_node"] do
+    {now, _} = ev(a, env)
+    [if(now !== v and RuBEAM.Compiler.changed_not_assigned?(a, later), do: now, else: v) | left_values(later, vs, env)]
+  end
+
+  defp left_values([_ | later], [v | vs], env), do: [v | left_values(later, vs, env)]
+  defp left_values([], [], _), do: []
 
   def with_kw(args, nil), do: args
   # `**opts` with nothing in it passes nothing (as in Ruby)
@@ -1366,6 +1399,7 @@ defmodule RuBEAM.Interpreter do
   def call_block(f, args, _env) when is_function(f, 1), do: f.(args)
 
   def call_block(%Proc{} = pr, args, env) do
+    {blk, args} = RuBEAM.Runtime.block_arg(args)
     outer = pr.env
     names = param_names(pr.params)
 
@@ -1392,7 +1426,7 @@ defmodule RuBEAM.Interpreter do
     }
 
     mode = if pr.lambda, do: :strict, else: :block
-    benv = bind(pr.params, args, nil, nil, benv, mode, "block")
+    benv = bind(pr.params, args, nil, blk, benv, mode, "block")
 
     if pr.lambda do
       frame = make_ref()

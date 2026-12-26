@@ -65,6 +65,8 @@ again only when the call's own block or arguments change the variable it starts 
 
 Arguments run before the call takes its receiver, when they change it: in `via(name)`, with `def name = @name ||= …`,
 `via` sees the `@name` just set, and `s + s.slice!(0)` adds to what's left of `s` (`test/fixtures/arg_order.rb`).
+Likewise for an argument that a later one changes: `list(io, io.next)` gives `list` the `io` that `next` left, as in
+Ruby (`test/fixtures/argument_changes_earlier.rb`). In an array or a hash, `[a, a.pop]`, it's `a` as it was.
 
 A block may change the variable its call is made on (`@h.fetch(k) { @h[k] = v }`): what the block wrote stays,
 unless the call itself changed the receiver, whose value then wins.

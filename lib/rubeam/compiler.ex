@@ -2555,7 +2555,7 @@ defmodule RuBEAM.Compiler do
   # Iterator blocks may compile to loops that rebind outer locals (see c_iter).
   defp assigned(%{"type" => "call_node", "name" => n, "block" => %{"type" => "block_node", "body" => body}} = node)
        when n in ["times", "upto", "downto", "each", "each_with_index", "each_char", "each_index", "reverse_each", "each_key", "each_value", "each_pair"],
-       do: MapSet.union(assigned_children(Map.delete(node, "block")), assigned(body))
+       do: MapSet.union(assigned_children(Map.delete(node, "block")), MapSet.difference(assigned(body), MapSet.new(node["block"]["own"] || [])))
   # `proc { x = 1 }`: made here, run elsewhere, as a lambda
   defp assigned(%{"type" => "call_node", "name" => n, "receiver" => r, "block" => %{"type" => "block_node"}} = node)
        when (n in ["proc", "lambda"] and r == nil) or (n == "new" and is_map(r) and :erlang.map_get("type", r) == "constant_read_node" and :erlang.map_get("name", r) == "Proc"),
@@ -2566,7 +2566,7 @@ defmodule RuBEAM.Compiler do
 
   defp assigned(%{"type" => "block_node"} = b) do
     ps = RuBEAM.Interpreter.params(b["parameters"])
-    own = MapSet.new(ps.req ++ List.wrap(ps.rest) ++ destructured_names(b["parameters"]))
+    own = MapSet.new(ps.req ++ List.wrap(ps.rest) ++ destructured_names(b["parameters"]) ++ (b["own"] || []))
     MapSet.difference(assigned(b["body"]), own)
   end
 
@@ -2667,8 +2667,42 @@ defmodule RuBEAM.Compiler do
 
     Enum.any?(before_last, &(MapSet.size(assigned(&1)) > 0)) or
       (on_self?(n["receiver"]) and Enum.any?(args, &MapSet.member?(assigned(&1), "__self__"))) or
-      changes_receiver?(n, args)
+      changes_receiver?(n, args) or changes_earlier?(args)
   end
+
+  # `seq(io, io.int)`: the first argument is the object the second one changes,
+  # so it's read once they have all run (see hoist_args). Read before, the method
+  # would get the old one, and what it made of that would replace the change.
+  # (Assigned anew instead, `f(x, x = 1)`, it's the old one.)
+  defp changes_earlier?([a | rest]), do: changed_by?(a, rest) or changes_earlier?(rest)
+  defp changes_earlier?([]), do: false
+
+  defp changed_by?(%{"type" => "local_variable_read_node", "name" => l}, later), do: changes_local?(l, later)
+  defp changed_by?(%{"type" => "self_node"}, later), do: MapSet.member?(assigned(later), "__self__")
+  # (only a change made to it right there: a method of self's may assign @x anew)
+  defp changed_by?(%{"type" => "instance_variable_read_node", "name" => i}, later), do: changes_ivar?(later, i)
+  defp changed_by?(%{"type" => "keyword_hash_node", "elements" => es}, later) do
+    vs = Enum.flat_map(es, &List.wrap(&1["value"]))
+    vs |> with_later() |> Enum.any?(fn {v, more} -> changed_by?(v, more ++ later) end)
+  end
+  defp changed_by?(_, _), do: false
+
+  @doc "for the interpreter, which sees that a variable differs: whether `later` changed its object, or assigned it anew"
+  def changed_not_assigned?(%{"type" => "local_variable_read_node", "name" => l}, later), do: not writes_local?(later, l)
+  def changed_not_assigned?(%{"type" => "self_node"}, _), do: true
+  def changed_not_assigned?(%{"type" => "instance_variable_read_node", "name" => i}, later), do: calls_ivar?(later, i)
+
+  defp calls_ivar?(%{"type" => "call_node", "receiver" => %{"type" => "instance_variable_read_node", "name" => i}}, i), do: true
+  defp calls_ivar?(%{"type" => _} = n, i), do: n |> Types.children() |> calls_ivar?(i)
+  defp calls_ivar?(ns, i) when is_list(ns), do: Enum.any?(ns, &calls_ivar?(&1, i))
+  defp calls_ivar?(_, _), do: false
+
+  defp changes_ivar?(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "instance_variable_read_node", "name" => i}} = n, i),
+    do: mutator?(m) or match?(%{^m => %{self: true}}, Process.get(:rubeam_mut, %{})) or n |> Types.children() |> changes_ivar?(i)
+  defp changes_ivar?(%{"type" => t}, _) when t in ~w(def_node class_node module_node lambda_node), do: false
+  defp changes_ivar?(%{"type" => _} = n, i), do: n |> Types.children() |> changes_ivar?(i)
+  defp changes_ivar?(ns, i) when is_list(ns), do: Enum.any?(ns, &changes_ivar?(&1, i))
+  defp changes_ivar?(_, _), do: false
 
   # `s + s.slice!(0)`, `r.items.push(r.items.pop)`: the receiver is the object the
   # argument changes. (Assigned anew instead, `x + (x = 1)`, it's the old one; and
@@ -2712,16 +2746,16 @@ defmodule RuBEAM.Compiler do
   # {writes to temporaries, the arguments reading them}
   defp hoist_args(args) do
     {reads, writes} =
-      Enum.map_reduce(args, [], fn a, writes ->
+      Enum.map_reduce(with_later(args), [], fn {a, later}, writes ->
         case a do
           %{"type" => "keyword_hash_node", "elements" => es} ->
             {es, writes} =
-              Enum.map_reduce(es, writes, fn
-                %{"type" => t, "value" => %{} = v} = e, writes when t in ["assoc_node", "assoc_splat_node"] ->
-                  {r, w} = hoist_arg(v)
+              Enum.map_reduce(with_later(es), writes, fn
+                {%{"type" => t, "value" => %{} = v} = e, more}, writes when t in ["assoc_node", "assoc_splat_node"] ->
+                  {r, w} = if changed_by?(v, more ++ later), do: {v, []}, else: hoist_arg(v)
                   {%{e | "value" => r}, w ++ writes}
 
-                e, writes ->
+                {e, _}, writes ->
                   {e, writes}
               end)
 
@@ -2735,13 +2769,17 @@ defmodule RuBEAM.Compiler do
             {a, writes}
 
           _ ->
-            {r, w} = hoist_arg(a)
+            {r, w} = if changed_by?(a, later), do: {a, []}, else: hoist_arg(a)
             {r, w ++ writes}
         end
       end)
 
     {Enum.reverse(writes), reads}
   end
+
+  # [{a, [b, c]}, {b, [c]}, {c, []}]
+  defp with_later([a | rest]), do: [{a, rest} | with_later(rest)]
+  defp with_later([]), do: []
 
   # (the read keeps the argument it stands for: a changed argument goes back to
   # it too, `build_joins(arel.join_sources, aliases)`)
@@ -4188,7 +4226,18 @@ defmodule RuBEAM.Compiler do
 
   # `intent.budget&.expired?`: the same, with the receiver evaluated once
   defp node("call_node", %{"name" => name, "safe_navigation" => true, "receiver" => r} = n, ctx)
-       when is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__recv") do
+       when is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__recv"),
+       do: safe_call(n, r, ctx)
+
+  # `o&.go(i += 1)`: the `if` carries i out too
+  defp node("call_node", %{"safe_navigation" => true, "receiver" => r, "arguments" => %{"arguments" => args}} = n, ctx)
+       when r != nil and not is_map_key(n, "__recv") and not is_map_key(n, "__sn") do
+    if MapSet.size(assigned(args)) > 0,
+      do: safe_call(n, r, ctx),
+      else: node("call_node", Map.put(n, "__sn", true), ctx)
+  end
+
+  defp safe_call(n, r, ctx) do
     l = n["line"]
     t = "__sn#{RuBEAM.Fresh.id()}"
     rd = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
@@ -4309,6 +4358,18 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # (`yield a, a.pop`: see hoist_args)
+  defp node("yield_node", %{"arguments" => %{"arguments" => [_, _ | _] = args}} = n, ctx) when not is_map_key(n, "__hoisted") do
+    n = Map.put(n, "__hoisted", true)
+
+    if changes_earlier?(args) do
+      {writes, reads} = hoist_args(args)
+      c_list(writes ++ [put_in(n, ["arguments", "arguments"], reads)], ctx, false)
+    else
+      node("yield_node", n, ctx)
+    end
+  end
+
   # `yield @config` / `yield x`: the block may hand back its mutated
   # parameters; the variables passed are rebound to them
   defp node("yield_node", %{"arguments" => %{"arguments" => [_ | _] = args}} = n, ctx)
@@ -4404,7 +4465,14 @@ defmodule RuBEAM.Compiler do
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
     args = if kw, do: quote(do: unquote(aq) ++ [{:hash, unquote(kw)}]), else: aq
 
+    # (`yield i += 1`: what an argument assigns wouldn't leave the case's branch)
+    {pre, args} =
+      if MapSet.size(assigned((n["arguments"] || %{})["arguments"] || [])) > 0,
+        do: (t = tmp(); {[quote(do: unquote(t) = unquote(args))], t}),
+        else: {[], args}
+
     {quote do
+       unquote_splicing(pre)
        case rb_blk do
          f when is_function(f, 1) -> f.(unquote(args))
          b -> RT.yield_block(env(), b, unquote(args))
@@ -6014,7 +6082,7 @@ defmodule RuBEAM.Compiler do
           {k, _}, i -> "#{k} = __bkw.key?(:#{k}) ? __bkw[:#{k}] : BKW__#{i}"
         end) ++
         (if ps.kwrest && ps.kwrest != "**", do: ["#{ps.kwrest} = __bkw.except(#{Enum.join(named, ", ")})"], else: []) ++
-        (if ps.block && ps.block != "&", do: ["#{ps.block} = nil"], else: [])
+        (if ps.block && ps.block != "&", do: ["#{ps.block} = __bblk"], else: [])
 
     prologue =
       lines
@@ -6022,7 +6090,7 @@ defmodule RuBEAM.Compiler do
       |> RuBEAM.Parser.parse_string!("(block)")
       |> get_in(["statements", "body"])
       |> relined(l)
-      |> as_locals(["__bargs", "__bkw" | ps.req ++ Enum.map(ps.opt, &elem(&1, 0))])
+      |> as_locals(["__bargs", "__bkw", "__bblk" | ps.req ++ Enum.map(ps.opt, &elem(&1, 0))])
 
     defaults = Enum.with_index(ps.opt, fn {_, v}, i -> {"BDEF__#{i}", v} end) ++ Enum.with_index(ps.kw, fn {_, v}, i -> {"BKW__#{i}", v} end)
     prologue = Enum.reduce(defaults, prologue, fn {c, v}, acc -> replace_const_node(acc, c, v) end)
@@ -6057,11 +6125,15 @@ defmodule RuBEAM.Compiler do
   defp replace_const_node(l, n, v) when is_list(l), do: Enum.map(l, &replace_const_node(&1, n, v))
   defp replace_const_node(x, _, _), do: x
 
+  defp told_names(nil), do: []
+  defp told_names({ps}), do: ps.req ++ Enum.map(ps.opt ++ ps.kw, &elem(&1, 0)) ++ Enum.filter([ps.rest, ps.kwrest, ps.block], &is_binary/1)
+
   defp c_block2(b, ps, ctx, lambda?) do
 
     names = ps.req ++ List.wrap(ps.rest)
     # |(a, _), b|: the destructured names are parameters too (they shadow outer ones)
-    own = names ++ destructured_names(b["parameters"])
+    # (and those that rest_block assigns: `|a = 1, k: 2, &blk|`)
+    own = names ++ destructured_names(b["parameters"]) ++ told_names(b["__params"]) ++ (b["own"] || [])
     tag = ctx.block_tag || RuBEAM.Fresh.tag("blk")
     stmts = body_list(b["body"])
     btypes = Types.infer(stmts, Map.merge(Map.take(ctx.types, MapSet.to_list(ctx.vars)), Map.new(names, &{&1, :any})), ctx.rets)
@@ -6073,7 +6145,7 @@ defmodule RuBEAM.Compiler do
       ctx
       | captured: MapSet.difference(MapSet.union(ctx.captured, ctx.vars), MapSet.new(own ++ boxed)),
         vecs: MapSet.difference(ctx.vecs, MapSet.new(names)),
-        vars: MapSet.union(ctx.vars, MapSet.new(names)),
+        vars: MapSet.union(ctx.vars, MapSet.new(["__bblk" | names])),
         types: btypes,
         loop: nil,
         block_tag: tag,
@@ -6189,6 +6261,13 @@ defmodule RuBEAM.Compiler do
 
         true ->
           [quote(do: unquote(Enum.map(names, &v/1)) = RT.block_args(unquote(args), unquote(length(names))))]
+      end
+
+    # `|a, &blk|`: the block given to the call comes with its arguments (RT.block_arg)
+    bind =
+      case b["__params"] do
+        {%{block: n}} when is_binary(n) and n != "&" -> [quote(do: {unquote(v("__bblk")), unquote(args)} = RT.block_arg(unquote(args))) | bind]
+        _ -> bind
       end
 
     params = Macro.escape(elem(b["__params"] || {%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil}}, 0))
@@ -7891,7 +7970,11 @@ defmodule RuBEAM.Compiler do
         end
 
       name == "call" and kw == nil and bq == nil ->
+        # (named first: `k.call(i += 1)` assigns outside the branches)
+        {pre, aq, _, _} = once(aq, nil, nil)
+
         quote do
+          unquote_splicing(pre)
           case unquote(r) do
             f when is_function(f, 1) -> f.(unquote(aq))
             %RuBEAM.Proc{body: {:compiled, f}} -> f.(unquote(aq))

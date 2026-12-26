@@ -571,6 +571,7 @@ defmodule RuBEAM.Builtins do
   # a String subclass's value (SafeBuffer.new(other_buffer))
   def new_builtin("String", [%Obj{ivars: %{__value__: s}}], _, _) when is_binary(s), do: s
   # (encoding: / capacity: options)
+  def new_builtin("String", [{:hash, _}], _, _), do: ""
   def new_builtin("String", [s, {:hash, _}], blk, env), do: new_builtin("String", [s], blk, env)
   # A bare Object.new has no state to be a value of: it's the sentinel idiom
   # (`STOP = Object.new`), which relies on identity, so each one is distinct.
@@ -2252,7 +2253,7 @@ defmodule RuBEAM.Builtins do
   defp string(s, :lstrip, _, [], _, _), do: RuBEAM.Str.lstrip(s)
   defp string(s, :rstrip, _, [], _, _), do: RuBEAM.Str.rstrip(s)
   defp string(s, :chop, _, [], _, _), do: RuBEAM.Str.chop(s)
-  defp string(s, :chomp, _, [], _, _), do: s |> String.replace_suffix("\n", "") |> String.replace_suffix("\r", "")
+  defp string(s, :chomp, _, sep, _, _) when sep in [[], ["\n"]], do: s |> String.replace_suffix("\n", "") |> String.replace_suffix("\r", "")
   defp string(s, :chomp, _, [nil], _, _), do: s
   # chomp("") removes all trailing line breaks
   defp string(s, :chomp, _, [""], _, _), do: String.replace(s, ~r/(\r?\n)+\z/, "")
@@ -2395,6 +2396,46 @@ defmodule RuBEAM.Builtins do
         {i, _} -> RuBEAM.Str.length(binary_part(s, 0, i))
         :nomatch -> nil
       end
+    end
+  end
+
+  # byteindex(needle, start), byterindex(needle, start): the same in bytes
+  defp string(s, n__m, _, [pat | rest], _, env) when n__m in [:byteindex, :byterindex] and (rest == [] or is_integer(hd(rest))) do
+    size = byte_size(s)
+    back? = n__m == :byterindex
+
+    from =
+      case rest do
+        [] -> if(back?, do: size, else: 0)
+        [i] when i < 0 -> size + i
+        [i] -> if(back?, do: min(i, size), else: i)
+      end
+
+    cond do
+      from < 0 or from > size ->
+        nil
+
+      from < size and Bitwise.band(:binary.at(s, from), 0xC0) == 0x80 and String.valid?(s) ->
+        err("IndexError", "offset #{from} does not land on character boundary")
+
+      is_binary(pat) and back? ->
+        n = byte_size(pat)
+        Enum.find(min(from, size - n)..0//-1, &(binary_part(s, &1, n) == pat))
+
+      pat == "" ->
+        from
+
+      is_binary(pat) ->
+        case :binary.match(s, pat, scope: {from, size - from}) do
+          {i, _} -> i
+          :nomatch -> nil
+        end
+
+      true ->
+        chars = RuBEAM.Str.length(binary_part(s, 0, from))
+        {m, n} = if back?, do: {:rindex, "rindex"}, else: {:index, "index"}
+        i = call(s, m, n, [pat, chars], nil, env)
+        i && RuBEAM.Str.offset(s, i)
     end
   end
 
@@ -3526,6 +3567,20 @@ defmodule RuBEAM.Builtins do
   # --- Proc --------------------------------------------------------------
   defp prc(r, n, args, blk, env), do: prc(r, ma(n), n, args, blk, env)
 
+  # `l.call(1) { … }`: to a `&blk` parameter, where there is one
+  defp prc(pr, n__m, _n, args, blk, env) when blk != nil and n__m in [:call, :"()", :yield, :"[]", :"==="] do
+    {f, ps} =
+      case pr do
+        %Proc{body: {:compiled, f}, params: ps} -> {f, ps}
+        %Proc{body: {:self_compiled, f, _}, params: ps} -> {f, ps}
+        %Proc{params: ps, env: %{}} -> {&I.call_block(pr, &1, env), ps}
+        f when is_function(f, 1) -> {f, block_params(f)}
+        _ -> {nil, nil}
+      end
+
+    if is_map(ps) and is_binary(ps[:block]), do: f.({:__rubeam_block__, blk, args}), else: I.call_block(pr, args, env)
+  end
+
   defp prc(pr, n__m, _n, args, _, env) when n__m in [:call, :"()", :yield, :"[]", :"==="], do: I.call_block(pr, args, env)
   defp prc(f, :">>", _, [g], _, _), do: {:compose, f, g}
   defp prc(f, :"<<", _, [g], _, _), do: {:compose, g, f}
@@ -3838,7 +3893,14 @@ defmodule RuBEAM.Builtins do
       nil
     end
 
-    I.call(r, m, rest, nil, collect, env)
+    # (keywords came folded into a trailing Hash, as for send)
+    {rest, kw} =
+      case List.last(rest) do
+        {:hash, [_ | _] = pairs} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
+        _ -> {rest, nil}
+      end
+
+    I.call(r, m, rest, kw, collect, env)
     slot |> Process.delete() |> Enum.reverse()
   end
 
