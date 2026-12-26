@@ -57,6 +57,7 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
   one loaded later.
+- A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
 - `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
   raise. `rubyzip`, `jwt` and `web-push` load; reading and writing archives, and signing, don't work yet.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`

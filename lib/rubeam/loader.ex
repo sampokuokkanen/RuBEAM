@@ -1661,6 +1661,13 @@ defmodule RuBEAM.Loader do
   end
 
   defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
+  defp static_defined_test(%{"type" => "call_node", "name" => "!", "receiver" => %{} = p, "arguments" => nil}) do
+    v = static_defined_test(p)
+    if v != nil, do: not v
+  end
+
+  # (Lexxy: is Action Text's Editor there, with a block? In Rails master it is)
+  defp static_defined_test(%{"type" => "call_node", "name" => "supports_editor_adapter?", "receiver" => %{"name" => "Lexxy"}, "arguments" => nil}), do: true
   defp static_defined_test(_), do: nil
 
   defp const_name(%{"type" => "constant_read_node", "name" => n}), do: n

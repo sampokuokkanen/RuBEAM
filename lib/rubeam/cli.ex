@@ -24,7 +24,8 @@ defmodule RuBEAM.CLI do
 
     status =
       case rest do
-        ["serve" | args] -> serve(args, opts)
+        # (an app isn't interpreted: what doesn't compile is said)
+        ["serve" | args] -> serve(args, if(opts.mode == :auto, do: %{opts | mode: :compile}, else: opts))
         ["-e", code | _] -> run_source(code, "-e", opts)
         [path | _] -> run_file(path, opts)
         _ -> (IO.puts(:stderr, "usage: rubeam [--interp|--show-elixir] FILE.rb | -e CODE"); 2)

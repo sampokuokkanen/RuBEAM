@@ -50,6 +50,10 @@ BEAM variable and every method call target is known at compile time.
   This compiles to `def prb_fib(rb_self, r_n, rb_blk) when is_integer(r_n)`, a `TypeError`
   clause for anything else, and a check on the return value. Ruby sees an ordinary comment,
   so the file still runs under `ruby`.
+- **The top level.** What a program's files do as they load compiles to functions of `Main`. In a large
+  program (Campfire: 640 files) that's one module as big as all the classes together, generated again
+  after any change. It's split by source file into up to 64 modules, so a change makes one of them anew:
+  70 s of generating code instead of 220 s for Campfire with little changed.
 - **Fallback.** Constructs the compiler doesn't handle yet raise `Compiler.Unsupported`, and
   the CLI runs the program on the interpreter instead (`RUBEAM_VERBOSE=1` says why).
   Every test snippet runs on both backends and the output must match.

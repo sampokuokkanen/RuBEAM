@@ -139,7 +139,7 @@ boot is known, so `RuBEAM.Lower` generates it at compile time as plain definitio
 | `%w(year month).each { \|m\| define_method("#{m}!") { … } }`, `… { class_eval <<-RUBY … RUBY }` | unrolled; the folded heredoc is parsed as Ruby |
 | `alias_method :at_without_coercion, :at` then `alias_method :at, :at_with_coercion` | resolved in load order: aliases copy the definition current at that point, a later `def` replaces an earlier one |
 | `x.blank?`, `x.present?` (ActiveSupport's, on every core class) | answered inline for nil, true/false, numbers, String, Array, Hash and Symbol (`RT.blank?`); only an object calls its method. Done only while each core class's `blank?`/`present?` is still the one from `core_ext/object/blank.rb` |
-| `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super` |
+| `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super`. In a module too |
 | `include Other` in a module | Other's methods copied in (own ones win), transitively |
 | `undef_method :x`, `silence_redefinition_of_method` | `undef x`; a no-op |
 | `ruby2_keywords def x(*args) = y(*args)` | `def x(*args, **kw) = y(*args, **kw)` (`RuBEAM.Ruby2Keywords`) |

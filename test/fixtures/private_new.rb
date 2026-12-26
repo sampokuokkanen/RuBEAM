@@ -36,3 +36,11 @@ module Sg
   end
 end
 p Pol::DEF.a, Pol::LIST.size, Sg::In.d.a
+# (another class's `new` changes its object)
+class Maker
+  def initialize = @n = 0
+  def new(x) = @n += x
+end
+m = Maker.new
+m.new(3)
+p m.new(4)

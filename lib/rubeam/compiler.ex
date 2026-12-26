@@ -272,12 +272,13 @@ defmodule RuBEAM.Compiler do
     # (a compile that failed may have left some)
     Process.delete(:rubeam_units)
     key = {:rubeam_codegen, ctx.main}
-    :persistent_term.put(key, %{stmts: stmts, ctx: ctx, env: env, last: last, dict: Process.get()})
+    top = top_level(stmts, ctx)
+    :persistent_term.put(key, %{stmts: stmts, ctx: ctx, env: env, last: last, top: top, dict: Process.get()})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
     # other cores idle
-    items = [:main | ctx.classes |> Enum.sort_by(fn {_, c} -> :erts_debug.flat_size({c.methods, c.smethods}) * -1 end) |> Enum.map(&elem(&1, 0))]
+    items = [:main | top.items] ++ (ctx.classes |> Enum.sort_by(fn {_, c} -> :erts_debug.flat_size({c.methods, c.smethods}) * -1 end) |> Enum.map(&elem(&1, 0)))
 
     try do
       # (first: the others' calls to it are checked against it)
@@ -301,7 +302,7 @@ defmodule RuBEAM.Compiler do
                   # (what's missing is known by now: nothing will be run)
                   {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p.last) end)
                   if System.get_env("RUBEAM_TIME_MODS") && gen + us > 500_000,
-                    do: IO.puts(:stderr, "[time]   #{item}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
+                    do: IO.puts(:stderr, "[time]   #{if is_binary(item), do: item, else: inspect(item)}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
                   {:beams, unit, beams, if(keep? or dump != nil, do: m)}
                 rescue
                   e -> {:error, e, __STACKTRACE__}
@@ -371,15 +372,15 @@ defmodule RuBEAM.Compiler do
 
   defp generate(item, p), do: RuBEAM.Fresh.scoped(item, fn -> generate_module(item, p) end)
 
-  defp generate_module(item, %{stmts: stmts, ctx: ctx, env: env}) do
+  defp generate_module(item, %{ctx: ctx, env: env, top: top}) do
     quoted =
-      if item == :main do
+      if item == :main or match?({:top, _}, item) do
         # it holds top-level code that runs once: the Erlang type optimizer is
         # most of its compile time and buys nothing there, nor does moving
         # reads nearer their use, which takes a minute over a big function
         # (ruby/spec's files, all blocks at the top level), nor alias analysis, which
         # took over 5 minutes on ActiveStorage's
-        {:defmodule, meta, [al, [do: body]]} = main_module(stmts, ctx)
+        {:defmodule, meta, [al, [do: body]]} = if(item == :main, do: main_module(top, ctx), else: top_module(item, top, ctx))
         {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile([:no_type_opt, :no_ssa_opt_sink, :no_ssa_opt_alias])), body]}]]}
       else
         class_module(Map.fetch!(ctx.classes, item), ctx, env)
@@ -1572,8 +1573,12 @@ defmodule RuBEAM.Compiler do
   # of the statement's line, see RuBEAM.Loader), so two files' `x` are
   # two variables.
   @chunk_weight 4000
+  @lazy_chunk 40
+  # a program with more than this at the top level has it in several modules
+  @top_weight 40_000
 
-  defp run_chunks(stmts) do
+  # (by_file?: also cut where the file changes)
+  defp run_chunks(stmts, by_file?) do
     infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_locals(st)} end)
     # locals mentioned at or after each statement
     {after_sets, _} =
@@ -1582,16 +1587,18 @@ defmodule RuBEAM.Compiler do
       |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> then(MapSet.union(acc, ls), &{&1, &1}) end)
 
     later = after_sets |> Enum.reverse() |> Enum.drop(1) |> Kernel.++([MapSet.new()])
+    files = if by_file?, do: Enum.map(stmts, &top_file/1), else: Enum.map(stmts, fn _ -> nil end)
+    turns = files |> Enum.zip(Enum.drop(files, 1) ++ [nil]) |> Enum.map(fn {a, b} -> a != b end)
 
     {chunks, cur, _, _} =
       infos
-      |> Enum.zip(later)
-      |> Enum.reduce({[], [], 0, MapSet.new()}, fn {{st, w, ls}, rest}, {chunks, cur, size, seen} ->
+      |> Enum.zip(Enum.zip(later, turns))
+      |> Enum.reduce({[], [], 0, MapSet.new()}, fn {{st, w, ls}, {rest, turn?}}, {chunks, cur, size, seen} ->
         cur = [st | cur]
         size = size + w
         seen = MapSet.union(seen, ls)
 
-        if size >= @chunk_weight and MapSet.disjoint?(seen, rest),
+        if (size >= @chunk_weight or turn?) and MapSet.disjoint?(seen, rest),
           do: {[Enum.reverse(cur) | chunks], [], 0, MapSet.new()},
           else: {chunks, cur, size, seen}
       end)
@@ -1621,10 +1628,12 @@ defmodule RuBEAM.Compiler do
   defp locals_in(l, f, acc) when is_list(l), do: Enum.reduce(l, acc, &locals_in(&1, f, &2))
   defp locals_in(_, _f, acc), do: acc
 
-  defp main_module(stmts, ctx) do
+  # The top-level code, cut into functions (chunks), and in a big program into
+  # modules ({:top, n}): as one, Campfire's took minutes to compile, on one core,
+  # after any change. A file's code is always in the same module, so most are as
+  # they were.
+  defp top_level(stmts, ctx) do
     ctx = %{ctx | module: ctx.main, kind: :main}
-    top_defs = Enum.flat_map(ctx.top, fn {m, d} -> method_defs(d, fname(m), ctx) end)
-
     run_stmts = Enum.reject(stmts, &(&1["type"] == "def_node" and &1["receiver"] == nil))
     run_stmts = drop_first_class_defs(run_stmts, MapSet.new())
     types = Types.infer(run_stmts, %{}, ctx.rets)
@@ -1633,7 +1642,7 @@ defmodule RuBEAM.Compiler do
     # (once per statement — never inside loops or methods) for error reports.
     # (class definition marks only for classes under a program class: no others
     # show up in a program class's subclasses or have its inherited hooks)
-    run_stmts =
+    marked =
       Enum.flat_map(run_stmts, fn
         # (with its line: an inherited hook may ask where the class is defined,
         # Rails::Engine.inherited by caller_locations)
@@ -1642,12 +1651,12 @@ defmodule RuBEAM.Compiler do
 
           cond do
             sup == nil or not Map.has_key?(ctx.classes, sup) -> []
-            is_integer(st["line"]) -> [%{"type" => "__q__", "q" => quote(do: Process.put(:rubeam_line, unquote(st["line"])))}, st]
+            is_integer(st["line"]) -> [%{"type" => "__q__", "line" => st["line"], "q" => quote(do: Process.put(:rubeam_line, unquote(st["line"])))}, st]
             true -> [st]
           end
 
         st ->
-          [%{"type" => "__q__", "q" => quote(do: Process.put(:rubeam_line, unquote(st["line"])))}, st]
+          [%{"type" => "__q__", "line" => st["line"], "q" => quote(do: Process.put(:rubeam_line, unquote(st["line"])))}, st]
       end)
 
     # Constant initializers run when first read if that comes before their
@@ -1658,40 +1667,112 @@ defmodule RuBEAM.Compiler do
 
     lazy =
       for %{"type" => "constant_write_node", "name" => c, "value" => v} = w <- run_stmts,
-          MapSet.member?(once, c), not reads_local?(v), not Map.has_key?(ctx.const_lits, c) do
-        q = const_init(v, w["__lex"], %{ctx | kind: :main, types: %{}})
-        Process.put({:rubeam_flag, {:lazy_const, c}}, true)
-        quote(do: RT.const_lazy(unquote(ctx.main), unquote(c), fn -> unquote(q) end))
-      end
+          MapSet.member?(once, c), not reads_local?(v), not Map.has_key?(ctx.const_lits, c),
+          do: w
+
+    n = marked |> weight(0) |> top_modules()
+    part = fn st -> if n == 1, do: :main, else: {:top, :erlang.phash2(top_file(st), n)} end
 
     # the top-level code as a chain of functions of a bounded size: the
     # BEAM's validator is superlinear in a function's size, and all of a
     # big program's top level as one function took minutes to compile
-    vars0 = ctx.vars
-
-    {chunk_defs, calls, _} =
-      run_stmts
-      |> run_chunks()
-      |> Enum.with_index()
-      |> Enum.reduce({[], [], %{ctx | types: types, vecs: Map.get(ctx.vec_sets, :main, MapSet.new())}}, fn {chunk, i}, {defs, calls, ctx} ->
-        # (each a function of its own: none of the last one's variables)
-        {q, ctx} = c_list(chunk, %{ctx | vars: vars0}, false)
-        f = :"run_#{i}"
-
-        d =
-          quote do
-            defp unquote(f)(rb_self) do
-              rb_blk = nil
-              _ = {rb_self, rb_blk}
-              unquote(q)
-              rb_self
-            end
-          end
-
-        {[d | defs], [quote(do: rb_self = unquote(f)(rb_self)) | calls], ctx}
+    {chunks, _} =
+      marked
+      |> run_chunks(n > 1)
+      |> Enum.map_reduce(%{}, fn chunk, counts ->
+        p = part.(hd(chunk))
+        i = Map.get(counts, p, 0)
+        {{p, :"run_#{i}", chunk}, Map.put(counts, p, i + 1)}
       end)
 
-    body = quote(do: (unquote_splicing(lazy); unquote_splicing(Enum.reverse(calls)); nil))
+    lazies =
+      for {p, ws} <- Enum.group_by(lazy, part), {ws, i} <- ws |> Enum.chunk_every(@lazy_chunk) |> Enum.with_index(), do: {p, :"lazy_#{i}", ws}
+
+    parts = Enum.group_by(chunks, &elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
+    lazy_parts = Enum.group_by(lazies, &elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
+
+    %{types: types, lazy: Enum.map(lazy, & &1["name"]), parts: parts, lazy_parts: lazy_parts,
+      order: Enum.map(lazies, &{elem(&1, 0), elem(&1, 1)}) ++ Enum.map(chunks, &{elem(&1, 0), elem(&1, 1)}),
+      items: (Map.keys(parts) ++ Map.keys(lazy_parts)) |> Enum.uniq() |> Enum.reject(&(&1 == :main)) |> Enum.sort()}
+  end
+
+  # (a power of two: a program that grows a little keeps its division)
+  defp top_modules(weight), do: Enum.find([1, 8, 16, 32], 64, &(weight <= &1 * @top_weight))
+
+  defp top_file(%{"line" => l}) when is_integer(l), do: l |> RuBEAM.Loader.decode_line() |> elem(0)
+  defp top_file(_), do: nil
+
+  defp top_mod(:main, main), do: main
+  defp top_mod({:top, n}, main), do: Module.concat(main, "Top__#{n}")
+
+  # the functions of one part of the top-level code
+  defp top_functions(item, top, ctx) do
+    ctx = %{ctx | module: ctx.main, kind: :main}
+    for c <- top.lazy, do: Process.put({:rubeam_flag, {:lazy_const, c}}, true)
+
+    lazies =
+      for {f, writes} <- Map.get(top.lazy_parts, item, []) do
+        thunks =
+          for %{"name" => c, "value" => v} = w <- writes do
+            q = const_init(v, w["__lex"], %{ctx | types: %{}})
+            quote(do: RT.const_lazy(unquote(ctx.main), unquote(c), fn -> unquote(q) end))
+          end
+
+        quote do
+          def unquote(f)(rb_self) do
+            rb_blk = nil
+            _ = {rb_self, rb_blk}
+            unquote_splicing(thunks)
+            rb_self
+          end
+        end
+      end
+
+    vars0 = ctx.vars
+
+    {defs, _} =
+      top.parts
+      |> Map.get(item, [])
+      |> Enum.map_reduce(%{ctx | types: top.types, vecs: Map.get(ctx.vec_sets, :main, MapSet.new())}, fn {f, chunk}, ctx ->
+        # (each a function of its own: none of the last one's variables)
+        {q, ctx} = c_list(chunk, %{ctx | vars: vars0}, false)
+
+        {quote do
+           def unquote(f)(rb_self) do
+             rb_blk = nil
+             _ = {rb_self, rb_blk}
+             unquote(q)
+             rb_self
+           end
+         end, ctx}
+      end)
+
+    lazies ++ defs
+  end
+
+  defp top_module(item, top, ctx) do
+    quote do
+      defmodule unquote(top_mod(item, ctx.main)) do
+        @moduledoc false
+        unquote(env_ref(ctx.main))
+        unquote_splicing(top_functions(item, top, ctx))
+      end
+    end
+  end
+
+  defp main_module(top, ctx) do
+    functions = top_functions(:main, top, ctx)
+    ctx = %{ctx | module: ctx.main, kind: :main}
+    top_defs = Enum.flat_map(ctx.top, fn {m, d} -> method_defs(d, fname(m), ctx) end)
+
+    calls =
+      for {item, f} <- top.order do
+        if item == :main,
+          do: quote(do: rb_self = unquote(f)(rb_self)),
+          else: quote(do: rb_self = unquote(top_mod(item, ctx.main)).unquote(f)(rb_self))
+      end
+
+    body = quote(do: (unquote_splicing(calls); nil))
 
     quote do
       defmodule unquote(ctx.main) do
@@ -1710,7 +1791,7 @@ defmodule RuBEAM.Compiler do
           unquote(body)
         end
 
-        unquote_splicing(Enum.reverse(chunk_defs))
+        unquote_splicing(functions)
         unquote_splicing(top_defs)
 
         unquote_splicing(
@@ -3855,8 +3936,11 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  defp node("module_node", _n, ctx),
-    do: {quote(do: RT.raise_error("NotImplementedError", "modules aren't supported; use classes or top-level methods")), ctx}
+  defp node("module_node", n, ctx) do
+    at = RuBEAM.Loader.location("line", n["line"])
+    msg = "module #{Namespaces.path_name(n["constant_path"]) || n["name"]} (#{at}): a module defined inside a block or method isn't supported; define it outside"
+    {quote(do: RT.raise_error("NotImplementedError", unquote(msg))), ctx}
+  end
 
   defp node("lambda_node", n, ctx), do: c_block(n, ctx, true)
 
@@ -6286,7 +6370,7 @@ defmodule RuBEAM.Compiler do
       end
 
     hidden? =
-      recv != nil and recv["type"] != "self_node" and is_list(aq) and Enum.all?(m.inout, &(&1 >= -length(aq))) and
+      recv != nil and recv["type"] != "self_node" and not is_map_key(recv, "__own") and is_list(aq) and Enum.all?(m.inout, &(&1 >= -length(aq))) and
         (hidden(ctx, name) != [] or is_map_key(ctx.hidden, {:s, name}))
 
     # (the block is named inside the call: see above)
