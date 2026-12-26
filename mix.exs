@@ -9,8 +9,10 @@ defmodule RuBEAM.MixProject do
       start_permanent: Mix.env() == :prod,
       # (no busy waiting: a scheduler with nothing to do sleeps at once, where it
       # would spin first in case work comes. A server with idle connections
-      # spent half its CPU on that: docs/performance.md. ERL_FLAGS can turn it back on)
-      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none"],
+      # spent half its CPU on that: docs/performance.md. ERL_FLAGS can turn it back on.
+      # +MMmcs 0: no freed memory segments kept for reuse; boot's large ones kept
+      # an idle server at 790 MB instead of 210, for no measurable speed)
+      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 0"],
       deps: deps()
     ]
   end
