@@ -4,8 +4,8 @@ defmodule RuBEAM.Views do
 
   Rails turns each template into Ruby source when it's first rendered (Erubi)
   and `module_eval`s it into a method of the view class. Here every `.erb` file
-  under the view directories (`--views DIR`, and `app/views` next to the main
-  file) is translated while the program is loaded, into a method of
+  under the view directories (`--views DIR`, `app/views` next to the main file,
+  and `app/views` of the gems the program loads from) is translated while the program is loaded, into a method of
   ActionView::Base compiled like any other; ActionView::Template uses it
   instead of compiling (shims/patches/action_view/template.after.rb).
 
@@ -34,6 +34,23 @@ defmodule RuBEAM.Views do
     given = Enum.map(Map.get(opts, :views, []), &Path.expand/1)
     auto = Path.join(Path.dirname(Path.expand(main_file)), "app/views")
     Enum.uniq(given ++ if(File.dir?(auto), do: [auto], else: []))
+  end
+
+  @doc """
+  `app/views` of the gems on the load path or in the Gemfile.lock (Rails' engines'
+  among them). Looked for when the program is compiled, not at each start: they
+  aren't part of the cache's key, so a template added to an installed gem isn't
+  seen until something else changes (an edited one is).
+  """
+  def gem_dirs(load_path) do
+    locked = for {_, _, lib} when lib != nil <- RuBEAM.Gemfile.libs(RuBEAM.Loader.gem_dirs()) || [], do: lib
+
+    for lib <- Enum.map(load_path, &Path.expand/1) ++ locked,
+        Path.basename(lib) == "lib",
+        dir = Path.join(Path.dirname(lib), "app/views"),
+        File.dir?(dir),
+        uniq: true,
+        do: dir
   end
 
   @doc "the templates under `dirs`: [{absolute path, virtual path}]"
@@ -68,15 +85,11 @@ defmodule RuBEAM.Views do
   def method_name(path), do: "__tpl_" <> (:crypto.hash(:sha256, path) |> Base.encode16(case: :lower) |> binary_part(0, 16))
 
   @doc "statements defining the templates' methods and their table (RuBEAM::Views::METHODS)"
-  def stmts(dirs) do
-    tpls = templates(dirs)
-
-    defs =
-      Enum.map(tpls, fn {path, virtual} ->
-        src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(File.read!(path)) <> "\nend\n"
-
-        src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> given_buffer() |> locals()
-      end)
+  def stmts(dirs, gem_dirs \\ []) do
+    own = Enum.map(templates(dirs), fn {path, virtual} -> {path, define(path, virtual, File.read!(path))} end)
+    gems = for {path, virtual} <- templates(gem_dirs -- dirs), d = library(path, virtual), do: {path, d}
+    tpls = own ++ gems
+    defs = Enum.map(tpls, &elem(&1, 1))
 
     table = Enum.map_join(tpls, ", ", fn {path, _} -> "#{inspect(path)} => :#{method_name(path)}" end)
 
@@ -97,6 +110,23 @@ defmodule RuBEAM.Views do
 
     [base | rest] = wrapper
     [put_in(base, ["body", "body"], [put_in(hd(base["body"]["body"]), ["body"], %{"type" => "statements_node", "line" => 1, "body" => defs})]) | rest]
+  end
+
+  defp define(path, virtual, erb) do
+    src = "def #{method_name(path)}(local_assigns, output_buffer, &_)\n@virtual_path = #{inspect(virtual)}\n" <> translate(erb) <> "\nend\n"
+
+    src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> given_buffer() |> locals()
+  end
+
+  # A gem's template, or nil for one left to be compiled when it's rendered: one
+  # that declares its locals, which isn't done here yet, or that doesn't parse. The
+  # program may never render it, so what the compiler can't do in it is an error
+  # only then ("__library": Compiler.method_defs).
+  defp library(path, virtual) do
+    erb = File.read!(path)
+    if not Regex.match?(~r/<%#\s*locals:/, erb), do: path |> define(virtual, erb) |> Map.put("__library", true)
+  rescue
+    _ in [RuntimeError, ArgumentError, MatchError, RuBEAM.Parser.SyntaxError] -> nil
   end
 
   defp body(%{"statements" => %{"body" => b}}), do: b
@@ -284,6 +314,16 @@ defmodule RuBEAM.Views do
   defp used_locals(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &used_locals/2)
   defp used_locals(l, acc) when is_list(l), do: Enum.reduce(l, acc, &used_locals/2)
   defp used_locals(_, acc), do: acc
+
+  # `defined?(kind)`: a local when it's given, else what the name is without one
+  defp locals_in(%{"type" => "defined_node", "value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = d), do: locals_in(%{d | "value" => inner})
+
+  defp locals_in(%{"type" => "defined_node", "value" => v} = d) do
+    case locals_in(v) do
+      %{"__view_local" => _} = local -> put_in(local, ["statements", "body"], [%{"type" => "string_node", "unescaped" => "local-variable", "line" => d["line"]}]) |> put_in(["subsequent", "statements", "body"], [d])
+      v -> %{d | "value" => v}
+    end
+  end
 
   defp locals_in(%{"type" => "call_node", "receiver" => nil, "arguments" => nil, "block" => nil, "name" => n} = c) do
     if Regex.match?(~r/\A[a-z_][A-Za-z0-9_]*\z/, n) and n not in @never_locals and not String.starts_with?(n, "__"),

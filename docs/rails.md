@@ -288,7 +288,8 @@ module into a class isn't supported yet, and dispatch to controllers is untested
 
 Rails compiles a template the first time it's rendered: Erubi turns it into Ruby source, and
 `module_eval` makes that a method of the view class. Here every `.erb` file under `app/views`
-(next to the main file or `config.ru`) and under each `--views DIR` is translated while the program
+(next to the main file or `config.ru`), under each `--views DIR` and under `app/views` of the gems on
+the load path or in the Gemfile.lock (engines' pages) is translated while the program
 loads, and becomes a method of `ActionView::Base` compiled with everything else.
 `ActionView::Template` runs that method instead of compiling (`lib/rubeam/views.ex`). The
 translation follows Erubi as Rails sets it up, so pages are byte for byte what CRuby renders.
@@ -324,8 +325,11 @@ A request that doesn't touch the session takes 204 µs, one that reads it (and t
 one that changes it 439 µs. CRuby with YJIT takes 78, 158 and 134 µs (load average 11).
 
 `test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
-and `<%==` as CRuby does. Not yet: URL helpers in views, strict locals (`<%# locals: %>`), template
-error line numbers, and templates added while the server runs. A template outside those
+and `<%==` as CRuby does. Not yet: URL helpers in views, template
+error line numbers, and templates added while the server runs. `test/rails/gem_views.rb` renders a
+gem's: what the compiler can't do in one is an error only when it's rendered, as in a gem's code. A
+gem's page with a collection of 10 went from 385-401 to 19,543-19,709 requests/s with 32 clients (two
+alternating runs, load average 11-19). A gem's template that declares its locals (`<%# locals: %>`), one outside those
 directories, or `render inline:`, is compiled at run time as Rails does (Erubi, then
 `module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`), once a run: the module is
 every process's, and the source's hash finds it (`RuBEAM.Cache`; before, each request compiled its

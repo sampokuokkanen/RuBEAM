@@ -1078,7 +1078,20 @@ defmodule RuBEAM.Builtins do
   # (builtin methods: `*`, as for C functions with optional arguments)
   defp method_params(r, n, env) do
     {c, key} = if match?({:class, _}, r), do: {elem(r, 1), :sparams}, else: {Values.class_of(r), :params}
-    Enum.find_value(Values.ancestors(c, env.program), [rest: nil], &(is_map_key(env.program.classes, &1) && Values.unz(Map.get(env.program.classes[&1], key))[n]))
+
+    Enum.find_value(Values.ancestors(c, env.program), [rest: nil], fn a ->
+      dyn_params(env.program.main, if(key == :sparams, do: RuBEAM.Runtime.singleton_key(a), else: a), n) ||
+        (is_map_key(env.program.classes, a) && Values.unz(Map.get(env.program.classes[a], key))[n])
+    end)
+  end
+
+  # (compiled from text at run time: its module has them)
+  defp dyn_params(main, c, n) do
+    with %{^n => {:fn, mod, fun, _}} <- RuBEAM.Runtime.dyn_table(main, c), {:module, _} <- Code.ensure_loaded(mod), true <- function_exported?(mod, :__rb_params, 0) do
+      mod.__rb_params()[fun]
+    else
+      _ -> nil
+    end
   end
 
   @floats [:infinity, :neg_infinity, {:nan}]

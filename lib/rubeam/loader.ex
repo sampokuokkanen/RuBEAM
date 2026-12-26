@@ -235,7 +235,7 @@ defmodule RuBEAM.Loader do
                   # end with the helpers: here, required from template.rb, that reopening
                   # would load Base, whose :action_view hooks need LookupContext, which
                   # may be the file being loaded)
-                  [base | table] = RuBEAM.Views.stmts(Process.get(:rubeam_views, []))
+                  [base | table] = RuBEAM.Views.stmts(Process.get(:rubeam_views, []), RuBEAM.Views.gem_dirs(load_path))
                   Process.put(:rubeam_views_base, base)
                   expand_stmts(table, file, load_path, MapSet.put(seen, "rubeam/views")))
 

@@ -1,0 +1,8 @@
+[[:req, :local_assigns], [:req, :output_buffer], [:keyreq, :size], [:key, :color], [:block, :_]]
+[[:req, :x], [:opt, :y], [:rest, :r], [:keyreq, :k], [:keyrest, :o], [:block, :blk]]
+[]
+-3
+0
+3
+[[:req, :e], [:keyreq, :f]]
+[3, "red"]
