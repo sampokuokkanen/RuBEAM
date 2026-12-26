@@ -57,7 +57,9 @@ of 2 s a cell. Apple M1 Pro, 2026-12-26, load average 9-21, the bench's own incl
 - **Plain pages:** with 32 connections Puma and Falcon answer 1.2-1.3 times as many requests for the
   list, and 1.3-1.5 times for one post. With one connection it's twice as many for the list and 4 for one
   post, which is slower there than the list; why isn't known yet.
-- **256 connections:** 1% of RuBEAM's `/posts` wait half a second. Puma dropped connections in every round
+- **256 connections:** 1% of RuBEAM's `/posts` wait half a second, but only when that load first arrives:
+  it opens about 100 more database connections at once. The same load again on the same server: 47-68 ms.
+  First arrival by pool size: 64-66 ms with 16 or 32 connections, 349 with 64, 527 with 128 (load average 15-25). Puma dropped connections in every round
   (1,400-2,200 socket errors), so its numbers there count only what it answered.
 - **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
 - **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
