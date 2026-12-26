@@ -39,26 +39,32 @@ been done so far is below, by subject. Each entry gives the times of its own day
 `zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.5 and Falcon 0.57
 (CRuby 4.0.10 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
 Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
-of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own included:
+of 2 s a cell. Apple M1 Pro, 2026-12-26, load average 9-21, the bench's own included:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 1,415 | 3,337 | 3,022 |
-| `/posts`, 32 connections | 8,816 (7 ms) | 12,492 (24 ms) | 13,298 (7 ms) |
-| `/posts`, 256 connections | 6,645 (107 ms) | 12,459 (86 ms) | 13,786 (52 ms) |
-| `/posts/3`, 32 connections | 10,512 (6 ms) | 14,697 (21 ms) | 16,134 (5 ms) |
-| 50 ms of waiting, 256 connections | 4,750 (53 ms) | 393 (1.9 s) | 4,701 (56 ms) |
-| `/posts`, 32, while 2 others compute | 7,098 (10 ms) | 9,600 (84 ms) | 10,142 (8 ms) |
-| `/posts`, 32, while 8 others compute | 4,921 (17 ms) | 1,701 (124 ms) | 127 (535 ms) |
-| memory after the load | 649 MB | 775 MB | 850 MB |
+| `/posts`, 1 connection | 1,642 | 3,236 | 2,862 |
+| `/posts`, 32 connections | 9,988 (6 ms) | 11,721 (26 ms) | 12,634 (6 ms) |
+| `/posts`, 256 connections | 6,879 (554 ms) | 8,933 (201 ms) | 12,950 (128 ms) |
+| `/posts/3`, 1 connection | 1,019 | 4,453 | 4,236 |
+| `/posts/3`, 32 connections | 10,430 (6 ms) | 14,001 (23 ms) | 15,699 (5 ms) |
+| `/posts/3`, 256 connections | 11,471 (40 ms) | 10,149 (180 ms) | 16,668 (83 ms) |
+| 50 ms of waiting, 256 connections | 4,385 (204 ms) | 397 (1.8 s) | 4,655 (80 ms) |
+| `/posts`, 32, while 2 others compute | 8,366 (8 ms) | 9,277 (87 ms) | 9,181 (16 ms) |
+| `/posts`, 32, while 8 others compute | 5,751 (17 ms) | 1,528 (283 ms) | 132-3,228 (191 ms) |
+| memory after the load | 326 MB | 764 MB | 862 MB |
 
-- **Plain pages:** Puma and Falcon answer 1.4-1.5 times as many requests with 32 connections, and
-  about twice as many with 1 or 256.
+- **Plain pages:** with 32 connections Puma and Falcon answer 1.2-1.3 times as many requests for the
+  list, and 1.3-1.5 times for one post. With one connection it's twice as many for the list and 4 for one
+  post, which is slower there than the list; why isn't known yet.
+- **256 connections:** 1% of RuBEAM's `/posts` wait half a second. Puma dropped connections in every round
+  (1,400-2,200 socket errors), so its numbers there count only what it answered.
 - **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
 - **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
-  so 8 computing requests can hold all 8 of its processes; with 2 it does well. The computing is
+  so 8 computing requests can hold all 8 of its processes (132 requests/s in one round, about 3,000
+  in the other two); with 2 it does well. The computing is
   200 ms by the clock, so RuBEAM's requests compute less in that time than the others' do.
-- **Database connections:** the table is from before the change below, with a pool of 16.
+- **Database connections:** 16 a core for RuBEAM (see "Waiting for a connection" below), 5 a process for the others.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
 escript turns that off (`+sbwt none` and its two siblings, `emu_args` in `mix.exs`): a server with 5,000
