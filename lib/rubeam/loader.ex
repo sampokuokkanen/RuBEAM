@@ -459,7 +459,7 @@ defmodule RuBEAM.Loader do
   # uses (`include AutosaveAssociation` in class Base, whose `included` block
   # reads Builder::Association.extensions): Ruby loads those lazily the moment
   # they're used, so they go right before the file, ahead of everything else
-  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced \\ [])
+  defp autoload_fix(stmts, decls, ends, file, load_path, seen, mentioned, forced)
 
   # what a file uses, looked at again after loading some of it: `A::B::C` is
   # found once the file of A has declared where B::C is

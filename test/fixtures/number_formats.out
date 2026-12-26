@@ -1,0 +1,69 @@
+%f "Inf"
+%f "-Inf"
+%f "NaN"
+%.2f "Inf"
+%.2f "-Inf"
+%.2f "NaN"
+%8.1f| "     Inf|"
+%8.1f| "    -Inf|"
+%8.1f| "     NaN|"
+%-8f| "Inf     |"
+%-8f| "-Inf    |"
+%-8f| "NaN     |"
+%+f "+Inf"
+%+f "-Inf"
+%+f "+NaN"
+%08f "     Inf"
+%08f "    -Inf"
+%08f "     NaN"
+%e "Inf"
+%e "-Inf"
+%e "NaN"
+%g "Inf"
+%g "-Inf"
+%g "NaN"
+%10g| "       Inf|"
+%10g| "      -Inf|"
+%10g| "       NaN|"
+% f " Inf"
+% f "-Inf"
+% f " NaN"
+%d FloatDomainError: Infinity
+%d FloatDomainError: -Infinity
+%d FloatDomainError: NaN
+%s "Infinity"
+%s "-Infinity"
+%s "NaN"
+%f TypeError: can't convert nil into Float
+%f ArgumentError: invalid value for Float(): "x"
+%f "1.500000"
+%f TypeError: can't convert Array into Float
+%f "2.000000"
+undefined method 'chr' for an instance of Float
+FloatDomainError: Infinity
+Infinity
+FloatDomainError: -Infinity
+-Infinity
+FloatDomainError: NaN
+NaN
+TypeError: can't convert Array into Integer
+TypeError: can't convert Array into Float
+TypeError: can't convert Hash into Integer
+TypeError: can't convert Hash into Float
+TypeError: can't convert nil into Integer
+TypeError: can't convert nil into Float
+TypeError: can't convert Symbol into Integer
+TypeError: can't convert Symbol into Float
+ArgumentError: invalid value for Integer(): "x"
+ArgumentError: invalid value for Float(): "x"
+TypeError: can't convert Class into Integer
+TypeError: can't convert Class into Float
+TypeError: can't convert true into Integer
+TypeError: can't convert true into Float
+1
+1.9
+TypeError: can't convert Range into Integer
+TypeError: can't convert Range into Float
+nil
+nil
+nil

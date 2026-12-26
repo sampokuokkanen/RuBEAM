@@ -1882,7 +1882,7 @@ defmodule RuBEAM.Compiler do
             # name changes its argument; `attributes = builder.build(attributes)`
             # here): the caller's object is the one passed, not the local's last value
             {p, _} when is_binary(p) -> if MapSet.member?(reassigned, p), do: in_var(p), else: v(p)
-            {p, _} -> p && v(p)
+            {nil, _} -> nil
           end
         end)
       end
@@ -2405,7 +2405,6 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  defp block([]), do: nil
   defp block([x]), do: x
   defp block(list), do: {:__block__, [], list}
 
@@ -3812,40 +3811,6 @@ defmodule RuBEAM.Compiler do
   defp node("until_node", n, ctx), do: c_while(n, ctx, true)
   defp node("for_node", n, ctx), do: c_for(n, ctx)
 
-  # `when (t = next_token) && …`, `when @s.skip(/x/)`: a condition that changes
-  # variables, which the later conditions and the bodies see. As `if`/`elsif`.
-  defp case_as_if(%{"conditions" => whens} = n) do
-    conds = Enum.flat_map(whens, &(&1["conditions"] || []))
-
-    if MapSet.size(assigned(conds)) > 0 and Enum.all?(conds, &(&1["type"] != "splat_node")) do
-      l = n["line"]
-      subj = "__case_#{RuBEAM.Fresh.id()}"
-
-      test = fn c ->
-        if n["predicate"],
-          do: %{"type" => "call_node", "receiver" => c, "name" => "===", "block" => nil, "line" => c["line"],
-                "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "local_variable_read_node", "name" => subj, "line" => l}]}},
-          else: c
-      end
-
-      chain =
-        Enum.reduce(Enum.reverse(whens), n["else_clause"], fn w, rest ->
-          [c | cs] = Enum.map(w["conditions"], test)
-          pred = Enum.reduce(cs, c, &%{"type" => "or_node", "left" => &2, "right" => &1, "line" => w["line"]})
-          %{"type" => "if_node", "predicate" => pred, "statements" => w["statements"], "subsequent" => rest, "line" => w["line"]}
-        end)
-
-      if n["predicate"] do
-        stmts = [%{"type" => "local_variable_write_node", "name" => subj, "value" => n["predicate"], "line" => l}, chain]
-        %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
-      else
-        chain
-      end
-    end
-  end
-
-  defp case_as_if(_), do: nil
-
   # `a && (x = …)` / `a || b.mutate!`: the right side rebinds variables, so it
   # compiles as the equivalent `if`, which threads them through both branches
   defp node(t, n, ctx) when t in ["and_node", "or_node"] and is_map_key(n, "right") and not is_map_key(n, "__plain") do
@@ -4065,32 +4030,6 @@ defmodule RuBEAM.Compiler do
     {quote(do: RT.respond_to(env(), unquote(sq), unquote(name), unquote(Macro.escape(core_answers(ctx, name))))), ctx}
   end
 
-  # What a core value of each class answers to respond_to?(name), decided here:
-  # the core's method tables and the program's own reopenings of the class
-  # (Interpreter.responds?, as the runtime would find them). :ask where the
-  # program gives the class its own respond_to? or respond_to_missing?. The
-  # runtime uses these unless a method was defined in, or a module included
-  # into, a core class at run time (RT.core_changed?).
-  @core_shapes ~w(String Array Hash Integer Float Symbol NilClass TrueClass FalseClass)
-  defp core_answers(ctx, name) do
-    Map.new(@core_shapes, fn k ->
-      own = fn m -> match?({_, _}, find_method(ctx, k, m)) end
-
-      answer =
-        cond do
-          own.("respond_to?") or own.("respond_to_missing?") -> :ask
-          name in RuBEAM.Interpreter.every_value() -> true
-          true ->
-            case find_method(ctx, k, name) do
-              {_, _} -> elem(visibility(chain(ctx, k), :methods, :vis, name), 0) == :public
-              nil -> RuBEAM.MethodTables.responds?(k, name) == true
-            end
-        end
-
-      {k, answer}
-    end)
-  end
-
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
   # temporaries in order: Elixir doesn't share bindings between sibling args.
   # One that changes self is too when the call is on self (`via(name)`, where
@@ -4235,22 +4174,6 @@ defmodule RuBEAM.Compiler do
     if MapSet.size(assigned(args)) > 0,
       do: safe_call(n, r, ctx),
       else: node("call_node", Map.put(n, "__sn", true), ctx)
-  end
-
-  defp safe_call(n, r, ctx) do
-    l = n["line"]
-    t = "__sn#{RuBEAM.Fresh.id()}"
-    rd = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
-    stmts = fn b -> %{"type" => "statements_node", "body" => b, "line" => l} end
-
-    test = %{"type" => "call_node", "name" => "!=", "receiver" => rd, "block" => nil, "line" => l,
-             "arguments" => %{"type" => "arguments_node", "arguments" => [%{"type" => "nil_node", "line" => l}], "line" => l}}
-
-    c(%{"type" => "parentheses_node", "line" => l, "body" => stmts.([
-        %{"type" => "local_variable_write_node", "name" => t, "value" => r, "line" => l},
-        %{"type" => "if_node", "line" => l, "predicate" => test, "subsequent" => nil,
-          "statements" => stmts.([n |> Map.delete("safe_navigation") |> Map.put("__recv", rd)])}
-      ])}, ctx)
   end
 
   defp node("call_node", %{"name" => name} = n, ctx)
@@ -4563,6 +4486,82 @@ defmodule RuBEAM.Compiler do
     do: hold_receiver(n, ctx, false, &c_call_or_write/2)
 
   defp node(t, n, _ctx), do: unsupported(n, "#{t}")
+
+  # `when (t = next_token) && …`, `when @s.skip(/x/)`: a condition that changes
+  # variables, which the later conditions and the bodies see. As `if`/`elsif`.
+  defp case_as_if(%{"conditions" => whens} = n) do
+    conds = Enum.flat_map(whens, &(&1["conditions"] || []))
+
+    if MapSet.size(assigned(conds)) > 0 and Enum.all?(conds, &(&1["type"] != "splat_node")) do
+      l = n["line"]
+      subj = "__case_#{RuBEAM.Fresh.id()}"
+
+      test = fn c ->
+        if n["predicate"],
+          do: %{"type" => "call_node", "receiver" => c, "name" => "===", "block" => nil, "line" => c["line"],
+                "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "local_variable_read_node", "name" => subj, "line" => l}]}},
+          else: c
+      end
+
+      chain =
+        Enum.reduce(Enum.reverse(whens), n["else_clause"], fn w, rest ->
+          [c | cs] = Enum.map(w["conditions"], test)
+          pred = Enum.reduce(cs, c, &%{"type" => "or_node", "left" => &2, "right" => &1, "line" => w["line"]})
+          %{"type" => "if_node", "predicate" => pred, "statements" => w["statements"], "subsequent" => rest, "line" => w["line"]}
+        end)
+
+      if n["predicate"] do
+        stmts = [%{"type" => "local_variable_write_node", "name" => subj, "value" => n["predicate"], "line" => l}, chain]
+        %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
+      else
+        chain
+      end
+    end
+  end
+
+  defp case_as_if(_), do: nil
+
+  # What a core value of each class answers to respond_to?(name), decided here:
+  # the core's method tables and the program's own reopenings of the class
+  # (Interpreter.responds?, as the runtime would find them). :ask where the
+  # program gives the class its own respond_to? or respond_to_missing?. The
+  # runtime uses these unless a method was defined in, or a module included
+  # into, a core class at run time (RT.core_changed?).
+  @core_shapes ~w(String Array Hash Integer Float Symbol NilClass TrueClass FalseClass)
+  defp core_answers(ctx, name) do
+    Map.new(@core_shapes, fn k ->
+      own = fn m -> match?({_, _}, find_method(ctx, k, m)) end
+
+      answer =
+        cond do
+          own.("respond_to?") or own.("respond_to_missing?") -> :ask
+          name in RuBEAM.Interpreter.every_value() -> true
+          true ->
+            case find_method(ctx, k, name) do
+              {_, _} -> elem(visibility(chain(ctx, k), :methods, :vis, name), 0) == :public
+              nil -> RuBEAM.MethodTables.responds?(k, name) == true
+            end
+        end
+
+      {k, answer}
+    end)
+  end
+
+  defp safe_call(n, r, ctx) do
+    l = n["line"]
+    t = "__sn#{RuBEAM.Fresh.id()}"
+    rd = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
+    stmts = fn b -> %{"type" => "statements_node", "body" => b, "line" => l} end
+
+    test = %{"type" => "call_node", "name" => "!=", "receiver" => rd, "block" => nil, "line" => l,
+             "arguments" => %{"type" => "arguments_node", "arguments" => [%{"type" => "nil_node", "line" => l}], "line" => l}}
+
+    c(%{"type" => "parentheses_node", "line" => l, "body" => stmts.([
+        %{"type" => "local_variable_write_node", "name" => t, "value" => r, "line" => l},
+        %{"type" => "if_node", "line" => l, "predicate" => test, "subsequent" => nil,
+          "statements" => stmts.([n |> Map.delete("safe_navigation") |> Map.put("__recv", rd)])}
+      ])}, ctx)
+  end
 
   # --- constants -------------------------------------------------------------
   # Ruby's lexical lookup: innermost namespace first, then outwards, then top level.
@@ -7628,17 +7627,17 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  # the name's atom for RT.call/7, where the compiler knows the name: the runtime
-  # then skips turning it into one (~30 ns a call)
-  defp name_atom(name) when is_binary(name), do: String.to_atom(name)
-  defp name_atom(_), do: nil
-
   defp class_call(c, name, aq, kw, bq, ctx) do
     case find_method(ctx, c, name, :smethods) do
       {_, owner} -> target_call(owner.mod, sname(name), owner.smethods[name], [{:class, c}, aq, kw, bq])
       nil -> quote(do: RT.call(env(), {:class, unquote(c)}, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
     end
   end
+
+  # the name's atom for RT.call/7, where the compiler knows the name: the runtime
+  # then skips turning it into one (~30 ns a call)
+  defp name_atom(name) when is_binary(name), do: String.to_atom(name)
+  defp name_atom(_), do: nil
 
   defp class_new(c, init, aq, kw, bq, ctx) do
     if init && is_list(aq) && kw == nil && simple_def?(init) &&
@@ -7869,7 +7868,7 @@ defmodule RuBEAM.Compiler do
   # passes (core_read, core_blank) rewrite their calls by matching them as
   # emitted, and the receiver of most of them isn't a class.
   @value_classes ~w(Array Hash String Integer Float Symbol Range NilClass Proc Regexp)
-  defp class_targets(ctx, name, mut_ok \\ false, apart \\ []) do
+  defp class_targets(ctx, name, mut_ok, apart \\ []) do
     targets =
       if (not mut_ok and Map.has_key?(RuBEAM.Mutation.get(), name)) or
            Enum.any?(@value_classes, &RuBEAM.MethodTables.responds?(&1, name)),

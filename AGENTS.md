@@ -21,7 +21,7 @@ and the other pages record how each part works. The current goal is running Rail
 ```sh
 export PATH=$HOME/elixir/bin:$PATH
 mix escript.build                 # ./rubeam
-mix test                          # ~20 s
+mix test                          # ~20 s; CI fails on any warning of Elixir's compiler
 zsh test/rails/run.sh             # every Rails script vs CRuby's output, 4 at a time (JOBS=n); or: zsh test/rails/run.sh views_basic
 ```
 

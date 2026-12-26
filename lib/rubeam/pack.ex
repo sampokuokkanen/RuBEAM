@@ -126,7 +126,7 @@ defmodule RuBEAM.Pack do
       _ -> 45
     end
 
-    lines = for <<chunk::binary-size(per_line) <- s>>, do: Base.encode64(chunk) <> "\n"
+    lines = for <<chunk::binary-size(^per_line) <- s>>, do: Base.encode64(chunk) <> "\n"
     tail_len = rem(byte_size(s), per_line)
     tail = if tail_len > 0, do: Base.encode64(binary_part(s, byte_size(s) - tail_len, tail_len)) <> "\n", else: ""
     {IO.iodata_to_binary([lines, tail]), rest}
@@ -269,7 +269,7 @@ defmodule RuBEAM.Pack do
 
     Enum.map_reduce(1..n//1, s, fn _, s ->
       case s do
-        <<chunk::binary-size(size), rest::binary>> -> {int_val(chunk, bits, signed, e), rest}
+        <<chunk::binary-size(^size), rest::binary>> -> {int_val(chunk, bits, signed, e), rest}
         _ -> {nil, s}
       end
     end)
@@ -297,7 +297,7 @@ defmodule RuBEAM.Pack do
       n -> min(n, byte_size(s))
     end
 
-    <<now::binary-size(n), rest::binary>> = s
+    <<now::binary-size(^n), rest::binary>> = s
 
     v = case d do
       ?A -> String.trim_trailing(now, " ") |> String.trim_trailing(<<0>>)
@@ -326,10 +326,10 @@ defmodule RuBEAM.Pack do
   defp unpack1(?x, count, _e, s), do: (n = if(is_integer(count), do: count, else: 1); {[], binary_part(s, n, byte_size(s) - n)})
   defp unpack1(d, _c, _e, _s), do: RubyError.raise!("ArgumentError", "unknown unpack directive '#{<<d>>}'")
 
-  defp int_val(chunk, bits, true, :little), do: (<<v::little-signed-size(bits)>> = chunk; v)
-  defp int_val(chunk, bits, false, :little), do: (<<v::little-unsigned-size(bits)>> = chunk; v)
-  defp int_val(chunk, bits, true, :native), do: (<<v::native-signed-size(bits)>> = chunk; v)
-  defp int_val(chunk, bits, false, :native), do: (<<v::native-unsigned-size(bits)>> = chunk; v)
-  defp int_val(chunk, bits, true, _), do: (<<v::big-signed-size(bits)>> = chunk; v)
-  defp int_val(chunk, bits, false, _), do: (<<v::big-unsigned-size(bits)>> = chunk; v)
+  defp int_val(chunk, bits, true, :little), do: (<<v::little-signed-size(^bits)>> = chunk; v)
+  defp int_val(chunk, bits, false, :little), do: (<<v::little-unsigned-size(^bits)>> = chunk; v)
+  defp int_val(chunk, bits, true, :native), do: (<<v::native-signed-size(^bits)>> = chunk; v)
+  defp int_val(chunk, bits, false, :native), do: (<<v::native-unsigned-size(^bits)>> = chunk; v)
+  defp int_val(chunk, bits, true, _), do: (<<v::big-signed-size(^bits)>> = chunk; v)
+  defp int_val(chunk, bits, false, _), do: (<<v::big-unsigned-size(^bits)>> = chunk; v)
 end
