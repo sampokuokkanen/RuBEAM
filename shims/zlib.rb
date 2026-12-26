@@ -14,13 +14,27 @@ module Zlib
   ASCII = 1
   TEXT = 1
   UNKNOWN = 2
+  NO_FLUSH = 0
+  SYNC_FLUSH = 2
+  FULL_FLUSH = 3
+  FINISH = 4
+  MAX_WBITS = 15
+  DEF_MEM_LEVEL = 8
+  MAX_MEM_LEVEL = 9
+  DEFAULT_STRATEGY = 0
+  FILTERED = 1
+  HUFFMAN_ONLY = 2
+
+  STREAMS__ = "Zlib::Deflate and Zlib::Inflate objects (compressing piece by piece) aren't supported under RuBEAM yet: use Zlib.deflate and Zlib.inflate"
 
   class Deflate
     def self.deflate(data, level = DEFAULT_COMPRESSION) = __native__(:Zlib, :deflate, data.to_s, level)
+    def initialize(*) = raise(NotImplementedError, STREAMS__)
   end
 
   class Inflate
     def self.inflate(data) = __native__(:Zlib, :inflate, data.to_s)
+    def initialize(*) = raise(NotImplementedError, STREAMS__)
   end
 
   class GzipFile

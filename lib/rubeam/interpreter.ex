@@ -1244,7 +1244,27 @@ defmodule RuBEAM.Interpreter do
     "Errno::ENOTEMPTY" => "Directory not empty", "Errno::EADDRINUSE" => "Address already in use",
     "Errno::EPERM" => "Operation not permitted", "Errno::ENOSPC" => "No space left on device", "Errno::EINTR" => "Interrupted system call",
     "Errno::EHOSTUNREACH" => "No route to host", "Errno::ENETUNREACH" => "Network is unreachable",
-    "Errno::ENOTCONN" => "Socket is not connected", "Errno::ESPIPE" => "Illegal seek"
+    "Errno::ENOTCONN" => "Socket is not connected", "Errno::ESPIPE" => "Illegal seek",
+    "Errno::EADDRNOTAVAIL" => "Can't assign requested address",
+    "Errno::ECHILD" => "No child processes",
+    "Errno::EHOSTDOWN" => "Host is down",
+    "Errno::EINPROGRESS" => "Operation now in progress",
+    "Errno::EIO" => "Input/output error",
+    "Errno::EISCONN" => "Socket is already connected",
+    "Errno::ELOOP" => "Too many levels of symbolic links",
+    "Errno::ENAMETOOLONG" => "File name too long",
+    "Errno::ENETDOWN" => "Network is down",
+    "Errno::ENFILE" => "Too many open files in system",
+    "Errno::ENOBUFS" => "No buffer space available",
+    "Errno::ENOEXEC" => "Exec format error",
+    "Errno::ENOMEM" => "Cannot allocate memory",
+    "Errno::ENOSYS" => "Function not implemented",
+    "Errno::ENOTSUP" => "Operation not supported",
+    "Errno::EOPNOTSUPP" => "Operation not supported on socket",
+    "Errno::EPROTO" => "Protocol error",
+    "Errno::EROFS" => "Read-only file system",
+    "Errno::ESRCH" => "No such process",
+    "Errno::EXDEV" => "Cross-device link"
   }
 
   defp errno_text(nil, _program), do: nil

@@ -684,8 +684,8 @@ defmodule RuBEAM.Runtime do
     end
   end
 
-  def respond_to?(env, r, name, _private?) do
-    I.user_method(r, name, env.program, false) != nil or Builtins.call(r, "respond_to?", [{:sym, name}], nil, env) == true
+  def respond_to?(env, r, name, private?) do
+    (private? and RuBEAM.MethodTables.kernel_private?(name)) or I.user_method(r, name, env.program, false) != nil or Builtins.call(r, "respond_to?", [{:sym, name}], nil, env) == true
   rescue
     _ -> false
   end

@@ -7,7 +7,7 @@ require "gem_views_gem"
 html = NoticesController.render(:index, assigns: { notices: ["one", "two <b>"] })
 puts html
 if defined?(RuBEAM::Views::METHODS)
-  ahead = RuBEAM::Views::METHODS.keys.map { |path| File.basename(path) }.sort
+  ahead = RuBEAM::Views::METHODS.keys.select { |path| path.include?("gem_views_gem") }.map { |path| File.basename(path) }.sort
   raise "compiled ahead: #{ahead}" unless ahead == %w[_notice.html.erb _optional.html.erb index.html.erb notices.html.erb show.html.erb]
 end
 

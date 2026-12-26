@@ -55,6 +55,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP needs client
   sockets (below). A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
 - bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
+- `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
+  one loaded later.
+- `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
+  raise. `rubyzip`, `jwt` and `web-push` load; reading and writing archives, and signing, don't work yet.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
   (`bag.color = "red"`): `bag.add(1)`, a name no class defines, isn't seen as a change. Define the method.
 - A `ruby2_keywords` method that changes `args` (`args.pop`, `args = …`) passes the keywords on as a Hash.

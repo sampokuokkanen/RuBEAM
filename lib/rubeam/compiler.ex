@@ -600,7 +600,8 @@ defmodule RuBEAM.Compiler do
   defp bangs(%{"type" => "call_node", "receiver" => nil, "name" => m} = n) do
     n = Map.new(n, fn {k, v} -> {k, bangs(v)} end)
 
-    if m != "exit!" and RuBEAM.Mutation.undefined_bang?(m),
+    # (and an exception's own `set_backtrace(cause.backtrace)`)
+    if m == "set_backtrace" or (m != "exit!" and RuBEAM.Mutation.undefined_bang?(m)),
       do: Map.put(n, "receiver", %{"type" => "self_node", "line" => n["line"]}),
       else: n
   end
@@ -4176,8 +4177,7 @@ defmodule RuBEAM.Compiler do
 
         known =
           name != nil and
-            (Map.has_key?(ctx.classes, name) or MapSet.member?(ctx.consts, name) or RuBEAM.Values.builtin?(name) or
-               Map.has_key?(RuBEAM.Values.globals(), name))
+            (Map.has_key?(ctx.classes, name) or MapSet.member?(ctx.consts, name) or RuBEAM.Values.core_const?(name))
 
         {if(known, do: "constant"), ctx}
 
@@ -4447,11 +4447,22 @@ defmodule RuBEAM.Compiler do
       pn ->
         known = &(Map.has_key?(ctx.classes, &1) or MapSet.member?(ctx.consts, &1))
         full = pn <> "::" <> n
-        if known.(full), do: full, else: ancestor_const(ctx.classes[pn], n, known, ctx) || full
+        if known.(full), do: full, else: ancestor_const(ctx.classes[pn], n, known, ctx) || outer_const(p, pn, n, known, ctx) || full
     end
   end
 
   defp const_path(_, _), do: nil
+
+  # `Net::HTTPBadResponse` in `module Sentry`, run before the file that makes a
+  # Sentry::Net loads: the outer Net's then. Every file is loaded here, so when
+  # the nearest one hasn't the constant, the next one out that has
+  defp outer_const(%{"type" => "constant_read_node", "name" => p}, nearest, n, known, ctx) do
+    Enum.find_value(Enum.map(ctx.lex, &(&1 <> "::" <> p)) ++ [p], fn outer ->
+      if outer != nearest and known.(outer) and known.(outer <> "::" <> n), do: outer <> "::" <> n
+    end)
+  end
+
+  defp outer_const(_, _, _, _, _), do: nil
 
   # Constants assigned once to a literal (`VALID = %w(+ - =).freeze`) and never
   # mutated are compiled as that literal: no runtime lookup.
@@ -7234,7 +7245,7 @@ defmodule RuBEAM.Compiler do
         call =
           case class_receiver(recv, ctx) do
             c when is_binary(c) ->
-              if c in hidden(ctx, {:s, name}),
+              if not is_map_key(recv, "__own") and c in hidden(ctx, {:s, name}),
                 do: quote(do: RT.hidden_call(env(), rb_self, unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))),
                 else: class_call(c, name, aq, kw, bq, ctx)
 

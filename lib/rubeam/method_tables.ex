@@ -97,4 +97,7 @@ defmodule RuBEAM.MethodTables do
             singleton_methods sleep spawn sprintf srand syscall system tap test then throw to_enum to_s trace_var trap
             untrace_var warn yield_self))
   def object?(m), do: MapSet.member?(@object, m)
+
+  # for `respond_to?(m, true)` and `defined?(m)`: without those the BEAM has no way to do
+  def kernel_private?(m), do: MapSet.member?(@object, m) and m not in ~w(fork syscall set_trace_func trace_var untrace_var)
 end

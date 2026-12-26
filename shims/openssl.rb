@@ -1,5 +1,5 @@
 # `require "openssl"` for RuBEAM: digests, HMAC and PBKDF2 on OTP's :crypto.
-# (Ciphers, keys and certificates aren't provided yet: Cipher is a stub.)
+# (Keys and certificates aren't supported yet: PKey's classes raise.)
 require "digest"
 
 module OpenSSL
@@ -200,5 +200,34 @@ module OpenSSL
 
   module KDF
     def self.pbkdf2_hmac(pass, salt:, iterations:, length:, hash:) = OpenSSL::PKCS5.pbkdf2_hmac(pass, salt, iterations, length, hash)
+  end
+
+  # The classes, which libraries name as they load (jwt's lists of key types).
+  # Keys themselves aren't supported yet.
+  module PKey
+    UNSUPPORTED__ = "OpenSSL keys (EC, RSA) aren't supported under RuBEAM yet"
+
+    class PKeyError < OpenSSLError; end
+    class ECError < PKeyError; end
+    class RSAError < PKeyError; end
+
+    def self.read(*) = raise(NotImplementedError, UNSUPPORTED__)
+
+    class PKey
+      def self.generate(*) = raise(NotImplementedError, UNSUPPORTED__)
+      def initialize(*) = raise(NotImplementedError, UNSUPPORTED__)
+    end
+
+    class RSA < PKey; end
+
+    class EC < PKey
+      class Group
+        def initialize(*) = raise(NotImplementedError, UNSUPPORTED__)
+      end
+
+      class Point
+        def initialize(*) = raise(NotImplementedError, UNSUPPORTED__)
+      end
+    end
   end
 end

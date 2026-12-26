@@ -381,6 +381,22 @@ defmodule RuBEAM.Desugar do
     run(%{c | "receiver" => %{"type" => "self_node", "line" => c["line"]}})
   end
 
+  # `require_relative "adapters/#{name}"` in a method, which the loader couldn't
+  # follow: relative to this file, which the runtime doesn't know
+  def run(%{"type" => "call_node", "receiver" => nil, "name" => "require_relative", "arguments" => %{"arguments" => [name]} = args} = c) do
+    c =
+      case RuBEAM.Loader.decode_line(c["line"]) do
+        {file, _} when is_binary(file) ->
+          dir = %{"type" => "string_node", "unescaped" => file |> Path.expand() |> Path.dirname(), "line" => c["line"]}
+          %{c | "arguments" => %{args | "arguments" => [name, dir]}}
+
+        _ ->
+          c
+      end
+
+    Map.new(c, fn {k, v} -> {k, run(v)} end)
+  end
+
   # `def attribute(name, default: (no_default = true))`: a default that
   # assigns other locals. The parameter defaults to a sentinel and the body
   # starts by evaluating the default when it was used, so those locals are in
@@ -484,7 +500,7 @@ defmodule RuBEAM.Desugar do
   # `::Kernel::raise …`, `Kernel.block_given?` (BasicObject classes like
   # Builder's): the plain Kernel call, so block_given? sees the method's block
   def run(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => t, "name" => "Kernel"} = r} = c)
-      when n in ~w(raise fail block_given? loop lambda proc format sprintf puts print p pp catch throw sleep rand Integer Float String Array Hash Rational) and
+      when n in ~w(raise fail warn exit abort at_exit srand block_given? loop lambda proc format sprintf puts print p pp catch throw sleep rand Integer Float String Array Hash Rational) and
              (t == "constant_read_node" or (t == "constant_path_node" and :erlang.map_get("parent", r) == nil)),
       do: run(%{c | "receiver" => nil})
 

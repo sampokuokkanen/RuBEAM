@@ -176,6 +176,26 @@ defmodule RuBEAM.Values do
     {"Errno::ENETUNREACH", "SystemCallError"},
     {"Errno::ENOTCONN", "SystemCallError"},
     {"Errno::ESPIPE", "SystemCallError"},
+    {"Errno::EADDRNOTAVAIL", "SystemCallError"},
+    {"Errno::ECHILD", "SystemCallError"},
+    {"Errno::EHOSTDOWN", "SystemCallError"},
+    {"Errno::EINPROGRESS", "SystemCallError"},
+    {"Errno::EIO", "SystemCallError"},
+    {"Errno::EISCONN", "SystemCallError"},
+    {"Errno::ELOOP", "SystemCallError"},
+    {"Errno::ENAMETOOLONG", "SystemCallError"},
+    {"Errno::ENETDOWN", "SystemCallError"},
+    {"Errno::ENFILE", "SystemCallError"},
+    {"Errno::ENOBUFS", "SystemCallError"},
+    {"Errno::ENOEXEC", "SystemCallError"},
+    {"Errno::ENOMEM", "SystemCallError"},
+    {"Errno::ENOSYS", "SystemCallError"},
+    {"Errno::ENOTSUP", "SystemCallError"},
+    {"Errno::EOPNOTSUPP", "SystemCallError"},
+    {"Errno::EPROTO", "SystemCallError"},
+    {"Errno::EROFS", "SystemCallError"},
+    {"Errno::ESRCH", "SystemCallError"},
+    {"Errno::EXDEV", "SystemCallError"},
     {"FrozenError", "RuntimeError"},
     {"Math::DomainError", "ArgumentError"},
     {"EncodingError", "StandardError"},
@@ -213,6 +233,10 @@ defmodule RuBEAM.Values do
   def base_classes,
     do: Map.new(@hierarchy, fn {n, s} -> {n, %Klass{name: n, superclass: s, includes: Map.get(@core_includes, n, [])}} end)
   def builtin?(name), do: List.keymember?(@hierarchy, name, 0)
+
+  # (these are the compiler's, not classes with a place in the hierarchy)
+  @doc "for `defined?(X)`: a constant every program has"
+  def core_const?(name), do: builtin?(name) or Map.has_key?(globals(), name) or name in ~w(ENV Errno Kernel Struct Data)
 
   @doc "Read-only globals: the standard streams and separators"
   def special_global("$stdout"), do: {:io, :stdio}

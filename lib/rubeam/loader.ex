@@ -209,7 +209,23 @@ defmodule RuBEAM.Loader do
 
   defp glob_pattern(_, _), do: :error
 
+  # `require_relative "stores/#{BACKENDS.fetch(RUBY_ENGINE, "mutex")}"`: which file isn't
+  # known when compiling, but when the directory has one, it's that or a LoadError
+  defp only_file(%{"type" => "call_node", "receiver" => nil, "name" => "require_relative", "block" => nil,
+                   "arguments" => %{"arguments" => [%{"type" => "interpolated_string_node", "line" => l, "parts" => [%{"type" => "string_node", "unescaped" => prefix}, _]}]} = args} = st, file) do
+    with true <- String.ends_with?(prefix, "/"),
+         [one] <- Path.wildcard(Path.join(Path.expand(prefix, Path.dirname(file)), "*.rb")) do
+      %{st | "arguments" => %{args | "arguments" => [%{"type" => "string_node", "unescaped" => prefix <> Path.basename(one, ".rb"), "line" => l}]}}
+    else
+      _ -> st
+    end
+  end
+
+  defp only_file(st, _), do: st
+
   defp expand_one(st, file, load_path, seen) do
+      st = only_file(st, file)
+
       case required(st) do
         nil ->
           # requires nested in module bodies, conditionals or methods load first
@@ -301,7 +317,7 @@ defmodule RuBEAM.Loader do
         case file_return(st) do
           :always -> {loaded, seen}
           {type, pred} ->
-            case static_version_test(pred) || static_defined_test(pred) do
+            case decided(pred) do
               nil -> raise Error, message: "#{path}:#{elem(decode_line(st["line"]), 1)}: `return` at the top of a file: whether it returns must be known when compiling (`defined?(X)`, RUBY_VERSION)"
               v when v == (type == "if_node") -> {loaded, seen}
               _ -> (fn {more, seen} -> {loaded ++ more, seen} end).(expand_file(rest, path, load_path, seen))
@@ -372,6 +388,9 @@ defmodule RuBEAM.Loader do
     is_map_key(files(), "shim:" <> base) or
       (not String.starts_with?(name, ".") and Enum.any?(Map.values(files()), &(is_binary(&1) and String.ends_with?(&1, suffix))))
   end
+
+  @doc "Is the file at this path one of the program's?"
+  def loaded_path?(path), do: is_map_key(files(), with_ext(path))
 
   @doc "The gem file a file of decode_line names (a patch's appended code has its own name)"
   def gem_file(file), do: String.replace_suffix(file, @patch_suffix, "")
@@ -1321,7 +1340,7 @@ defmodule RuBEAM.Loader do
 
   # `require "x" if RUBY_VERSION < "3.5"`: decided now (RuBEAM is Ruby 4.0)
   defp strip_requires(%{"type" => t, "predicate" => pred} = n, acc) when t in ["if_node", "unless_node"] do
-    case static_version_test(pred) || static_defined_test(pred) do
+    case decided(pred) do
       # a condition decided at run time (`if Loofah.html5_support?`): its
       # requires stay where they are, unloaded (a no-op at run time), as before
       nil ->
@@ -1571,6 +1590,9 @@ defmodule RuBEAM.Loader do
   defp defined_names(%{"type" => "constant_write_node", "name" => c}, outer, acc), do: MapSet.put(acc, if(outer == "", do: c, else: outer <> "::" <> c))
   defp defined_names(_, _, acc), do: acc
 
+  # true or false, or nil: only known at run time
+  defp decided(pred), do: with(nil <- static_version_test(pred), do: static_defined_test(pred))
+
   defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => "RUBY_VERSION"},
                              "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
        when op in ~w(< <= > >= == !=) do
@@ -1585,6 +1607,12 @@ defmodule RuBEAM.Loader do
       "!=" -> ours != v
     end
   end
+
+  # `if RUBY_PLATFORM == "java"`, `if RUBY_ENGINE == "jruby"`
+  defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{"type" => "constant_read_node", "name" => c},
+                             "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}})
+       when op in ["==", "!="] and c in ["RUBY_PLATFORM", "RUBY_ENGINE"],
+       do: (RuBEAM.Values.globals()[c] == v) == (op == "==")
 
   defp static_version_test(_), do: nil
 
@@ -1606,7 +1634,7 @@ defmodule RuBEAM.Loader do
 
       name ->
         known = Process.get(:rubeam_loaded_consts, MapSet.new())
-        RuBEAM.Values.builtin?(name) or Map.has_key?(RuBEAM.Values.globals(), name) or MapSet.member?(known, name)
+        RuBEAM.Values.core_const?(name) or MapSet.member?(known, name)
     end
   end
 

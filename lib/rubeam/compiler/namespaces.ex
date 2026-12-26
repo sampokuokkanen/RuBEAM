@@ -111,7 +111,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     qualified = String.contains?(name, "::")
 
     name != "" and
-      (RuBEAM.Values.builtin?(name) or Map.has_key?(RuBEAM.Values.globals(), name) or MapSet.member?(known, name) or
+      (RuBEAM.Values.core_const?(name) or MapSet.member?(known, name) or
          (not qualified and MapSet.member?(known, name)) or
          (qualified and not rooted and Enum.any?(known, &String.ends_with?(&1, "::" <> name))))
   end
@@ -200,11 +200,21 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp static_defined(_), do: nil
 
+  # `defined?(::Enumerator)`: a core constant, there whatever the program defines
+  defp core_test?(%{"value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}}), do: core_test?(%{"value" => inner})
+
+  defp core_test?(%{"value" => %{"type" => t} = v}) when t in ["constant_read_node", "constant_path_node"] do
+    name = String.trim_leading((t == "constant_read_node" && v["name"]) || path_name(v) || "", "::")
+    RuBEAM.Values.core_const?(name)
+  end
+
+  defp core_test?(_), do: false
+
   defp defines_tested?(st, %{"type" => "defined_node", "value" => %{"type" => "parentheses_node", "body" => %{"body" => [inner]}}} = d),
     do: defines_tested?(st, %{d | "value" => inner})
 
-  defp defines_tested?(st, %{"type" => "defined_node", "value" => v}) do
-    tested = (v["type"] == "constant_read_node" && v["name"]) || path_name(v)
+  defp defines_tested?(st, %{"type" => "defined_node", "value" => v} = d) do
+    tested = if not core_test?(d), do: (v["type"] == "constant_read_node" && v["name"]) || path_name(v)
     last = tested && tested |> String.split("::") |> List.last()
 
     case st do
@@ -986,10 +996,25 @@ defmodule RuBEAM.Compiler.Namespaces do
     end
   end
 
-  defp top(%{"type" => "unless_node", "predicate" => %{"type" => "defined_node"}} = u, lex),
-    do: u["statements"] |> body_list() |> Enum.flat_map(&top(&1, lex))
+  # `puts x if defined?(Foo)` is asked when it runs. Definitions are there from the
+  # start, so which ones is decided now, as in a class body (static_branches);
+  # `unless` keeps its own when the program defines the constant: maybe right there
+  defp top(%{"type" => t, "predicate" => %{"type" => "defined_node"} = p} = n, lex) when t in ["if_node", "unless_node"] do
+    own = body_list(n["statements"])
+    others = else_stmts(n)
 
-  defp top(%{"type" => "if_node", "predicate" => %{"type" => "defined_node"}}, _lex), do: []
+    if Enum.any?(own ++ others, &(definition?(&1) or &1["type"] in ["class_node", "module_node", "constant_write_node", "if_node", "unless_node"])) do
+      own? =
+        case static_defined(p) do
+          true -> t == "if_node" or not core_test?(p)
+          _ -> t == "unless_node"
+        end
+
+      Enum.flat_map(if(own?, do: own, else: others), &top(&1, lex))
+    else
+      [n]
+    end
+  end
 
   defp top(%{"type" => "unless_node", "predicate" => %{"type" => "call_node", "name" => "respond_to?"}}, _lex), do: []
 
@@ -1281,7 +1306,8 @@ defmodule RuBEAM.Compiler.Namespaces do
               %{"type" => "def_node", "name" => n} <- b, do: n)
       )
 
-    self_ref = fn l -> %{"type" => "constant_read_node", "name" => full, "line" => l} end
+    # (__own: private ones too, `DEFAULT = new(…)` after `private_class_method :new`)
+    self_ref = fn l -> %{"type" => "constant_read_node", "name" => full, "line" => l, "__own" => true} end
 
     {inner, keep} =
       Enum.reduce(stmts, {[], []}, fn

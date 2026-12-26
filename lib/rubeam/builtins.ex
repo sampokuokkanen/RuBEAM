@@ -263,6 +263,17 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  # (the second argument is the requiring file's directory: Desugar)
+  defp k("require_relative", [name, dir], _, _) when is_binary(name) do
+    path = Path.expand(name, dir)
+
+    cond do
+      RuBEAM.Loader.loaded_path?(path) -> {:ok, false}
+      File.regular?(path) or File.regular?(path <> ".rb") -> k("require_relative", [name], nil, nil)
+      true -> err("LoadError", "cannot load such file -- #{path}")
+    end
+  end
+
   defp k(r, args, _, _) when r in ["require", "require_relative", "load"],
     do: err("NotImplementedError", "#{r} #{inspect(List.first(args))} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
 
@@ -1465,6 +1476,12 @@ defmodule RuBEAM.Builtins do
 
   defp dyn_entry(other), do: err("NotImplementedError", "method object #{inspect(other)}")
 
+  defp attr_entry(c, name, env) do
+    attr = String.trim_trailing(name, "=")
+    mod = I.find_in_chain(c, env.program, fn k -> if(List.keymember?(k.attrs, attr, 0), do: k.mod) end)
+    {:fn, mod, String.to_atom("rb_" <> name), is_map_key(mod.__mut__(), name)}
+  end
+
   # --- Class -------------------------------------------------------------
   # an anonymous module (`Module.new`): no name, and only methods defined at
   # run time (module_eval of source, define_method)
@@ -1598,6 +1615,8 @@ defmodule RuBEAM.Builtins do
 
     case I.user_method(%Obj{class: c}, o, env.program, true) do
       nil -> err("NameError", "undefined method '#{o}' for class '#{c}'")
+      # (of an attr_accessor: the class's module has a function for it)
+      {kind, _} when kind in [:reader, :writer] -> RuBEAM.Runtime.put_dyn(env.program.main, c, RuBEAM.Runtime.method_name(new, env), attr_entry(c, o, env))
       m -> RuBEAM.Runtime.put_dyn(env.program.main, c, RuBEAM.Runtime.method_name(new, env), dyn_entry(m))
     end
   end
@@ -3796,7 +3815,7 @@ defmodule RuBEAM.Builtins do
     {found, missing?} =
       RuBEAM.MethodCache.method(program, {:responds, Values.class_of(r), m, priv}, m, fn ->
         {(I.responds?(r, m, env) and (priv or not I.private?(r, m, program))) or
-           (priv and I.user_method(r, m, program, true) != nil),
+           (priv and (RuBEAM.MethodTables.kernel_private?(m) or I.user_method(r, m, program, true) != nil)),
          I.user_method(r, "respond_to_missing?", program, false) != nil}
       end)
 
@@ -3806,13 +3825,13 @@ defmodule RuBEAM.Builtins do
 
   defp generic(%Obj{} = r, :respond_to?, _, [{:sym, m} | rest], _, env) do
     (I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))) or
-      (t?(List.first(rest)) and I.user_method(r, m, env.program, true) != nil) or
+      (t?(List.first(rest)) and (RuBEAM.MethodTables.kernel_private?(m) or I.user_method(r, m, env.program, true) != nil)) or
       (I.user_method(r, "respond_to_missing?", env.program, false) != nil and
          t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
   end
 
   defp generic(r, :respond_to?, _, [{:sym, m} | rest], _, env),
-    do: I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))
+    do: if(t?(List.first(rest)), do: I.responds?(r, m, env) or RuBEAM.MethodTables.kernel_private?(m), else: I.responds?(r, m, env) and not I.private?(r, m, env.program))
   # enum_for(:each_pair, …): what the method yields, collected (so it must end)
   defp generic(r, n__m, _n, args, _, env) when n__m in [:enum_for, :to_enum] do
     {m, rest} = case args do
