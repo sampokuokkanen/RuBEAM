@@ -17,6 +17,14 @@ module OpenSSL
 
   class OpenSSLError < StandardError; end
 
+  # What libraries name when they rescue and configure; there are no TLS sockets yet
+  module SSL
+    VERIFY_NONE = 0
+    VERIFY_PEER = 1
+
+    class SSLError < OpenSSLError; end
+  end
+
   class Digest
     def self.algo = @algo || raise(OpenSSLError, "abstract digest")
     def self.digest(name_or_data, data = nil) = data.nil? ? __native__(:Digest, :digest, algo, name_or_data.to_s) : __native__(:Digest, :digest, name_or_data, data.to_s)

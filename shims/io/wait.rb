@@ -1,2 +1,2 @@
-# `require "io/wait"`: IO has no readiness methods here (wait_readable and the
-# like raise NoMethodError), as sockets aren't supported from Ruby.
+# `require "io/wait"`: sockets have wait_readable and the like (shims/socket.rb);
+# files are always ready, and don't.

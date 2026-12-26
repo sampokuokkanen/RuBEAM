@@ -52,8 +52,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   arguments returned (`header[:x].parameters["a"] = 1`) is lost, without an error. Put the first part in a
   variable: `field = header[:x]; field.parameters["a"] = 1`.
 - The `mail` gem (2.9.1) builds, parses and delivers (`:test`) messages as in CRuby
-  (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP needs client
-  sockets (below). A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
+  (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP is
+  untested. A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
 - bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
   one loaded later.
@@ -70,7 +70,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `Warning`: the categories work, and a program can replace `Warning.warn` (in a reopening, not with
   `def Warning.warn` at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't
   reported. The categories are the process's: set them while the program starts, not in a request.
-- Ruby code has no client sockets, so no Redis client. `require "io/wait"` and `"fcntl"` load; the methods aren't there.
+- `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).
+  UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
+  closing stays open until it ends: no garbage collector closes it.
+- A `Queue` is a value: a thread can't push to one made outside it (it raises).
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
 - `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what

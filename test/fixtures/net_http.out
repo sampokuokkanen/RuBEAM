@@ -1,0 +1,37 @@
+"GET /a?b=1  "
+"200"
+Net::HTTPOK
+"1"
+"text/plain"
+"GET /x  "
+"POST /p yes héllo"
+"GET /1  "
+"hello world"
+"302"
+100010
+"POST /form  a=1+2&b=%C3%A9"
+true
+"until the end"
+"hello world"
+Net::ReadTimeout
+Failed to open TCP connection to 127.0.0.1:1 (Connection refused - connect(2) for "127.0.0.1" port 1)
+nil
+"http://p:1"
+nil
+nil
+"http://p:1"
+nil
+"http://p:1"
+nil
+nil
+nil
+"Ex.COM:8080"
+"http://Ex.COM:8080"
+"https://a.b"
+"http://us%20er:p%40w@ex.com:8080/"
+"us er"
+"p@w"
+true
+false
+true
+true

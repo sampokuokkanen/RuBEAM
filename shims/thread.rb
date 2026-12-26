@@ -68,10 +68,12 @@ end
 # A thread is a BEAM process (see RuBEAM.Native.Thread). What its block
 # changes stays there; its result is `value`.
 class Thread
-  attr_accessor :name, :report_on_exception, :priority
+  attr_accessor :name, :priority
+  attr_reader :report_on_exception
 
   def initialize(*args, &block)
     raise ThreadError, "must be called with a block" unless block
+    @report_on_exception = Thread.report_on_exception
     @pid = __native__(:Thread, :start, block, args)
   end
 
@@ -84,9 +86,14 @@ class Thread
   def self.abort_on_exception=(v)
     v
   end
-  def self.report_on_exception = false
+  def self.report_on_exception = __native__(:Thread, :report_default)
   def self.report_on_exception=(v)
-    v
+    __native__(:Thread, :report_default, v)
+  end
+
+  def report_on_exception=(v)
+    @report_on_exception = v
+    __native__(:Thread, :report_on, @pid, v)
   end
 
   def __at(pid)

@@ -1,0 +1,52 @@
+# net/http's reader keeps what it has read ahead in @rbuf. As a Holder: the
+# connection hands it to each response. Two methods differ from Ruby's:
+require "rubeam/holder"
+
+module Net
+  class BufferedIO
+    include RuBEAM::Holder
+
+    # with positions in bytes (`index` gives characters: strings here are UTF-8)
+    def readuntil(terminator, ignore_eof = false)
+      offset = @rbuf_offset
+      begin
+        until idx = @rbuf.byteindex(terminator, offset)
+          offset = [@rbuf.bytesize - terminator.bytesize + 1, @rbuf_offset].max
+          rbuf_fill
+          offset = @rbuf_offset if offset > @rbuf.bytesize
+        end
+        rbuf_consume(idx + terminator.bytesize - @rbuf_offset)
+      rescue EOFError
+        raise unless ignore_eof
+        rbuf_consume
+      end
+    end
+  end
+
+  class BufferedIO
+    private
+
+    # without giving read_nonblock the buffer under a second name (`tmp = @rbuf`)
+    def rbuf_fill
+      loop do
+        case data = @io.read_nonblock(BUFSIZE, exception: false)
+        when :wait_readable
+          @io.to_io.wait_readable(@read_timeout) || raise(Net::ReadTimeout.new(@io.to_io))
+        when :wait_writable
+          @io.to_io.wait_writable(@read_timeout) || raise(Net::ReadTimeout.new(@io.to_io))
+        when nil
+          raise EOFError, "end of file reached"
+        else
+          if @rbuf_empty
+            @rbuf = data
+            @rbuf_offset = 0
+            @rbuf_empty = false
+          else
+            @rbuf << data
+          end
+          return
+        end
+      end
+    end
+  end
+end

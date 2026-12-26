@@ -1,0 +1,51 @@
+refused: Errno::ECONNREFUSED: Connection refused - connect(2) for "127.0.0.1" port 1
+refused, Socket.tcp: Errno::ECONNREFUSED: Connection refused - connect(2) for 127.0.0.1:1
+Socket::ResolutionError
+"AF_INET"
+"127.0.0.1"
+true
+TCPSocket
+true
+true
+true
+:wait_readable
+read_nonblock: IO::EAGAINWaitReadable: Resource temporarily unavailable - read would block
+18
+true
+"hé"
+"hé"
+"llo\n"
+"world"
+"re"
+"st"
+nil
+true
+4
+3
+"abc\n"
+"1"
+10
+nil
+""
+nil
+true
+["last\n"]
+true
+readpartial: EOFError: end of file reached
+readline: EOFError: end of file reached
+read_nonblock at the end: EOFError: end of file reached
+nil
+false
+nil
+true
+nil
+write, closed: IOError: closed stream
+gets, closed: IOError: closed stream
+"ONE\n"
+"TWO\n"
+300001
+true
+Errno::ECONNREFUSED
+gets, timeout: IO::TimeoutError: Blocking operation timed out!
+"a line\n"
+0.1

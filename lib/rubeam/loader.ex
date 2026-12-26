@@ -1293,10 +1293,43 @@ defmodule RuBEAM.Loader do
   defp parse(src, path, opts) do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
-    if src =~ "$VERBOSE", do: Map.new(ast, fn {k, v} -> {k, without_verbose(v)} end), else: ast
+    ast = if src =~ "$VERBOSE", do: Map.new(ast, fn {k, v} -> {k, without_verbose(v)} end), else: ast
+    if src =~ "cache_store" or src =~ "lookup_store", do: cache_stores(ast), else: ast
   rescue
     e -> if System.get_env("RUBEAM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[unparsed] #{path}: #{Exception.message(e)}"); nil), else: reraise(e, __STACKTRACE__)
   end
+
+  # `config.cache_store = :redis_cache_store`, `lookup_store(:redis_cache_store, …)`: Rails
+  # requires the store's file by that name as it runs. Required here before the statement
+  # that names it. (Those that need no gem are loaded with Active Support, by its patch.)
+  defp cache_stores(%{"statements" => %{"body" => stmts} = b} = ast) do
+    stmts =
+      Enum.flat_map(stmts, fn st ->
+        for name <- st |> store_names() |> Enum.uniq(), name not in ~w(file_store memory_store null_store) do
+          l = st["line"]
+
+          %{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "line" => l,
+            "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+              %{"type" => "string_node", "unescaped" => "active_support/cache/#{name}", "line" => l}]}}
+        end ++ [st]
+      end)
+
+    %{ast | "statements" => %{b | "body" => stmts}}
+  end
+
+  defp cache_stores(ast), do: ast
+
+  defp store_names(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => [arg | _]}} = c) when n in ["cache_store=", "lookup_store"] do
+    case arg do
+      %{"type" => "symbol_node", "unescaped" => s} -> [s]
+      %{"type" => "array_node", "elements" => [%{"type" => "symbol_node", "unescaped" => s} | _]} -> [s]
+      _ -> c |> Map.values() |> store_names()
+    end
+  end
+
+  defp store_names(%{} = n), do: n |> Map.values() |> store_names()
+  defp store_names(l) when is_list(l), do: Enum.flat_map(l, &store_names/1)
+  defp store_names(_), do: []
 
   # the mail gem's `register_autoload :SMTP, "mail/…/smtp"`: an autoload, which it calls
   defp autoloads(%{"type" => "call_node", "receiver" => nil, "name" => "register_autoload",

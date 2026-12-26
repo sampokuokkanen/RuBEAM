@@ -1,0 +1,55 @@
+["cat", "cat"] true true
+["cat", "category"] false false
+["c{at,ub}s", "cats"] false false
+["c{at,ub}s", "cats", 16] true true
+["{a,b{c,d}}x", "bdx", 16] true true
+["c?t", "cat"] true true
+["c??t", "cat"] false false
+["c*", "cats"] true true
+["c/**/t", "c/a/b/t"] true true
+["c/**/t", "c/a/b/t", 2] true true
+["ca[a-z]", "cat"] true true
+["ca[^t]", "cat"] false false
+["ca[!t]", "cab"] true true
+["cat", "CAT"] false false
+["cat", "CAT", 8] true true
+["?", "/", 2] false false
+["*", "/", 2] false false
+["*", "a/b"] true true
+["*", "a/b", 2] false false
+["[/]", "/", 2] false false
+["\\?", "?"] true true
+["\\a", "a"] true true
+["\\a", "\\a", 1] true true
+["[\\?]", "?"] true true
+["*", ".profile"] false false
+["*", ".profile", 4] true true
+[".*", ".profile"] true true
+["*/*", "dave/.profile"] true true
+["*/*", "dave/.profile", 2] false false
+["*/*", "dave/.profile", 6] true true
+["**/*.rb", "main.rb"] false false
+["**/*.rb", "./main.rb"] false false
+["**/*.rb", "lib/song.rb"] true true
+["**.rb", "main.rb"] true true
+["**.rb", "./main.rb"] false false
+["**.rb", "lib/song.rb"] true true
+["*", "dave/.profile"] true true
+["**/foo", "a/b/c/foo", 2] true true
+["**/foo", "/a/b/c/foo", 2] true true
+["**/foo", "a/.b/c/foo", 2] false false
+["**/foo", "a/.b/c/foo", 6] true true
+["**/*", "c/.d", 2] false false
+["t:*", "t:t1"] true true
+["[]a]", "]"] false false
+["[a", "[a"] false false
+["a**b", "axxb"] true true
+["é?", "éà"] true true
+["", ""] true true
+["*", ""] true true
+["[a-]", "-"] true true
+["a/", "a/", 2] true true
+["*.{rb,ru}", "x.ru", 16] true true
+nil
+true
+#<ArgumentError: lost>

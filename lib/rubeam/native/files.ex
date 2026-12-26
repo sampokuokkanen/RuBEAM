@@ -119,6 +119,7 @@ defmodule RuBEAM.Native.Files do
   defp file_call("File", "basename", [p, suffix]), do: p |> basename() |> String.replace_suffix(suffix, "")
   defp file_call("File", "dirname", [p]), do: dirname(p)
   defp file_call("File", "extname", [p]), do: extname(p)
+  defp file_call("File", n, [pattern, p | flags]) when n in ["fnmatch", "fnmatch?"], do: RuBEAM.Native.Fnmatch.match?(pattern, p, List.first(flags) || 0)
   defp file_call("File", "split", [p]), do: [dirname(p), basename(p)]
   defp file_call("File", n, [p]) when n in ["expand_path", "absolute_path", "realpath"], do: expand(p, File.cwd!())
   defp file_call("File", n, [p, dir]) when n in ["expand_path", "absolute_path", "realpath"], do: expand(p, expand(dir || ".", File.cwd!()))
