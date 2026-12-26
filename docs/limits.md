@@ -48,6 +48,12 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   (`room.posts.where(…).total`). A block with parameters isn't supported.
 - An association added to a class that already has subclasses raises when it's used (`undefined method
   '__class_attr__reflections_owner'`). Declare it in the class's first body.
+- A change made by a class's own method (`[]=` of a Hash subclass, `add`) through a reader of what a call with
+  arguments returned (`header[:x].parameters["a"] = 1`) is lost, without an error. Put the first part in a
+  variable: `field = header[:x]; field.parameters["a"] = 1`.
+- The `mail` gem (2.9.1) builds, parses and delivers (`:test`) messages as in CRuby
+  (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP needs client
+  sockets (below). A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
 - bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
 - Ruby code has no client sockets, so no Redis client. `require "io/wait"` and `"fcntl"` load; the methods aren't there.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.

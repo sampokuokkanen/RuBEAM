@@ -1,0 +1,76 @@
+["b@example.com"]
+["c@example.com", "d@example.com"]
+["b@example.com", "c@example.com", "d@example.com"]
+"Hej då"
+Mail::Field
+"one"
+1
+Date: x
+From: a@example.com
+To: Bob <b@example.com>
+Cc: c@example.com, 
+ d@example.com
+Message-ID: x
+Subject: =?UTF-8?Q?Hej_d=C3=A5?=
+MIME-Version: 1.0
+Content-Type: text/plain;
+ charset=UTF-8
+Content-Transfer-Encoding: 7bit
+X-Tag: one
+
+Hi there
+true
+3
+["a.txt"]
+Date: x
+From: a@example.com
+To: c@example.com
+Message-ID: x
+Subject: Parts
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="--B"
+Content-Transfer-Encoding: 7bit
+
+
+----B
+Content-Type: text/plain;
+ charset=UTF-8
+Content-Transfer-Encoding: 7bit
+
+plain
+----B
+Content-Type: text/html;
+ charset=UTF-8
+Content-Transfer-Encoding: base64
+
+PGI+aMOpajwvYj4=
+
+----B
+Content-Type: text/plain;
+ charset=UTF-8;
+ filename=a.txt
+Content-Transfer-Encoding: 7bit
+Content-Disposition: attachment;
+ filename=a.txt
+
+file
+
+----B--
+"multipart/alternative"
+["text/plain", "text/html", "text/plain"]
+"file\n"
+"plain"
+"<b>héj</b>"
+["ann@example.com"]
+["b@example.com", "c@example.com"]
+"Hej då igen"
+"2025-12-01T10:00:00+00:00"
+"bödy text"
+"text/plain"
+"UTF-8"
+[[nil, "b@example.com", "example.com"], ["C, D", "c@example.com", "example.com"]]
+Content-Type: text/plain;
+ charset=UTF-8;
+ format=flowed
+SMTP From address may not be blank: nil

@@ -242,15 +242,13 @@ defmodule RuBEAM.Compiler.Namespaces do
               # redefinitions: the later one wins, in body order (see aliases/1)
               _ = defs
 
-              sup = superclass_name(prev) || superclass_name(c)
-
               if superclass_name(prev) && superclass_name(c) && full_superclass(prev, names) != full_superclass(c, names),
                 do: raise(Unsupported, message: "superclass mismatch for class #{name}", line: c["line"])
 
               merged =
                 prev
                 |> Map.put("body", %{"type" => "statements_node", "body" => old ++ new, "line" => prev["line"]})
-                |> Map.put("superclass", if(sup, do: prev["superclass"] || c["superclass"]))
+                |> Map.put("superclass", prev["superclass"] || c["superclass"])
 
               {List.replace_at(out, idx, merged), seen}
 

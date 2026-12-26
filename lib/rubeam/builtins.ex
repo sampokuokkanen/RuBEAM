@@ -934,12 +934,19 @@ defmodule RuBEAM.Builtins do
   end
 
   defp ary(l, _env) when is_list(l), do: l
+  # an instance of a class that extends Array
+  defp ary(%Obj{ivars: %{__value__: l}}, _env) when is_list(l), do: l
 
   defp ary(%Obj{} = o, env) do
     if I.user_method(o, "to_ary", env.program, false), do: I.call(o, "to_ary", [], nil, nil, env)
   end
 
   defp ary(_, _), do: nil
+
+  # the elements that are instances of a class that extends Array, as arrays
+  defp plain_rows(a), do: Enum.map(a, &plain_row/1)
+  defp plain_row(%Obj{ivars: %{__value__: l}}) when is_list(l), do: plain_rows(l)
+  defp plain_row(x), do: x
 
   # Hash's methods that read keys as its own `[]` does (not a subclass's)
   defp read_keys(h, :values_at, ks, env), do: Enum.map(ks, &call(h, :"[]", "[]", [&1], nil, env))
@@ -1825,7 +1832,7 @@ defmodule RuBEAM.Builtins do
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {tag, p, _}}}], _, _) when tag == :dhash, do: {:hash, p}
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:hash, _} = h}}], _, _), do: h
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:dhash, p, _}}}], _, _), do: {:hash, p}
-  defp klass("Hash", :"[]", _, [l], _, _) when is_list(l), do: {:hash, l |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
+  defp klass("Hash", :"[]", _, [l], _, _) when is_list(l), do: {:hash, l |> plain_rows() |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
   defp klass("Hash", :"[]", _, kvs, _, _) when rem(length(kvs), 2) == 0,
     do: {:hash, kvs |> Enum.chunk_every(2) |> Enum.map(fn [k, v] -> {k, v} end) |> dedup_pairs()}
 
@@ -2692,6 +2699,7 @@ defmodule RuBEAM.Builtins do
   defp arr(a, :chain, _, os, _, _), do: a ++ Enum.flat_map(os, &Values.to_list/1)
 
   defp arr(a, :transpose, _, [], _, _) do
+    a = plain_rows(a)
     if Enum.uniq_by(a, &length/1) |> length() > 1, do: err("IndexError", "element size differs")
     Enum.zip_with(a, & &1)
   end
@@ -2921,10 +2929,10 @@ defmodule RuBEAM.Builtins do
 
   defp arr(a, :values_at, _, is, _, _), do: Enum.map(is, &Enum.at(a, &1))
   defp arr(a, :join, _, [], _, env), do: arr(a, :join, "join", [""], nil, env)
-  defp arr(a, :join, _, [sep], _, env), do: a |> List.flatten() |> Enum.map_join(sep, &str(&1, env))
+  defp arr(a, :join, _, [sep], _, env), do: a |> plain_rows() |> List.flatten() |> Enum.map_join(sep, &str(&1, env))
   defp arr(a, n__m, _n, [], _, _) when n__m in [:to_a, :entries], do: a
-  defp arr(a, :to_h, _, [], nil, _), do: {:hash, Values.h_from_lists(a)}
-  defp arr(a, :to_h, _, [], blk, env), do: {:hash, Values.h_from_lists(Enum.map(a, &yield1(blk, &1, env)))}
+  defp arr(a, :to_h, _, [], nil, _), do: {:hash, a |> plain_rows() |> Values.h_from_lists()}
+  defp arr(a, :to_h, _, [], blk, env), do: {:hash, a |> Enum.map(&yield1(blk, &1, env)) |> plain_rows() |> Values.h_from_lists()}
   defp arr(a, :sample, _, [n], _, _) when is_integer(n),
     do: if(n < 0, do: err("ArgumentError", "negative sample number"), else: Enum.take_random(a, n))
 
@@ -2946,6 +2954,7 @@ defmodule RuBEAM.Builtins do
   defp arr(a, :sample, _, [], _, _), do: Enum.random(a)
   defp arr(a, :shuffle, _, [], _, _), do: Enum.shuffle(a)
   defp arr(a, :"<=>", _, [b], _, env) when is_list(b), do: I.compare(a, b, env)
+  defp arr(a, :"<=>", _, [%Obj{ivars: %{__value__: b}}], _, env) when is_list(b), do: I.compare(a, b, env)
   defp arr(a, :inspect, _, [], _, env), do: "[" <> Enum.map_join(a, ", ", &insp(&1, env)) <> "]"
   defp arr(a, :to_s, _, [], _, env), do: arr(a, :inspect, "inspect", [], nil, env)
 
@@ -3076,7 +3085,7 @@ defmodule RuBEAM.Builtins do
     if blk, do: (Enum.each(perms, &yield1(blk, &1, env)); a), else: {:enum, perms, "each"}
   end
 
-  defp arr(a, :assoc, _, [x], _, env), do: Enum.find(a, &(match?([_ | _], &1) and same?(hd(&1), x, env)))
+  defp arr(a, :assoc, _, [x], _, env), do: Enum.find(a, &(match?([_ | _], plain_row(&1)) and same?(hd(plain_row(&1)), x, env)))
   defp arr(a, :rassoc, _, [x], _, env), do: Enum.find(a, &(match?([_, _ | _], &1) and same?(hd(tl(&1)), x, env)))
   defp arr(a, :rindex, _, [x], nil, env), do: last_index(a, &same?(&1, x, env))
   defp arr(a, :rindex, _, [], blk, env) when blk != nil, do: last_index(a, &t?(yield1(blk, &1, env)))

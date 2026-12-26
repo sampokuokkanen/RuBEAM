@@ -1,0 +1,32 @@
+"Hej d=C3=A5=\n"
+true
+"a=3Db\n"
+true
+"end =\n\nx=\n"
+true
+"tab\t=\n\n\n"
+true
+""
+true
+"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=\n"
+true
+"=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=\n=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=\n=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=A5=C3=\n=A5=C3=A5=C3=A5=\n"
+true
+"a=0D\nb=\n"
+true
+"=00=7F~=\n"
+true
+"hello =\nworld=\n"
+"12=\n"
+["ab=cd\xE9"]
+"bad=zz tail=41"
+"cut="
+"cut=4"
+false
+true
+true
+true
+1
+"E697A5"
+Encoding::CompatibilityError
+false

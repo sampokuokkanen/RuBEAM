@@ -36,8 +36,11 @@ defmodule RuBEAM.Regexp do
     case :persistent_term.get(key, nil) do
       nil ->
         rx = do_compile(src, flags)
-        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags) || prog(src, flags)}
-        if utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
+        # (bytes that aren't UTF-8, without /n: a pattern in another encoding)
+        foreign? = not String.valid?(src) and not String.contains?(flags, "n")
+        pat = if foreign?, do: {:foreign, rx.re_pattern}, else: rx.re_pattern
+        entry = {pat, Regex.names(rx), rx, if(String.valid?(src), do: literal(src, flags) || prog(src, flags))}
+        if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
         :persistent_term.put(key, entry)
         entry
 
@@ -53,8 +56,9 @@ defmodule RuBEAM.Regexp do
   defp do_compile(src, flags) do
     # UTF-8, but not PCRE's UCP: in Ruby \w, \d, \s and \b are ASCII-only
     # (POSIX classes and \p{...} are Unicode; see posix/1)
+    # (a pattern with bytes that aren't UTF-8, `/[#{"\x7f-\xff".b}]/n`, matches bytes)
     opts =
-      [:unicode, :multiline] ++
+      if(String.valid?(src), do: [:unicode, :multiline], else: [:multiline]) ++
         if(String.contains?(flags, "i"), do: [:caseless], else: []) ++
         if(String.contains?(flags, "x"), do: [:extended], else: []) ++
         if(String.contains?(flags, "m"), do: [:dotall], else: [])
@@ -135,6 +139,11 @@ defmodule RuBEAM.Regexp do
   rescue
     e in ArgumentError ->
       cond do
+        match?({:foreign, _}, pat) ->
+          if String.valid?(str) and String.match?(str, ~r/[^\x00-\x7f]/),
+            do: RubyError.raise!("Encoding::CompatibilityError", "incompatible encoding regexp match (BINARY (ASCII-8BIT) regexp with UTF-8 string)"),
+            else: :re.run(str, elem(pat, 1), opts)
+
         String.valid?(str) -> reraise(e, __STACKTRACE__)
         :persistent_term.get({:rubeam_re_utf8, pat}, false) -> RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
         true -> binary_run(str, pat, opts)

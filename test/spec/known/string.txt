@@ -390,6 +390,8 @@ fails	string/grapheme_clusters	String#grapheme_clusters (:grapheme_clusters) use
 fails	string/gsub	String#gsub with pattern and Hash sets $~ to MatchData of last match and nil when there's none for access from outside
 design	string/gsub	String#gsub with pattern and block converts the block's return value to a string using to_s
 fails	string/gsub	String#gsub with pattern and block does not set $~ for procs created from methods
+fails	string/gsub	String#gsub with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
+fails	string/gsub	String#gsub with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub with pattern and block restores $~ after leaving the block
 fails	string/gsub	String#gsub with pattern and block sets $~ to MatchData of last match and nil when there's none for access from outside
 fails	string/gsub	String#gsub with pattern and replacement ignores a block if supplied
@@ -399,7 +401,13 @@ fails	string/gsub	String#gsub with pattern and replacement sets $~ to MatchData 
 fails	string/gsub	String#gsub with pattern and replacement treats \+ as an empty string if there was no captures
 design	string/gsub	String#gsub with pattern and replacement tries to convert pattern to a string using to_str
 design	string/gsub	String#gsub with pattern and replacement tries to convert replacement to a string using to_str
+fails	string/gsub	String#gsub with pattern and without replacement and block returned Enumerator size should return nil
+fails	string/gsub	String#gsub with pattern and without replacement and block returns an enumerator
 fails	string/gsub	String#gsub! with pattern and Hash sets $~ to MatchData of last match and nil when there's none for access from outside
+fails	string/gsub	String#gsub! with pattern and block raises an Encoding::CompatibilityError if the encodings are not compatible
+fails	string/gsub	String#gsub! with pattern and block replaces the incompatible part properly even if the encodings are not compatible
+fails	string/gsub	String#gsub! with pattern and without replacement and block returned Enumerator size should return nil
+fails	string/gsub	String#gsub! with pattern and without replacement and block returns an enumerator
 fails	string/hex	String#hex requires that the sign is in front of the 0x if present
 fails	string/hex	String#hex takes an optional 0x
 fails	string/hex	String#hex treats leading characters of self as a string of hex digits
@@ -407,6 +415,7 @@ fails	string/include	String#include? with String raises an Encoding::Compatibili
 fails	string/include	String#include? with String returns true if both strings are empty
 fails	string/include	String#include? with String returns true if the RHS is empty
 fails	string/index	String#index with Regexp behaves the same as String#index(string) for escaped string regexps
+fails	string/index	String#index with Regexp raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/index	String#index with Regexp returns nil if the Regexp matches the empty string and the offset is out of range
 fails	string/index	String#index with Regexp starts the search at offset + self.length if offset is negative
 design	string/index	String#index with String doesn't set $~
@@ -509,6 +518,7 @@ fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen 
 fails	string/replace	String#replace (:replace) replaces the content of self with other
 fails	string/replace	String#replace (:replace) returns self
 fails	string/rindex	String#rindex with Regexp raises a TypeError when given offset is nil
+fails	string/rindex	String#rindex with Regexp raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/rindex	String#rindex with Regexp supports \G which matches at the given start offset
 runner	string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
 fails	string/rindex	String#rindex with String behaves the same as String#rindex(?char) for one-character strings

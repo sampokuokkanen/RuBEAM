@@ -88,7 +88,6 @@ fails	array/eql	Array#eql? (:eql?) handles well recursive arrays
 fails	array/eql	Array#eql? (:eql?) ignores array class differences
 runner	array/equal_value	Array#== (:==) does not call #to_ary on Array subclasses
 fails	array/equal_value	Array#== (:==) handles well recursive arrays
-fails	array/equal_value	Array#== (:==) ignores array class differences
 runner	array/equal_value	Array#== compares with an equivalent Array-like object using #to_ary
 runner	array/fetch	Array#fetch gives precedence to the default block over the default argument
 design	array/fetch	Array#fetch passes the original index argument object to the block, not the converted Integer
@@ -337,8 +336,6 @@ fails	array/to_h	Array#to_h with block does not coerce returned pair to Array wi
 fails	array/to_h	Array#to_h with block raises ArgumentError if block returns longer or shorter array
 fails	array/to_h	Array#to_h with block raises TypeError if block returns something other than Array
 fails	array/to_s	Array#to_s is an alias of Array#inspect
-fails	array/transpose	Array#transpose does not call to_ary on array subclass elements
-fails	array/transpose	Array#transpose does not return subclass instance on Array subclasses
 fails	array/transpose	Array#transpose properly handles recursive arrays
 fails	array/transpose	Array#transpose raises a TypeError if the passed Argument does not respond to #to_ary
 fails	array/transpose	Array#transpose tries to convert the passed argument to an Array using #to_ary

@@ -132,6 +132,12 @@ defmodule RuBEAM.Pack do
     {IO.iodata_to_binary([lines, tail]), rest}
   end
 
+  # quoted-printable, its lines broken after `count` characters (as CRuby's qpencode)
+  defp pack1(?M, count, _e, [s | rest]) do
+    s = if is_binary(s), do: s, else: RuBEAM.Interpreter.to_s(s, nil)
+    {IO.iodata_to_binary(qp(s, if(is_integer(count) and count > 1, do: count, else: 72), 0, nil, [])), rest}
+  end
+
   defp pack1(?x, count, _e, items), do: {:binary.copy(<<0>>, if(is_integer(count), do: count, else: 1)), items}
   defp pack1(d, _c, _e, _items), do: RubyError.raise!("ArgumentError", "unknown pack directive '#{<<d>>}'")
 
@@ -157,6 +163,65 @@ defmodule RuBEAM.Pack do
   defp float_val(d, <<f::float-little-32>>) when d in ~c"eFf", do: f
   defp float_val(?g, <<f::float-big-32>>), do: f
   defp float_val(_, _), do: nil
+
+  defp qp(<<>>, _len, n, _prev, acc), do: if(n > 0, do: [acc, "=\n"], else: acc)
+
+  defp qp(<<c, rest::binary>>, len, n, prev, acc) do
+    {out, n, prev} =
+      cond do
+        c == ?\n -> {if(prev in ~c" \t", do: "=\n\n", else: "\n"), 0, c}
+        c > 126 or c == ?= or (c < 32 and c != ?\t) -> {[?=, Base.encode16(<<c>>)], n + 3, nil}
+        true -> {c, n + 1, c}
+      end
+
+    if n > len, do: qp(rest, len, 0, ?\n, [acc, out, "=\n"]), else: qp(rest, len, n, prev, [acc, out])
+  end
+
+  # base64 as Ruby reads it: what isn't in the alphabet is skipped, and `=` ends
+  # it, but only where padding can be. (Well-formed input: Elixir's own.)
+  defp unb64(s, nil, []) do
+    case Base.decode64(s, ignore: :whitespace) do
+      {:ok, bin} -> bin
+      :error -> unb64(s, [], [])
+    end
+  end
+
+  defp unb64(<<c, rest::binary>>, group, acc) do
+    case {b64(c), group} do
+      {nil, [_, _ | _]} when c == ?= -> [acc, b64_end(group)]
+      {nil, _} -> unb64(rest, group, acc)
+      {v, [z, y, x]} -> unb64(rest, [], [acc, <<x::6, y::6, z::6, v::6>>])
+      {v, _} -> unb64(rest, [v | group], acc)
+    end
+  end
+
+  defp unb64(<<>>, group, acc), do: [acc, b64_end(group)]
+
+  defp b64_end([z, y, x]), do: <<x::6, y::6, div(z, 4)::4>>
+  defp b64_end([y, x]), do: <<x::6, div(y, 16)::2>>
+  defp b64_end(_), do: []
+
+  defp b64(c) when c in ?A..?Z, do: c - ?A
+  defp b64(c) when c in ?a..?z, do: c - ?a + 26
+  defp b64(c) when c in ?0..?9, do: c - ?0 + 52
+  defp b64(?+), do: 62
+  defp b64(?/), do: 63
+  defp b64(_), do: nil
+
+  # (what follows a broken escape stays as it is)
+  defp unqp(<<"=\r\n", rest::binary>>, acc), do: unqp(rest, acc)
+  defp unqp(<<"=\n", rest::binary>>, acc), do: unqp(rest, acc)
+
+  defp unqp(<<"=", hex::binary-size(2), rest::binary>> = all, acc) do
+    case Base.decode16(hex, case: :mixed) do
+      {:ok, c} -> unqp(rest, [acc, c])
+      :error -> [acc, all]
+    end
+  end
+
+  defp unqp(<<"=", _::binary>> = all, acc), do: [acc, all]
+  defp unqp(<<c, rest::binary>>, acc), do: unqp(rest, [acc, c])
+  defp unqp(<<>>, acc), do: acc
 
   def unpack(s, fmt) do
     orig = s
@@ -249,7 +314,15 @@ defmodule RuBEAM.Pack do
     {[String.slice(hex, 0, n)], binary_part(s, min(div(n + 1, 2), byte_size(s)), byte_size(s) - min(div(n + 1, 2), byte_size(s)))}
   end
 
-  defp unpack1(?m, _count, _e, s), do: {[Base.decode64!(String.replace(s, ~r/\s/, ""), padding: false)], ""}
+  defp unpack1(?M, _count, _e, s), do: {[s |> unqp([]) |> IO.iodata_to_binary()], ""}
+  defp unpack1(?m, 0, _e, s) do
+    case Base.decode64(s) do
+      {:ok, bin} -> {[bin], ""}
+      :error -> RuBEAM.RubyError.raise!("ArgumentError", "invalid base64")
+    end
+  end
+
+  defp unpack1(?m, _count, _e, s), do: {[s |> unb64(nil, []) |> IO.iodata_to_binary()], ""}
   defp unpack1(?x, count, _e, s), do: (n = if(is_integer(count), do: count, else: 1); {[], binary_part(s, n, byte_size(s) - n)})
   defp unpack1(d, _c, _e, _s), do: RubyError.raise!("ArgumentError", "unknown unpack directive '#{<<d>>}'")
 

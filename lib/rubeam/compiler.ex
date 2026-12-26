@@ -543,7 +543,8 @@ defmodule RuBEAM.Compiler do
 
   # In a reopened builtin (`class Hash; def except!(*ks) = ks.each { |k| delete(k) }`)
   # a bare builtin mutator acts on self: made explicit (`self.delete(k)`) so the
-  # call rebinds self, also from inside loop bodies
+  # call rebinds self, also from inside loop bodies. So in a class that extends
+  # one (`class FieldList < Array`: `insert i, field`)
   defp self_mutators(stmts) do
     tops = for %{"type" => "def_node", "receiver" => nil, "name" => m} <- stmts, into: MapSet.new(), do: m
 
@@ -551,6 +552,26 @@ defmodule RuBEAM.Compiler do
       for %{"type" => "class_node", "name" => c} = n <- stmts, Values.builtin?(c), reduce: %{} do
         acc -> Map.update(acc, c, def_names(n), &MapSet.union(&1, def_names(n)))
       end
+
+    # (with what its superclasses define; in order, as a class is after its superclass)
+    extending =
+      Enum.reduce(stmts, %{}, fn
+        %{"type" => "class_node", "name" => c} = n, acc when not is_map_key(own, c) ->
+          sup = n["superclass"] && Namespaces.path_name(n["superclass"])
+          sup = sup && String.trim_leading(sup, "::")
+
+          case acc do
+            %{^c => names} -> Map.put(acc, c, MapSet.union(names, def_names(n)))
+            _ when sup in ["Array", "Hash", "String"] -> Map.put(acc, c, def_names(n))
+            %{^sup => names} -> Map.put(acc, c, MapSet.union(names, def_names(n)))
+            _ -> acc
+          end
+
+        _, acc ->
+          acc
+      end)
+
+    own = Map.merge(own, extending)
 
     Enum.map(stmts, fn
       %{"type" => "class_node", "name" => c} = n when is_map_key(own, c) ->
@@ -3212,7 +3233,7 @@ defmodule RuBEAM.Compiler do
   # a node's operands in the order Ruby evaluates them, with their place in it
   defp operands(%{"type" => "call_node", "name" => name} = n) do
     # the receiver of a mutating call is where its result goes back to
-    recv = if n["receiver"] != nil and not mutator?(name), do: [{["receiver"], n["receiver"]}], else: []
+    recv = if n["receiver"] != nil and not mutator?(name) and not changed_through_reader?(n), do: [{["receiver"], n["receiver"]}], else: []
     recv ++ arg_operands(n)
   end
 
@@ -3220,6 +3241,15 @@ defmodule RuBEAM.Compiler do
   defp operands(%{"type" => "array_node", "elements" => es}), do: list_operands(es, ["elements"])
   defp operands(%{"type" => "hash_node", "elements" => es}), do: list_operands(es, ["elements"])
   defp operands(%{"parts" => ps}), do: ps |> Enum.with_index() |> Enum.map(fn {p, i} -> {["parts", Access.at(i)], p} end) |> Enum.flat_map(&part_operand/1)
+
+  # `fields.add_field(Field.new(charset))`, where `charset` changes self: a method
+  # of the program's that changes its receiver, itself read through a reader
+  defp changed_through_reader?(%{"receiver" => %{"type" => "call_node", "name" => reader} = r, "name" => name}) do
+    match?(%{^name => %{self: true}}, Process.get(:rubeam_mut, %{})) and not mutator?(reader) and
+      through_reader?(r) and not RuBEAM.Mutation.fresh_value?(r)
+  end
+
+  defp changed_through_reader?(_), do: false
 
   defp part_operand({path, %{"type" => "embedded_statements_node", "statements" => %{"type" => "statements_node", "body" => [st]}}}),
     do: [{path ++ ["statements", "body", Access.at(0)], st}]
@@ -3527,6 +3557,7 @@ defmodule RuBEAM.Compiler do
   # reads; the program stays what was compiled, so a `require` of a file it
   # doesn't hold still raises LoadError
   # $0: the script being run, as `__FILE__` names it (`if $0 == __FILE__`)
+  defp node("global_variable_read_node", %{"name" => "$$"}, ctx), do: {quote(do: List.to_integer(:os.getpid())), ctx}
   defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$0", "$PROGRAM_NAME"],
     do: {quote(do: :persistent_term.get(:rubeam_program_name, "-")), ctx}
 
@@ -3985,12 +4016,17 @@ defmodule RuBEAM.Compiler do
       w = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
       rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
 
-      # a variable's object may be of a class with a plain reader of that name
+      # a variable's object may be of a class with a plain reader of that name:
+      # stored the way any reader's value is, or an error
       back = fn set ->
         if rr != nil and rr["type"] in ~w(local_variable_read_node instance_variable_read_node) do
           {rq, _} = c(rr, ctx)
           test = %{"type" => "__q__", "q" => quote(do: RT.writer?(env(), unquote(rq), unquote(attr)))}
-          %{"type" => "if_node", "predicate" => test, "subsequent" => nil, "line" => l,
+          through = %{"type" => "__q__", "q" => quote(do: RT.back_through(env(), unquote(rq), unquote(attr), unquote(v(t)), unquote(m)))}
+          stored = %{"type" => String.replace(rr["type"], "_read_", "_write_"), "name" => rr["name"], "value" => through, "line" => l}
+          otherwise = %{"type" => "else_node", "line" => l, "statements" => %{"type" => "statements_node", "body" => [stored], "line" => l}}
+
+          %{"type" => "if_node", "predicate" => test, "subsequent" => otherwise, "line" => l,
             "statements" => %{"type" => "statements_node", "body" => [set], "line" => l}}
         else
           set
