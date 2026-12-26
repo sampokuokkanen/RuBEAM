@@ -86,7 +86,7 @@ defmodule RuBEAM.Views do
 
   @doc "statements defining the templates' methods and their table (RuBEAM::Views::METHODS)"
   def stmts(dirs, gem_dirs \\ []) do
-    own = Enum.map(templates(dirs), fn {path, virtual} -> {path, define(path, virtual, File.read!(path))} end)
+    own = for {path, virtual} <- templates(dirs), erb = File.read!(path), not declares_locals?(erb), do: {path, define(path, virtual, erb)}
     gems = for {path, virtual} <- templates(gem_dirs -- dirs), d = library(path, virtual), do: {path, d}
     tpls = own ++ gems
     defs = Enum.map(tpls, &elem(&1, 1))
@@ -118,13 +118,17 @@ defmodule RuBEAM.Views do
     src |> Parser.parse!(path, RuBEAM.Loader.file_opts(path)) |> body() |> hd() |> given_buffer() |> locals()
   end
 
+  # `<%# locals: (size:, color: "red") %>`: left to be compiled when it's rendered,
+  # as Rails does, which gives the method those parameters (not done here yet)
+  defp declares_locals?(erb), do: Regex.match?(~r/<%#\s*locals:/, erb)
+
   # A gem's template, or nil for one left to be compiled when it's rendered: one
-  # that declares its locals, which isn't done here yet, or that doesn't parse. The
+  # that declares its locals, or that doesn't parse. The
   # program may never render it, so what the compiler can't do in it is an error
   # only then ("__library": Compiler.method_defs).
   defp library(path, virtual) do
     erb = File.read!(path)
-    if not Regex.match?(~r/<%#\s*locals:/, erb), do: path |> define(virtual, erb) |> Map.put("__library", true)
+    if not declares_locals?(erb), do: path |> define(virtual, erb) |> Map.put("__library", true)
   rescue
     _ in [RuntimeError, ArgumentError, MatchError, RuBEAM.Parser.SyntaxError] -> nil
   end

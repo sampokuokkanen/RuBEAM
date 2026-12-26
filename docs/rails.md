@@ -326,10 +326,11 @@ one that changes it 439 µs. CRuby with YJIT takes 78, 158 and 134 µs (load ave
 
 `test/rails/views_basic.rb` renders pages with a layout, a partial collection, `link_to`, escaping
 and `<%==` as CRuby does. Not yet: URL helpers in views, template
-error line numbers, and templates added while the server runs. `test/rails/gem_views.rb` renders a
+error line numbers, and templates added while the server runs. An `ArgumentError` raised by the code of
+a template that declares its locals keeps its message, where Rails adds "for <template>". `test/rails/gem_views.rb` renders a
 gem's: what the compiler can't do in one is an error only when it's rendered, as in a gem's code. A
 gem's page with a collection of 10 went from 385-401 to 19,543-19,709 requests/s with 32 clients (two
-alternating runs, load average 11-19). A gem's template that declares its locals (`<%# locals: %>`), one outside those
+alternating runs, load average 11-19). A template that declares its locals (`<%# locals: %>`), one outside those
 directories, or `render inline:`, is compiled at run time as Rails does (Erubi, then
 `module_eval`), into an `Eval` module (`test/rails/views_runtime.rb`), once a run: the module is
 every process's, and the source's hash finds it (`RuBEAM.Cache`; before, each request compiled its

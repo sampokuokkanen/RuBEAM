@@ -11,3 +11,14 @@
 <b>3 red</b>
 
 </main>
+ActionView::Template::Error
+unknown local: :other for /gem_views_gem/app/views/notices/_declared.html.erb
+ActionView::Template::Error
+missing local: :size for /gem_views_gem/app/views/notices/_declared.html.erb
+ActionView::Template::Error
+invalid value for Integer(): "no 4"
+<b>5 red</b>
+<li>0 a</li>
+<li>1 b</li>
+<dt>0 c</dt>
+<dt>1 d</dt>
