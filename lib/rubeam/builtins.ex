@@ -1205,6 +1205,15 @@ defmodule RuBEAM.Builtins do
   # is compared with one clause after another): nil when no atom has that name,
   # as then no clause names it either (and none is made from outside input)
   @doc false
+  # (the names a Rails request turns into atoms most, counted on /posts and the
+  # index's render, matched as binaries: ~9 ns, where the atom table's lookup
+  # is ~30. A name not listed costs what it did)
+  @common_names ~w([] []= to_s == === != frozen? freeze object_id name dup + - * << superclass
+                   instance_variable_set instance_variable_get instance_variables respond_to? owner method
+                   to_a const_get is_a? empty? instance_of? then concat uniq! uniq key? default default=
+                   default_proc send match? update select any? to_hash each_key)
+  for n <- @common_names, do: def(ma(unquote(n)), do: unquote(String.to_atom(n)))
+
   def ma(n) when is_binary(n) do
     :erlang.binary_to_existing_atom(n, :utf8)
   rescue

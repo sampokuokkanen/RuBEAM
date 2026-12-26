@@ -749,6 +749,10 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
     make more: `/posts` 448–450 → 425–427 µs, `/posts/3` 380–384 → 361–367 µs, the index without
     its layout 263–266 → 246–248 µs (`phases.rb`, best of 8×1000, four alternated rounds, load
     average 2–7);
+    and the names turned into atoms most (`[]`, `[]=`, `to_s`, `==`, `frozen?` and about 40
+    more, counted on `/posts` and the index's render) are matched as binaries before the atom
+    table is asked: 30 → 9 ns a conversion, ~170 a page request (2–4 µs, within `phases.rb`'s
+    noise);
   - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
     (`RT.call_plain`; the look, `ext`, was about 110 ns);
   - a call on an object of a class the compiler can't tell calls the class module's function
