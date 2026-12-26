@@ -32,7 +32,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: mix test </dev/null
+      # RuBEAM's own code and its tests compile without a warning
+      - run: MIX_ENV=test mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors </dev/null
 
   spec:
     name: ruby/spec
@@ -75,15 +77,31 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: sudo apt-get update -q && sudo apt-get install -yq zsh
+      # A pull request takes the classes whose generated code hasn't changed from
+      # main's last run. Main compiles everything from nothing, and keeps that for them.
+      - if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rubeam
+          key: rubeam-programs-${{ strategy.job-index }}-${{ github.sha }}
+          restore-keys: rubeam-programs-${{ strategy.job-index }}-
       - name: Each script against CRuby's recorded output, compiled and then from the cache
         env:
           RAILS: ${{ github.workspace }}/vendor/rails
           SHARD: ${{ matrix.shard }}
           # (one at a time: a compile already uses every core, and peaks at 3.6 GB)
           JOBS: 1
+          # (freed memory kept for reuse, which `rubeam` turns off for servers'
+          # sake: a compile takes and frees a lot of it)
+          ERL_FLAGS: +MMmcs 10
         run: |
           zsh test/rails/run.sh
           zsh test/rails/run.sh
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rubeam
+          key: rubeam-programs-${{ strategy.job-index }}-${{ github.sha }}
 
   cable:
     name: Action Cable

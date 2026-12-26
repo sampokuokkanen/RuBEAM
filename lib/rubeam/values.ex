@@ -210,10 +210,6 @@ defmodule RuBEAM.Values do
                    "String" => ["Comparable"], "Symbol" => ["Comparable"], "Numeric" => ["Comparable"]}
 
   @doc """
-  A table of the compiled program's that is rarely read, compressed: `{:z,
-  binary}` (unz/1 reads it). An empty map stays as it is.
-  """
-  @doc """
   The atom for a name that has one, or nil. Atoms are never freed and the VM
   stops at a million: a name from outside (`instance_variable_get(params[:x])`)
   that matches nothing the program has must not make one.
@@ -224,6 +220,10 @@ defmodule RuBEAM.Values do
     ArgumentError -> nil
   end
 
+  @doc """
+  A table of the compiled program's that is rarely read, compressed: `{:z,
+  binary}` (unz/1 reads it). An empty map stays as it is.
+  """
   def zterm(m) when m == %{}, do: m
   def zterm(t), do: {:z, :erlang.term_to_binary(t, compressed: 6)}
 
@@ -298,9 +298,6 @@ defmodule RuBEAM.Values do
 
   def class_of({:regex, _, _}), do: "Regexp"
   def class_of({:match, _, _, _}), do: "MatchData"
-  @doc "The class Ruby code sees: an extended object's is a hidden subclass, `+C+M` (Compiler.Extends)"
-  def shown_class("+" <> rest), do: rest |> :binary.split("+") |> hd()
-  def shown_class(c), do: c
 
   def class_of({:io, dev}) when is_pid(dev), do: "File"
   def class_of({:io, _}), do: "IO"
@@ -336,6 +333,10 @@ defmodule RuBEAM.Values do
   # a native handle kept in a shim's ivar (a database connection)
   def class_of(v) when is_reference(v) or is_pid(v) or is_port(v), do: "Object"
   def class_of(v), do: RuBEAM.RubyError.raise!("TypeError", "internal value leaked into Ruby code: #{Kernel.inspect(v, limit: 5, printable_limit: 80)}")
+
+  @doc "The class Ruby code sees: an extended object's is a hidden subclass, `+C+M` (Compiler.Extends)"
+  def shown_class("+" <> rest), do: rest |> :binary.split("+") |> hd()
+  def shown_class(c), do: c
 
   def truthy(v), do: v != nil and v != false
 

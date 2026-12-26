@@ -18,7 +18,10 @@ fi
 # SHARD=2/4: the second of four parts (CI runs them side by side). The longest
 # script first, each goes to the part with the least to do so far, by the seconds
 # each took to compile and run in CI (seconds.txt; a script not in it counts as
-# 150). Old times only make the parts less even. To take them anew from a CI run:
+# 150, and goes after the others: adding one leaves them where they were, with
+# the programs CI has cached for their part). Old times only make the parts less
+# even. One machine takes twice as long as another, so these are the mean of
+# seven runs. To take them from a CI run:
 #   gh run view <id> --log | sed -nE 's/.*Z ([a-z0-9_]+) same ([0-9]+) s$/\1 \2/p' |
 #     sort -k1,1 -k2,2nr | sort -u -k1,1 | sort -k2,2nr -k1,1 > test/rails/seconds.txt
 if [ -n "$SHARD" ]; then
@@ -26,7 +29,7 @@ if [ -n "$SHARD" ]; then
   typeset -A took
   while read -r f s; do took[$f]=$s; done < test/rails/seconds.txt
   for i in {1..$of}; do load+=(0); done
-  for l in ${(f)"$(for f in $names; do echo "${took[$f]:-150} $f"; done | LC_ALL=C sort -k1,1nr -k2,2)"}; do
+  for l in ${(f)"$(for f in $names; do echo "${took[$f]:-150} $f $(( ! ${+took[$f]} ))"; done | LC_ALL=C sort -k3,3n -k1,1nr -k2,2 | cut -d' ' -f1,2)"}; do
     least=1
     for i in {1..$of}; do (( load[i] < load[least] )) && least=$i; done
     (( load[least] += ${l% *} ))

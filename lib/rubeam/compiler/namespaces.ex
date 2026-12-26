@@ -1714,7 +1714,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     end)
   end
 
-  defp aliases(stmts, final? \\ true) do
+  defp aliases(stmts, final?) do
     key = fn d -> {d["receiver"] != nil, d["name"]} end
     drop = fn out, k -> Enum.reject(out, &(match?(%{"type" => "def_node"}, &1) and key.(&1) == k)) end
 

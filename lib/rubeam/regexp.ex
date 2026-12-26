@@ -264,7 +264,6 @@ defmodule RuBEAM.Regexp do
   # Matching
   # ------------------------------------------------------------------
 
-  @doc "First match at or after character index `pos`, as a MatchData value (or nil)."
   @doc "Regexp#match? of a string, without match data (as Ruby: $~ is left alone)"
   def match_p({:regex, _, _} = re, str, _env) when is_binary(str) do
     case cached(re) do
@@ -295,6 +294,7 @@ defmodule RuBEAM.Regexp do
     end
   end
 
+  @doc "First match at or after character index `pos`, as a MatchData value (or nil)."
   def match(re, str, pos \\ 0) do
     {pat, names, _, _} = entry = cached(re)
     offset = char_to_byte(str, pos)
@@ -485,6 +485,9 @@ defmodule RuBEAM.Regexp do
     end
   end
 
+  def str(s, op, [re, rep], nil, env) when op in ["sub", "gsub"], do: replace(s, op, re, {:rep, rep}, env)
+  def str(s, op, [re], blk, env) when op in ["sub", "gsub"] and blk != nil, do: replace(s, op, re, {:blk, blk}, env)
+
   defp split(s, re, limit) do
     {_, _, rx, _} = entry = cached(re)
 
@@ -498,9 +501,6 @@ defmodule RuBEAM.Regexp do
     parts = if not has_groups?(re) and parts != [] and hd(parts) == "" and s != "", do: drop_leading_empty(parts, rx, s), else: parts
     if limit == 0, do: parts |> Enum.reverse() |> Enum.drop_while(&(&1 == "")) |> Enum.reverse(), else: parts
   end
-
-  def str(s, op, [re, rep], nil, env) when op in ["sub", "gsub"], do: replace(s, op, re, {:rep, rep}, env)
-  def str(s, op, [re], blk, env) when op in ["sub", "gsub"] and blk != nil, do: replace(s, op, re, {:blk, blk}, env)
 
   # Ruby keeps a leading "" only when the match at 0 is non-empty
   defp drop_leading_empty(parts, rx, s) do

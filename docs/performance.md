@@ -80,8 +80,9 @@ on computing. \*\* 26-43 requests timed out.
   (an earlier run, 132). RuBEAM's pages carry on, 6,374-7,846.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections: `sudo sysctl
   kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
-- **Memory:** a first boot of a new build compiles code at run time and holds about 750 MB; these are
-  later boots.
+- **Memory:** a first boot of a new build compiled in the server's own process and held about 750 MB;
+  it now compiles in a process of its own ([how](compiler.md#the-compile-cache)), and the server
+  holds what a later boot does.
 - **Database connections:** 16 a core for RuBEAM (see "Waiting for a connection" below), 5 a process for the others.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
@@ -113,6 +114,13 @@ three alternating runs of `/posts` for 10 s, load average 6-12:
 
 `ERL_FLAGS="+MMmcs 10"` keeps them again.
 
+**A new build compiles apart.** The server that compiled its program held 715 MB, 20 s after it
+started serving, against 199 MB for the next boot of the same build. Code loaded was 129 against 48 MB, the compiler's
+context 123 MB of persistent terms, and `literal_alloc` (code constants and persistent terms) had 297 MB
+of carriers for 151 MB in use: what was freed sits between live constants, so it can't go back. `serve`
+now compiles in a process of its own and loads the cache: 221 MB after every page was asked for, and
+46 s to listening, about 4 s more than compiling took ([how](compiler.md#the-compile-cache)).
+
 **`RUBEAM_LOW_MEMORY=1`** is for `RUBEAM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
 otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. Loading
 peaks lower, and what it leaves is smaller. The bench app's server with `RUBEAM_EAGER_LOAD=1`, three alternating boots and
@@ -142,6 +150,24 @@ swapped order, OTP 29 (load average 3-10):
 100,000 is no better: 273-276 MB after the load. A bare response costs the same with 32 clients, and up
 to 2% of its requests/s with 256 (77,461-79,549 against 79,941-81,011). In an earlier measurement 2,000
 words took less memory than 20,000 and gave 10-15% fewer requests/s.
+
+**A route's heap, learned.** A request that outgrows its heap collects, copying what it holds, once
+or several times. The server keeps what each request used by the shape of its path (`/posts/3` and
+`/posts/4` are one; a fixed array of 4,096 slots, so made-up paths can't grow it), and the next
+request there starts with that much, up to 8 MB, when it's more than twice the default: a page that
+grows once, as `/posts` does (to 75,000 words), was 2-5% slower starting a step bigger. `/compute`
+(1.3 ms of Ruby building lists, 3.5 MB) against `main`, three alternating rounds, load average 8-16:
+
+| | `main` | learned |
+|---|---:|---:|
+| `/compute`, 32 connections, requests/s | 4,652-4,750 | 5,171-5,225 |
+| `/compute`, 256 connections, requests/s | 4,166-4,217 | 4,481-4,807 |
+| `/compute`, CPU a request, µs | 1,895-1,922 | 1,688-1,736 |
+| `/posts`, 32 connections, requests/s | 11,383-11,699 | 11,540-11,564 |
+
+Memory after the load is the same. A fixed `RUBEAM_REQUEST_HEAP` turns it off. With no collection at
+all, `/compute` still does 7-10% less at 256 connections than at 32: 256 heaps of 2.5 MB at once are
+more than the caches hold.
 
 **The program's table, compressed where it is rarely read.** A compiled program's table of
 classes (`Env__.__env__()`, a literal loaded with the program) was 9.6 MB for the bench app. Two

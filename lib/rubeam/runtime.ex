@@ -667,7 +667,6 @@ defmodule RuBEAM.Runtime do
   defp env_str(%Obj{ivars: %{__value__: s}}) when is_binary(s), do: s
   defp env_str(x), do: raise_error("TypeError", "no implicit conversion of #{RuBEAM.Values.shown_class(RuBEAM.Values.class_of(x))} into String")
 
-  @doc "defined?(recv.name) / defined?(name): does the method exist"
   @doc """
   A class definition runs: Sub is among Super's subclasses, and
   `Super.inherited(Sub)` runs when Super (or what it extends) defines the hook.
@@ -796,13 +795,13 @@ defmodule RuBEAM.Runtime do
   end
   def static_rest(env, r, ma, name, args, kw, blk), do: call(env, r, ma, name, args, kw, blk)
   def static_rest_plain(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil, do: static_rest(env, r, ma, name, args, kw, blk)
+  def static_rest_plain(env, r, ma, name, args, kw, blk), do: call_plain(env, r, ma, name, args, kw, blk)
 
   # I.no_user_method of an object: its class's builtin, by the name's atom
   defp no_user_builtin(env, r, ma, name, args, kw, blk) when is_atom(ma) and ma != nil,
     do: builtin_kw(r, ma, name, args, kw, blk, env)
 
   defp no_user_builtin(env, r, _ma, name, args, kw, blk), do: I.no_user_method(r, name, args, kw, blk, env)
-  def static_rest_plain(env, r, ma, name, args, kw, blk), do: call_plain(env, r, ma, name, args, kw, blk)
 
   @doc "undef_method / remove_method of a method defined at run time; false when it isn't one"
   def drop_dyn(main, c, name) do
@@ -1123,6 +1122,8 @@ defmodule RuBEAM.Runtime do
     run_missing(how, env, mod, fun, args, s, a, k, b)
   end
 
+  def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+
   defp missing_how(env, mod, fun, s, mut) do
     case Atom.to_string(fun) do
       "rb_" <> rest ->
@@ -1177,8 +1178,6 @@ defmodule RuBEAM.Runtime do
 
   defp run_missing({:builtin, name}, env, _mod, _fun, _args, s, a, k, b), do: obj_builtin(env, s, name, a, k, b)
   defp run_missing(:undef, _env, mod, fun, args, _s, _a, _k, _b), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
-
-  def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
 
   @doc "`` `cmd` ``: what the command printed (its status isn't kept: $? isn't supported)"
   def backtick(cmd) when is_binary(cmd) do
@@ -1263,6 +1262,13 @@ defmodule RuBEAM.Runtime do
   end
 
   def mutating(env, %Obj{mod: m} = recv, name, args, kw, blk) when m != nil, do: mutating_named(env, recv, name, args, kw, blk)
+
+  def mutating(env, recv, name, args, kw, blk) do
+    case core_dyn_call(env, recv, name, args) do
+      nil -> core_mutating(env, recv, name, args, kw, blk)
+      {e, args} -> mutating_dyn(env, recv, e, args, kw, blk)
+    end
+  end
 
   # (kept like send_named's answer, for the methods compiled with the program)
   defp public?(env, %Obj{mod: m} = recv, name) when m != nil do
@@ -1377,13 +1383,6 @@ defmodule RuBEAM.Runtime do
       {:dynamic, e} -> mutating_dyn(env, recv, e, args, kw, blk)
       {:writer, iv} -> (v = hd(args); {v, RuBEAM.Holder.put(recv, iv, v), :mutated})
       found -> static_mutating(env, m, found, recv, name, args, kw, blk)
-    end
-  end
-
-  def mutating(env, recv, name, args, kw, blk) do
-    case core_dyn_call(env, recv, name, args) do
-      nil -> core_mutating(env, recv, name, args, kw, blk)
-      {e, args} -> mutating_dyn(env, recv, e, args, kw, blk)
     end
   end
 
@@ -2141,13 +2140,6 @@ defmodule RuBEAM.Runtime do
   def to_vec(x), do: x
 
   @doc """
-  A call on an instance variable compiled as a read (Compiler.c_typed_ivar_call):
-  the value, when the call left the receiver and its arguments as they were.
-  When it changed them, the guess from the values the program assigns the
-  variable was wrong, and the change can't be stored back: an error, not a lost
-  write.
-  """
-  @doc """
   ActiveSupport's `blank?` for a core value (Compiler.core_blank): nil, false,
   an empty String/Array/Hash/Symbol or a string of whitespace ([[:space:]]).
   """
@@ -2175,6 +2167,13 @@ defmodule RuBEAM.Runtime do
 
   defp str_blank?(_), do: false
 
+  @doc """
+  A call on an instance variable compiled as a read (Compiler.c_typed_ivar_call):
+  the value, when the call left the receiver and its arguments as they were.
+  When it changed them, the guess from the values the program assigns the
+  variable was wrong, and the change can't be stored back: an error, not a lost
+  write.
+  """
   def typed_unchanged!({v, r2, outs}, r, args, pos, iv, name) do
     if r2 === r and Enum.map(outs, &unvec/1) == Enum.map(pos, &unvec(list_at(args, &1))) do
       v

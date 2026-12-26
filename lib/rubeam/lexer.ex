@@ -612,7 +612,7 @@ defmodule RuBEAM.Lexer do
 
   defp take_while(bin, f, n) do
     case bin do
-      <<_::binary-size(n), c::utf8, _::binary>> ->
+      <<_::binary-size(^n), c::utf8, _::binary>> ->
         if f.(c), do: take_while(bin, f, n + byte_size(<<c::utf8>>)), else: split(bin, n)
 
       _ ->

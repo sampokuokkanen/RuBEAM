@@ -10,6 +10,9 @@ defmodule RuBEAM.Builtins do
   alias RuBEAM.{Obj, Proc, RubyError, Values}
   import Bitwise, only: [&&&: 2, |||: 2, >>>: 2, <<<: 2, bxor: 2]
 
+  # the floats that are no BEAM floats
+  @floats [:infinity, :neg_infinity, {:nan}]
+
   # an object merged into a Hash gives its to_hash, as Ruby's implicit conversion
   defp as_hash(%Obj{} = o, env) do
     case env != nil and I.user_method(o, "to_hash", env.program, true) != nil and I.call(o, "to_hash", [], nil, nil, env) do
@@ -95,10 +98,7 @@ defmodule RuBEAM.Builtins do
   def caused(%RubyError{} = e, _exc), do: e
 
   def caused(e, exc) do
-    case I.to_exception(e) do
-      %Obj{} = v -> caused(%RubyError{value: v}, exc)
-      _ -> e
-    end
+    caused(%RubyError{value: I.to_exception(e)}, exc)
   end
 
   @doc "Runs a rescue clause's body with `exc` as the exception being handled"
@@ -247,12 +247,17 @@ defmodule RuBEAM.Builtins do
 
   defp k(f, [nil], _, _) when f in ["Integer", "Float"], do: err("TypeError", "can't convert nil into #{f}")
 
-  defp k("Float", [v], _, env) when not is_binary(v), do: {:ok, I.call(v, "to_f", [], nil, nil, env)}
+  defp k("Integer", [v], _, env) when v in @floats, do: {:ok, I.call(v, "to_i", [], nil, nil, env)}
 
-  defp k("Integer", [v], _, env) when not is_binary(v) do
-    m = if I.call(v, "respond_to?", [{:sym, "to_int"}], nil, nil, env), do: "to_int", else: "to_i"
-    {:ok, I.call(v, m, [], nil, nil, env)}
+  defp k(f, [v], _, env) when f in ["Integer", "Float"] and not is_binary(v) do
+    names = if f == "Float", do: ["to_f"], else: ["to_int", "to_i"]
+
+    case Enum.find(names, &(I.call(v, "respond_to?", [{:sym, &1}], nil, nil, env) == true)) do
+      nil -> err("TypeError", "can't convert #{if is_boolean(v), do: v, else: Values.shown_class(Values.class_of(v))} into #{f}")
+      m -> {:ok, I.call(v, m, [], nil, nil, env)}
+    end
   end
+
   defp k("String", [v], _, env), do: {:ok, str(v, env)}
   defp k("Array", [v], _, _), do: {:ok, Values.to_list(v)}
 
@@ -1088,8 +1093,6 @@ defmodule RuBEAM.Builtins do
                         instance_exec instance_eval define_singleton_method equal? display)
 
   # --- Method objects {:method, receiver, name} -------------------------------
-  defp meth(r, n, args, blk, env), do: meth(r, ma(n), n, args, blk, env)
-
   defp meth({:method, r, n}, c__m, _c, args, blk, env) when c__m in [:call, :"()", :"[]", :"===", :yield], do: I.call(r, n, args, nil, blk, env)
   defp meth(m, :to_proc, _, [], _, _), do: m
   defp meth({:method, _, n}, :name, _, [], _, _), do: {:sym, n}
@@ -1148,7 +1151,6 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  @floats [:infinity, :neg_infinity, {:nan}]
 
   # --- Float::NAN ({:nan}) ----------------------------------------------------
   defp nan(n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: "NaN"
@@ -1177,8 +1179,6 @@ defmodule RuBEAM.Builtins do
   defp sign_of(x) when x in [:infinity], do: 1
   defp sign_of(x) when x in [:neg_infinity], do: -1
   defp sign_of(x) when is_number(x), do: if(x < 0, do: -1, else: if(x > 0, do: 1, else: 0))
-
-  defp inf(r, n, args, blk, env), do: inf(r, ma(n), n, args, blk, env)
 
   defp inf(i, n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: if(i == :infinity, do: "Infinity", else: "-Infinity")
   defp inf(i, :"-@", _, [], _, _), do: neg_inf(i)
@@ -1493,8 +1493,6 @@ defmodule RuBEAM.Builtins do
   # --- Class -------------------------------------------------------------
   # an anonymous module (`Module.new`): no name, and only methods defined at
   # run time (module_eval of source, define_method)
-  defp klass(r, n, args, blk, env), do: klass(r, ma(n), n, args, blk, env)
-
   defp klass("#<" <> _, :name, _, [], _, _), do: nil
   defp klass(c, n__m, _n, [], _, _) when n__m in [:name, :to_s, :inspect], do: c
 
@@ -2079,7 +2077,7 @@ defmodule RuBEAM.Builtins do
       [x, y] -> I.call(x, op, [y], nil, nil, env)
       _ when op__m == :"<=>" -> nil
       _ when op__m in ~w(< > <= >=)a -> err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed")
-      _ -> err("TypeError", "#{if b == nil or is_boolean(b), do: inspect(b), else: Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
+      _ -> err("TypeError", "#{Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
     end
   end
 
@@ -2177,7 +2175,6 @@ defmodule RuBEAM.Builtins do
   end
 
   defp num(a, :digits, _, [], _, _), do: a |> Integer.digits() |> Enum.reverse()
-  defp num(a, :chr, _, [], _, _), do: <<a::utf8>>
   defp num(a, :between?, _, [lo, hi], _, _), do: a >= lo and a <= hi
 
   defp num(a, :times, _, [], nil, _), do: Values.to_list({:range, 0, a, true})
@@ -2227,8 +2224,6 @@ defmodule RuBEAM.Builtins do
 
   # --- String ------------------------------------------------------------
   # String methods given a Regexp go to RuBEAM.Regexp (Elixir Regex underneath)
-  defp string(r, n, args, blk, env), do: string(r, ma(n), n, args, blk, env)
-
   # with a block, split yields each field and answers the string
   # (`value.split(/\s+/) { |token| tokens << token }` in token_list)
   defp string(s, :split, n, args, blk, env) when blk != nil do
@@ -2319,7 +2314,6 @@ defmodule RuBEAM.Builtins do
   defp string(s, :encoding, _, [], _, _), do: {:encoding, RuBEAM.Encoding.of(s)}
   # a byte string (for encode's source) is just the same bytes
   defp string(s, :b, _, [], _, _), do: s
-  defp string(s, :bytesize, _, [], _, _), do: byte_size(s)
   defp string(s, :valid_encoding?, _, [], _, _), do: String.valid?(s)
   defp string(s, :ascii_only?, _, [], _, _), do: ascii_only?(s)
   defp string(s, :scrub, _, [], _, _), do: String.replace_invalid(s, "\uFFFD")
@@ -2716,8 +2710,6 @@ defmodule RuBEAM.Builtins do
 
   # --- Symbol ------------------------------------------------------------
   # Encoding objects: {:encoding, canonical_name}
-  defp encoding(r, n, args, blk, env), do: encoding(r, ma(n), n, args, blk, env)
-
   defp encoding({:encoding, n}, m__m, _m, [], _, _) when m__m in [:to_s, :name], do: n
   defp encoding({:encoding, "ASCII-8BIT"}, :inspect, _, [], _, _), do: "#<Encoding:BINARY (ASCII-8BIT)>"
   defp encoding({:encoding, n}, :inspect, _, [], _, _), do: "#<Encoding:#{n}>"
@@ -2736,8 +2728,6 @@ defmodule RuBEAM.Builtins do
 
   # a Hash's symbol key (`{a: 1, "de-AT": 2}`)
   defp sym_key(s), do: if(Regex.match?(~r/\A[\p{L}_][\p{L}\p{N}_]*[?!]?\z/u, s), do: s, else: RuBEAM.Str.inspect(s))
-
-  defp sym(r, n, args, blk, env), do: sym(r, ma(n), n, args, blk, env)
 
   defp sym({:sym, s}, n__m, _n, [], _, _) when n__m in [:to_s, :name, :id2name], do: s
   defp sym(r, :to_sym, _, [], _, _), do: r
@@ -2761,8 +2751,6 @@ defmodule RuBEAM.Builtins do
   defp sym(r, n__m, n, args, blk, env), do: generic(r, n__m, n, args, blk, env)
 
   # --- Array -------------------------------------------------------------
-  defp arr(r, n, args, blk, env), do: arr(r, ma(n), n, args, blk, env)
-
   # (an enumerator that knows it's each: with_index gives the array back)
   defp arr(a, :each, _, [], nil, _), do: {:enum, a, "each"}
   defp arr(a, :each, _, [], blk, env), do: (Enum.each(a, &yield1(blk, &1, env)); a)
@@ -2923,37 +2911,6 @@ defmodule RuBEAM.Builtins do
         order = :lists.reverse(order)
         {:hash, Enum.map(order, &{&1, :erlang.erase({r, &1})})}
     end
-  end
-
-  defp pd_tally([x | t], r, order) do
-    if is_struct(x, RuBEAM.Obj) or is_list(x) do
-      # (one that may have an eql? of its own: counted as before, from the start)
-      for k <- order, do: :erlang.erase({r, k})
-      :own
-    else
-      k = {r, x}
-
-      case :erlang.get(k) do
-        :undefined -> :erlang.put(k, 1); pd_tally(t, r, [x | order])
-        c -> :erlang.put(k, c + 1); pd_tally(t, r, order)
-      end
-    end
-  end
-
-  defp pd_tally([], _, order), do: order
-
-  defp tally_eql(a) do
-    {m, order, _} =
-      Enum.reduce(a, {%{}, [], %{}}, fn x, {m, order, own} ->
-        {x, own} = Equal.first(x, own)
-
-        case m do
-          %{^x => c} -> {%{m | x => c + 1}, order, own}
-          _ -> {Map.put(m, x, 1), [x | order], own}
-        end
-      end)
-
-    {:hash, order |> Enum.reverse() |> Enum.map(&{&1, Map.fetch!(m, &1)})}
   end
 
   # runs split where the block (on neighbours) says so
@@ -3247,6 +3204,37 @@ defmodule RuBEAM.Builtins do
 
   defp arr(a, n__m, n, args, blk, env), do: generic(a, n__m, n, args, blk, env)
 
+  defp pd_tally([x | t], r, order) do
+    if is_struct(x, RuBEAM.Obj) or is_list(x) do
+      # (one that may have an eql? of its own: counted as before, from the start)
+      for k <- order, do: :erlang.erase({r, k})
+      :own
+    else
+      k = {r, x}
+
+      case :erlang.get(k) do
+        :undefined -> :erlang.put(k, 1); pd_tally(t, r, [x | order])
+        c -> :erlang.put(k, c + 1); pd_tally(t, r, order)
+      end
+    end
+  end
+
+  defp pd_tally([], _, order), do: order
+
+  defp tally_eql(a) do
+    {m, order, _} =
+      Enum.reduce(a, {%{}, [], %{}}, fn x, {m, order, own} ->
+        {x, own} = Equal.first(x, own)
+
+        case m do
+          %{^x => c} -> {%{m | x => c + 1}, order, own}
+          _ -> {Map.put(m, x, 1), [x | order], own}
+        end
+      end)
+
+    {:hash, order |> Enum.reverse() |> Enum.map(&{&1, Map.fetch!(m, &1)})}
+  end
+
   defp bsearch(_t, lo, hi, best, _f) when lo >= hi, do: best
 
   defp bsearch(t, lo, hi, best, f) do
@@ -3340,10 +3328,6 @@ defmodule RuBEAM.Builtins do
   defp uniq_set(xs), do: Enum.reduce(xs, %{}, fn x, seen -> Map.update(seen, Equal.code(x), [x], &[x | &1]) end)
   defp uniq_in?(seen, x), do: (h = Equal.code(x); case seen do %{^h => l} -> Equal.member?(x, l); _ -> false end)
 
-  defp range_to_elixir(nil, b, ex), do: range_to_elixir(0, b, ex)
-  defp range_to_elixir(a, nil, _), do: a..-1//1
-  defp range_to_elixir(a, b, true), do: a..(b - 1)//1
-  defp range_to_elixir(a, b, false), do: a..b//1
 
   # --- Hash --------------------------------------------------------------
   @hash_enum ~w(grep grep_v chain to_set map collect flat_map filter_map find detect sort_by min_by max_by sum reduce inject group_by
@@ -3497,8 +3481,6 @@ defmodule RuBEAM.Builtins do
 
   # --- Range -------------------------------------------------------------
   # a range of objects (Dates…): its elements by succ / <=>, for iteration
-  defp rng(r, n, args, blk, env), do: rng(r, ma(n), n, args, blk, env)
-
   defp rng({:range, %Obj{} = a, %Obj{} = b, ex} = r, n__m, n, args, blk, env)
        when n__m not in [:first, :begin, :min, :last, :end, :max, :include?, :member?, :cover?, :"===", :exclude_end?, :inspect, :to_s, :"==", :eql?, :hash, :class, :is_a?, :kind_of?, :frozen?, :respond_to?] do
     if RuBEAM.MethodTables.responds?("Enumerable", n) or n in ["each", "step", "reverse_each", "size", "count", "to_a"],
@@ -3609,8 +3591,6 @@ defmodule RuBEAM.Builtins do
   defp ints(a, b, ex), do: a..if(ex, do: b - 1, else: b)//1
 
   # --- Proc --------------------------------------------------------------
-  defp prc(r, n, args, blk, env), do: prc(r, ma(n), n, args, blk, env)
-
   # `l.call(1) { … }`: to a `&blk` parameter, where there is one
   defp prc(pr, n__m, _n, args, blk, env) when blk != nil and n__m in [:call, :"()", :yield, :"[]", :"==="] do
     {f, ps} =
@@ -3632,18 +3612,6 @@ defmodule RuBEAM.Builtins do
   defp prc(f, :lambda?, _, [], _, _) when not is_struct(f), do: match?({:symproc, _}, f)
   defp prc(_, :source_location, _, [], _, _), do: nil
   defp prc(%Proc{lambda: l}, :lambda?, _, [], _, _), do: l
-
-  defp block_params(f) do
-    {:module, m} = :erlang.fun_info(f, :module)
-
-    case Atom.to_string(m) do
-      # (code eval'd at run time too: its modules are the program's)
-      "Elixir.RuBEAM.Prog." <> _ -> f.(:__rubeam_params__)
-      _ -> nil
-    end
-  rescue
-    FunctionClauseError -> nil
-  end
 
   defp prc(%Proc{params: ps} = pr, :arity, _, [], _, _) do
     n = length(ps.req)
@@ -3686,6 +3654,18 @@ defmodule RuBEAM.Builtins do
 
   defp prc(pr, n__m, n, args, blk, env), do: generic(pr, n__m, n, args, blk, env)
 
+  defp block_params(f) do
+    {:module, m} = :erlang.fun_info(f, :module)
+
+    case Atom.to_string(m) do
+      # (code eval'd at run time too: its modules are the program's)
+      "Elixir.RuBEAM.Prog." <> _ -> f.(:__rubeam_params__)
+      _ -> nil
+    end
+  rescue
+    FunctionClauseError -> nil
+  end
+
   # A curried proc is itself a Proc whose body is a native continuation.
   defp curry(pr, arity, acc) do
     %Proc{
@@ -3700,8 +3680,6 @@ defmodule RuBEAM.Builtins do
   end
 
   # --- Future ------------------------------------------------------------
-  defp future(r, n, args, blk, env), do: future(r, ma(n), n, args, blk, env)
-
   defp future(f, n__m, _n, [], _, _) when n__m in [:value, :await, :join], do: await(f)
   defp future(_, n__m, _n, [], _, _) when n__m in [:inspect, :to_s], do: "#<Future>"
   defp future(f, n__m, n, args, blk, env), do: generic(f, n__m, n, args, blk, env)
@@ -3715,8 +3693,6 @@ defmodule RuBEAM.Builtins do
   end
 
   # --- Objects (user classes & exceptions) --------------------------------
-  defp obj(r, n, args, blk, env), do: obj(r, ma(n), n, args, blk, env)
-
   defp obj(o, :with, _, [], _, _), do: o
 
   defp obj(o, :with, _, [{:hash, pairs}], _, _) do
@@ -4111,7 +4087,7 @@ defmodule RuBEAM.Builtins do
   end
 
   # %f rounds the exact value, and an exact half to even (2.25 -> "2.2")
-  defp fmt_f(v, p) when is_number(v) do
+  defp fmt_f(v, p) do
     {n, d} = if is_integer(v), do: {v, 1}, else: Float.ratio(v)
     neg? = n < 0 or (is_float(v) and <<v::float>> == <<-0.0::float>>)
     n = abs(n) * Integer.pow(10, p)
@@ -4124,8 +4100,6 @@ defmodule RuBEAM.Builtins do
     s = if p == 0, do: s, else: binary_part(s, 0, byte_size(s) - p) <> "." <> binary_part(s, byte_size(s) - p, p)
     if neg?, do: "-" <> s, else: s
   end
-
-  defp fmt_f(v, p), do: :erlang.float_to_binary(v * 1.0, decimals: p)
 
   # %g: %e when the exponent is < -4 or >= precision, else %f; trailing zeros dropped
   defp fmt_g(v, p) do
@@ -4150,10 +4124,29 @@ defmodule RuBEAM.Builtins do
     sign <> String.pad_leading(d, 2, "0")
   end
 
+  defp to_number(name, v, env) do
+    {:ok, n} = kernel(name, [v], nil, nil, env)
+    n
+  end
+
   defp fmt_one(spec, v, env) do
     {:ok, parsed, ""} = fmt_spec(spec)
     fmt_apply(parsed, v, env)
   end
+
+  # (Infinity and NaN by name, padded with spaces, never zeros)
+  defp fmt_apply({flags, width, _prec, conv}, v, env) when conv in ["f", "e", "g"] and v in @floats do
+    {sign, name} = case v do :neg_infinity -> {"-", "Inf"}; :infinity -> {"", "Inf"}; {:nan} -> {"", "NaN"} end
+    sign = cond do sign != "" -> sign; flags =~ "+" -> "+"; flags =~ " " -> " "; true -> "" end
+    fmt_apply({String.replace(flags, "0", ""), width, nil, "s"}, sign <> name, env)
+  end
+
+  # what isn't a number: as Float() and Integer() take it, or their error
+  defp fmt_apply({_, _, _, conv} = spec, v, env) when conv in ["f", "e", "g"] and not is_number(v),
+    do: fmt_apply(spec, to_number("Float", v, env), env)
+
+  defp fmt_apply({_, _, _, conv} = spec, v, env) when conv in ["d", "i", "x", "X", "o", "b"] and not is_number(v),
+    do: fmt_apply(spec, to_number("Integer", v, env), env)
 
   defp fmt_apply({flags, width, prec, conv}, v, env) do
     body =

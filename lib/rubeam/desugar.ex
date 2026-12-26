@@ -104,10 +104,6 @@ defmodule RuBEAM.Desugar do
     end
   end
 
-  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node"], do: true
-  defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
-  defp index_root?(_), do: false
-
   # `order_args.map! { … }.flatten!`: the first call returns its receiver, so the
   # second changes it too: `(order_args.map! { … }; order_args.flatten!)`. A whole
   # chain at once (`a.push(1).push(2).push(3)`), so no call lands on a temporary.
@@ -613,6 +609,66 @@ defmodule RuBEAM.Desugar do
   def run(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
     do: %{n | "body" => body |> Enum.flat_map(&splice_sclass/1) |> RuBEAM.Ruby2Keywords.statements() |> Enum.map(&run/1) |> alias_destructured()}
 
+  # `x.singleton_class.define_method(:m) { … }`: a class and its singleton
+  # class are the same value here
+  def run(%{"type" => "call_node", "name" => "define_method", "receiver" => %{"type" => "call_node", "name" => "singleton_class", "arguments" => nil, "block" => nil} = sc} = c) do
+    run(%{c | "name" => "define_singleton_method", "receiver" => sc["receiver"] || %{"type" => "self_node", "line" => c["line"]}})
+  end
+
+  # `walk = ->(t) { … walk.call(x) … }`: a block captures values, and walk has
+  # none yet when the lambda is made. It's made by a function given itself:
+  #     walk = (mk = ->(mk2) { ->(t) { me = mk2.call(mk2); … me.call(x) … } }; mk.call(mk))
+  # `a = x.y = v`, `@root = paths.path = v`: see setter_value
+  def run(%{"type" => "local_variable_write_node", "value" => %{"type" => t} = v} = w) when t in @holds_setter and not is_map_key(w, "__set"),
+    do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
+
+  def run(%{"type" => t, "value" => %{"type" => vt} = v} = w)
+      when vt in @holds_setter and t in ~w(instance_variable_write_node class_variable_write_node constant_write_node constant_path_write_node) and not is_map_key(w, "__set"),
+      do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
+
+  def run(%{"type" => "local_variable_write_node", "name" => x, "value" => v} = w) do
+    v = with %{} = blk <- lambda_block(v), true <- reads?(blk["body"], x), false <- changed_local?(blk["body"], x) do
+      l = w["line"]
+      u = RuBEAM.Fresh.id(l)
+      {mk, mk2, me} = {"__mk#{u}", "__mkk#{u}", "__me#{u}"}
+      rd = &%{"type" => "local_variable_read_node", "name" => &1, "line" => l}
+      wr = &%{"type" => "local_variable_write_node", "name" => &1, "value" => &2, "line" => l}
+      stmts = &%{"type" => "statements_node", "line" => l, "body" => &1}
+      call = &%{"type" => "call_node", "receiver" => rd.(&1), "name" => "call", "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(&1)], "line" => l}}
+      body = stmts.([wr.(me, call.(mk2)) | List.wrap(rename_local(blk["body"], x, me)["body"])])
+      inner = if v["type"] == "lambda_node", do: %{v | "body" => body}, else: put_in(v, ["block", "body"], body)
+
+      ps = %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => mk2, "line" => l}],
+             "optionals" => [], "posts" => [], "keywords" => [], "rest" => nil, "keyword_rest" => nil, "block" => nil}
+      maker = %{"type" => "lambda_node", "line" => l, "body" => stmts.([inner]), "parameters" => %{"type" => "block_parameters_node", "line" => l, "parameters" => ps}}
+      %{"type" => "parentheses_node", "line" => l, "body" => stmts.([wr.(mk, maker), call.(mk)])}
+    else
+      _ -> v
+    end
+
+    %{w | "value" => run(v)}
+  end
+
+  # `a || self.b = 1`, wherever it stands
+  def run(%{"type" => t, "right" => r} = n) when t in ["or_node", "and_node"] and not is_map_key(n, "__set"),
+    do: run(%{n | "right" => setter_value(r)} |> Map.put("__set", true))
+
+  # `p(x.y = 5)`: an argument's value too (see setter_value)
+  def run(%{"type" => "call_node", "arguments" => %{"arguments" => [_ | _] = as} = args} = c) when not is_map_key(c, "__set") do
+    as2 = Enum.map(as, &setter_value/1)
+    c = Map.put(c, "__set", true)
+    run(if(as2 == as, do: c, else: %{c | "arguments" => %{args | "arguments" => as2}}))
+  end
+
+  def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
+
+  def run(list) when is_list(list), do: Enum.map(list, &run/1)
+  def run(other), do: other
+
+  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node"], do: true
+  defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
+  defp index_root?(_), do: false
+
   # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;
   # attr_accessor :name; end }`): `def self.…` methods
   # (spliced into the enclosing statements)
@@ -672,62 +728,6 @@ defmodule RuBEAM.Desugar do
 
   defp simple_sclass_defs(_), do: nil
 
-  # `x.singleton_class.define_method(:m) { … }`: a class and its singleton
-  # class are the same value here
-  def run(%{"type" => "call_node", "name" => "define_method", "receiver" => %{"type" => "call_node", "name" => "singleton_class", "arguments" => nil, "block" => nil} = sc} = c) do
-    run(%{c | "name" => "define_singleton_method", "receiver" => sc["receiver"] || %{"type" => "self_node", "line" => c["line"]}})
-  end
-
-  # `walk = ->(t) { … walk.call(x) … }`: a block captures values, and walk has
-  # none yet when the lambda is made. It's made by a function given itself:
-  #     walk = (mk = ->(mk2) { ->(t) { me = mk2.call(mk2); … me.call(x) … } }; mk.call(mk))
-  # `a = x.y = v`, `@root = paths.path = v`: see setter_value
-  def run(%{"type" => "local_variable_write_node", "value" => %{"type" => t} = v} = w) when t in @holds_setter and not is_map_key(w, "__set"),
-    do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
-
-  def run(%{"type" => t, "value" => %{"type" => vt} = v} = w)
-      when vt in @holds_setter and t in ~w(instance_variable_write_node class_variable_write_node constant_write_node constant_path_write_node) and not is_map_key(w, "__set"),
-      do: run(%{w | "value" => setter_value(v)} |> Map.put("__set", true))
-
-  def run(%{"type" => "local_variable_write_node", "name" => x, "value" => v} = w) do
-    v = with %{} = blk <- lambda_block(v), true <- reads?(blk["body"], x), false <- changed_local?(blk["body"], x) do
-      l = w["line"]
-      u = RuBEAM.Fresh.id(l)
-      {mk, mk2, me} = {"__mk#{u}", "__mkk#{u}", "__me#{u}"}
-      rd = &%{"type" => "local_variable_read_node", "name" => &1, "line" => l}
-      wr = &%{"type" => "local_variable_write_node", "name" => &1, "value" => &2, "line" => l}
-      stmts = &%{"type" => "statements_node", "line" => l, "body" => &1}
-      call = &%{"type" => "call_node", "receiver" => rd.(&1), "name" => "call", "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(&1)], "line" => l}}
-      body = stmts.([wr.(me, call.(mk2)) | List.wrap(rename_local(blk["body"], x, me)["body"])])
-      inner = if v["type"] == "lambda_node", do: %{v | "body" => body}, else: put_in(v, ["block", "body"], body)
-
-      ps = %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => mk2, "line" => l}],
-             "optionals" => [], "posts" => [], "keywords" => [], "rest" => nil, "keyword_rest" => nil, "block" => nil}
-      maker = %{"type" => "lambda_node", "line" => l, "body" => stmts.([inner]), "parameters" => %{"type" => "block_parameters_node", "line" => l, "parameters" => ps}}
-      %{"type" => "parentheses_node", "line" => l, "body" => stmts.([wr.(mk, maker), call.(mk)])}
-    else
-      _ -> v
-    end
-
-    %{w | "value" => run(v)}
-  end
-
-  # `a || self.b = 1`, wherever it stands
-  def run(%{"type" => t, "right" => r} = n) when t in ["or_node", "and_node"] and not is_map_key(n, "__set"),
-    do: run(%{n | "right" => setter_value(r)} |> Map.put("__set", true))
-
-  # `p(x.y = 5)`: an argument's value too (see setter_value)
-  def run(%{"type" => "call_node", "arguments" => %{"arguments" => [_ | _] = as} = args} = c) when not is_map_key(c, "__set") do
-    as2 = Enum.map(as, &setter_value/1)
-    c = Map.put(c, "__set", true)
-    run(if(as2 == as, do: c, else: %{c | "arguments" => %{args | "arguments" => as2}}))
-  end
-
-  def run(%{"type" => _} = n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
-
-  def run(list) when is_list(list), do: Enum.map(list, &run/1)
-  def run(other), do: other
-
   # `x.y = v` is v, whatever `y=` returns (Rails::Paths::Root#path= returns
   # its paths hash). Where the value is used, `(t = v; x.y = t; t)`; a setter
   # standing as a statement stays as it was, for the lowerings that match it.
@@ -778,6 +778,12 @@ defmodule RuBEAM.Desugar do
   defp pure?(_), do: false
 
   defp has_next?(%{"type" => "next_node"}), do: true
+
+  defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
+  defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
+  defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)
+  defp has_next?(_), do: false
+
   defp accessor_names(%{"type" => "local_variable_write_node",
                         "value" => %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil},
                                      "arguments" => %{"arguments" => args}}}) when m in ["attr_accessor", "attr_reader", "attr_writer"] do
@@ -861,11 +867,6 @@ defmodule RuBEAM.Desugar do
   def callee(%{} = m, n), do: Map.new(m, fn {k, v} -> {k, callee(v, n)} end)
   def callee(l, n) when is_list(l), do: Enum.map(l, &callee(&1, n))
   def callee(x, _), do: x
-
-  defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
-  defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
-  defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)
-  defp has_next?(_), do: false
 
   defp alias_destructured([]), do: []
 

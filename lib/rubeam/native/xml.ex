@@ -798,7 +798,7 @@ defmodule RuBEAM.Native.XML do
             last_nl = multi and elem(node(h, List.last(kids)), 0) != :text
             [open, ">", if(first_nl, do: "\n", else: []), html_kids(h, kids, name), if(last_nl, do: "\n", else: []), "</", name, ">"]
 
-          not html? and Enum.all?(kids, &(elem(node(h, &1), 0) != :text)) ->
+          Enum.all?(kids, &(elem(node(h, &1), 0) != :text)) ->
             pad = String.duplicate("  ", level)
             inner = Enum.map(kids, &["\n", pad, "  ", ser(h, &1, html?, level + 1)])
             [open, ">", inner, "\n", pad, "</", name, ">"]

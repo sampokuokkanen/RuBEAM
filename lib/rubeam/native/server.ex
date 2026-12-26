@@ -28,7 +28,7 @@ defmodule RuBEAM.Native.Server do
 
     bandit = [
       # (only a server that counts its requests hears of each one)
-      plug: {__MODULE__, {if(opts["max_requests"], do: self()), handler, request_heap()}},
+      plug: {__MODULE__, {if(opts["max_requests"], do: self()), handler, {request_heap(), heap_sizes()}}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -39,6 +39,13 @@ defmodule RuBEAM.Native.Server do
       # then: at 1000 ms that was a third of the time)
       thousand_island_options: [transport_options: [backlog: 1024], genserver_options: [hibernate_after: 100]]
     ]
+
+    # (the app has booted: its program and what the boot eval'd are in the
+    # cache once written; CLI.compile_apart)
+    if System.get_env("RUBEAM_PREPARE") not in [nil, ""] do
+      if main = :persistent_term.get(:rubeam_cached_main, nil), do: RuBEAM.Cache.store_evals(main)
+      System.halt(0)
+    end
 
     cable = Cable.start()
 
@@ -221,6 +228,37 @@ defmodule RuBEAM.Native.Server do
   # RUBEAM_REQUEST_HEAP chooses, for an app short of memory.
   @request_heap 50_000
 
+  # A request that outgrows its heap collects and copies what it holds, once
+  # or several times; one that fits never collects. What a request used is
+  # kept by the shape of its path (numbers taken out: /posts/3 and /posts/4 are
+  # one), and the next request there starts with that much, if that's more
+  # than twice the default: a page building 2 MB of lists answered 10-17% more
+  # requests/s with a heap it fit in. Slots
+  # are a fixed array, so paths a client makes up can't grow it (two shapes
+  # may share one: each then starts with the other's last size). Up to 8 MB.
+  # Not used when RUBEAM_REQUEST_HEAP sets the heap.
+  @heap_slots 4096
+  @heap_cap 1_000_000
+
+  defp heap_sizes do
+    if System.get_env("RUBEAM_REQUEST_HEAP") in [nil, ""], do: :atomics.new(@heap_slots, signed: false)
+  end
+
+  defp heap_slot(path) do
+    shape = for seg <- :binary.split(path, "/", [:global]), do: if(digit?(seg), do: "_", else: seg)
+    :erlang.phash2(shape, @heap_slots) + 1
+  end
+
+  defp digit?(<<c, _::binary>>) when c in ?0..?9, do: true
+  defp digit?(<<_, rest::binary>>), do: digit?(rest)
+  defp digit?(<<>>), do: false
+
+  # words this process has used: live, garbage and fragments alike
+  defp heap_used do
+    {:garbage_collection_info, i} = :erlang.process_info(self(), :garbage_collection_info)
+    i[:heap_size] + i[:old_heap_size] + i[:mbuf_size]
+  end
+
   defp request_heap do
     case System.get_env("RUBEAM_REQUEST_HEAP") do
       v when v in [nil, ""] ->
@@ -237,11 +275,36 @@ defmodule RuBEAM.Native.Server do
   # Each request runs in a process of its own: all it made (Rails makes a lot)
   # goes at once when it ends, most often without a garbage collection, and
   # nothing is left over for the connection's next request.
-  defp respond_apart(handler, req, heap) do
+  defp respond_apart(handler, req, {heap, nil}) do
     me = self()
     tag = make_ref()
     {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: heap])
+    await(tag, pid, mon)
+  end
 
+  defp respond_apart(handler, req, {heap, sizes}) do
+    me = self()
+    tag = make_ref()
+    slot = heap_slot(req.path)
+    # (a page that grows once, as /posts does from 50,000 words to 75,000, was
+    # 2-5% slower starting at the size above: only one that would collect
+    # several times starts bigger)
+    start = with used when used > 2 * heap <- :atomics.get(sizes, slot), do: used, else: (_ -> heap)
+
+    {pid, mon} =
+      :erlang.spawn_opt(
+        fn ->
+          resp = respond(handler, req)
+          :atomics.put(sizes, slot, min(heap_used(), @heap_cap))
+          send(me, {tag, resp})
+        end,
+        [:monitor, min_heap_size: start]
+      )
+
+    await(tag, pid, mon)
+  end
+
+  defp await(tag, pid, mon) do
     receive do
       {^tag, resp} ->
         Process.demonitor(mon, [:flush])
