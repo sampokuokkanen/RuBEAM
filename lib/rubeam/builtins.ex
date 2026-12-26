@@ -3787,7 +3787,7 @@ defmodule RuBEAM.Builtins do
     {found, missing?} =
       RuBEAM.MethodCache.method(program, {:responds, Values.class_of(r), m, priv}, m, fn ->
         {(I.responds?(r, m, env) and (priv or not I.private?(r, m, program))) or
-           (priv and I.user_method(r, m, program, true) != nil),
+           (priv and (RuBEAM.MethodTables.kernel_private?(m) or I.user_method(r, m, program, true) != nil)),
          I.user_method(r, "respond_to_missing?", program, false) != nil}
       end)
 
@@ -3797,13 +3797,13 @@ defmodule RuBEAM.Builtins do
 
   defp generic(%Obj{} = r, :respond_to?, _, [{:sym, m} | rest], _, env) do
     (I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))) or
-      (t?(List.first(rest)) and I.user_method(r, m, env.program, true) != nil) or
+      (t?(List.first(rest)) and (RuBEAM.MethodTables.kernel_private?(m) or I.user_method(r, m, env.program, true) != nil)) or
       (I.user_method(r, "respond_to_missing?", env.program, false) != nil and
          t?(I.call(r, "respond_to_missing?", [{:sym, m}, List.first(rest) || false], nil, nil, env)))
   end
 
   defp generic(r, :respond_to?, _, [{:sym, m} | rest], _, env),
-    do: I.responds?(r, m, env) and (t?(List.first(rest)) or not I.private?(r, m, env.program))
+    do: if(t?(List.first(rest)), do: I.responds?(r, m, env) or RuBEAM.MethodTables.kernel_private?(m), else: I.responds?(r, m, env) and not I.private?(r, m, env.program))
   # enum_for(:each_pair, …): what the method yields, collected (so it must end)
   defp generic(r, n__m, _n, args, _, env) when n__m in [:enum_for, :to_enum] do
     {m, rest} = case args do

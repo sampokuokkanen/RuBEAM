@@ -1606,7 +1606,7 @@ defmodule RuBEAM.Loader do
 
       name ->
         known = Process.get(:rubeam_loaded_consts, MapSet.new())
-        RuBEAM.Values.builtin?(name) or Map.has_key?(RuBEAM.Values.globals(), name) or MapSet.member?(known, name)
+        RuBEAM.Values.core_const?(name) or MapSet.member?(known, name)
     end
   end
 

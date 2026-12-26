@@ -214,6 +214,10 @@ defmodule RuBEAM.Values do
     do: Map.new(@hierarchy, fn {n, s} -> {n, %Klass{name: n, superclass: s, includes: Map.get(@core_includes, n, [])}} end)
   def builtin?(name), do: List.keymember?(@hierarchy, name, 0)
 
+  # (these are the compiler's, not classes with a place in the hierarchy)
+  @doc "for `defined?(X)`: a constant every program has"
+  def core_const?(name), do: builtin?(name) or Map.has_key?(globals(), name) or name in ~w(ENV Errno Kernel Struct Data)
+
   @doc "Read-only globals: the standard streams and separators"
   def special_global("$stdout"), do: {:io, :stdio}
   def special_global("$stderr"), do: {:io, :standard_error}

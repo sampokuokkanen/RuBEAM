@@ -4176,8 +4176,7 @@ defmodule RuBEAM.Compiler do
 
         known =
           name != nil and
-            (Map.has_key?(ctx.classes, name) or MapSet.member?(ctx.consts, name) or RuBEAM.Values.builtin?(name) or
-               Map.has_key?(RuBEAM.Values.globals(), name))
+            (Map.has_key?(ctx.classes, name) or MapSet.member?(ctx.consts, name) or RuBEAM.Values.core_const?(name))
 
         {if(known, do: "constant"), ctx}
 
