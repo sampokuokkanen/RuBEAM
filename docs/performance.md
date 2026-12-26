@@ -8,6 +8,10 @@ Times against CRuby with YJIT, and what was done to get there. How to measure is
 - [Views and tags](#views-and-tags)
 - [Requests, events and logging](#requests-events-and-logging)
 - [Calls and method lookup](#calls-and-method-lookup)
+- [Characters as codepoints](#characters-as-codepoints)
+- [Core methods on large data](#core-methods-on-large-data)
+- [Startup](#startup)
+- [The VM's tables](#the-vms-tables)
 - [Next](#next)
 - [Small benchmarks against YJIT](#small-benchmarks-against-yjit)
 
@@ -23,11 +27,11 @@ Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
 |---|---:|---:|
 | `/posts`, one request | 0.44 ms | 0.19 ms |
 | `/posts/3`, one request | 0.39 ms | 0.15 ms |
-| `/posts`, 8 cores, 32 connections | 10,100 requests/s | 13,700 requests/s (8 processes) |
-| `/posts/3`, 8 cores, 32 connections | 11,400 requests/s | 15,600 requests/s |
+| `/posts`, 8 cores, 32 connections | 12,600 requests/s | 15,900 requests/s (Falcon, 8 processes) |
+| `/posts/3`, 8 cores, 32 connections | 13,800 requests/s | 18,500 requests/s |
 
-A request takes 2.3-2.6× as long here as on YJIT, and a loaded server answers 1.4× fewer
-(load average 4-12). Little of that is one place: when first counted, a request made about
+A request takes 2.3-2.6× as long here as on YJIT (load average 4-12), and a loaded server answers
+1.25-1.35× fewer (2026-12-26, load average 6-10). Little of that is one place: when first counted, a request made about
 2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
 from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
@@ -36,35 +40,48 @@ been done so far is below, by subject. Each entry gives the times of its own day
 
 ## Against Puma and Falcon
 
-`zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.5 and Falcon 0.57
-(CRuby 4.0.10 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
+`zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.6 and Falcon 0.57
+(CRuby 4.0.7 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
 Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
-of 2 s a cell, each warmed up with as many connections but the "first" one. Apple M1 Pro, OTP 29.2.1,
-2026-12-26, load average 4-12, the bench's own included, `kern.ipc.somaxconn` at 1024:
+of 3 s a cell, each warmed up with as many connections but the "first" one. Apple M1 Pro, OTP 29,
+2026-12-26, load average 6-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 1,635 | 3,265 | 3,110 |
-| `/posts`, 32 connections | 10,109 (6 ms) | 12,207 (31 ms) | 13,685 (5 ms) |
-| `/posts`, 256 connections, first load | 10,518 (44 ms) | 11,500 (386 ms) | 13,914 (131 ms) |
-| `/posts`, 256 connections | 10,709 (40 ms) | 11,588 (378 ms) | 14,051 (109 ms) |
-| `/posts/3`, 1 connection | 1,977 | 3,764 | 3,733 |
-| `/posts/3`, 32 connections | 11,353 (5 ms) | 14,267 (25 ms) | 15,572 (5 ms) |
-| `/posts/3`, 256 connections | 11,806 (37 ms) | 14,014 (342 ms) | 16,544 (71 ms) |
-| 50 ms of waiting, 256 connections | 4,739 (58 ms) | 394 (1.8 s) | 4,739 (58 ms) |
-| `/posts`, 32, while 2 others compute | 8,431 (9 ms) | 10,447 (75 ms) | 11,095 (7 ms) |
-| `/posts`, 32, while 8 others compute | 6,299 (19 ms) | 3,876 (743 ms) | 3,866 (546 ms) |
-| memory after the load | 301 MB | 781 MB | 872 MB |
+| `/posts`, 1 connection | 1,583 | 3,297 | 3,029 |
+| `/posts`, 32 connections | 12,577 (5 ms) | 15,508 (21 ms) | 15,899 (3 ms) |
+| `/posts`, 256 connections, first load | 12,938 (41 ms) | 15,235 (292 ms) | 15,626 (96 ms)\* |
+| `/posts`, 256 connections | 13,044 (34 ms) | 15,061 (289 ms) | 16,706 (29 ms)\* |
+| `/posts/3`, 1 connection | 1,762 | 4,370 | 3,811 |
+| `/posts/3`, 32 connections | 13,835 (4 ms) | 17,874 (20 ms) | 18,516 (3 ms) |
+| `/posts/3`, 256 connections | 14,403 (33 ms) | 17,693 (272 ms) | 19,106 (19 ms)\* |
+| 1.3 ms of computing, 1 connection | 668 | 719 | 702 |
+| 1.3 ms of computing, 32 connections | 4,974 (14 ms) | 5,634 (33 ms) | 5,287 (9 ms) |
+| 1.3 ms of computing, 256 connections | 4,230 (77 ms) | 5,314 (489 ms) | 5,136 (505 ms)\* |
+| 50 ms of waiting, 32 connections | 554 (64 ms) | 396 (580 ms) | 579 (59 ms) |
+| 50 ms of waiting, 256 connections | 4,873 (59 ms) | 379 (1.5 s)\*\* | 4,775 (59 ms) |
+| `/posts`, 32, while 2 others compute | 11,097 (6 ms) | 12,916 (83 ms) | 13,044 (5 ms) |
+| `/posts`, 32, while 8 others compute | 7,284 (14 ms) | 4,019 (819 ms) | 3,710 (26 ms) |
+| memory after the load | 253 MB | 838 MB | 1,014 MB |
 
-- **Plain pages:** Puma and Falcon answer 1.1-1.4 times as many requests with 32 or 256 connections, and
-  about twice as many with one.
+\* Falcon closed connections: wrk counted 30-2,600 read errors a round on the pages and 10,000-15,000
+on computing. \*\* 26-43 requests timed out.
+
+- **Plain pages:** Puma and Falcon answer 1.15-1.35 times as many requests with 32 or 256 connections,
+  and 1.9-2.5 times as many with one.
+- **Computing** (`/compute`: the same Ruby, 1.3 ms in a fresh process on either, its answer the same):
+  alone, the three are within 8%. With 32 connections Puma does 13% more and Falcon 6%. With 256,
+  RuBEAM does 15% less than with 32, and the others hold up, but they queue: their slowest 1% wait
+  half a second, RuBEAM's 77 ms, as the BEAM takes turns between all the requests on a core. Why
+  RuBEAM's throughput falls is still to be found.
+- **Waiting:** Puma is held by its threads, 24 at a time. RuBEAM and Falcon wait for all at once.
+- **Computing beside pages:** `/busy` computes for 200 ms by the clock. Falcon runs a request until it
+  waits, so 8 of them can hold all 8 of its processes: its rounds gave 2,031-6,378 requests/s
+  (an earlier run, 132). RuBEAM's pages carry on, 6,374-7,846.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections: `sudo sysctl
   kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
-- **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
-- **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
-  so 8 computing requests can hold all 8 of its processes: 1% wait half a second, and in an earlier
-  run one round was down to 132 requests/s. With 2 it does well. The computing is
-  200 ms by the clock, so RuBEAM's requests compute less in that time than the others' do.
+- **Memory:** a first boot of a new build compiles code at run time and holds about 750 MB; these are
+  later boots.
 - **Database connections:** 16 a core for RuBEAM (see "Waiting for a connection" below), 5 a process for the others.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
@@ -82,17 +99,33 @@ requests/s, load average 10-16:
 `ERL_FLAGS="+sbwt medium"` turns it back on. The shortest setting (`very_short`) takes 3-8% off an update by a lone
 client (324-325 µs, from 335-351), and 5,000 threads that wake every 3 s then take 1.23 s of CPU in 12 s instead of 0.86.
 
+**Freed memory goes back to the system.** The VM keeps up to 10 freed memory segments to reuse,
+and boot frees large ones (loading a program's modules), so a served app kept 300-500 MB it no longer
+used, some boots and not others. The escript sets `+MMmcs 0`: none are kept. The bench app's server,
+three alternating runs of `/posts` for 10 s, load average 6-12:
+
+| | kept (the VM's default) | not kept |
+|---|---:|---:|
+| memory idle after boot, MB | 789 | 208 |
+| memory after the load, MB | 308-816 | 231-267 |
+| requests/s, 16 connections | 12,759-13,158 | 12,897-13,100 |
+| requests/s, 128 connections | 13,150-13,925 | 13,209-13,564 |
+
+`ERL_FLAGS="+MMmcs 10"` keeps them again.
+
 **`RUBEAM_LOW_MEMORY=1`** is for `RUBEAM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
-otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
-takes is freed, but the process stays about as big as it was at its peak. The bench app's server, three
-alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
+otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. Loading
+peaks lower, and what it leaves is smaller. The bench app's server with `RUBEAM_EAGER_LOAD=1`, three alternating boots and
+a load of `/posts` with 32 clients for 8 s (load average 4-12):
 
 | | without | with |
 |---|---:|---:|
-| memory when ready, MB | 517-592 | 398-406 |
-| memory after the load, MB | 660-662 | 538 |
-| boot, s | 2.5-2.6 | 3.3-3.4 |
-| requests/s | 8,199-8,320 | 7,968-8,176 |
+| memory when ready, MB | 387-391 | 318-322 |
+| memory after the load, MB | 394-400 | 325-331 |
+| boot, s | 2.7-2.8 | 3.3-3.4 |
+| requests/s | 12,169-12,225 | 12,192-12,418 |
+
+Before freed memory went back to the system (above), it saved more: 517-592 MB when ready without it, 398-406 with.
 
 **`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (50,000 words, 400 KB,
 unless set). A request's process grows to what the request needs, and each request running at the time
@@ -118,6 +151,7 @@ defined on (`caller_locations`, and a protected call: `Runtime.def_line`). They 
 compressed, by class: parameter lists 2.6 MB → 277 KB, lines 1.7 MB → 355 KB. A parameter list
 is decompressed when read (a class's, a few µs); the lines once a process for protected calls and
 at each frame for `caller_locations`. The VM's total at "serving", warm: 157-158 → 154-155 MB.
+
 **The main process, once serving.** Writing the compile cache at the start of serving left the
 main process at 23 MB; it only waits from then on, so a collection first brings it to its live
 9.5 MB (the process dictionary the boot filled). It also no longer hears of each request (a
@@ -216,7 +250,11 @@ the app has its own `beat` or `transmit`: then each process wakes for it. A serv
 the connection, its channels. Three things made it 37 KB and more:
 
 - A process woken by an event grew its heap, and kept it until it hibernated a second later. It
-  now does after 100 ms.
+  now does after 100 ms. Its CPU cost doesn't show in requests: with each connection pausing
+  200 ms between requests (so that 100 ms hibernates each time and 500 ms or 1 s never does),
+  100 ms, 500 ms, 1 s and never took 1,238-1,336 µs of CPU a request at best, each within the
+  others' noise (four alternated rounds, load average 5-6). Alone, hibernating and waking again
+  costs about 10 µs a cycle for a process with a 415 KB working heap (495 vs 506 µs a cycle).
 - The VM keeps a receive buffer for each socket, 9 KB. A WebSocket's is 1 KB.
 - The state of a `RuBEAM::Holder` outlives its handle, as the BEAM can't collect it: each broadcast left its
   payload, each record an action loaded stayed. `Holder.sweep` forgets what the process no longer refers
@@ -602,28 +640,6 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   (`test/rails/controller_config.rb`). A config read costs 1.8 µs against CRuby's 0.16 (each
   level a Hash miss and a block); an action makes two.
 
-- **Where a request's time goes.** `bench/rails/phases.rb` times each piece alone, each in a fresh
-  process (µs, best of 3×300; CRuby with YJIT on the same file):
-
-  | | RuBEAM | CRuby |
-  |---|---:|---:|
-  | `Post.find(3)` | 252 | 75 |
-  | `Post.order(:id).to_a`, 10 rows | 497 | 119 |
-  | routing + controller, `render plain:` | 356 | 78 |
-  | `GET /posts/3` | 866 | 143 |
-  | `GET /posts` | 1,545 | 190 |
-
-  A loaded row costs about 27 µs here against 5 µs, and calls into core methods were part of why:
-  `Builtins` matched a method's name, a string, against one clause after another, so reaching
-  `size` on an Array cost about 180 ns (`each`, near the top, 15). The calls Rails makes most are
-  answered first (`first`, `any?`, `nil?`, `to_s`, `Hash#[]`/`key?`/`fetch`: 180 → 30 ns), and the
-  per-type functions (`arr`, `string`, `num`, `hsh`, `klass`, `generic`, …) select their clause
-  on the name as an atom, which the VM jumps on: any method 55–80 ns (`join` 580 → 300), the
-  conversion (`binary_to_existing_atom`, about 35 ns) included. Bodies still get the name as a
-  string. Compiled code passes the atom along where it names the method literally
-  (`obj_value_mcall`, inlined core reads), and `Builtins.call` hands it on to the per-type
-  functions, so those calls skip the conversion. Together, `/posts` 6–9% faster.
-
 - **`IsolatedExecutionState` is the process's own state.** Rails' per-thread state (the
   connection's owner, the notifications registry, the handle stack) was one Hash in the process
   dictionary: each write built a new Hash and stored it back. Each key is now an entry of its own
@@ -692,256 +708,94 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
 
 ## Calls and method lookup
 
-- **Reads of a Hash or Array where some `[]` may mutate.** About 40 of Rails' `[]` methods count
-  as mutating (several memoize, and the analysis goes by name), so every `h[k]` went through the
-  mutating protocol. Where the receiver is a plain Hash or Array, `[]`, `size`, `key?` and `empty?`
-  are now read inline.
+What a call costs, and what was done about it. Each gain is from its own day; the commit that made it
+has the details.
 
-- **Storing back only what changed**, which also fixed `Notifications.instrument` rebuilding its
-  subscription snapshot on every call (6.8 → 1.3 µs).
+**Dispatch on core values.** An empty action makes 303 dispatches through the runtime, at 154
+sites (`RUBEAM_PROFILE_SITES`); 287 only ever see one class, mostly a String, Hash or Array. Those
+are already cheap: a method call returning its argument 4 ns (YJIT 32), `s.to_s` 4 (32), `a.size`
+9 (33), `a.map {}` 29 (71), `split` 223 (209). Calling the builtin directly where the receiver's type is
+known would save about 10 ns a call, ~1.5 µs a request: not done. Sending core values straight to
+their builtin at each site was tried too: the check that no core class changed at run time costs
+what the dispatch did.
 
-- **Constant hashes, Strings.** A constant Hash of 16 pairs or more keeps a map of them beside
-  it, written where constants are written, and `CONST[key]` reads that
-  (`Rack::Headers::KNOWN_HEADERS`, 150 pairs, read 8 times a request: 0.46 -> 0.11 µs, CRuby
-  0.07). So do `fetch`, `key?` and the like, and reads where the receiver's type is known
-  (`RT.const_hash`, which checks that the value is still the constant's): `Rack::Mime.mime_type`,
-  a `MIME_TYPES.fetch` over 650 pairs called twice a request by `ActionDispatch::Static`, 5.2 ->
-  0.26 µs, and `FileHandler#attempt` 36 -> 27 µs (CRuby 10). Two Strings compare inline where the left operand's type isn't known (`String#==` is
-  sealed). A core method the compiler couldn't resolve statically is called by its atom, without
-  the extension lookup when no core class has one of that name. `ascii_only?` scans 8 bytes
-  at a time (`String#blank?` asks it). The empty action 226 -> 219 µs, /mixed 244 -> 217
-  (load average 11, best of three alternating).
+- **Core methods by the name's atom.** `Builtins` once matched a method's name, a string, against
+  one clause after another (`size` on an Array: 180 ns). The calls Rails makes most are answered
+  first, and the per-type functions select their clause on the name as an atom. Compiled code
+  passes the atom wherever it names the method (`obj_value_mcall`, `RT.call/7`, `RT.core_call`,
+  operator writes like `x[k] ||= v`), and a String or Hash subclass's call into the builtin turns
+  the name into an atom once. The ~45 names converted most are matched as binaries before the atom
+  table is asked (30 → 9 ns). Last step: `/posts` 448–450 → 425–427 µs, the index's render 263–266
+  → 246–248 µs (`phases.rb`, load average 2–7).
+- **Reads of a Hash or Array where some `[]` may mutate.** About 40 of Rails' `[]` methods mutate
+  (several memoize), and the analysis goes by name. On a plain Hash or Array, `[]`, `size`, `key?`
+  and `empty?` are read inline, and a mutating-by-name call on a core value it doesn't mutate goes
+  to the core class's own dispatch: `xs.any?` 94 → 46-60 ns, `h.fetch` 107 → 68-85.
+- **Fewer names mutate.** The analysis knows self's class in an instance method, and that a call
+  on what a computed reader returns can't be written back through it: 6,821 → 6,376 names mutate.
+  `blank?`/`present?` on core values are lowered (a Relation's `blank?` loads its records, so the
+  name mutates): 2–3% less time for `/posts`.
+- **Storing back only what changed.** A receiver read through a reader (`klass._find_callbacks.empty?`)
+  goes back through the writer only when it changed (2.5 µs a time), and a class's writer is
+  called only when the value did (`Runtime.unchanged?`). A block writes its captured variables
+  back only when one changed.
+- **Extensions by name.** A call on a core value asks whether the program added a method of that
+  name to its class (`class String; def squish`). The table is by name first, so a name nobody
+  added is one lookup, and a name no core class has a compiled method of skips it
+  (`Compiler.ext_names`, `RT.call_plain`; the lookup was ~110 ns). A name ActiveSupport gives one
+  core class (`String#first`) no longer slows the others: `Array#first` 174 → 82 ns (YJIT 29).
+- **Constant hashes.** A constant Hash of 16 pairs or more keeps a map beside it, which `CONST[k]`,
+  `fetch` and `key?` read (`RT.const_hash`): `Rack::Headers::KNOWN_HEADERS` 0.46 → 0.11 µs,
+  `Rack::Mime.mime_type` 5.2 → 0.26 µs.
+- **Sentinels first.** `v == :__missing__` dispatches `==` on whatever `v` is; `:__missing__ == v`
+  compiles to `:erlang.==`. The shims' `Concurrent::Map#[]` was the busiest dispatch site of
+  `/posts`: `/posts/3` 391-402 → 376-388 µs.
 
-- **Builtins of a value self.** In a Hash, Array or String subclass, a call without a receiver
-  to a builtin of the base (`default_proc`, `key?`) that no class self may be defines, and with
-  no `method_missing` among them, calls the builtin. It doesn't look the name up first, but
-  still checks for methods defined at run time (`RT.static_rest/7`;
-  `test/fixtures/value_self_builtin.rb`). `HashWithIndifferentAccess#dup` 4.4 -> 3.9 µs, CRuby
-  0.31.
+**Methods defined at run time** (`define_method`, `class_eval`, Rails' attribute readers) go
+through the method cache: a shared ETS table, versioned, published as one persistent term that a
+lookup reads first, with the version's counters inside it. A lookup the snapshot answers is ~75 ns,
+nearly all of it the snapshot's map, so fewer lookups is what saves more.
 
-- **Extension lookup by name.** A call on a core value that isn't compiled inline asks whether
-  the program added a method of that name to the value's class (`class String; def squish`):
-  about 150 times an empty action. The table was by class, each class's holding every name its
-  ancestors added (Object's, which ActiveSupport fills, included), found among 25 by comparing
-  strings; it's now by name first, so a name nobody added is one lookup. Empty action 213 → 210 µs,
-  `/mixed` (before, after and around callbacks) 225 → 216 µs (load average 7-10).
+- **Kept per process.** A call on an object of a compiled class keeps what it found under the
+  class's module and the name's atom, with the cache's version: 196 → 93 ns a call (`class_eval`),
+  166 → 67 (`define_method`). What `$handle_undefined_function` finds for a method a class's module
+  lacks is kept in `persistent_term` for every process, once.
+- **Names nobody defined at run time skip it.** Every definition at run time passes `RT.put_dyn`,
+  which keeps their names; a call by any other name goes to the compiled method or the builtin
+  directly (`x.nil?` 163 → 100 ns).
+- **A method a core class gets at run time** (`Array.define_method(:none?)`) is found on every call
+  path, which costs one call answering a constant until a core class changes. **Strict mode:** from
+  the server's start, defining a method in a core class or including a module into one raises, so
+  what the compiler decided holds for every request (`RUBEAM_STRICT=0` turns it off).
 
-- **Method lookup.** A method defined at run time (`define_method`, `class_eval`: Rails' attribute
-  readers) is kept by the process that looked it up: 400 → 170 ns a call. Each request is a new
-  process, so that copy started empty every time (about 360 lookups a request copied a row out of
-  the shared table and stored it again); the table is now also published as one persistent term
-  once lookups stop adding rows, read without copying: `/posts` 8% faster. Calls on objects of
-  compiled classes are direct module calls (35 ns, YJIT's level).
+**Decided when compiling.**
 
-- **What a call is known to need, decided when compiling.** Counted exactly, an empty action
-  (`head :ok`) ran 1,236 compiled Ruby functions and 5,100 runtime functions: the runtime calls,
-  not the Ruby code, were the time. Several layers did at run time what the compiler knows:
-  - the name's atom is passed to `RT.call`/`RT.core_call` too (not only `obj_value_mcall`);
-    later also from the sites still passing only the string: a call on self that isn't an
-    object of a compiled class, `x[k] ||= v` and `x.a ||= v`, an attribute's `&&=`/`+=`, a
-    Regexp's `match?` on a non-String, and a String or Hash subclass's call into the builtin
-    (`super`, a method that may mutate), which now turns the name into an atom once instead of
-    twice. That was 123 conversions (~30 ns each) on route + controller alone, and the views
-    make more: `/posts` 448–450 → 425–427 µs, `/posts/3` 380–384 → 361–367 µs, the index without
-    its layout 263–266 → 246–248 µs (`phases.rb`, best of 8×1000, four alternated rounds, load
-    average 2–7);
-  - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
-    (`RT.call_plain`; the look, `ext`, was about 110 ns);
-  - a call on an object of a class the compiler can't tell calls the class module's function
-    where it is, not through `obj_value_mcall`'s `apply` (about 70 ns a call). It's applied to the
-    finished code, as `core_read` and `core_blank` find the calls they rewrite by matching them;
-  - `Process.clock_gettime(…)` and other builtin class methods go to `Builtins` directly, and a
-    bare `super()` in a Hash or Array subclass's `initialize` (HashWithIndifferentAccess) returns
-    the object instead of building an empty one to merge;
-  - a patch's RBS comments are read: an appended patch is a file of its own (its lines were the
-    gem file's, so its comments were looked for there). `Response#__headers=` declares
-    `Rack::Headers`, so `@headers` is typed and `@headers[k]` calls `Rack::Headers#[]` directly.
+- **Objects of compiled classes** are called in their module directly (35 ns, YJIT's level), also
+  where the compiler can't tell the class: the module's function where it is, not through `apply`.
+  `self.class` and `nil?` get Object's answer at the call site unless a method of the name was
+  defined at run time: 232 → 111 ns (YJIT 41).
+- **Literal keywords** go to a keyword entry of the method, `krb_x(self, a, kw values…, blk)`,
+  instead of a list taken apart: 136 → 17 ns a call.
+- **`attr_accessor` writers** are compiled functions, and `o.y = v` where `y=` is an accessor's writes
+  the ivar at the call site: 177 → 71 ns.
+- **`send` to a compiled method** goes to the named method, kept per process: 430 → 115 ns (YJIT
+  68–113).
+- **`respond_to?`** is kept per class and name in the method cache (1.2 → 0.55 µs in Rails); on a
+  core value the call site carries the answers (0.38 → 0.08 µs).
+- **`class_attribute` readers** read each class's box from its persistent term (`RT.class_attr`):
+  `Post.instantiate` 9.8 → 7.8 µs. A class-level memo (`@h[k] ||= v` in a class method) is stored
+  once per key, not rebuilt on each request.
+- **Instance variable types** ([how](compiler.md#instance-variable-types)): a call on an ivar of a
+  known type compiles to a direct call; a patch's RBS comments count (`Response#__headers=`).
+- **A compiled block answers its parameter list**, so `Proc#arity` and `#parameters` work and Rails
+  gives a `subscribe { |event| }` block the Event.
 
-  Reductions per request: empty action 14,348 → 13,662, `/posts/3` 38,343 → 36,691, `/posts`
-  55,031 → 52,650 (about 4–5%). Not timed: the machine's load average stayed above 9.
-
-- **Dispatch sites, counted.** `RUBEAM_PROFILE_SITES` counts the runtime's dispatches from
-  compiled code by site and receiver class. An empty action makes 303, at 154 sites; 287 only ever
-  see one class there, mostly a String, Hash or Array that came in as a parameter, an untyped ivar
-  or another method's result, so type inference of locals would reach a fifth of them. Sending
-  those core values straight to their builtin at each site (a clause per core class having the
-  name) was tried: dispatches fell to 276, but reductions didn't, as the clause has to check first
-  that no core class changed at run time, and that check costs what the dispatch did. Typing
-  `Rack::Request`'s `@env` as a Hash (an RBS comment in a patch) changed nothing either: the typed
-  path only takes calls that change nothing, and `@env[k] = v` changes `@env`. `RT.core_call` sends
-  a Hash straight to its builtin, as it did a String or Array.
-
-- **A method a core class gets at run time is found on every path.** `Array.define_method(:none?)`
-  wasn't, where some class's `none?` changes its receiver: the mutating protocol's call on a core
-  value (`RT.obj_value_mcall`) went to the builtin without looking. It looks now, as `RT.call` and
-  `RT.core_call` did; until a core class changes, that's one call answering a constant: about 200
-  reductions a request (empty action 13,662 → 13,863, `/posts` 52,594 → 53,086), a few ns each.
-
-- **A block knows its parameters; an `attr_accessor` writer is a function.** A compiled block is
-  a bare function, so `Proc#arity` was -1 and `#parameters` didn't exist: Rails, which picks a
-  notification subscriber's kind by them, gave `subscribe(name) { |event| … }` the event's name, not
-  the Event. The block's function now has a second clause: called with `:__rubeam_params__`
-  (never an argument list) it answers its parameter list, and `arity`/`parameters` ask it for a
-  function compiled from Ruby. And a class module had its `attr_accessor`'s reader but no writer:
-  `event.payload = p` (each notification) went through `$handle_undefined_function` and
-  `RT.missing_method`. The writer is compiled now. `/posts` 52,544 → 52,107 reductions.
-
-- **`class_attribute` readers walk natively.** A reader looks for a value on its class, then each
-  superclass up to the one that defined it. Lowered as Ruby, each step was a call to the class's
-  `__ca_x_box` through the method cache, plus `==` and `superclass`. Records read several of these
-  as they are built (`strict_loading_by_default`, `inheritance_column`), so they took about 18% of
-  `Post.instantiate`. `RT.class_attr` reads each class's box from its `persistent_term` key:
-  `instantiate` 9.8 → 7.8 µs, `Post.new` 19 → 16 µs, `Post.order(:id)` 34 → 29 µs, and 5% fewer
-  reductions for `/posts` (measured at a load average of 7, so the times are rough).
-
-- **Class-level memos kept.** `@h[k] ||= v` in a class method compiled as a read, as it does in an
-  instance method that can't change its object, so the write was lost: every
-  `Ractors.store_if_absent(:k) { Concurrent::Map.new }` built its map (and the caches in it) again
-  on each request. It now stores the class-level state, once per key. Calls on a class named by a
-  constant also skip the method cache where the compiler knows the method: `Klass.new` under the
-  mutating protocol, `St[k] = v` and `St[k] ||= v` on a class with its own `[]`/`[]=`, and the
-  sentinels of hoisted defaults, which went to `method_missing` in Hash subclasses. Lookups per
-  `/posts/3` request: 455 → 318; `/posts` 1.58 → 1.38 ms, `/posts/3` 0.91 → 0.78 ms.
-
-- **A receiver read through a reader goes back only when it changed.** `klass._find_callbacks.empty?`:
-  some class's `empty?` changes its receiver (a `Relation` loads its records), so the call returns
-  the chain, and it was written back through `_find_callbacks=` every time, 2.5 µs. The receiver is
-  kept and compared first. With the templates: `/posts` 1097 → 1002 µs, `/posts/3` 664 → 618 µs
-  (best of three alternating rounds).
-
-- **Methods made at run time resolved once for every process.** A call on an object to a method
-  its class's module lacks (Rails' `*_values` accessors, attribute readers) goes through
-  `$handle_undefined_function`. What that finds was kept in each process's dictionary, and a
-  request's process found its 39 again (0.7 µs each). Each one is now kept in `persistent_term`
-  when first found. A key is never rewritten; one made stale by a method defined later goes back
-  to the per-process copy. With the native reads: `/posts` 1009 → 970 µs, `/posts/3` 618 → 606 µs
-  (best of three alternating rounds).
-
-- **`send` to a compiled method.** `obj.public_send(m, …)` looked `send` up as a method of
-  the program's, then as `method_missing`, then as a builtin, before looking up `m`, and
-  then built the function's name with `String.to_atom` and looked it up again. Now an
-  object's `send` goes to the named method, and a compiled method, once found, is kept per
-  process (it can't be replaced at run time). 430 → 115 ns (CRuby: 68–113); the bench app's
-  partial row 10.3 → 8.4 µs.
-
-- **`respond_to?` from the class table, kept.** `x.respond_to?(:name)` compiles to
-  `RT.respond_to`, which keeps, per class and name, in MethodCache (shared by every process,
-  dropped when a method is defined at run time), whether the class answers and whether it defines
-  `respond_to?` or `respond_to_missing?` itself (those are still called each time). A view asks
-  its controller twice as it's made: 1.2 → 0.55 µs a call in Rails (CRuby: 0.1), 0.39 → 0.12 µs
-  in a small program, `view_context` 7.1 → 5.8 µs (CRuby: 2.8). Requests: no change measurable.
-
-- **`respond_to?` on core values decided by the compiler.** For a String, Array, Hash, number,
-  Symbol, nil, true or false, what `x.respond_to?(:name)` answers follows from the core's method
-  tables and the program's own reopenings, so each call site carries those answers
-  (`Compiler.core_answers`) and picks by the value's shape. They hold until a method is defined
-  in, or a module included into, a core class (or Object, Kernel…) at run time; Rails' boot does
-  neither. `Response#body=` asks its String body three times: 0.38 → 0.08 µs a call (CRuby: 0.06).
-
-- **Literal keywords go straight to the method.** A method whose parameters are required ones and
-  keywords only (no optional positionals, splats, `**rest`, signature or zsuper) also gets a keyword
-  entry, `krb_x(self, a, …, kw values in the parameters' order…, blk)`
-  (`Compiler.kw_def`); a call site that names the class's method and passes literal keys
-  (`area(scale: 2)`) calls it with each value, or `:__rubeam_nokw__` for an optional keyword it
-  doesn't pass, whose default the entry evaluates. Otherwise the keywords are a list that
-  `RT.bind`, `check_kw` and `kwget` take apart: 136 → 17 ns a call (CRuby: about 1). Unknown or
-  missing keywords, and `**opts`, take the list path, which raises as Ruby does.
-
-- **attr_accessor writes at the call site.** `o.y = v`, where the classes whose `y=` is an
-  `attr_accessor`'s are known, writes the ivar (`Holder.put`) in a clause per those classes instead
-  of `RT.mutating` looking the method up: 177 → 71 ns in a loop that also writes `o` back.
-  Together: `/posts` 52,491 → 52,050 reductions, `/posts/3` 37,255 → 36,941.
-
-- **Methods defined at run time, found once per process.** A call the compiler can't bind (an
-  ActiveRecord attribute's reader, a `class_eval`'d or `define_method`'d method: `post.votes` in a
-  view) asked the method cache each time, under a key holding the class's and the method's names
-  as strings, hashed at each lookup. `RT.core_call`/`RT.call` on an object of a compiled class, and
-  `respond_to?` on one, now keep the answer in the process dictionary under the class's module
-  and the name's atom, with the cache's version: 196 → 93 ns a call (`class_eval`), 166 → 67 ns
-  (`define_method`), `respond_to?` 91 → 61 ns (CRuby: about 1 each). `/posts` makes 60 such calls.
-
-- **Fewer names mutate; core values skip the mutating path.** Whether a call may change its
-  receiver goes by the method's name, across every class, so one memoizing `each` makes every
-  `xs.each` a mutating call. The analysis now knows self's class in an instance method (the class
-  and its subclasses), so `tag` in `def to_sym = tag` is that class's reader and not every `tag`;
-  and a call on what a computed reader returns (`to_a.any?` in Set) doesn't change self, as
-  nothing can be written back through it. 6,821 → 6,376 names of the Rails app mutate (`class`,
-  `all?`, `flat_map`, `group_by` no longer do). Most hot names still do: `Relation#each`/`any?`/
-  `length` load records, `Parameters#fetch`, `Session#empty?` and 50 classes' `call` change
-  state. So a mutating-by-name call on an Array, String or Hash that it doesn't mutate goes to
-  the core class's own dispatch, as a plain call does: `xs.any?` 94 → 46-60 ns, `xs.each`
-  55 → 31-42, `h.fetch` 107 → 68-85 (plain call: 22, 22, 41; machine at load 8-10). A block
-  writes its captured variables back only when one changed.
-
-- **Strict mode: core classes close when the app serves.** From the server's start until it stops,
-  defining a method in a core class (or Object, Kernel, Comparable, Enumerable…) or including a
-  module into one raises, saying to do it at boot, so what the compiler decided about core
-  classes holds for every request. `RUBEAM_STRICT=0` turns it off.
-
-- **The process dictionary through the VM's own calls.** Elixir's `Process.get/1` calls
-  `Process.get/2`, which calls `:erlang.get/1`; `put` and `delete` wrap theirs too. The runtime
-  uses `RuBEAM.PD`, macros that expand to the VM's call with Elixir's answers, and generated code
-  has its `Process` calls rewritten the same way (`Compiler.pd_inline`). 10% fewer reductions per
-  request, and no measurable change in time: the wrappers were cheap calls.
-
-- **Core methods on objects skip the method cache.** A call whose compiled clauses (one per class
-  with a method of that name) don't match, or of a name no compiled method has, found the builtin
-  only after a method-cache lookup, for methods defined at run time. Every such definition passes
-  `RT.put_dyn`, which keeps the set of their names: a name not in it goes to the builtin directly
-  (`RT.static_rest`, `RT.core_call`). `x.nil?` 163 → 100 ns, `Process.clock_gettime` likewise;
-  0.5–0.7% fewer reductions per request. Class methods' and `attr_writer`s' names, which the
-  clauses don't cover, keep the lookup.
-
-- **The method cache's snapshot first.** A request makes about 100 lookups that only the class
-  table answers (a Hash subclass's own `default`, `method_missing` checks, `frozen?` or
-  `object_id` on an object, `.new` and `.name` on a class), about 60 different ones on `/posts`.
-  Each asked the process's own copy before the snapshot every process shares, and a request's
-  new process nearly always missed there: hashing a key of two class and method names cost
-  about 60 ns of a 310 ns lookup. The snapshot comes first now (310 → 240 ns, timed in the app),
-  and a Hash subclass's `default` is called as found instead of looked up again to call it.
-  `/posts` 505–515 → 487–494 µs, `/posts/3` 423–434 → 413–418 µs (`phases.rb`, best of
-  8×1000, four alternated rounds, load average 4–11). What's left of a lookup is the snapshot's
-  map itself: about 80 ns even with atom keys, so fewer lookups is what would save more.
-  The snapshot also carries the version's counters, so a lookup it answers reads one persistent
-  term instead of two (90–98 → 72–80 ns a lookup in a fresh process, a loop of 40 keys, load
-  average 4.8; ~120 lookups on `/posts`, about 2 µs).
-
-- **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
-  name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
-  time for `/posts`.
-
-- **Instance variable types** ([how](compiler.md#instance-variable-types)): a call on an ivar that every
-  class it can hold reads compiles to a direct call. 2.6% fewer reductions for `/posts`; most of
-  Rails' ivars are set from parameters, which aren't typed yet.
-
-- **`self.class` and class methods that subclasses override, called directly.** A few classes
-  define `class` and `nil?` (`ActiveRecord::Promise`, the deprecation proxies), so every
-  `x.class` and `x.nil?` had clauses for them and sent any other receiver through the runtime;
-  any other object now gets Object's answer at the call site, unless a method of the name was
-  defined at run time (`RT.obj_class`). Classes below `BasicObject` only are still left to the
-  runtime, which doesn't send these names to their `method_missing` yet. `self.class` 232 → 111 ns
-  (CRuby 41). And `default_logger` called from `def self.logger`, which subclasses override,
-  went through `RT.call` and the method cache; it now switches on self over the class and its
-  subclasses, as `klass.primary_key` does, with `RT.call` left for classes made at run time.
-  `sub.info` (a log line from a `LogSubscriber`) 3,943 → 3,670 ns; `PingController.action(:index)`
-  303–310 → 296–303 µs, load average 4–6.
-- **Holder ivar reads, one call.** A compiled ivar read that misses the object's own map calls
-  `Holder.miss`, which now reads the process dictionary itself instead of through `state_of`:
-  34 → 31 ns a read (a fresh process with 300 other keys, load average 3–4). `/posts` makes ~350,
-  about 1 µs, too little for request timing to show (`/posts` 451–466 µs before, 449–459 after).
-  Inlining the whole read into compiled code was 30 ns, but made the bench app's code 1.6% bigger.
-- **Sentinels first.** `v == :__missing__` dispatches `==` on whatever `v` is: an Array, a
-  Template. `:__missing__ == v` has a Symbol receiver, which compiles to `:erlang.==`. The
-  shims' `Concurrent::Map` compared each value it read this way: its `[]` was the busiest
-  dynamic dispatch site in `/posts` (19 a request, `RUBEAM_PROFILE_SITES`). Turned around there
-  and in the ActiveRecord patches: `/posts/3` 391-402 -> 376-388 µs, `/posts` unchanged
-  (load average 4-7).
-- **Names ActiveSupport gives one core class.** It adds `String#first`, so every `x.first` whose class isn't known
-  at compile time took a slower route, arrays' too: from the name's string to a function on each call. Now only a
-  class that has the method takes it. A class held in a variable keeps, once looked up, its constructor or that a
-  name is a builtin. `html_safe` copies an empty `SafeBuffer`. In ns, with CRuby's (YJIT) after: `Array#first`
-  174 → 82 (29), `Symbol#name` 184 → 85 (31), `klass.name` 314 → 150 (33), `klass.new` 378 → 218 (65),
-  `html_safe` 397 → 190 (94). `/posts` 455–457 → 442–448 µs, load average 4.
+**What objects with identity cost.** Holders keep their state in the process dictionary. A read is
+~31 ns (`Holder.miss` reads the dictionary itself; inlining the whole read saved 1 ns more and made
+the code 1.6% bigger). A write is 37-46 ns when it puts back what was there and 88-101 ns when it
+changes something (10-31 ivars). A page request makes about 350 reads and 100 writes: about 20 µs.
+The VM's own `:erlang.get`/`put` replace Elixir's `Process` wrappers everywhere (`RuBEAM.PD`): 10%
+fewer reductions, no change in time.
 
 ## Characters as codepoints
 
@@ -997,6 +851,7 @@ sub-binary for every character. Same line, alternated, load average 4.5-6.6:
 
 About 300 ns of each is the call itself; `delete`, a name that mutates elsewhere, also tries
 `Builtins.mutate` first (70 ns).
+
 ## Core methods on large data
 
 Found with the Duel suite (`bench/duel`), whose `strings` and `collections` were 4.3 and 2.3 times
@@ -1091,33 +946,32 @@ Measured and not worth doing (December 2026, load average 2–4):
   `RT.obj_value_mcall`: about 12 ns more a call than the plain path, and `/posts` makes ~140 of
   them that change nothing (another ~45 really mutate). Tuples between compiled methods cost
   2–4 ns a call. Together about 2–3 µs of a 490 µs request.
-- **Inlining holder ivar reads.** `Holder.miss` → `state_of` is ~34 ns, an inlined
-  `:erlang.get` and match ~30: the dictionary lookup is the cost. `/posts` reads ~350, so ~1.3 µs.
 
 ## Small benchmarks against YJIT
 
-`bench/run.sh` (needs `hyperfine`). Apple M1 Pro, OTP 28 with JIT, Ruby 4.0.10. Every benchmark
-is valid Ruby, and its output is checked to be identical to CRuby's before timing.
+`bench/run.sh` (needs `hyperfine`). Apple M1 Pro, OTP 29, Ruby 4.0.7, 2026-12-26, load average 3-9.
+Every benchmark is valid Ruby, and its output is checked to be identical to CRuby's before timing.
 
 In-program time in seconds (median of 5; excludes VM boot and compilation):
 
 | benchmark       | ruby --yjit | ruby  | rubeam | rubeam --interp |
 |-----------------|------------:|------:|---------:|------------------:|
-| fib(32)         | 0.030       | 0.185 | **0.031** | 21.9 |
-| fib(32), typed  | 0.029       | 0.185 | **0.023** | 22.0 |
-| integer loop    | 0.428       | 1.084 | **0.275** | – |
-| value objects   | **0.188**   | 0.557 | 0.374    | 50.5 |
-| collections     | **0.299**   | 0.332 | 0.693    | – |
-| strings / tally | 0.215       | **0.190** | 0.418 | 2.3 |
-| `<<` in a loop  | **0.001**   | 0.001 | 0.795    | 1.0 |
+| fib(32)         | **0.031**   | 0.189 | 0.035    | 32.3 |
+| fib(32), typed  | 0.029       | 0.184 | **0.027** | 34.2 |
+| integer loop    | 0.438       | 1.083 | **0.270** | – |
+| value objects   | **0.195**   | 0.544 | 0.249    | 70.0 |
+| collections     | 0.331       | **0.309** | 0.409 | – |
+| strings / tally | 0.207       | **0.186** | 0.282 | 3.1 |
+| `<<` and `a[i]` in a loop | **0.001** | 0.001 | 0.006 | 1.2 |
 
 - **Compiled code is at YJIT's level or faster on calls and integer work.** A typed `fib`
   beats YJIT, and so does the integer loop. Loop benchmarks put the hot loop in a method
   called 100 times: YJIT has no on-stack replacement, so a single top-level loop would never
   be JIT-compiled and the comparison would be unfair to it.
-- **Objects are ~2× slower.** Every `Vec.new` allocates a struct plus an ivars map.
-- **Collections and strings are 2–2.5× slower.** The core library still goes through the
-  interpreter's generic dispatch, which looks up method names as strings.
+- **Objects, collections and strings are 1.2-1.4× YJIT's time** (2-2.5× when last measured, on
+  OTP 28, before most of the work above).
+- **Wall time** adds about 260 ms to RuBEAM's (startup, the compiled program from the cache) and
+  35 to YJIT's: `fib` takes 295 ms against 66. `bench/results/` has each.
 - **Arrays in loops.** Arrays are immutable linked lists, which is good for pipelines and
   bad for `a[i]` (O(n)) and `a << x` (O(n) copy). The compiler handles the two loop patterns
   ported Ruby code uses:
@@ -1126,15 +980,11 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
     for that scope. This gives O(log n) get/set/push. Any other read converts back to a list,
     so a vec never leaves its variable.
 
-  `bench/weakness_push.rb` (20k appends + 20k `a[i]`) went 0.80 s → 0.004 s (YJIT: 0.001 s).
-  The table above predates this. Parameters take part too, through a whole-program fixpoint.
+  `bench/weakness_push.rb` (20k appends + 20k `a[i]`) went 0.80 s → 0.004-0.006 s (YJIT: 0.001 s).
+  Parameters take part too, through a whole-program fixpoint.
   A parameter indexed or forwarded *in a loop* is converted once on entry. One indexed or
   forwarded elsewhere is "tolerant": it accepts a vec as-is and still works on lists. At
   implicit-self call sites (top-level helpers, `self` methods), where every target is known
   statically, vec locals are passed to accepting parameters without conversion. A loop calling
   `step(a, i)` → `get(a, i) = a[i]` over 20k elements went 3.7 s → 0.9 ms (YJIT: 2.8 ms). Calls
   on other receivers (`obj.m(a)`) still convert, since they may reach builtins.
-- **Startup.** `./rubeam` takes ~290 ms for an empty program: ~190 ms of BEAM boot, the rest
-  mostly loading the Elixir compiler. Ruby takes ~110 ms. Wall-clock results are in
-  `bench/results/`. On short programs startup dominates, which matters for scripts and not
-  for servers.
