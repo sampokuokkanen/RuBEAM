@@ -736,6 +736,14 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   (`head :ok`) ran 1,236 compiled Ruby functions and 5,100 runtime functions: the runtime calls,
   not the Ruby code, were the time. Several layers did at run time what the compiler knows:
   - the name's atom is passed to `RT.call`/`RT.core_call` too (not only `obj_value_mcall`);
+    later also from the sites still passing only the string: a call on self that isn't an
+    object of a compiled class, `x[k] ||= v` and `x.a ||= v`, an attribute's `&&=`/`+=`, a
+    Regexp's `match?` on a non-String, and a String or Hash subclass's call into the builtin
+    (`super`, a method that may mutate), which now turns the name into an atom once instead of
+    twice. That was 123 conversions (~30 ns each) on route + controller alone, and the views
+    make more: `/posts` 448–450 → 425–427 µs, `/posts/3` 380–384 → 361–367 µs, the index without
+    its layout 263–266 → 246–248 µs (`phases.rb`, best of 8×1000, four alternated rounds, load
+    average 2–7);
   - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
     (`RT.call_plain`; the look, `ext`, was about 110 ns);
   - a call on an object of a class the compiler can't tell calls the class module's function
@@ -893,6 +901,9 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `/posts` 505–515 → 487–494 µs, `/posts/3` 423–434 → 413–418 µs (`phases.rb`, best of
   8×1000, four alternated rounds, load average 4–11). What's left of a lookup is the snapshot's
   map itself: about 80 ns even with atom keys, so fewer lookups is what would save more.
+  The snapshot also carries the version's counters, so a lookup it answers reads one persistent
+  term instead of two (90–98 → 72–80 ns a lookup in a fresh process, a loop of 40 keys, load
+  average 4.8; ~120 lookups on `/posts`, about 2 µs).
 
 - **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
   name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
