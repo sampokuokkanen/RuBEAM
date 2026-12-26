@@ -94,20 +94,21 @@ alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
 | boot, s | 2.5-2.6 | 3.3-3.4 |
 | requests/s | 8,199-8,320 | 7,968-8,176 |
 
-**`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (20,000 words, 160 KB,
-unless set). A request's process grows to what the request needs (about 1 MB for `/posts`), and each
-request running at the time holds its own, so the server's peak grows with how many run at once. A
-smaller start collects more often while the request runs: less memory, fewer requests/s. `/posts`
-with 256 clients, peak memory during 8 s, four alternating rounds (load average 14-18):
+**`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (50,000 words, 400 KB,
+unless set). A request's process grows to what the request needs, and each request running at the time
+holds its own, so the server's peak grows with how many run at once. `/posts`, 4 s a load, four rounds in
+swapped order, OTP 29 (load average 3-10):
 
-| words | peak, MB | requests/s |
-|---:|---:|---:|
-| 20,000 | 506-569 | 11,167-11,919 |
-| 2,000 | 377-397 | 9,248-10,202 |
-| 233 (the VM's default) | 391-416 | 9,037-10,237 |
+| words | clients | peak, MB | after, MB | requests/s |
+|---:|---:|---:|---:|---:|
+| 20,000 (before) | 32 | 312-325 | 296-299 | 7,814-7,959 |
+| 50,000 | 32 | 294-300 | 251-256 | 8,200-8,270 |
+| 20,000 (before) | 256 | 413-425 | 383-408 | 9,997-10,290 |
+| 50,000 | 256 | 312-323 | 266-277 | 9,962-10,347 |
 
-With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
-7,286-8,837 requests/s.
+100,000 is no better: 273-276 MB after the load. A bare response costs the same with 32 clients, and up
+to 2% of its requests/s with 256 (77,461-79,549 against 79,941-81,011). In an earlier measurement 2,000
+words took less memory than 20,000 and gave 10-15% fewer requests/s.
 
 **The program's table, compressed where it is rarely read.** A compiled program's table of
 classes (`Env__.__env__()`, a literal loaded with the program) was 9.6 MB for the bench app. Two
