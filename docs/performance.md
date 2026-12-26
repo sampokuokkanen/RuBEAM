@@ -143,6 +143,24 @@ swapped order, OTP 29 (load average 3-10):
 to 2% of its requests/s with 256 (77,461-79,549 against 79,941-81,011). In an earlier measurement 2,000
 words took less memory than 20,000 and gave 10-15% fewer requests/s.
 
+**A route's heap, learned.** A request that outgrows its heap collects, copying what it holds, once
+or several times. The server keeps what each request used by the shape of its path (`/posts/3` and
+`/posts/4` are one; a fixed array of 4,096 slots, so made-up paths can't grow it), and the next
+request there starts with that much, up to 8 MB, when it's more than twice the default: a page that
+grows once, as `/posts` does (to 75,000 words), was 2-5% slower starting a step bigger. `/compute`
+(1.3 ms of Ruby building lists, 3.5 MB) against `main`, three alternating rounds, load average 8-16:
+
+| | `main` | learned |
+|---|---:|---:|
+| `/compute`, 32 connections, requests/s | 4,652-4,750 | 5,171-5,225 |
+| `/compute`, 256 connections, requests/s | 4,166-4,217 | 4,481-4,807 |
+| `/compute`, CPU a request, µs | 1,895-1,922 | 1,688-1,736 |
+| `/posts`, 32 connections, requests/s | 11,383-11,699 | 11,540-11,564 |
+
+Memory after the load is the same. A fixed `RUBEAM_REQUEST_HEAP` turns it off. With no collection at
+all, `/compute` still does 7-10% less at 256 connections than at 32: 256 heaps of 2.5 MB at once are
+more than the caches hold.
+
 **The program's table, compressed where it is rarely read.** A compiled program's table of
 classes (`Env__.__env__()`, a literal loaded with the program) was 9.6 MB for the bench app. Two
 parts of it are read only now and then: each method's parameter list (`Method#parameters` and
