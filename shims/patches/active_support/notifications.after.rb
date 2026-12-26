@@ -1,3 +1,15 @@
+# RuBEAM has no Ractor, so ActiveSupport::Ractors.main? is always true and
+# the notifier is always the module's own: read it without asking (three
+# calls an event).
+module ActiveSupport
+  module Notifications
+    class << self
+      def notifier
+        @notifier
+      end
+    end
+  end
+end
 
 # RuBEAM: the registry is a value; store it back after adding to it. One
 # instrumenter per process, for the notifier it was made for (comparing it with
@@ -6,12 +18,13 @@ module ActiveSupport
   module Notifications
     class << self
       def instrumenter
-        current = notifier
-        made_for, found = ActiveSupport::IsolatedExecutionState[:active_support_notifications_registry]
-        return found if found && made_for == current
+        current = @notifier
+        kept = __native__(:ExecutionState, :get, :active_support_notifications_registry)
+        # (equal?, not ==: == on two Fanouts is a call that compares them whole)
+        return kept[1] if kept && kept[0].equal?(current)
 
         created = Instrumenter.new(current)
-        ActiveSupport::IsolatedExecutionState[:active_support_notifications_registry] = [current, created]
+        __native__(:ExecutionState, :put, :active_support_notifications_registry, [current, created])
         created
       end
     end

@@ -82,8 +82,8 @@ module ActiveSupport
 
       # [[group class, listeners, its state]], or nil for a Handle
       def __rubeam_start(name, id, payload)
-        groups = groups_for(name)
-        return nil unless groups.each_key.all? { |k| RUBEAM_PLAIN_GROUPS.include?(k) }
+        groups, plain = __rubeam_heard(name)
+        return nil unless plain
 
         exceptions = nil
         started = groups.map do |klass, listeners|
@@ -159,6 +159,8 @@ module ActiveSupport
       def initialize
         __rails_fanout_initialize
         @__rubeam_heard = Concurrent::Map.new
+        # (its table, for Native::Notify to read and keep in one call)
+        @__rubeam_heard_map = @__rubeam_heard.instance_variable_get(:@map)
       end
 
       alias_method :__rails_clear_cache, :clear_cache
@@ -177,18 +179,31 @@ module ActiveSupport
   module Notifications
     class Fanout
       def groups_for(name) # :nodoc:
-        # (RuBEAM) kept by name and settings version: working it out asks
-        # every silenceable subscriber, ~10 us an event (RuBEAM::Native::Notify)
-        return __rubeam_heard_groups(name) if __native__(:Notify, :local?)
+        __rubeam_heard(name)[0]
+      end
 
-        version = __native__(:Notify, :version)
-        kept = @__rubeam_heard[name]
-        return kept[1] if kept && kept[0] == version
+      def listening?(name)
+        __rubeam_heard(name)[2]
+      end
+
+      # (RuBEAM) [groups_for, whether its groups are all built-in ones
+      # (__rubeam_start), listening?], kept by name and settings version:
+      # working them out asks every silenceable subscriber, ~10 us an event,
+      # and an event asks for them twice (RuBEAM::Native::Notify)
+      def __rubeam_heard(name) # :nodoc:
+        kept = __native__(:Notify, :kept, @__rubeam_heard_map, name)
+        return kept unless :__missing__ == kept
 
         __native__(:Notify, :begin_answer)
+        __native__(:Notify, :keep, @__rubeam_heard_map, name, __rubeam_work_out(name))
+      end
+
+      def __rubeam_work_out(name) # :nodoc:
         groups = __rubeam_heard_groups(name)
-        @__rubeam_heard[name] = [version, groups] unless __native__(:Notify, :tainted?)
-        groups
+        # (asks the same silenceable subscribers' silenced? as the groups, so
+        # the same ones taint it)
+        listening = all_listeners_for(name).any? { |s| !s.silenced?(name) }
+        [groups, groups.each_key.all? { |k| RUBEAM_PLAIN_GROUPS.include?(k) }, listening].freeze
       end
 
       # Rails' own subscribers, whose silenced? reads only settings that bump
