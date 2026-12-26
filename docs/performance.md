@@ -97,31 +97,34 @@ three alternating runs of `/posts` for 10 s, load average 6-12:
 `ERL_FLAGS="+MMmcs 10"` keeps them again.
 
 **`RUBEAM_LOW_MEMORY=1`** is for `RUBEAM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
-otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
-takes is freed, but the process stays about as big as it was at its peak. The bench app's server, three
-alternating boots and two loads of `/posts` with 32 clients (load average 7-8):
+otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. Loading
+peaks lower, and what it leaves is smaller. The bench app's server with `RUBEAM_EAGER_LOAD=1`, three alternating boots and
+a load of `/posts` with 32 clients for 8 s (load average 4-12):
 
 | | without | with |
 |---|---:|---:|
-| memory when ready, MB | 517-592 | 398-406 |
-| memory after the load, MB | 660-662 | 538 |
-| boot, s | 2.5-2.6 | 3.3-3.4 |
-| requests/s | 8,199-8,320 | 7,968-8,176 |
+| memory when ready, MB | 387-391 | 318-322 |
+| memory after the load, MB | 394-400 | 325-331 |
+| boot, s | 2.7-2.8 | 3.3-3.4 |
+| requests/s | 12,169-12,225 | 12,192-12,418 |
+
+Before freed memory went back to the system (above), it saved more: 517-592 MB when ready without it, 398-406 with.
 
 **`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (20,000 words, 160 KB,
 unless set). A request's process grows to what the request needs (about 1 MB for `/posts`), and each
 request running at the time holds its own, so the server's peak grows with how many run at once. A
-smaller start collects more often while the request runs: less memory, fewer requests/s. `/posts`
-with 256 clients, peak memory during 8 s, four alternating rounds (load average 14-18):
+smaller start collects more often while the request runs: less memory, fewer requests/s. Now that freed
+memory goes back to the system, the difference is small: `/posts` with 128 clients, peak memory during
+10 s, three alternating rounds (load average 10-13):
 
 | words | peak, MB | requests/s |
 |---:|---:|---:|
-| 20,000 | 506-569 | 11,167-11,919 |
-| 2,000 | 377-397 | 9,248-10,202 |
-| 233 (the VM's default) | 391-416 | 9,037-10,237 |
+| 20,000 | 293-304 | 12,868-13,447 |
+| 5,000 | 273-282 | 12,607-12,644 |
+| 2,000 | 264-267 | 11,723-11,856 |
 
-With 32 clients the peak was 415-449 MB from 20,000 and 330-366 from 2,000, for 9,141-10,162 and
-7,286-8,837 requests/s.
+(Before, with 256 clients: 506-569 MB from 20,000 and 377-397 from 2,000, for 11,167-11,919 and
+9,248-10,202 requests/s.)
 
 **The program's table, compressed where it is rarely read.** A compiled program's table of
 classes (`Env__.__env__()`, a literal loaded with the program) was 9.6 MB for the bench app. Two
