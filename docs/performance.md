@@ -82,6 +82,20 @@ requests/s, load average 10-16:
 `ERL_FLAGS="+sbwt medium"` turns it back on. The shortest setting (`very_short`) takes 3-8% off an update by a lone
 client (324-325 µs, from 335-351), and 5,000 threads that wake every 3 s then take 1.23 s of CPU in 12 s instead of 0.86.
 
+**Freed memory goes back to the system.** The VM keeps up to 10 freed memory segments to reuse,
+and boot frees large ones (loading a program's modules), so a served app kept 300-500 MB it no longer
+used, some boots and not others. The escript sets `+MMmcs 0`: none are kept. The bench app's server,
+three alternating runs of `/posts` for 10 s, load average 6-12:
+
+| | kept (the VM's default) | not kept |
+|---|---:|---:|
+| memory idle after boot, MB | 789 | 208 |
+| memory after the load, MB | 308-816 | 231-267 |
+| requests/s, 16 connections | 12,759-13,158 | 12,897-13,100 |
+| requests/s, 128 connections | 13,150-13,925 | 13,209-13,564 |
+
+`ERL_FLAGS="+MMmcs 10"` keeps them again.
+
 **`RUBEAM_LOW_MEMORY=1`** is for `RUBEAM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
 otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. What loading
 takes is freed, but the process stays about as big as it was at its peak. The bench app's server, three
