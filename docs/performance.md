@@ -216,7 +216,11 @@ the app has its own `beat` or `transmit`: then each process wakes for it. A serv
 the connection, its channels. Three things made it 37 KB and more:
 
 - A process woken by an event grew its heap, and kept it until it hibernated a second later. It
-  now does after 100 ms.
+  now does after 100 ms. Its CPU cost doesn't show in requests: with each connection pausing
+  200 ms between requests (so that 100 ms hibernates each time and 500 ms or 1 s never does),
+  100 ms, 500 ms, 1 s and never took 1,238-1,336 µs of CPU a request at best, each within the
+  others' noise (four alternated rounds, load average 5-6). Alone, hibernating and waking again
+  costs about 10 µs a cycle for a process with a 415 KB working heap (495 vs 506 µs a cycle).
 - The VM keeps a receive buffer for each socket, 9 KB. A WebSocket's is 1 KB.
 - The state of a `RuBEAM::Holder` outlives its handle, as the BEAM can't collect it: each broadcast left its
   payload, each record an action loaded stayed. `Holder.sweep` forgets what the process no longer refers
