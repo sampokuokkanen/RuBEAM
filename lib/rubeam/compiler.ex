@@ -225,12 +225,16 @@ defmodule RuBEAM.Compiler do
         method_defs(d, fun, ctx)
       end)
 
+    # (Method#parameters: a compiled class's are in the program's table)
+    params = Map.new(defs, &{String.to_atom(if(&1["receiver"], do: "rs_", else: "rb_") <> &1["name"]), param_list(&1)})
+
     quoted =
       quote do
         defmodule unquote(mod) do
           @moduledoc false
           unquote(env_ref(ctx.main))
           unquote_splicing(funs)
+          def __rb_params, do: unquote(Macro.escape(params))
         end
       end
 
@@ -1741,7 +1745,7 @@ defmodule RuBEAM.Compiler do
     RuBEAM.Fresh.in_method(fn -> method_defs2(d, fun, ctx) end)
   rescue
     e in Unsupported ->
-      if RuBEAM.Loader.library_line?(e.line || d["line"]) and d["__stub"] != true do
+      if (d["__library"] == true or RuBEAM.Loader.library_line?(e.line || d["line"])) and d["__stub"] != true do
         what = RuBEAM.Loader.locate_lines(e.message)
         if System.get_env("RUBEAM_DEBUG"), do: IO.puts(:stderr, "[unsupported] #{ctx.class}##{d["name"]}: #{what}")
         l = d["line"]
