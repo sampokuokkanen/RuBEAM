@@ -1049,9 +1049,13 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (the name's atom found once, for both tries)
   defp value_super_general(env, s, name, args, kw, blk) do
-    case Builtins.mutate(s, name, wk(args, kw), blk, env) do
-      :none -> {obj_builtin(env, s, name, args, kw, blk), s}
+    ma = Builtins.ma(name)
+
+    case Builtins.mutate(s, ma, name, wk(args, kw), blk, env) do
+      :none when name == "[]" -> {obj_builtin(env, s, name, args, kw, blk), s}
+      :none -> {Builtins.call(s, ma, name, wk(args, kw), blk, env), s}
       {ret, new} -> {ret, new}
     end
   end
@@ -1431,8 +1435,10 @@ defmodule RuBEAM.Runtime do
   defp value_method?(_, _), do: false
 
   defp builtin_mutating(env, recv, name, args, kw, blk) do
-    case Builtins.mutate(recv, name, wk(args, kw), blk, env) do
-      :none -> {call(env, recv, name, args, kw, blk), recv, :called}
+    ma = Builtins.ma(name)
+
+    case Builtins.mutate(recv, ma, name, wk(args, kw), blk, env) do
+      :none -> {call(env, recv, ma, name, args, kw, blk), recv, :called}
       {ret, new} -> {ret, new, if(new === recv, do: :same, else: :mutated)}
     end
   end

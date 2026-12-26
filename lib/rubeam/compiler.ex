@@ -3891,7 +3891,7 @@ defmodule RuBEAM.Compiler do
     {quote do
        case unquote(sq) do
          unquote(s) when is_binary(unquote(s)) -> RuBEAM.Regexp.match_p(unquote(rq), unquote(s), env())
-         unquote(s) -> RT.call(env(), unquote(s), "match?", [unquote(rq)], nil, nil)
+         unquote(s) -> RT.call(env(), unquote(s), :match?, "match?", [unquote(rq)], nil, nil)
        end
      end, ctx}
   end
@@ -4350,7 +4350,7 @@ defmodule RuBEAM.Compiler do
        unquote(h) = unquote(r)
        unquote(idx) = unquote(aq)
 
-       RT.call(env(), unquote(h), "[]", unquote(idx), nil, nil) ||
+       RT.call(env(), unquote(h), :"[]", "[]", unquote(idx), nil, nil) ||
          (
            unquote(v) = unquote(rhs)
            unquote(if RuBEAM.Holder.mode(), do: quote(do: if(RuBEAM.Holder.holder?(rb_self), do: unquote(store), else: unquote(fail))), else: fail)
@@ -4805,7 +4805,7 @@ defmodule RuBEAM.Compiler do
 
         quote do
           case unquote(s) do
-            unquote(opat) when unquote(guard) -> RT.call(env(), unquote(s), unquote(name), [unquote(k)], nil, nil)
+            unquote(opat) when unquote(guard) -> RT.call(env(), unquote(s), unquote(name_atom(name)), unquote(name), [unquote(k)], nil, nil)
             _ -> unquote(test)
           end
         end
@@ -6083,7 +6083,7 @@ defmodule RuBEAM.Compiler do
       rebind_receiver(n["receiver"], n["write_name"], quote(do: RT.mutating(env(), unquote(r), unquote(n["write_name"]), [unquote(val)], nil, nil)), n, ctx)
 
     {block([
-       quote(do: unquote(cur) = RT.call(env(), unquote(r), unquote(n["read_name"]), [], nil, nil)),
+       quote(do: unquote(cur) = RT.call(env(), unquote(r), unquote(name_atom(n["read_name"])), unquote(n["read_name"]), [], nil, nil)),
        quote(do: unquote(val) = RT.op(env(), unquote(n["binary_operator"]), unquote(cur), unquote(rhs))),
        upd,
        val
@@ -6115,7 +6115,7 @@ defmodule RuBEAM.Compiler do
 
     {block([
        quote(do: unquote(rv) = unquote(r)),
-       quote(do: unquote(cur) = RT.call(env(), unquote(rv), unquote(n["read_name"]), [], nil, nil)),
+       quote(do: unquote(cur) = RT.call(env(), unquote(rv), unquote(name_atom(n["read_name"])), unquote(n["read_name"]), [], nil, nil)),
        upd,
        ret
      ]), ctx}
@@ -6264,7 +6264,7 @@ defmodule RuBEAM.Compiler do
           block(pre ++ [quote do
             case rb_self do
               %RuBEAM.Obj{mod: mm} when mm != nil -> mm.unquote(fname(name))(rb_self, unquote(aq), unquote(kw), unquote(bq))
-              _ -> {RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)), rb_self, []}
+              _ -> {RT.call(env(), rb_self, unquote(name_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)), rb_self, []}
             end
           end])
 
@@ -7007,7 +7007,7 @@ defmodule RuBEAM.Compiler do
               block(pre ++ [quote do
                 case rb_self do
                   %RuBEAM.Obj{mod: m} when m != nil -> m.unquote(fname(name))(rb_self, unquote(aq), unquote(kw), unquote(bq))
-                  _ -> RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))
+                  _ -> RT.call(env(), rb_self, unquote(name_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq))
                 end
               end])
 
@@ -7040,7 +7040,7 @@ defmodule RuBEAM.Compiler do
                 end)
 
               if overridden?,
-                do: self_class_dispatch(ctx, name, aq, kw, bq, &quote(do: RT.call(env(), rb_self, unquote(name), unquote(&1), unquote(&2), unquote(&3)))),
+                do: self_class_dispatch(ctx, name, aq, kw, bq, &quote(do: RT.call(env(), rb_self, unquote(name_atom(name)), unquote(name), unquote(&1), unquote(&2), unquote(&3)))),
                 else: dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
 
             Map.has_key?(ctx.top, name) ->
@@ -7059,7 +7059,7 @@ defmodule RuBEAM.Compiler do
               quote(do: RT.static_rest(env(), rb_self, unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
 
             true ->
-              quote(do: RT.call(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+              quote(do: RT.call(env(), rb_self, unquote(name_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
           end
 
         {with_break(call, tag), ctx}
@@ -7409,6 +7409,11 @@ defmodule RuBEAM.Compiler do
       nil -> class_new(c, init, aq, kw, bq, ctx)
     end
   end
+
+  # the name's atom for RT.call/7, where the compiler knows the name: the runtime
+  # then skips turning it into one (~30 ns a call)
+  defp name_atom(name) when is_binary(name), do: String.to_atom(name)
+  defp name_atom(_), do: nil
 
   defp class_call(c, name, aq, kw, bq, ctx) do
     case find_method(ctx, c, name, :smethods) do
@@ -8224,7 +8229,7 @@ defmodule RuBEAM.Compiler do
 
     {block([
        quote(do: unquote(idx) = unquote(aq)),
-       quote(do: unquote(cur) = RT.call(env(), unquote(r), "[]", unquote(idx), nil, nil)),
+       quote(do: unquote(cur) = RT.call(env(), unquote(r), :"[]", "[]", unquote(idx), nil, nil)),
        quote(do: unquote(val) = unquote(value)),
        upd,
        val
