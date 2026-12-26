@@ -30,3 +30,14 @@ module Diffy; end unless defined? Diffy
 p Shiny, Fallback::Own, Fallback.const_defined?(:Own), Later.new.hi, Diffy
 p respond_to?(:puts, true), respond_to?(:puts), Object.new.respond_to?(:raise, true), 5.respond_to?(:format, true), 5.respond_to?(:format)
 p defined?(raise), defined?(nope_x), defined?(format), Later.new.respond_to?(:nope, true)
+if !defined?(Fresh::VERSION)
+  module Fresh
+    module VERSION
+      MAJOR = 2
+      STRING = [MAJOR, 1].join(".")
+    end
+  end
+end
+puts "n" if !defined?(String)
+puts "o" unless !defined?(String)
+p Fresh::VERSION::STRING

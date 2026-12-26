@@ -41,61 +41,14 @@ runner	string/bitwise_not	*
 runner	string/bitwise_or	*
 runner	string/bitwise_xor	*
 design	string/byteindex	String#byteindex (:byteindex) with global variables doesn't set $~ for non regex search
-fails	string/byteindex	String#byteindex (:byteindex) with global variables sets $~ to MatchData of match and nil when there's none
 fails	string/byteindex	String#byteindex (:byteindex) with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible
-fails	string/byteindex	String#byteindex (:byteindex) with multibyte codepoints raises an IndexError when byte offset lands in the middle of a multibyte character
-fails	string/byteindex	String#byteindex calls #to_int to convert the second argument
-fails	string/byteindex	String#byteindex calls #to_str to convert the first argument
-fails	string/byteindex	String#byteindex does not raise IndexError when byte offset is correct or on string boundary
-fails	string/byteindex	String#byteindex with Regexp behaves the same as String#byteindex(string) for escaped string regexps
-fails	string/byteindex	String#byteindex with Regexp converts start_offset to an integer via to_int
-fails	string/byteindex	String#byteindex with Regexp returns nil if the Regexp matches the empty string and the offset is out of range
-fails	string/byteindex	String#byteindex with Regexp returns nil if the substring isn't found
-fails	string/byteindex	String#byteindex with Regexp returns the byteindex of the first match of regexp
-fails	string/byteindex	String#byteindex with Regexp returns the character byteindex after offset
-fails	string/byteindex	String#byteindex with Regexp returns the character byteindex of a multibyte character
-fails	string/byteindex	String#byteindex with Regexp starts the search at offset + self.length if offset is negative
-fails	string/byteindex	String#byteindex with Regexp starts the search at the given offset
-fails	string/byteindex	String#byteindex with Regexp supports \G which matches at the given start offset
-fails	string/byteindex	String#byteindex with Regexp treats the offset as a byteindex
-fails	string/byteindex	String#byteindex with String behaves the same as String#byteindex(char) for one-character strings
-fails	string/byteindex	String#byteindex with String handles a substring in a subset encoding
-fails	string/byteindex	String#byteindex with String handles a substring in a superset encoding
-fails	string/byteindex	String#byteindex with String ignores string subclasses
 fails	string/byteindex	String#byteindex with String raises an Encoding::CompatibilityError if the encodings are incompatible
-fails	string/byteindex	String#byteindex with String returns nil if the substring isn't found
-fails	string/byteindex	String#byteindex with String returns the byteindex of the first occurrence of the given substring
-fails	string/byteindex	String#byteindex with String returns the character byteindex after a partial first match
-fails	string/byteindex	String#byteindex with String returns the character byteindex after offset
-fails	string/byteindex	String#byteindex with String returns the character byteindex of a multibyte character
-fails	string/byteindex	String#byteindex with String starts the search at offset + self.length if offset is negative
-fails	string/byteindex	String#byteindex with String starts the search at the given offset
-fails	string/byteindex	String#byteindex with String treats the offset as a byteindex
-fails	string/byterindex	String#byterindex with Regexp behaves the same as String#byterindex(string) for escaped string regexps
-fails	string/byterindex	String#byterindex with Regexp returns nil if the substring isn't found
-fails	string/byterindex	String#byterindex with Regexp returns the character index before the finish
-fails	string/byterindex	String#byterindex with Regexp returns the index of the first match from the end of string of regexp
-fails	string/byterindex	String#byterindex with Regexp returns the reverse byte index of a multibyte character
-fails	string/byterindex	String#byterindex with Regexp starts the search at offset + self.length if offset is negative
-fails	string/byterindex	String#byterindex with Regexp starts the search at the given offset
 fails	string/byterindex	String#byterindex with Regexp supports \G which matches at the given start offset
 runner	string/byterindex	String#byterindex with Regexp tries to convert start_offset to an integer
 fails	string/byterindex	String#byterindex with String behaves the same as String#byterindex(?char) for one-character strings
-fails	string/byterindex	String#byterindex with String behaves the same as String#byterindex(char) for one-character strings
-fails	string/byterindex	String#byterindex with String handles a substring in a subset encoding
-fails	string/byterindex	String#byterindex with String handles a substring in a superset encoding
-fails	string/byterindex	String#byterindex with String ignores string subclasses
-fails	string/byterindex	String#byterindex with String returns nil if the substring isn't found
-fails	string/byterindex	String#byterindex with String returns the index of the last occurrence of the given substring
-fails	string/byterindex	String#byterindex with String starts the search at offset + self.length if offset is negative
-fails	string/byterindex	String#byterindex with String starts the search at the given offset
 runner	string/byterindex	String#byterindex with String tries to convert start_offset to an integer via to_int
 design	string/byterindex	String#byterindex with object (:byterindex) with global variables doesn't set $~ for non regex search
-fails	string/byterindex	String#byterindex with object (:byterindex) with global variables sets $~ to MatchData of match and nil when there's none
 fails	string/byterindex	String#byterindex with object (:byterindex) with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible
-fails	string/byterindex	String#byterindex with object (:byterindex) with multibyte codepoints raises an IndexError when byte offset lands in the middle of a multibyte character
-fails	string/byterindex	String#byterindex with object calls #to_int to convert the second argument
-fails	string/byterindex	String#byterindex with object does not raise IndexError when byte offset is correct or on string boundary
 runner	string/byterindex	String#byterindex with object tries to convert obj to a string via to_str
 fails	string/bytes	String#bytes yields each byte to a block if one is given, returning self
 fails	string/byteslice	String#byteslice (:byteslice) raises a RangeError if the index is too big

@@ -250,8 +250,10 @@ defmodule RuBEAM.Parser do
           case kw do
             "if" -> node("if_node", e["line"], %{"predicate" => c, "statements" => stmts([e], 0), "subsequent" => nil})
             "unless" -> node("unless_node", e["line"], %{"predicate" => c, "statements" => stmts([e], 0), "else_clause" => nil})
-            "while" -> node("while_node", e["line"], %{"predicate" => c, "statements" => stmts([e], 0)})
-            "until" -> node("until_node", e["line"], %{"predicate" => c, "statements" => stmts([e], 0)})
+            _ ->
+              n = node(kw <> "_node", e["line"], %{"predicate" => c, "statements" => stmts([e], 0)})
+              # `begin … end while x` runs once before x is looked at (RuBEAM.Desugar)
+              if e["type"] == "begin_node", do: Map.put(n, "begin_modifier", true), else: n
           end
 
         modifiers(n, st)
@@ -2009,7 +2011,7 @@ defmodule RuBEAM.Parser do
     {body, st} = with_do(st, &statements/1)
     st = expect(skip_nl(st), :op, "}")
     {sc, st} = pop_scope(st)
-    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, stmts(body, l), l)}) |> own_names(params, st), st}
+    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, stmts(body, l), l)}) |> own_names(params, st) |> own_vars(sc, st), st}
   end
 
   defp do_block(st) do
@@ -2019,7 +2021,7 @@ defmodule RuBEAM.Parser do
     {params, st} = block_params(st)
     {body, st} = with_do(st, &body_with_rescue(&1, l, false))
     {sc, st} = pop_scope(st)
-    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}) |> own_names(params, st), st}
+    {node("block_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}) |> own_names(params, st) |> own_vars(sc, st), st}
   end
 
   defp block_params(st) do
@@ -2034,6 +2036,15 @@ defmodule RuBEAM.Parser do
 
       _ ->
         {:none, st}
+    end
+  end
+
+  # The variables that are the block's: those not there outside it so far. (One of
+  # the same name assigned after the block is another.)
+  defp own_vars(blk, sc, st) do
+    case Enum.reject(sc.vars, &local?(st, &1)) do
+      [] -> blk
+      own -> Map.put(blk, "own", own)
     end
   end
 
@@ -2115,7 +2126,7 @@ defmodule RuBEAM.Parser do
       end
 
     {sc, st} = pop_scope(st)
-    {node("lambda_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}) |> own_names(params, st), st}
+    {node("lambda_node", l, %{"parameters" => finalize_params(params, sc, l), "body" => destructured_body(params, body, l)}) |> own_names(params, st) |> own_vars(sc, st), st}
   end
 
   # $1.. and $& $` $' $+ are match references in Prism, not globals

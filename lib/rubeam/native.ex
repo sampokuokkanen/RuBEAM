@@ -29,7 +29,7 @@ defmodule RuBEAM.Native do
               "Memo" => RuBEAM.Native.Memo, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record,
               "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
                "LogFile" => RuBEAM.Native.LogFile, "Lock" => RuBEAM.Native.Lock, "Notify" => RuBEAM.Native.Notify,
-              "Cable" => RuBEAM.Native.Cable}
+              "Cable" => RuBEAM.Native.Cable, "Tcp" => RuBEAM.Native.Tcp}
 
   @shim_dir Path.expand("../../shims", __DIR__)
   # shims/cgi/escape.rb answers `require "cgi/escape"`
@@ -82,8 +82,9 @@ defmodule RuBEAM.Native do
     lookup = fn want -> source("patches/" <> want) end
 
     # (the app/ of Rails' own engines, activestorage/app/controllers/…: an app's
-    # own files aren't a gem's)
-    case Regex.run(~r{.*/(?:lib|(?:activestorage|actiontext|actionmailbox)(?:-[\w.]+)?/app/[a-z_]+(?:/concerns)?)/(.+)\.rb$}, path) do
+    # own files aren't a gem's; net/http is a gem's or, with no newer one installed,
+    # Ruby's own: …/lib/ruby/4.0.0/net/http.rb)
+    case Regex.run(~r{.*/(?:lib(?:/ruby/\d+\.\d+\.\d+)?|(?:activestorage|actiontext|actionmailbox)(?:-[\w.]+)?/app/[a-z_]+(?:/concerns)?)/(.+)\.rb$}, path) do
       [_, rel] -> {lookup.(rel), lookup.(rel <> ".after")}
       nil -> {nil, nil}
     end

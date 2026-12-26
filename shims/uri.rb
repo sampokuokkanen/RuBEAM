@@ -8,6 +8,9 @@ module URI
   class BadURIError < Error; end
 
   class Generic
+    # (`URI === uri`)
+    include URI
+
     attr_accessor :scheme, :userinfo, :host, :port, :path, :query, :fragment, :opaque
 
     COMPONENT = [:scheme, :userinfo, :host, :port, :registry, :path, :opaque, :query, :fragment].freeze
@@ -41,7 +44,20 @@ module URI
     def user = @userinfo.nil? ? nil : @userinfo.split(":", 2)[0]
     def password = @userinfo.nil? ? nil : @userinfo.split(":", 2)[1]
     def absolute? = !@scheme.nil?
+    def absolute = absolute?
     def relative? = @scheme.nil?
+    def hierarchical? = @opaque.nil?
+    def decoded_user = user && URI.decode_uri_component(user)
+    def decoded_password = password && URI.decode_uri_component(password)
+
+    # (an empty path is "/", the scheme and host in lower case)
+    def normalize
+      u = dup
+      u.path = "/" if @path == "" && @host
+      u.scheme = @scheme.downcase if @scheme
+      u.host = @host.downcase if @host
+      u
+    end
     def request_uri = @opaque ? nil : (@query.nil? ? (@path.empty? ? "/" : @path) : "#{@path.empty? ? '/' : @path}?#{@query}")
 
     def to_s
@@ -136,6 +152,8 @@ module URI
 
   class HTTP < Generic
     def self.default_port = 80
+    def authority = port == default_port ? host : "#{host}:#{port}"
+    def origin = "#{scheme}://#{authority}"
   end
 
   class HTTPS < HTTP
@@ -191,6 +209,7 @@ module URI
     parts = __native__(:Web, :split, s)
     raise InvalidURIError, "bad URI (is not URI?): #{s.inspect}" if parts.nil?
     scheme, userinfo, host, port, path, query, fragment = parts
+    scheme = scheme.downcase if scheme
     added = scheme && @schemes[scheme.upcase]
     return added.new(scheme, userinfo, host, port, nil, path, nil, query, fragment, nil, false) if added
     klass = case scheme&.downcase

@@ -139,7 +139,7 @@ boot is known, so `RuBEAM.Lower` generates it at compile time as plain definitio
 | `%w(year month).each { \|m\| define_method("#{m}!") { … } }`, `… { class_eval <<-RUBY … RUBY }` | unrolled; the folded heredoc is parsed as Ruby |
 | `alias_method :at_without_coercion, :at` then `alias_method :at, :at_with_coercion` | resolved in load order: aliases copy the definition current at that point, a later `def` replaces an earlier one |
 | `x.blank?`, `x.present?` (ActiveSupport's, on every core class) | answered inline for nil, true/false, numbers, String, Array, Hash and Symbol (`RT.blank?`); only an object calls its method. Done only while each core class's `blank?`/`present?` is still the one from `core_ext/object/blank.rb` |
-| `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super` |
+| `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super`. In a module too |
 | `include Other` in a module | Other's methods copied in (own ones win), transitively |
 | `undef_method :x`, `silence_redefinition_of_method` | `undef x`; a no-op |
 | `ruby2_keywords def x(*args) = y(*args)` | `def x(*args, **kw) = y(*args, **kw)` (`RuBEAM.Ruby2Keywords`) |
@@ -158,7 +158,7 @@ Stdlib pieces that are C in CRuby are shims: `date` (a Julian Day Number; civil 
 (a YAML 1.1 subset in Ruby: block and flow collections, Psych's scalar resolution, block scalars,
 anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's emitter layout),
 `json`, `digest`, `openssl` (digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`), `securerandom`,
-`socket` (constants only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, `coax` (its configuration: Action Cable needs no other server here), `resque/pool` (it forks: starting a pool raises), `concurrent-ruby`'s `Map`/atomics.
+`socket` ([below](#sockets-and-redis)), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, `coax` (its configuration: Action Cable needs no other server here), `resque/pool` (it forks: starting a pool raises), `concurrent-ruby`'s `Map`/atomics.
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
 `class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks
@@ -284,6 +284,27 @@ matching a path takes about 0.5 µs, with 400 routes as with 1,600.
 `test/rails/routes_basics.rb` and `routes_dsl.rb` (195 lines of routes, matches, redirects and URL
 helpers) print what CRuby prints. URL helpers are methods of `routes.url_helpers`; including that
 module into a class isn't supported yet, and dispatch to controllers is untested.
+
+## Sockets and Redis
+
+`TCPSocket`, `Socket.tcp`, `UNIXSocket` and `TCPServer` (`shims/socket.rb`) are on OTP's `gen_tcp`.
+The VM closes a socket when the process that opened it ends, and here each request is a process. So a small
+process owns each socket (`RuBEAM.Native.Tcp`) and any other may use it. What has been read and not yet asked
+for stays with the socket too. Reading waits in the VM, not in a thread.
+
+- **The redis gem and `redis-client`** run as they are, but that a client, its connection and a pipeline are
+  `RuBEAM::Holder`s (`shims/patches/redis*`). A `Redis` object keeps its one connection in a pool of one, so
+  every request can use the object and one at a time has the connection, as with the gem's monitor.
+- **The `connection_pool` gem** is on the same pool as Active Record (`shims/patches/connection_pool.rb`):
+  idle connections, with their state, are outside any request. A request that ends with a connection checked out gives its
+  place back. Of a pooled object that isn't a Holder, what a block changes is lost if the block raises.
+- **`RedisCacheStore`** gives CRuby's results (`test/rails/redis_cache.rb`). The file of a store
+  named by a symbol (`config.cache_store = :redis_cache_store`) is loaded when compiling; a name computed at run time raises. 16,000 requests, 32 at a time, with three
+  commands each, used 4 connections, the size of the pool.
+- **`net/http`** runs as it is, with its connection, response and buffer as Holders
+  (`shims/patches/net/`, `test/fixtures/net_http.rb`). `https:` raises: there's no TLS for Ruby's sockets yet.
+
+A bare `RedisClient` belongs to the thread that made it: share `config.new_pool`, or a `Redis`.
 
 ## Views: ERB compiled with the program
 

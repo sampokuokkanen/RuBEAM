@@ -185,6 +185,7 @@ defmodule RuBEAM.Native.Thread do
           :throw, _ -> {:raise, %RuBEAM.Obj{class: "LocalJumpError", ivars: %{"@message": "break from proc-closure"}}}
         end
 
+      with {:raise, e} <- outcome, do: report(e)
       PD.put(:rubeam_thread_done, true)
       RuBEAM.Timing.count_reductions()
       answer(outcome, owner, ref)
@@ -192,6 +193,25 @@ defmodule RuBEAM.Native.Thread do
 
     :erlang.spawn_opt(work, min_heap_size: 100_000)
   end
+
+  # As CRuby does, so that a thread nobody joins doesn't fail unseen
+  defp report(e) do
+    on? =
+      receive do
+        {:rubeam_thread_report, v} -> v
+      after
+        0 -> report_default()
+      end
+
+    if on? do
+      IO.puts(:stderr, "#<Thread run> terminated with exception (report_on_exception is true):\n#{RubyError.message(%{value: e})}")
+    end
+  end
+
+  @doc "`thread.report_on_exception = v`: told to it, and read if it fails"
+  def report_on(pid, v), do: (send(pid, {:rubeam_thread_report, v not in [nil, false]}); v)
+  def report_default, do: Application.get_env(:rubeam, :thread_report, true)
+  def report_default(v), do: (Application.put_env(:rubeam, :thread_report, v not in [nil, false]); v)
 
   defp answer(outcome, owner, ref) do
     receive do

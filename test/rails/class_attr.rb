@@ -19,3 +19,17 @@ p [Base.color, Mid.color, Leaf.color]
 o = Mid.new
 o.color = :pink
 p [o.color, Mid.new.color, Base.respond_to?(:quiet?), Base.new.respond_to?(:quiet?)]
+
+# declared under a condition
+class CondS
+  OK = String.method_defined?(:upcase)
+  if OK
+    cl = "a".method(:upcase)
+    class_attribute :bc, default: cl
+  end
+  class_attribute :plain, default: 1
+end
+class CondT < CondS; end
+p CondS.bc.call, CondT.bc.call, CondS.plain, CondS.new.bc.call, CondS.bc?
+CondT.bc = 5
+p CondT.bc, CondS.bc.call

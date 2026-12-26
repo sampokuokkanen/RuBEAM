@@ -577,6 +577,22 @@ defmodule RuBEAM.Compiler.Namespaces do
     renamed ++ added
   end
 
+  # `prepend Other` in a module: as in a class, whose methods they are once the
+  # module is included
+  defp module_prepends(table) do
+    for {name, defs} <- table, Enum.any?(defs, &(&1["type"] == "__module_prepend")), reduce: table do
+      table ->
+        {prepends, defs} = Enum.split_with(defs, &(&1["type"] == "__module_prepend"))
+
+        defs =
+          for %{"mods" => mods, "__lex" => lex} <- prepends, m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, reduce: defs do
+            defs -> prepend_defs(defs, Enum.reject(table[full], &(&1["type"] == "__module_prepend")))
+          end
+
+        Map.put(table, name, defs)
+    end
+  end
+
   # modules including modules: the included methods first, the module's own
   # (later) win; transitively, each module expanded once
   defp expand_includes(table) do
@@ -679,7 +695,7 @@ defmodule RuBEAM.Compiler.Namespaces do
       if m in seen, do: [], else: [m | Enum.flat_map(Enum.reverse(Map.get(minc, m, [])), &trans.(trans, &1, [m | seen]))]
     end
 
-    table = expand_includes(table)
+    table = table |> module_prepends() |> expand_includes()
     hooks = included_hooks(nodes, table)
     nodes = prepends(nodes, table)
 
@@ -996,6 +1012,10 @@ defmodule RuBEAM.Compiler.Namespaces do
     end
   end
 
+  # `if !defined?(Foo)`
+  defp top(%{"type" => t, "predicate" => %{"type" => "call_node", "name" => "!", "receiver" => %{"type" => "defined_node"} = p}} = n, lex) when t in ["if_node", "unless_node"],
+    do: top(%{n | "type" => if(t == "if_node", do: "unless_node", else: "if_node"), "predicate" => p}, lex)
+
   # `puts x if defined?(Foo)` is asked when it runs. Definitions are there from the
   # start, so which ones is decided now, as in a class body (static_branches);
   # `unless` keeps its own when the program defines the constant: maybe right there
@@ -1239,6 +1259,11 @@ defmodule RuBEAM.Compiler.Namespaces do
           # (resolved with the mixin table, see expand_includes)
           %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} ->
             {[%{"type" => "__module_include", "mods" => mods, "__lex" => lex, "__mixin" => true} | defs], hoisted}
+
+          %{"type" => "call_node", "receiver" => nil, "name" => "prepend", "arguments" => %{"arguments" => [_ | _] = mods}} = st ->
+            if Enum.all?(mods, &path_name/1),
+              do: {[%{"type" => "__module_prepend", "mods" => mods, "__lex" => lex, "__mixin" => true} | defs], hoisted},
+              else: raise(Unsupported, message: "prepend of a module that isn't a constant, in a module (line #{st["line"]})", line: st["line"])
 
           # `begin … rescue … end` around state (ActiveStorage tries a digest): run
           # when the body runs; with definitions inside it's refused below

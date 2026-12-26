@@ -1,0 +1,68 @@
+true
+1
+nil
+true
+true
+nil
+{name: "é", list: [1, :two, 3.0]}
+{name: "é", list: [1, :two, 3.0]}
+{"x" => 1, "y" => "two"}
+{"x" => 1, "q" => "qq"}
+1
+6
+5
+"5"
+true
+"v"
+nil
+100000
+true
+false
+"1"
+nil
+1
+1
+[0, 1, 2, 3, 4, 5]
+true
+ERR no such thing
+"PONG"
+["OK", "1"]
+[:read_entry, nil, RedisClient::CannotConnectError]
+[:write_entry, nil, RedisClient::CannotConnectError]
+[:read_entry, nil, RedisClient::CannotConnectError]
+[:write_entry, nil, RedisClient::CannotConnectError]
+nil
+nil
+5
+2
+2
+0
+2
+3
+2
+1
+2
+"x"
+3
+ConnectionPool::Error: no connections are checked out
+ConnectionPool::TimeoutError: Waited 0.2 sec, 0/1 available
+true
+1
+[:gone, 1]
+1
+0
+1
+1
+1
+[:old, 7]
+0
+7
+[:down, 7]
+ConnectionPool::PoolShuttingDownError: ConnectionPool::PoolShuttingDownError
+"no server"
+9
+1
+1
+1
+1
+nil

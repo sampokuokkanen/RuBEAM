@@ -217,6 +217,24 @@ defmodule RuBEAM.Desugar do
   def run(%{"type" => "constant_path_write_node", "target" => %{"parent" => %{"type" => "self_node"}, "name" => name}, "value" => v} = n),
     do: run(%{"type" => "constant_write_node", "name" => name, "value" => v, "line" => n["line"]})
 
+  # `begin … end while x`: `first = true; while first || x; first = false; …; end`
+  # (a `next` in it goes on to x, so x can't be a `break unless x` at the end)
+  def run(%{"type" => t, "begin_modifier" => true, "predicate" => pred, "statements" => body, "line" => l} = n) when t in ["while_node", "until_node"] do
+    name = "__first#{RuBEAM.Fresh.id(l)}"
+    first = %{"type" => "local_variable_read_node", "name" => name, "line" => l}
+    set = fn v -> %{"type" => "local_variable_write_node", "name" => name, "value" => %{"type" => v, "line" => l}, "line" => l} end
+    pred = run(pred)
+
+    pred =
+      if t == "while_node",
+        do: %{"type" => "or_node", "left" => first, "right" => pred, "line" => l},
+        else: %{"type" => "and_node", "left" => %{"type" => "call_node", "name" => "!", "receiver" => first, "arguments" => nil, "block" => nil, "line" => l}, "right" => pred, "line" => l}
+
+    %{"body" => stmts} = body = run(body)
+    loop = %{Map.delete(n, "begin_modifier") | "predicate" => pred, "statements" => %{body | "body" => [set.("false_node") | stmts]}}
+    %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [set.("true_node"), loop]}}
+  end
+
   def run(%{"type" => "call_node", "receiver" => nil, "name" => "loop", "arguments" => nil,
             "block" => %{"type" => "block_node", "parameters" => nil, "body" => body}} = n) do
     %{"type" => "while_node", "line" => n["line"], "predicate" => %{"type" => "true_node", "line" => n["line"]},

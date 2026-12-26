@@ -220,7 +220,7 @@ defmodule CompilerTest do
            xs = [1, 2, 3]
            ys = bump(xs, by: 10)
            p xs, ys, bump(ys), chars("hey"), maybe, maybe([1, 2])
-           """) == "[11, 12, 13]\n[11, 12, 13]\n[12, 13, 14]\n[\"h\", \"e\", \"y\"]\n:none\n[2, 4]\n"
+           """) == "[11, 12, 13]\n[12, 13, 14]\n[12, 13, 14]\n[\"h\", \"e\", \"y\"]\n:none\n[2, 4]\n"
   end
 
   test "vec arrays flow through helper chains, signatures and plain callers" do

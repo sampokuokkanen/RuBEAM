@@ -149,10 +149,10 @@ defmodule RuBEAM.Native.Pool do
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
-  @doc "Give the connection back; its state leaves this process."
+  @doc "Give the connection back; its state leaves this process. (nil: only its place in the pool, for a new one)"
   def checkin(key, adapter) do
     if ref = Process.delete({:rubeam_pool_ref, key}) do
-      push_idle(key, Holder.give(adapter))
+      if adapter, do: push_idle(key, Holder.give(adapter))
       DBConnection.Holder.put_state(ref, nil)
       DBConnection.Holder.checkin(ref)
       notify(key)
@@ -172,6 +172,16 @@ defmodule RuBEAM.Native.Pool do
 
     nil
   end
+
+  @doc "An idle connection, taken out of the pool, or nil"
+  def take_idle(key) do
+    ensure_started()
+    state = pop_idle(key)
+    state && Holder.take(state)
+  end
+
+  @doc "Put back what take_idle took"
+  def put_idle(key, adapter), do: (push_idle(key, Holder.give(adapter)); nil)
 
   def stop(key), do: (ensure_started(); GenServer.call(__MODULE__, {:stop, key}, :infinity))
 

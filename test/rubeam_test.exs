@@ -264,9 +264,14 @@ defmodule RuBEAMTest do
 
       for mode <- modes do
         out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
-        assert out == expected, "#{mode} differs"
+        assert {mode, out} == {mode, expected}
       end
     end
+  end
+
+  test "a patch is found for a gem's file, and for the same file in Ruby's own library" do
+    for dir <- ["/r/lib/ruby/gems/4.0.0/gems/net-http-0.9.1/lib", "/r/lib/ruby/4.0.0"],
+        do: assert {nil, "" <> _} = RuBEAM.Native.patch(dir <> "/net/http.rb")
   end
 
   test "__LINE__ in a required file is its own line; so is an error's" do

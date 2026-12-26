@@ -1476,12 +1476,16 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # what a block with a `&blk` parameter is called with: {its block, its arguments}
+  def block_arg({:__rubeam_block__, blk, args}), do: {blk, args}
+  def block_arg(args), do: {nil, args}
+
   # `obj.public_send(m, record, ...)`: the method may update its arguments as
   # well as obj (inout parameters, see RuBEAM.Mutation). Returns
   # {value, new_obj, kind, new_args}, the args without the method name.
   def send_inout(env, recv, [m | args], kw, blk) when is_binary(m) or (is_tuple(m) and elem(m, 0) == :sym) do
     name = if is_binary(m), do: m, else: elem(m, 1)
-    inout = (is_struct(recv, Obj) and Map.get(apply(env.program.main, :__mut__, []), name)) || []
+    inout = ((is_struct(recv, Obj) or match?({:class, _}, recv)) and Map.get(apply(env.program.main, :__mut__, []), name)) || []
 
     if inout != [] do
       {v, new, outs} = mcall(env, recv, name, args, kw, blk, inout)

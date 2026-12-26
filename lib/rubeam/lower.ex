@@ -74,7 +74,9 @@ defmodule RuBEAM.Lower do
   # something reopens the class. It goes after the class's definition or where
   # it's written, whichever is later, as at run time.
   defp load_hooks(%{"type" => "statements_node", "body" => stmts} = b) do
-    classes = stmts |> Enum.reduce(%{}, &class_spots(&1, [], &2)) |> Map.keys() |> MapSet.new()
+    types = Enum.reduce(stmts, %{}, &class_spots(&1, [], &2))
+    classes = types |> Map.keys() |> MapSet.new()
+    Process.put({__MODULE__, :hook_classes}, types)
 
     sites =
       stmts
@@ -139,7 +141,9 @@ defmodule RuBEAM.Lower do
       end
 
       reopen = fn c ->
-        within.(%{"type" => "class_node", "line" => l, "name" => c |> String.split("::") |> List.last(), "superclass" => nil,
+        # (ActiveJob::Continuable, a module, runs hooks too)
+        type = Map.get(Process.get({__MODULE__, :hook_classes}), c, "class_node")
+        within.(%{"type" => type, "line" => l, "name" => c |> String.split("::") |> List.last(), "superclass" => nil,
                   "constant_path" => rooted_path(c, l), "body" => %{"type" => "statements_node", "line" => l, "body" => body}})
       end
 
@@ -156,12 +160,20 @@ defmodule RuBEAM.Lower do
 
   # `initializer "x" do ActiveSupport.on_load(:active_storage_blob) { def … } end`
   # (Action Text's engine): methods can only be added by reopening. The block's
-  # variables aren't there then, so a hook using one stays
+  # variables aren't there then, so a hook using one stays. So do modules named by
+  # a constant (`include ActiveStorage::Attached::Model`): models' bodies run when
+  # the program loads, before the initializers, and need them
   defp take_hooks(%{"type" => "call_node", "receiver" => nil, "name" => "initializer", "block" => %{"type" => "block_node", "body" => %{"body" => stmts} = b} = blk} = n, path, sites) do
     {stmts, found} =
       Enum.map_reduce(stmts, [], fn
-        %{"type" => "call_node", "name" => "on_load", "block" => %{"body" => %{"body" => body}}} = st, acc ->
+        %{"type" => "call_node", "name" => "on_load", "block" => %{"parameters" => ps, "body" => %{"body" => body} = b} = blk} = st, acc ->
+          {mixins, rest} = Enum.split_with(body, &named_mixin?/1)
+
           cond do
+            mixins != [] and ps == nil and is_map_key(sites, hook_name(st)) and not Enum.any?(rest, &(&1["type"] in ["def_node", "class_node", "module_node"])) ->
+              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => Enum.map(mixins, &rooted_mixin(&1, path))}}}, path, sites)
+              {if(rest == [], do: %{"type" => "nil_node", "line" => st["line"]}, else: %{st | "block" => %{blk | "body" => %{b | "body" => rest}}}), acc ++ f}
+
             not Enum.any?(body, &(&1["type"] in ["def_node", "class_node", "module_node"])) or free_locals(st["block"]) != [] -> {st, acc}
             # (no class of the program runs this hook)
             not is_map_key(sites, hook_name(st)) -> {%{"type" => "nil_node", "line" => st["line"]}, acc}
@@ -200,6 +212,27 @@ defmodule RuBEAM.Lower do
   end
 
   defp take_hooks(n, _, _), do: {n, []}
+
+  defp named_mixin?(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => mods}}) when m in ["include", "extend", "prepend"],
+    do: Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"]))
+
+  defp named_mixin?(_), do: false
+
+  # `include Reflection::X` in ActiveStorage::Engine: ActiveStorage's, though the
+  # class it's moved to (ActiveRecord::Base) would find ActiveRecord's
+  defp rooted_mixin(%{"arguments" => %{"arguments" => mods} = args} = c, path) do
+    classes = Process.get({__MODULE__, :hook_classes})
+    outer = Enum.map(path, &(RuBEAM.Compiler.Namespaces.path_name(&1["constant_path"]) || &1["name"]))
+
+    mods =
+      for m <- mods do
+        name = RuBEAM.Compiler.Namespaces.path_name(m) || ""
+        full = Enum.find(Enum.map(length(outer)..0//-1, &Enum.join(Enum.take(outer, &1) ++ [name], "::")), &is_map_key(classes, &1))
+        if full && not String.starts_with?(name, "::"), do: rooted_path(full, m["line"]), else: m
+      end
+
+    %{c | "arguments" => %{args | "arguments" => mods}}
+  end
 
   defp hook_name(%{"arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}}), do: hook
   defp hook_name(_), do: nil
@@ -336,6 +369,21 @@ defmodule RuBEAM.Lower do
     case reopen_loop(%{c | "name" => m, "arguments" => %{args | "arguments" => mods}}, path) do
       [%{"type" => "call_node"}] -> [c]
       reopened -> reopened
+    end
+  end
+
+  # `Rails::Application.send(:attr_accessor, :importmap)`
+  defp reopen_loop(%{"type" => "call_node", "name" => s, "receiver" => %{"type" => rt} = r, "block" => nil,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m} | [_ | _] = names]} = args, "line" => l} = c, path)
+       when s in ["send", "__send__", "public_send"] and m in ["attr_accessor", "attr_reader", "attr_writer"] and rt in ["constant_read_node", "constant_path_node"] do
+    # (reopened as for a module of that name: a class or a module, as it is)
+    with true <- Enum.all?(names, &(&1["type"] in ["symbol_node", "string_node"])),
+         [%{"body" => body} = reopened] when is_map(body) <-
+           reopen_loop(%{c | "name" => "include", "arguments" => %{args | "arguments" => [r]}}, path) do
+      attr = %{c | "receiver" => nil, "name" => m, "arguments" => %{args | "arguments" => names}}
+      [%{reopened | "body" => %{"type" => "statements_node", "line" => l, "body" => [attr]}}]
+    else
+      _ -> [c]
     end
   end
 
@@ -1648,6 +1696,41 @@ defmodule RuBEAM.Lower do
                                                           "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m}]}}} = n, owner)
        when m in ["class_attribute", "mattr_accessor", "cattr_accessor", "delegate"],
        do: Enum.flat_map((n["statements"] && n["statements"]["body"]) || [], &body_stmt(&1, owner))
+
+  # `if CONDITION; class_attribute :x, default: v; end`: which methods a class has
+  # is known when compiling, so it has x either way; the condition decides, when
+  # the body runs, whether it's given its value
+  defp body_stmt2(%{"type" => t, "predicate" => _, "statements" => %{"body" => stmts} = b} = n, owner) when t in ["if_node", "unless_node"] do
+    attribute? = &match?(%{"type" => "call_node", "receiver" => nil, "name" => "class_attribute", "block" => nil}, &1)
+
+    with true <- Enum.any?(stmts, attribute?),
+         false <- is_map_key(n, "__attributes") do
+      {stmts, declared} =
+        Enum.flat_map_reduce(stmts, [], fn st, declared ->
+          with true <- attribute?.(st), {:ok, names, opts} <- macro_args(st) do
+            l = st["line"]
+            hash = fn els -> %{"type" => "keyword_hash_node", "line" => l, "elements" => els} end
+            sym = &%{"type" => "symbol_node", "unescaped" => &1, "line" => l}
+            others = for {k, v} <- opts, k != "default", do: %{"type" => "assoc_node", "key" => sym.(k), "value" => v, "line" => l}
+            args = Enum.map(names, sym) ++ if(others == [], do: [], else: [hash.(others)])
+
+            sets =
+              for name <- names, v = opts["default"], v != nil do
+                %{"type" => "call_node", "receiver" => %{"type" => "self_node", "line" => l}, "name" => name <> "=", "block" => nil, "line" => l,
+                  "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [v]}}
+              end
+
+            {sets, declared ++ [%{st | "arguments" => %{st["arguments"] | "arguments" => args}}]}
+          else
+            _ -> {[st], declared}
+          end
+        end)
+
+      Enum.flat_map(declared, &body_stmt(&1, owner)) ++ body_stmt2(n |> Map.put("__attributes", true) |> Map.put("statements", %{b | "body" => stmts}), owner)
+    else
+      _ -> [walk(n, owner)]
+    end
+  end
 
   # `class_eval <<-RUBY … RUBY` whose source is a literal (after unrolling):
   # parsed here, its definitions spliced into the body

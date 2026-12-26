@@ -1293,10 +1293,43 @@ defmodule RuBEAM.Loader do
   defp parse(src, path, opts) do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
-    if src =~ "$VERBOSE", do: Map.new(ast, fn {k, v} -> {k, without_verbose(v)} end), else: ast
+    ast = if src =~ "$VERBOSE", do: Map.new(ast, fn {k, v} -> {k, without_verbose(v)} end), else: ast
+    if src =~ "cache_store" or src =~ "lookup_store", do: cache_stores(ast), else: ast
   rescue
     e -> if System.get_env("RUBEAM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[unparsed] #{path}: #{Exception.message(e)}"); nil), else: reraise(e, __STACKTRACE__)
   end
+
+  # `config.cache_store = :redis_cache_store`, `lookup_store(:redis_cache_store, …)`: Rails
+  # requires the store's file by that name as it runs. Required here before the statement
+  # that names it. (Those that need no gem are loaded with Active Support, by its patch.)
+  defp cache_stores(%{"statements" => %{"body" => stmts} = b} = ast) do
+    stmts =
+      Enum.flat_map(stmts, fn st ->
+        for name <- st |> store_names() |> Enum.uniq(), name not in ~w(file_store memory_store null_store) do
+          l = st["line"]
+
+          %{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "line" => l,
+            "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+              %{"type" => "string_node", "unescaped" => "active_support/cache/#{name}", "line" => l}]}}
+        end ++ [st]
+      end)
+
+    %{ast | "statements" => %{b | "body" => stmts}}
+  end
+
+  defp cache_stores(ast), do: ast
+
+  defp store_names(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => [arg | _]}} = c) when n in ["cache_store=", "lookup_store"] do
+    case arg do
+      %{"type" => "symbol_node", "unescaped" => s} -> [s]
+      %{"type" => "array_node", "elements" => [%{"type" => "symbol_node", "unescaped" => s} | _]} -> [s]
+      _ -> c |> Map.values() |> store_names()
+    end
+  end
+
+  defp store_names(%{} = n), do: n |> Map.values() |> store_names()
+  defp store_names(l) when is_list(l), do: Enum.flat_map(l, &store_names/1)
+  defp store_names(_), do: []
 
   # the mail gem's `register_autoload :SMTP, "mail/…/smtp"`: an autoload, which it calls
   defp autoloads(%{"type" => "call_node", "receiver" => nil, "name" => "register_autoload",
@@ -1495,8 +1528,11 @@ defmodule RuBEAM.Loader do
 
       # `begin; require "vips"; rescue LoadError; raise LoadError, "… requires the ruby-vips gem"; end`
       {nil, %{"type" => "begin_node", "statements" => %{"body" => sts},
-              "rescue_clause" => %{"statements" => %{"body" => [%{"type" => "call_node", "name" => "raise", "receiver" => nil} = r]}}}} ->
-        why = Enum.find_value(sts, &statement_error(&1, path, load_path))
+              "rescue_clause" => %{"statements" => %{"body" => handler}}}} ->
+        # (Rails' deprecated Redis store has a `warn` before the `raise`)
+        last = Enum.drop_while(handler, &match?(%{"type" => "call_node", "name" => "warn", "receiver" => nil}, &1))
+        r = with [%{"type" => "call_node", "name" => "raise", "receiver" => nil} = r] <- last, do: r
+        why = is_map(r) and Enum.find_value(sts, &statement_error(&1, path, load_path))
 
         why && case r["arguments"] do
           %{"arguments" => [_, %{"type" => "string_node", "unescaped" => msg}]} -> msg
@@ -1661,6 +1697,13 @@ defmodule RuBEAM.Loader do
   end
 
   defp static_defined_test(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: false
+  defp static_defined_test(%{"type" => "call_node", "name" => "!", "receiver" => %{} = p, "arguments" => nil}) do
+    v = static_defined_test(p)
+    if v != nil, do: not v
+  end
+
+  # (Lexxy: is Action Text's Editor there, with a block? In Rails master it is)
+  defp static_defined_test(%{"type" => "call_node", "name" => "supports_editor_adapter?", "receiver" => %{"name" => "Lexxy"}, "arguments" => nil}), do: true
   defp static_defined_test(_), do: nil
 
   defp const_name(%{"type" => "constant_read_node", "name" => n}), do: n
