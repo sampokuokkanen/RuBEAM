@@ -27,6 +27,14 @@ module Rails
       end
     end
 
+    # `initialize!` up to where Rails has the application's files loaded; the
+    # program has them after this, and then `initialize!`, which does the rest
+    # (RuBEAM.Loader.application_files)
+    def initialize_to_app!
+      run_initializers_before(:run_prepare_callbacks, self)
+      self
+    end
+
     def initialize(initial_variable_values = {}, &block)
       super()
       @initialized       = false

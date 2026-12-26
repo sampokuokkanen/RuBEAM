@@ -1,0 +1,7 @@
+[:one, "hi one"]
+[:one, "hi a"]
+:only
+[:two, "HI YOU"]
+[:two, "HI B"]
+[:three, "hi cc"]
+"hi you"

@@ -102,6 +102,9 @@ defmodule RuBEAM.Native.Files do
     end
   end
 
+  @doc "in seconds: File.mtime makes a Time of it (shims/time.rb)"
+  def mtime(path), do: stat!(path).mtime |> NaiveDateTime.from_erl!() |> NaiveDateTime.diff(~N[1970-01-01 00:00:00])
+
   @doc "File.x / Dir.x: paths may be Pathnames or String subclasses, as Ruby's to_path / to_str take them"
   def call(c, name, args), do: file_call(c, name, Enum.map(args, &path_arg/1))
 
@@ -129,7 +132,6 @@ defmodule RuBEAM.Native.Files do
   defp file_call("File", "size", [p]), do: stat!(p).size
   defp file_call("File", "size?", [p]), do: (case info(p) do {:ok, {:file_info, s, _, _, _, _, _, _, _, _, _, _, _, _}} when s > 0 -> s; _ -> nil end)
   defp file_call("File", n, [p]) when n in ["zero?", "empty?"], do: match?({:ok, {:file_info, 0, _, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
-  defp file_call("File", "mtime", [p]), do: stat!(p).mtime |> NaiveDateTime.from_erl!() |> NaiveDateTime.diff(~N[1970-01-01 00:00:00])
   defp file_call("File", n, [p | _]) when n in ["read", "binread"], do: read!(p)
   defp file_call("File", "readlines", [p | _]), do: p |> read!() |> lines()
   defp file_call("File", n, [p, data | _]) when n in ["write", "binwrite"], do: (write!(p, data); byte_size(data))

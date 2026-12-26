@@ -104,6 +104,11 @@ defmodule RuBEAM.Loader do
 
   # `Dir.glob(File.expand_path("core_ext/*.rb", __dir__)).sort.each { |path| require path }`
   # (also `Dir[...]`): one `require "<file>"` per match, in sorted order
+  # `Dir.glob("#{__dir__}/smtp/auth_*.rb") do |r| require_relative r end`: as with `each`
+  defp glob_requires(%{"type" => "call_node", "name" => "glob", "receiver" => %{"type" => "constant_read_node", "name" => "Dir"},
+                       "block" => %{"type" => "block_node"}} = c, file),
+    do: glob_requires(%{c | "name" => "each", "receiver" => %{c | "block" => nil}, "arguments" => nil}, file)
+
   defp glob_requires(%{"type" => "call_node", "name" => "each", "receiver" => recv,
                        "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => [body]}}} = c, file) do
     recv =
@@ -120,7 +125,7 @@ defmodule RuBEAM.Loader do
            "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => ^var}]}} when req in ["require", "require_relative"] <- body do
       l = c["line"]
 
-      for path <- pattern |> Path.wildcard() |> Enum.sort() do
+      for path <- pattern |> RuBEAM.Cache.glob() |> Enum.sort() do
         %{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "line" => l,
           "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "string_node", "unescaped" => path, "line" => l}]}}
       end
@@ -196,6 +201,10 @@ defmodule RuBEAM.Loader do
       %{"type" => "call_node", "name" => "__dir__", "receiver" => nil} -> {:ok, Path.expand(p, Path.dirname(file))}
       _ -> :error
     end
+  end
+
+  defp glob_pattern(%{"type" => "interpolated_string_node"} = n, file) do
+    if p = static_string(n, %{"__dir__" => Path.dirname(file)}, nil), do: {:ok, Path.expand(p, Path.dirname(file))}, else: :error
   end
 
   defp glob_pattern(_, _), do: :error
@@ -859,13 +868,14 @@ defmodule RuBEAM.Loader do
 
   defp camelize(s, acronyms), do: s |> String.split("_") |> Enum.map_join(&(acronyms[&1] || Macro.camelize(&1)))
 
-  defp dir_files(dirs) do
-    for {dir, skip} <- dirs, f <- Path.wildcard(dir <> "/**/*.rb"), rel = f |> Path.relative_to(dir) |> Path.rootname(), hd(String.split(rel, "/")) not in skip, do: {dir, rel}
+  defp dir_files(dirs, wildcard \\ &Path.wildcard/1) do
+    for {dir, skip} <- dirs, f <- wildcard.(dir <> "/**/*.rb"), rel = f |> Path.relative_to(dir) |> Path.rootname(), hd(String.split(rel, "/")) not in skip, do: {dir, rel}
   end
 
   # The application's own files, all of them (Rails finds a class by its name at
-  # run time: `class_name: "User"`, `"rooms#show"`), as Rails loads them in
-  # production, at the end of `Rails.application.initialize!`: right after it here.
+  # run time: `class_name: "User"`, `"rooms#show"`), where Rails has them loaded
+  # in production: in `Rails.application.initialize!`, after the initializers and
+  # before the `to_prepare` and `after_initialize` blocks, which use them.
   # What needs one of them sooner moves it up (see move).
   defp application_files(stmts, file, load_path, seen) do
     app = Enum.find_value(stmts, &application_class/1)
@@ -873,7 +883,10 @@ defmodule RuBEAM.Loader do
 
     if at do
       {_, dirs, acronyms} = app_dirs(app)
-      files = dir_files(dirs)
+      {app_file, _} = decode_line(app["line"])
+      root = app_file |> Path.dirname() |> Path.dirname()
+      RuBEAM.Cache.glob(root <> "/app/*")
+      files = dir_files(dirs, &RuBEAM.Cache.glob/1)
       rels = MapSet.new(files, &elem(&1, 1))
       l = Enum.at(stmts, at)["line"]
 
@@ -894,17 +907,195 @@ defmodule RuBEAM.Loader do
         end
 
       # (Rails puts the application's lib on $LOAD_PATH)
-      {app_file, _} = decode_line(app["line"])
-      root = app_file |> Path.dirname() |> Path.dirname()
       lib = Path.join(root, "lib")
       Process.put(:rubeam_app_root, root <> "/")
+      {before, [init | rest]} = Enum.split(stmts, at)
+      {routes, seen} =
+        if Enum.any?(seen, &String.ends_with?(&1, "/action_controller/railtie.rb")),
+          do: expand_stmts([%{require_node("rubeam/app_routes") | "name" => "require"}], file, load_path, seen),
+          else: {[], seen}
+
+      {startup, reopened, seen} = startup_files(engine_roots(before) ++ [root], root, load_path ++ [lib], seen)
       {loaded, seen} = files |> Enum.map(fn {dir, rel} -> require_node(Path.join(dir, rel <> ".rb")) end) |> expand_stmts(file, load_path ++ [lib], seen)
-      {before, rest} = Enum.split(stmts, at + 1)
-      {before ++ modules ++ loaded ++ rest, seen}
+      # (initialize! up to where Rails loads the application, the application, the
+      # rest of initialize!: shims/patches/rails/initializable.after.rb)
+      {before ++ startup ++ [%{init | "name" => "initialize_to_app!"} | routes ++ modules] ++ loaded ++ reopened ++ [init | rest], seen}
     else
       {stmts, seen}
     end
   end
+
+  # The files Rails loads by their paths as it boots: the environment's, the
+  # initializers and the routes, of the engines and the application. Each is a
+  # block kept under its path (RuBEAM.Native.Startup), which Rails' `load` or
+  # `require` of that path calls: they run when and in the order Rails has them.
+  # What can't be in a block goes before it: the files it requires, its classes,
+  # modules and methods, and a library class's `X.prepend M`.
+  # -> {statements, reopenings for after the application's files, seen}
+  defp startup_files(roots, app_root, load_path, seen) do
+    env = RuBEAM.Gemfile.env()
+
+    paths =
+      for root <- roots,
+          pattern <- if(root == app_root, do: ["config/environments/#{env}.rb"], else: []) ++ ["config/initializers/**/*.rb", "config/routes.rb"],
+          path <- root |> Path.join(pattern) |> RuBEAM.Cache.glob() |> Enum.sort(),
+          do: path
+
+    Enum.reduce(paths, {[], [], seen}, fn path, {done, reopened, seen} ->
+      {replacement, appended} = RuBEAM.Native.patch(path)
+      stmts = (replacement || read!(path)) <> "\n" <> (appended || "") |> parse(path, offset: line_offset(path), signatures: false) |> body()
+
+      {own, {front, later}} =
+        Enum.flat_map_reduce(stmts, {[], []}, fn st, {front, later} ->
+          st = static_paths(st, app_root)
+
+          cond do
+            reqs = static_requires(st, app_root) -> {[], {front ++ reqs, later}}
+            reopening = autoloader_hook(st) -> {[], {front, later ++ [reopening]}}
+            definition?(st) -> {[], {front ++ [st], later}}
+            true -> {[st], {front, later}}
+          end
+        end)
+
+      l = line_offset(path) + 1
+      block = put_in(startup_block(path, l), ["arguments", "arguments", Access.at(3), "body"], %{"type" => "statements_node", "line" => l, "body" => own})
+      {stmts, seen} = expand_stmts(front ++ [block], path, load_path, MapSet.put(seen, path))
+      {done ++ [file_mark(:from, path) | stmts] ++ [file_mark(:to, path)], reopened ++ later, seen}
+    end)
+  end
+
+  defp startup_block(path, l) do
+    lit = &%{"type" => &1, "unescaped" => &2, "line" => l}
+
+    %{"type" => "call_node", "receiver" => nil, "name" => "__native__", "block" => nil, "line" => l,
+      "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+        lit.("symbol_node", "Startup"), lit.("symbol_node", "define"), lit.("string_node", path),
+        %{"type" => "lambda_node", "line" => l, "parameters" => nil, "body" => nil}]}}
+  end
+
+  # the folders of the program's engines (gems') that have a config/
+  defp engine_roots(stmts), do: stmts |> Enum.flat_map(&engine_roots_in/1) |> Enum.uniq()
+
+  defp engine_roots_in(%{"type" => "class_node", "superclass" => %{}} = n) do
+    with name when name in ["Rails::Engine", "::Rails::Engine"] <- RuBEAM.Compiler.Namespaces.path_name(n["superclass"]),
+         {file, _} when is_binary(file) <- decode_line(n["line"]),
+         [_, _ | _] = parts <- String.split(file, "/lib/"),
+         root = parts |> Enum.drop(-1) |> Enum.join("/lib/"),
+         true <- File.dir?(root <> "/config"),
+         do: [root], else: (_ -> [])
+  end
+
+  defp engine_roots_in(%{"type" => t, "body" => %{"body" => stmts}}) when t in ["module_node", "class_node"] and is_list(stmts), do: Enum.flat_map(stmts, &engine_roots_in/1)
+  defp engine_roots_in(_), do: []
+
+  defp definition?(%{"type" => t}) when t in ["class_node", "module_node", "def_node"], do: true
+  defp definition?(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => t}, "block" => nil, "arguments" => %{"arguments" => args}})
+       when n in ["include", "extend", "prepend"] and t in ["constant_read_node", "constant_path_node"],
+       do: Enum.all?(args, &(&1["type"] in ["constant_read_node", "constant_path_node"]))
+  defp definition?(_), do: false
+
+  # `Rails.autoloaders.main.on_load("ActiveStorage::DiskController") { |controller| controller.include X }`
+  # is run when Rails has loaded that class: a reopening of it
+  defp autoloader_hook(%{"type" => "call_node", "name" => "on_load", "receiver" => %{"name" => "main", "receiver" => %{"name" => "autoloaders"}},
+                         "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}, "block" => %{"type" => "block_node"} = b} = n) do
+    param = get_in(b, ["parameters", "parameters", "requireds", Access.at(0), "name"])
+    l = n["line"]
+
+    %{"type" => "class_node", "line" => l, "name" => name |> String.split("::") |> List.last(), "superclass" => nil,
+      "constant_path" => name |> String.split("::") |> Enum.reduce(nil, fn
+        c, nil -> %{"type" => "constant_read_node", "name" => c, "line" => l}
+        c, parent -> %{"type" => "constant_path_node", "name" => c, "parent" => parent, "line" => l}
+      end),
+      "body" => self_for(b["body"], param)}
+  end
+
+  defp autoloader_hook(_), do: nil
+
+  # (a call on it has no receiver, as declarations are written; `x.y = z` needs one)
+  defp self_for(%{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => v}, "name" => name} = n, v) do
+    recv = if String.ends_with?(name, "="), do: %{"type" => "self_node", "line" => n["line"]}
+    n |> Map.delete("receiver") |> self_for(v) |> Map.put("receiver", recv)
+  end
+
+  defp self_for(%{"type" => "local_variable_read_node", "name" => v} = n, v), do: %{"type" => "self_node", "line" => n["line"]}
+  defp self_for(%{} = n, v), do: Map.new(n, fn {k, x} -> {k, self_for(x, v)} end)
+  defp self_for(l, v) when is_list(l), do: Enum.map(l, &self_for(&1, v))
+  defp self_for(x, _), do: x
+
+  # `require Rails.root.join("lib/x")`: a require of that path
+  defp static_paths(%{"type" => "call_node", "receiver" => nil, "name" => "require", "block" => nil, "arguments" => %{"arguments" => [%{"type" => t} = arg]} = args} = n, root)
+       when t != "string_node" do
+    case static_string(arg, %{}, root) do
+      nil -> n
+      s -> %{n | "arguments" => %{args | "arguments" => [%{"type" => "string_node", "unescaped" => s, "line" => n["line"]}]}}
+    end
+  end
+
+  defp static_paths(%{} = n, root), do: Map.new(n, fn {k, v} -> {k, static_paths(v, root)} end)
+  defp static_paths(l, root) when is_list(l), do: Enum.map(l, &static_paths(&1, root))
+  defp static_paths(x, _), do: x
+
+  # `%w[ rails_ext ].each { |dir| Dir["#{Rails.root}/lib/#{dir}/*"].each { |path| require "#{dir}/#{File.basename(path)}" } }`:
+  # the requires it comes to, or nil
+  defp static_requires(st, root), do: static_requires(st, %{}, root)
+
+  defp static_requires(%{"type" => "call_node", "name" => "each", "receiver" => list,
+                         "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => v}]}}, "body" => %{"body" => body}}}, vars, root) do
+    with items when is_list(items) <- static_list(list, vars, root) do
+      all = for item <- items, st <- body, do: static_requires(st, Map.put(vars, v, item), root)
+      if all != [] and Enum.all?(all), do: Enum.concat(all)
+    end
+  end
+
+  defp static_requires(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil, "arguments" => %{"arguments" => [arg]}} = c, vars, root)
+       when n in ["require", "load"] and vars != %{} do
+    if s = static_string(arg, vars, root),
+      do: [%{c | "name" => "require", "arguments" => %{c["arguments"] | "arguments" => [%{"type" => "string_node", "unescaped" => s, "line" => c["line"]}]}}]
+  end
+
+  defp static_requires(_, _, _), do: nil
+
+  defp static_list(%{"type" => "array_node", "elements" => es}, vars, root) do
+    ss = Enum.map(es, &static_string(&1, vars, root))
+    if Enum.all?(ss), do: ss
+  end
+
+  defp static_list(%{"type" => "call_node", "name" => "sort", "arguments" => nil, "block" => nil, "receiver" => r}, vars, root), do: static_list(r, vars, root)
+
+  defp static_list(%{"type" => "call_node", "name" => g, "receiver" => %{"type" => "constant_read_node", "name" => "Dir"}, "arguments" => %{"arguments" => [pat]}}, vars, root)
+       when g in ["glob", "[]"] do
+    if p = static_string(pat, vars, root), do: p |> RuBEAM.Cache.glob() |> Enum.sort()
+  end
+
+  defp static_list(_, _, _), do: nil
+
+  defp static_string(%{"type" => "string_node", "unescaped" => s}, _, _), do: s
+  defp static_string(%{"type" => "local_variable_read_node", "name" => v}, vars, _), do: vars[v]
+  defp static_string(%{"type" => "call_node", "name" => "__dir__", "receiver" => nil}, vars, _), do: vars["__dir__"]
+  defp static_string(%{"type" => "embedded_statements_node", "statements" => %{"body" => [n]}}, vars, root), do: static_string(n, vars, root)
+
+  defp static_string(%{"type" => "interpolated_string_node", "parts" => parts}, vars, root) do
+    ss = Enum.map(parts, &static_string(&1, vars, root))
+    if Enum.all?(ss), do: Enum.join(ss)
+  end
+
+  defp static_string(%{"type" => "call_node", "name" => "root", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Rails"}}, _, root), do: root
+
+  defp static_string(%{"type" => "call_node", "name" => "to_s", "arguments" => nil, "receiver" => %{} = r}, vars, root), do: static_string(r, vars, root)
+
+  defp static_string(%{"type" => "call_node", "name" => n, "receiver" => %{} = r, "arguments" => %{"arguments" => args}}, vars, root) when n in ["join", "basename"] do
+    ss = Enum.map(args, &static_string(&1, vars, root))
+
+    cond do
+      not Enum.all?(ss) -> nil
+      n == "basename" and match?(%{"type" => "constant_read_node", "name" => "File"}, r) and length(ss) == 1 -> Path.basename(hd(ss))
+      n == "join" and match?(%{"type" => "constant_read_node", "name" => "File"}, r) -> Path.join(ss)
+      n == "join" and match?(%{"name" => "root"}, r) -> (dir = static_string(r, vars, root)) && Path.join([dir | ss])
+      true -> nil
+    end
+  end
+
+  defp static_string(_, _, _), do: nil
 
   defp application_class(%{"type" => "class_node", "superclass" => %{}} = n), do: if(elem(app_dirs(n), 0) == :application, do: n)
   defp application_class(%{"type" => "module_node", "body" => %{"body" => stmts}}) when is_list(stmts), do: Enum.find_value(stmts, &application_class/1)
@@ -922,7 +1113,6 @@ defmodule RuBEAM.Loader do
             owners = Process.get({:rubeam_autoload_in, c, p}, [])
             Process.put({:rubeam_autoload_in, c, p}, Enum.uniq([ctx |> elem(0) |> Enum.join("::") | owners]))
             {[], [{c, p} | acc]}
-          :drop -> {[], acc}
           nil -> (fn {st, acc} -> {[st], acc} end).(strip_autoloads(st, acc, ctx))
         end
       end)
@@ -973,11 +1163,6 @@ defmodule RuBEAM.Loader do
       "autoload_under" -> {:block, {mods, arg, at}}
       "autoload_at" -> {:block, {mods, under, arg}}
     end
-  end
-
-  defp autoload_decl(%{"type" => "call_node", "name" => "extend", "receiver" => nil,
-                       "arguments" => %{"arguments" => [m]}}, _ctx) do
-    if RuBEAM.Compiler.Namespaces.path_name(m) in ["ActiveSupport::Autoload", "::ActiveSupport::Autoload"], do: :drop
   end
 
   defp autoload_decl(_, _), do: nil
@@ -1275,6 +1460,13 @@ defmodule RuBEAM.Loader do
           _ -> why
         end
 
+      # (rack-cache's app_engine.rb: `module MC; require "java"; … end unless defined?(…::MC)`)
+      {nil, %{"type" => "unless_node", "predicate" => %{"type" => "defined_node"}, "statements" => %{"body" => sts}}} ->
+        Enum.find_value(sts, &statement_error(&1, path, load_path))
+
+      {nil, %{"type" => t, "body" => %{"body" => sts}}} when t in ["module_node", "class_node"] and is_list(sts) ->
+        Enum.find_value(sts, &statement_error(&1, path, load_path))
+
       _ ->
         nil
     end
@@ -1525,6 +1717,10 @@ defmodule RuBEAM.Loader do
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "lazy"))
 
   # `Thread.each_caller_location { |loc| }` (ActionDispatch's route source locations)
+  # (File.mtime is a Time)
+  defp mentioned_names(%{"type" => "call_node", "receiver" => %{}, "name" => "mtime"} = node, acc),
+    do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "Time"))
+
   defp mentioned_names(%{"type" => "call_node", "name" => "each_caller_location"} = node, acc),
     do: node |> Map.delete("name") |> mentioned_names(MapSet.put(acc, "caller_locations"))
 

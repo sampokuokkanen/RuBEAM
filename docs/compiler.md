@@ -174,7 +174,7 @@ runtime can explain the conversion instead of printing a bare syntax error.
 
 ## The compile cache
 
-Compiled programs are cached in `~/.cache/rubeam` (by entry file, load path and RuBEAM build; a changed source file is noticed); the first run of a
+Compiled programs are cached in `~/.cache/rubeam` (by entry file, load path and RuBEAM build; a changed source file is noticed, and so is one added to `app/` or `config/initializers`); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
 
 After an edit, only the classes whose generated code changed are compiled again. The whole program is

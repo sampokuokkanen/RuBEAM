@@ -18,7 +18,7 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).
 - A class that includes a module with a bare `module_function` doesn't get its methods.
-- `File.mtime` returns an Integer, not a Time. `FileUtils` has only `mkdir_p`, `rm_rf`,
+- `File.mtime` is to the second. `FileUtils` has only `mkdir_p`, `rm_rf`,
   `remove_entry` and `mv`.
 - `a.b << a.b.pop` appends to `a.b` as it was before the `pop`. Take the element first.
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One

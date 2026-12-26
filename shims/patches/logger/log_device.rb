@@ -122,7 +122,7 @@ class Logger
       if by_size
         @dev.limits(@shift_age > 0 ? @shift_size : nil, nil)
       else
-        @dev.limits(nil, Period.next_rotate_time(Time.at(File.mtime(path_of(@filename))), @shift_age).to_f)
+        @dev.limits(nil, Period.next_rotate_time(File.mtime(path_of(@filename)), @shift_age).to_f)
       end
     end
 

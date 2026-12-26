@@ -252,14 +252,14 @@ defmodule RuBEAM.Builtins do
   defp k("String", [v], _, env), do: {:ok, str(v, env)}
   defp k("Array", [v], _, _), do: {:ok, Values.to_list(v)}
 
-  # (a require the loader followed is gone from the program; one left is under
-  # a condition decided at run time, of a name computed then, or of a file it
-  # couldn't find. Of a file the program has, it does what Ruby's does for a
-  # file already loaded: nothing, and returns false)
-  defp k("require", [name], _, _) when is_binary(name) do
-    if RuBEAM.Loader.loaded?(name),
-      do: {:ok, false},
-      else: err("NotImplementedError", "require #{inspect(name)} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
+  # (Rails' `load` of an initializer, the routes, an environment: compiled in,
+  # under their paths, by RuBEAM.Loader.startup_files)
+  defp k(r, [path | _] = args, blk, env) when r in ["load", "require"] and is_binary(path) do
+    case RuBEAM.Native.Startup.file(path) do
+      nil when r == "require" -> k_require(args, blk, env)
+      nil -> err("NotImplementedError", "load #{inspect(path)} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
+      file -> {:ok, RuBEAM.Native.Startup.run(r, file, env)}
+    end
   end
 
   defp k(r, args, _, _) when r in ["require", "require_relative", "load"],
@@ -270,6 +270,16 @@ defmodule RuBEAM.Builtins do
        do: err("NotImplementedError", "#{r}: runtime metaprogramming isn't supported (classes are closed)")
 
   defp k(_, _, _, _), do: :none
+
+  # (a require the loader followed is gone from the program; one left is under
+  # a condition decided at run time, of a name computed then, or of a file it
+  # couldn't find. Of a file the program has, it does what Ruby's does for a
+  # file already loaded: nothing, and returns false)
+  defp k_require([name], _, _) do
+    if RuBEAM.Loader.loaded?(name),
+      do: {:ok, false},
+      else: err("NotImplementedError", "require #{inspect(name)} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
+  end
 
   defp puts_one(v, env), do: puts_one(:stdio, v, env)
 
@@ -1027,7 +1037,8 @@ defmodule RuBEAM.Builtins do
   defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
   defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
   defp meth({:unbound_method, "Kernel", _, _}, :owner, _, [], _, _), do: {:class, "Kernel"}
-  defp meth({:unbound_method, c, n, _}, :owner, _, [], blk, env), do: meth({:method, %Obj{class: c}, n}, :owner, "owner", [], blk, env)
+  defp meth({:unbound_method, _, n, _}, :name, _, [], _, _), do: {:sym, n}
+  defp meth({:unbound_method, c, n, _}, m, name, [], blk, env) when m in [:owner, :parameters, :arity], do: meth({:method, %Obj{class: c}, n}, m, name, [], blk, env)
 
   # the class whose body (or included module's copy) defines it; a class's own
   # method is its singleton class's
@@ -1270,7 +1281,7 @@ defmodule RuBEAM.Builtins do
 
   def call(r, name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name__m, name, args, blk, env)
   def call({:method, _, _} = m, name__m, name, args, blk, env), do: meth(m, name__m, name, args, blk, env)
-  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner], do: meth(m, name__m, name, args, blk, env)
+  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner, :name, :parameters, :arity], do: meth(m, name__m, name, args, blk, env)
   def call(r, _name__m, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 

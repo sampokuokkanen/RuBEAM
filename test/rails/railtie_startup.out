@@ -1,0 +1,29 @@
+development
+Startup::Application
+true
+application
+environment
+extensions
+middleware
+on_load
+after_initialize DEV!
+dev!
+HI!
+GET /rails/info/properties(.:format) properties
+GET /rails/info/routes(.:format) routes
+GET /rails/info/notes(.:format) notes
+GET /rails/info(.:format) index
+GET /.well-known/appspecific/com.chrome.devtools.json(.:format) show
+GET / index
+GET /pages(.:format) index
+GET /pages/:id/edit(.:format) edit
+GET /pages/:id(.:format) show
+GET /http_info(.:format) http_info
+GET /dev(.:format) index
+GET / index
+nil
+/ 200 dev!-stamp index /pages/99 p:a
+/pages/3 200 dev!-stamp dev! 3
+/pages/4/edit 200 dev!-stamp <a href="/pages/7">p:4</a> <a href="/">all</a> http://localhost/pages/99
+/http_info 200 dev!-stamp http info [X] filter
+/dev 200 dev!-stamp index /pages/99 p:a

@@ -9,5 +9,6 @@ module ActionView
     def self.find_dependencies(name, template, view_paths = nil) = []
     def self.register_tracker(extension, tracker) = nil
     def self.remove_tracker(handler) = nil
+    def self.eager_load! = nil
   end
 end

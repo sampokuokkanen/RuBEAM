@@ -682,10 +682,17 @@ defmodule RuBEAM.Compiler.Namespaces do
 
         {exts, body} = Enum.split_with(body, &match?(%{"type" => "__module_extend"}, &1))
 
-        added =
+        ext_defs =
           for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table),
-              d <- Map.get(table, full, []), d["type"] == "def_node", not MapSet.member?(own_s, d["name"]),
-              do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+              d <- Map.get(table, full, []), d["type"] == "def_node", do: d
+
+        added = for d <- ext_defs, not MapSet.member?(own_s, d["name"]), do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+
+        # (its own `def self.eager_load!` calling super into Other's)
+        ext_names = MapSet.new(ext_defs, & &1["name"])
+        {own_super, body} = Enum.split_with(body, &(&1["type"] == "def_node" and MapSet.member?(ext_names, &1["name"]) and calls_super?(&1["body"])))
+        super_names = MapSet.new(own_super, & &1["name"])
+        body = body ++ (ext_defs |> Enum.filter(&MapSet.member?(super_names, &1["name"])) |> singleton_supers(own_super))
 
         # `extend self`: its own methods come before those of the modules it extends
         selves =
@@ -805,14 +812,7 @@ defmodule RuBEAM.Compiler.Namespaces do
 
         own_s = MapSet.new(for %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => n} <- body, do: n)
 
-        class_methods =
-          (for(d <- ext_defs, not MapSet.member?(own_s, d["name"]), do: Map.put(d, "__copied", true)) ++
-             Enum.map(own_super, &(&1 |> Map.merge(%{"receiver" => nil, "__copied" => true, "__own" => true}))))
-          |> chain_copied_supers()
-          |> Enum.map(fn d ->
-            d = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
-            if d["__own"], do: Map.drop(d, ["__own", "__copied"]), else: d
-          end)
+        class_methods = ext_defs |> Enum.reject(&MapSet.member?(own_s, &1["name"])) |> singleton_supers(own_super)
 
         body =
           Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend"}, &1)) ++ class_methods
@@ -825,6 +825,17 @@ defmodule RuBEAM.Compiler.Namespaces do
         other
     end)
     |> Enum.map(&Map.delete(&1, "__mixin"))
+  end
+
+  # singleton methods: those of extended modules, with a class's or module's own
+  # versions, whose supers reach them
+  defp singleton_supers(ext_defs, own) do
+    (Enum.map(ext_defs, &Map.put(&1, "__copied", true)) ++ Enum.map(own, &Map.merge(&1, %{"receiver" => nil, "__copied" => true, "__own" => true})))
+    |> chain_copied_supers()
+    |> Enum.map(fn d ->
+      d = %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
+      if d["__own"], do: Map.drop(d, ["__own", "__copied"]), else: d
+    end)
   end
 
   defp defines?(%{"type" => t}) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: true

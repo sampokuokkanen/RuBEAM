@@ -311,3 +311,8 @@ class Time
 
   def xmlschema(digits = 0) = iso8601(digits)
 end
+
+# (to the second: what the VM says of a file)
+class File
+  def self.mtime(path) = Time.at(__native__(:Files, :mtime, path.to_s))
+end
