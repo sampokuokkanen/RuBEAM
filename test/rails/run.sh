@@ -41,6 +41,7 @@ run_one() {
     am_*|i18n*|arel*|concern*|class_attr|ar_*) I=$AR ;;
     rails_json|event_silencing) I="-I $V/activerecord/lib $AP" ;;
     aj_*) I="$AR -I $V/activejob/lib" ;;
+    mailer_*) I="$AP -I $V/activejob/lib -I $V/actionmailer/lib" ;;
     cable_*) I="$AP -I $V/actioncable/lib" ;;
     active_storage*|action_text*) I="-I $V/activestorage/app/models -I $V/activestorage/app/jobs -I $V/activerecord/lib -I $V/activejob/lib -I $V/activestorage/lib -I $V/actiontext/lib $AP" ;;
     railtie_engine_helpers) I="-I test/rails/helpers_engine/lib $AP -I $V/railties/lib" ;;
