@@ -1,7 +1,7 @@
 # Thread, Mutex, Queue & co. for RuBEAM. Ruby threads share objects; RuBEAM
 # processes do not (values are copied, nothing is aliased), so there is nothing
-# for a lock to guard: synchronize just runs its block. A Queue is a value too:
-# what one thread pushes, another does not see.
+# for a lock to guard: synchronize just runs its block. A Queue is shared: it's
+# how threads hand each other work.
 class ThreadError < StandardError; end
 
 class Mutex
@@ -23,16 +23,16 @@ class ConditionVariable
   def broadcast = self
 end
 
+# The items are in a process of their own (RuBEAM.Native.ThreadQueue): threads
+# share them, and pop waits for one. An item is a copy, as all a thread is given.
 class Queue
-  class ClosedQueueError < StopIteration; end
-
   def initialize(items = [])
-    @items = items.to_a
-    @closed = false
+    raise TypeError, "can't convert #{items.class} into Array" unless items.respond_to?(:to_a)
+    @queue = __native__(:ThreadQueue, :start, items.to_a, nil)
   end
 
   def push(x)
-    @items << x
+    raise ClosedQueueError, "queue closed" if __native__(:ThreadQueue, :push, @queue, x, false, nil) == "closed"
     self
   end
 
@@ -40,29 +40,60 @@ class Queue
   def enq(x) = push(x)
 
   def pop(non_block = false, timeout: nil)
-    raise ThreadError, "queue empty" if @items.empty? && non_block
+    raise ArgumentError, "can't set a timeout if non_block is enabled" if non_block && timeout
 
-    @items.shift
+    got = __native__(:ThreadQueue, :pop, @queue, non_block ? true : false, timeout)
+    raise ThreadError, "queue empty" if non_block && (got.nil? || got.empty?)
+    got && got[0]
   end
 
   def shift(*args, **kw) = pop(*args, **kw)
   def deq(*args, **kw) = pop(*args, **kw)
-  def size = @items.size
+  def size = __native__(:ThreadQueue, :size, @queue)
   def length = size
-  def empty? = @items.empty?
-  def clear = (@items = []; self)
-  def close = (@closed = true; self)
-  def closed? = @closed
-  def num_waiting = 0
+  def empty? = size == 0
+
+  def clear
+    __native__(:ThreadQueue, :clear, @queue)
+    self
+  end
+
+  def close
+    __native__(:ThreadQueue, :close, @queue)
+    self
+  end
+
+  def closed? = __native__(:ThreadQueue, :closed, @queue)
+  def num_waiting = __native__(:ThreadQueue, :waiting, @queue)
 end
 
 class SizedQueue < Queue
   attr_reader :max
 
   def initialize(max)
-    super()
+    raise ArgumentError, "queue size must be positive" unless max > 0
+    @max = max
+    @queue = __native__(:ThreadQueue, :start, [], max)
+  end
+
+  def max=(max)
+    raise ArgumentError, "queue size must be positive" unless max > 0
+    __native__(:ThreadQueue, :max, @queue, max)
     @max = max
   end
+
+  def push(x, non_block = false, timeout: nil)
+    raise ArgumentError, "can't set a timeout if non_block is enabled" if non_block && timeout
+
+    case __native__(:ThreadQueue, :push, @queue, x, non_block ? true : false, timeout)
+    when "closed" then raise ClosedQueueError, "queue closed"
+    when "full" then non_block ? raise(ThreadError, "queue full") : nil
+    else self
+    end
+  end
+
+  def <<(x) = push(x)
+  def enq(*args, **kw) = push(*args, **kw)
 end
 
 # A thread is a BEAM process (see RuBEAM.Native.Thread). What its block

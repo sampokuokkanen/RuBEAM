@@ -82,7 +82,7 @@ defmodule RuBEAM.Compiler do
               mconv: nil
   end
 
-  @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit Integer Float String Array warn
+  @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit at_exit Integer Float String Array warn
              require require_relative load gem)
   @mutators ~w(__extend compare_by_identity instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert fill setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)

@@ -737,7 +737,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         # (what the module itself is_a?)
         extends =
           if(c["__extend_self"], do: [c["name"] | mod_includes], else: []) ++
-            for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table), x <- trans.(trans, full, []), do: x
+            for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table) || builtin_mixin(path_name(m)), x <- trans.(trans, full, []), do: x
 
         Map.merge(%{c | "body" => %{b | "body" => body ++ added}}, %{"__includes" => mod_includes, "__extends" => Enum.uniq(extends)})
 
@@ -818,7 +818,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
         extended =
           (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} = ext <- body,
-               m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table), do: full) ++
+               m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table) || builtin_mixin(path_name(m)), do: full) ++
             # (extending an object runs `extended`, not `included`)
             if(c["__hidden"], do: [], else: Enum.flat_map(included, &Map.get(hooks, &1, [])))
 
@@ -1734,6 +1734,21 @@ defmodule RuBEAM.Compiler.Namespaces do
           # hidden method, which the super calls
           {%{"type" => "def_node"} = d, _} ->
             case cur[key.(d)] do
+              # the class's own (`def self.x`, or one a concern's `included` block
+              # defines: _helpers in AbstractController::Helpers) comes before a
+              # module's it's extended with, whichever is first in the body; its
+              # super is the module's
+              prev when prev != nil and not is_map_key(prev, "__mixin_cm") and is_map_key(d, "__mixin_cm") ->
+                if calls_super?(prev["body"]) do
+                  hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
+                  d2 = %{d | "name" => hidden, "body" => pin_super(d["body"], d["name"])}
+                  prev2 = %{prev | "body" => rewrite_super(prev["body"], hidden, forwarded_args(prev["parameters"]))}
+                  out = Enum.map(out, &if(&1 === prev, do: prev2, else: &1))
+                  {[d2 | out], cur |> Map.put(key.(d), prev2) |> Map.put(key.(d2), d2)}
+                else
+                  {out, cur}
+                end
+
               %{"__mixin_cm" => true} = prev when d != prev ->
                 if calls_super?(d["body"]) do
                   hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"

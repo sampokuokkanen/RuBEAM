@@ -17,6 +17,11 @@ module OpenSSL
 
   class OpenSSLError < StandardError; end
 
+  module Random
+    def self.random_bytes(n) = __native__(:Web, :random_bytes, n)
+    def self.bytes(n) = random_bytes(n)
+  end
+
   # What libraries name when they rescue and configure; there are no TLS sockets yet
   module SSL
     VERIFY_NONE = 0

@@ -1140,7 +1140,7 @@ defmodule RuBEAM.Interpreter do
 
     find_in_chain(Values.class_of(recv), program, fn k ->
       cond do
-        main != nil and RuBEAM.Runtime.dyn_private?(main, k.name, name) -> :private
+        v = main && RuBEAM.Runtime.dyn_visibility(main, k.name, name) -> v
         main != nil and is_map_key(RuBEAM.Runtime.dyn_table(main, k.name), name) -> :public
         is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0) ->
           (k.privates != nil && k.privates[name]) || :public

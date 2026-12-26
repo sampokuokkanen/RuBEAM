@@ -53,3 +53,18 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: the formats a view may have are every type there is, unless the
+# application sets its own. Rails keeps a copy of the list, which a callback
+# changes when a type is registered (action_dispatch.rb), remembering the last
+# one in a local variable: a block that runs later has a copy of that. Read from
+# the list itself, there's no copy to keep up, and Rails adds no callback.
+module ActionView
+  class Base
+    class << self
+      def default_formats
+        @default_formats || (::Mime.symbols if defined?(::Mime))
+      end
+    end
+  end
+end

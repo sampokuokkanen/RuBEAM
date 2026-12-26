@@ -202,6 +202,12 @@ defmodule RuBEAM.Desugar do
   def run(%{"type" => "call_node", "name" => "with_object", "receiver" => %{"type" => "call_node"}, "block" => %{"type" => "block_node"}} = n),
     do: run(%{n | "name" => "each_with_object"})
 
+  # `send :include, X` on self (globalid's load hook): `include X`
+  def run(%{"type" => "call_node", "receiver" => nil, "name" => s, "block" => nil,
+            "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name}, _ | _] = [_ | mods]} = args} = n)
+      when s in ["send", "__send__"] and name in ["include", "extend", "prepend"],
+      do: run(%{n | "name" => name, "arguments" => %{args | "arguments" => mods}})
+
   # `binding.local_variable_get(:if)` (a keyword parameter named like a
   # keyword): the local itself
   def run(%{"type" => "call_node", "name" => "local_variable_get", "block" => nil,

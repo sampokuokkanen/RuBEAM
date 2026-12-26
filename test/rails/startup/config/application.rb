@@ -1,6 +1,8 @@
 require "rails"
 require "action_controller/railtie"
 
+require_relative "../lib/tracing"
+
 module Startup
   class Application < Rails::Application
     config.load_defaults 8.1

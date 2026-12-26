@@ -27,3 +27,5 @@ nil
 /pages/4/edit 200 dev!-stamp <a href="/pages/7">p:4</a> <a href="/">all</a> http://localhost/pages/99
 /http_info 200 dev!-stamp http info [X] filter
 /dev 200 dev!-stamp index /pages/99 p:a
+traced open
+private method 'close'

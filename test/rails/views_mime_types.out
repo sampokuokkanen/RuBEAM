@@ -1,0 +1,23 @@
+1
+:turbo_stream
+[:turbo_stream, :card]
+[:turbo_stream, :card]
+:turbo_stream
+200 text/html; charset=utf-8 html
+200 text/vnd.turbo-stream.html; charset=utf-8 stream
+200 text/html; charset=utf-8 html
+index / : 200 text/html; charset=utf-8 desktop
+show / : 200 text/html; charset=utf-8 any, inline
+index /?phone=1 : 200 text/html; charset=utf-8 phone
+show /?phone=1 : 200 text/html; charset=utf-8 phone, inline
+index /?format=json : 200 application/json; charset=utf-8 {"formats":["application/json"]}
+show /?format=json : 200 text/plain; charset=utf-8 anything
+index /?format=rss : 200 application/rss+xml; charset=utf-8 feed
+show /?format=rss : 200 text/plain; charset=utf-8 anything
+index /?format=csv : ActionController::UnknownFormat
+show /?format=csv : 200 text/plain; charset=utf-8 anything
+index / application/json, text/html;q=0.5: 200 application/json; charset=utf-8 {"formats":["application/json","text/html"]}
+show / application/json, text/html;q=0.5: 200 text/html; charset=utf-8 any, inline
+index / text/csv: ActionController::UnknownFormat
+show / text/csv: 200 text/plain; charset=utf-8 anything
+[:html]

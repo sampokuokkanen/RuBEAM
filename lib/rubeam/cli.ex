@@ -126,6 +126,11 @@ defmodule RuBEAM.CLI do
   end
 
   defp run(parse, label, opts) do
+    RuBEAM.AtExit.reset()
+    parse |> run_program(label, opts) |> RuBEAM.AtExit.run(&say_raised(&1, &2, label))
+  end
+
+  defp run_program(parse, label, opts) do
     mode = Map.get(opts, :mode, :auto)
     # $0: the script being run
     :persistent_term.put(:rubeam_program_name, label)
@@ -162,13 +167,7 @@ defmodule RuBEAM.CLI do
         1
 
       e ->
-        exc = Interpreter.to_exception(e)
-        line = error_line(__STACKTRACE__, label)
-        IO.puts(:stderr, "#{RuBEAM.Loader.location(label, line)}: #{exc.ivars[:"@message"]} (#{exc.class})")
-
-        if System.get_env("RUBEAM_DEBUG") && (System.get_env("RUBEAM_DEBUG") == "all" or not is_struct(e, RubyError)),
-          do: IO.puts(:stderr, Exception.format(:error, e, __STACKTRACE__))
-
+        say_raised(e, __STACKTRACE__, label)
         1
     catch
       :throw, {:rubeam_exit, code} ->
@@ -182,6 +181,14 @@ defmodule RuBEAM.CLI do
         IO.puts(:stderr, "#{label}: next used outside of a block or loop (SyntaxError)")
         1
     end
+  end
+
+  defp say_raised(e, stack, label) do
+    exc = Interpreter.to_exception(e)
+    IO.puts(:stderr, "#{RuBEAM.Loader.location(label, error_line(stack, label))}: #{exc.ivars[:"@message"]} (#{exc.class})")
+
+    if System.get_env("RUBEAM_DEBUG") && (System.get_env("RUBEAM_DEBUG") == "all" or not is_struct(e, RubyError)),
+      do: IO.puts(:stderr, Exception.format(:error, e, stack))
   end
 
   defp compiled(ast, label, opts) do

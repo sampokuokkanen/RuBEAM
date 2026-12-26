@@ -1,0 +1,22 @@
+"Both"
+["app@example.com"]
+["you@example.com"]
+["help@example.com"]
+true
+"multipart/alternative"
+[["text/plain", "Hello in text"], ["text/html", "<b>Hello in html</b>"]]
+"both by notice_mailer"
+["me@example.com"]
+["a@example.com", "b@example.com"]
+"one"
+"text/html"
+["notes.txt"]
+"the notes"
+["text/plain", "text/plain"]
+"notes"
+delivered Both
+delivered One
+["Both", "One"]
+You've accessed the message
+["attached", "both", "nothing", "one"]
+25

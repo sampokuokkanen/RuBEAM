@@ -192,12 +192,15 @@ defmodule RuBEAM.Builtins do
   defp k("lambda", [], %Proc{} = blk, _), do: {:ok, %{blk | lambda: true}}
   defp k("proc", [], blk, _) when blk != nil, do: {:ok, blk}
   defp k("block_given?", [], _, env), do: {:ok, env.block != nil}
+  # (until it's killed)
+  defp k("sleep", a, _, _) when a in [[], [nil]], do: Process.sleep(:infinity)
   defp k("sleep", [n], _, _), do: (Process.sleep(round(n * 1000)); {:ok, round(n)})
   defp k("rand", [], _, _), do: {:ok, :rand.uniform()}
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
   defp k("rand", [{:range, a, b, ex}], _, _), do: {:ok, Enum.random(Values.to_list({:range, a, b, ex}))}
   defp k(f, [fmt | rest], _, env) when f in ["format", "sprintf"], do: {:ok, format(fmt, rest, env)}
   defp k("gets", [], _, _), do: {:ok, IO.gets("") |> then(&if(&1 == :eof, do: nil, else: &1))}
+  defp k("at_exit", [], blk, _) when blk != nil, do: {:ok, RuBEAM.AtExit.add(blk)}
   defp k("exit", args, _, _), do: throw({:rubeam_exit, List.first(args) || 0})
 
   defp k("Integer", [s], _, _) when is_binary(s) do
@@ -818,6 +821,10 @@ defmodule RuBEAM.Builtins do
       _ -> {I.call_block(blk, bargs, env), recv}
     end
   end
+
+  # obj.instance_eval("source", file, line): a file that's a DSL (importmap.rb)
+  def mutate(%Obj{} = o, :instance_eval, _, [src | at], nil, %{program: %{main: _}} = env) when is_binary(src),
+    do: RuBEAM.Eval.instance_eval(env, o, src, to_string(Enum.at(at, 0) || "(eval)"), Enum.at(at, 1) || 1)
 
   # an instance of `class X < Hash` (or Array/String): builtin methods act on the value
   def mutate(%Obj{ivars: %{__value__: v}} = o, op__m, op, args, blk, env) do
@@ -1620,6 +1627,20 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  # `private(name)` as the program runs: in a class method that defines methods.
+  # (Alone, it's for the defs after it: a class method has none)
+  defp klass(_c, v__m, _v, [], nil, _env) when v__m in [:private, :protected, :public], do: nil
+
+  defp klass(c, v__m, _v, args, nil, env) when v__m in [:private, :protected, :public] do
+    for n <- List.flatten(args) do
+      name = RuBEAM.Runtime.method_name(n, env)
+      if I.user_method(%Obj{class: c}, name, env.program, true) == nil, do: err("NameError", "undefined method '#{name}' for class '#{c}'")
+      RuBEAM.Runtime.put_dyn_visibility(env.program.main, c, name, v__m)
+    end
+
+    case args do [one] -> one; _ -> args end
+  end
+
   # `include Module.new` at run time (generated method modules)
   defp klass(c, :include, _, [_ | _] = mods, nil, env) do
     for {:class, "#<" <> _ = m} <- mods, do: RuBEAM.Runtime.dyn_include(env.program.main, c, m)
@@ -1866,7 +1887,10 @@ defmodule RuBEAM.Builtins do
     name = const_str(m)
     # (a top-level method is a private one of every object)
     I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
-      if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name))
+      if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name)) or
+      class_enumerable?(c, name, env) or
+      (I.user_method({:class, c}, "respond_to_missing?", env.program, false) != nil and
+         t?(I.call({:class, c}, "respond_to_missing?", [{:sym, name}, List.first(rest) || false], nil, nil, env)))
   end
 
   defp klass("Dir", n__m, n, [p | _], blk, env) when n__m in [:foreach, :each_child] do
@@ -1950,7 +1974,18 @@ defmodule RuBEAM.Builtins do
   defp klass("Math", _f__m, f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
 
   defp klass("Integer", :sqrt, _, [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
-  defp klass(c, n__m, n, a, b, env), do: generic({:class, c}, n__m, n, a, b, env)
+
+  # `extend Enumerable`: as in an object, on what the class's own `each` yields
+  defp klass(c, n__m, n, a, b, env) do
+    if n__m != :each and class_enumerable?(c, n, env),
+      do: arr(enum_items({:class, c}, env), n__m, n, a, b, env),
+      else: generic({:class, c}, n__m, n, a, b, env)
+  end
+
+  defp class_enumerable?(c, n, env) do
+    RuBEAM.MethodTables.responds?("Enumerable", n) and Values.is_a?({:class, c}, "Enumerable", env.program) and
+      I.user_method({:class, c}, "each", env.program, false) != nil
+  end
 
   defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity], do: x
   defp math_float(nil, _env), do: err("TypeError", "can't convert nil into Float")

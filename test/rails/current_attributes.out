@@ -1,0 +1,37 @@
+nil
+0
+["new"]
+nil
+"ann"
+true
+"ann.example.com"
+"hi ann? there"
+1
+"again"
+"ann"
+[:count, :tags, :session, :user]
+"bob"
+10
+"ann"
+1
+[nil, 0]
+nil
+"more"
+"eve"
+"ann"
+private method 'secret'
+true
+false
+Restricted attribute names: reset
+resetting "ann"
+reset nil
+nil
+0
+["new"]
+"eve"
+resetting "zoe"
+reset nil
+resetting "eve"
+reset nil
+nil
+nil

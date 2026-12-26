@@ -68,9 +68,18 @@ route. It boots through railties' initializers. What railties needs that a scrip
 - **Run-time `include`, `extend` and `attr_accessor`** of a class are no-ops when it already has what
   they'd add, declared in its body (a patch, for a library: `ActionController::Base` gets the routes'
   helper modules that way, `Application::Reloader` its `routes_reloader`); otherwise they raise.
+- **An engine's helpers** (`helper Turbo::Engine.helpers`): the modules of its `app/helpers` are named when
+  compiling, and every view has them. `module ::X … end` in an initializer is defined before it runs
+  (`test/rails/railtie_engine_helpers.rb`).
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
   something are reopenings of the class that runs them, placed after its definition (`Lower`).
-  Cookies, flash and the permissions policy reach `ActionDispatch::Request` so.
+  Cookies, flash and the permissions policy reach `ActionDispatch::Request` so. A hook in an `initializer` or
+  `config.after_initialize` counts, as do `X.send :include, Y` when X runs the hook, `if defined?(X)` around it, and
+  `X.send(:public, :y)` in the application's own initializers (`test/rails/railtie_paths.rb`, `railtie_startup.rb`).
+- **Objects Rails shares are holders**: an application's `paths`, the collector `respond_to` and `mail` give their
+  block, a mailer, as controllers and views are (`views_mime_types.rb`, `mailer_basics.rb`).
+- **Action Mailer** builds, renders and delivers mail. A delivery method of your own (`add_delivery_method :x`) needs
+  `class_attribute :x_settings` in `ActionMailer::Base`.
 - **Callbacks run inside their target** (`shims/patches/active_support/callbacks.after.rb`):
   master runs each through a lambda given the target, which here would change a copy. Symbol
   callbacks are `send`s on self, blocks `instance_exec`s, callback objects get self. Each chain's
@@ -159,6 +168,8 @@ Stdlib pieces that are C in CRuby are shims: `date` (a Julian Day Number; civil 
 anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's emitter layout),
 `json`, `digest`, `openssl` (digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`), `securerandom`,
 `socket` ([below](#sockets-and-redis)), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, `coax` (its configuration: Action Cable needs no other server here), `resque/pool` (it forks: starting a pool raises), `concurrent-ruby`'s `Map`/atomics.
+`erb` (a template becomes Ruby, compiled as a method when it's first run and kept in the cache for the next
+boot: `config/database.yml` and other settings with `<%= … %>`, `test/fixtures/erb_templates.rb`).
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
 `class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks
@@ -333,7 +344,8 @@ view method that calls the controller, and so do the flash types (`alert`, `noti
 
 The flash is a holder (`shims/patches/action_dispatch/middleware/flash.after.rb`), so what a
 controller puts in it is what the view and the session see (`test/rails/flash_types.rb`). Methods
-from `class_eval`'d text keep the visibility the text gives them (`private def x`).
+from `class_eval`'d text keep the visibility the text gives them (`private def x`), and a class method can give it to
+those it defines (`private(name)`).
 
 Sessions are kept in cookies, encrypted (`ActionDispatch::Session::CookieStore`), and CRuby and
 RuBEAM read each other's: `test/rails/sessions_cookies.rb` has a session CRuby wrote. `env` is a

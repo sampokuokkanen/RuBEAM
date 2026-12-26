@@ -36,7 +36,7 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 | `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](rails.md#activesupport-and-compile-time-lowering)) |
 | `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
 | `Proc#binding`, `eval`, `instance_variable_set` | don't exist (they would need a reified environment)   |
-| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Mutex`/`Monitor`/`Queue` exist; with nothing shared there's nothing to lock, so `synchronize` just runs its block |
+| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock, so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
 | `attr_reader` + `initialize`           | `attr_reader` alone gives a Data-style constructor             |
 
 Locals can still be rebound in their own scope, so `while` loops with `i += 1` work.

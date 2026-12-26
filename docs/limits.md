@@ -12,6 +12,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `x.y = v` has the value `v`, except as the last line of a block (`map { |o| o.y = v }`), where it's
   what `y=` returned. So has `x[k] = v` everywhere, when the class defines its own `[]=`.
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
+- `instance_eval` of source text runs with the object as `self`, but doesn't see the caller's local variables, and
+  raises when the text defines a method.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
@@ -54,7 +56,7 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - The `mail` gem (2.9.1) builds, parses and delivers (`:test`) messages as in CRuby
   (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP is
   untested. A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
-- bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
+- bcrypt (`has_secure_password`) works, but for `$2x$` hashes, a crypt_blowfish bug's from before 2011: checking one raises.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
   one loaded later.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
@@ -70,6 +72,19 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `Warning`: the categories work, and a program can replace `Warning.warn` (in a reopening, not with
   `def Warning.warn` at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't
   reported. The categories are the process's: set them while the program starts, not in a request.
+- Sentry's Ruby SDK doesn't start: it adds its modules to other libraries' classes at run time.
+- A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`:
+  `include?`, `is_a?` and `===` say false (to be fixed).
+- A method made private or protected at run time (`private(name)` in a class method, `class_eval`'d text) is so to
+  `respond_to?`, `public_send` and `send`, but `object.name` written in the program still reaches it: calls are
+  checked for the names that are private when compiling.
+- A `Queue` that nobody will push to waits for ever: CRuby notices when every thread waits, and raises. One made after
+  boot ends a minute after the last thread that used it.
+- `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
+- `ActionController::Live` and `config.active_record.async_query_executor` raise: a thread would write to a copy of the
+  response, or fill in a copy of the result. `load_async` without an executor runs its query when it's called.
+- `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
+  fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).
   UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
   closing stays open until it ends: no garbage collector closes it.

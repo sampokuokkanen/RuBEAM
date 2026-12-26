@@ -5,6 +5,8 @@ Gems that run unmodified, and the ones with C extensions that are replaced.
 - [Rack and the HTTP server](#rack-and-the-http-server)
 - [Native shims: gems with C extensions](#native-shims-gems-with-c-extensions)
 - [Nokogiri](#nokogiri)
+- [Images: ruby-vips](#images-ruby-vips)
+- [bcrypt](#bcrypt)
 - [A real gem: `text` 1.3.1](#a-real-gem-text-131)
 - [A real gem: `diff-lcs` 1.6.2](#a-real-gem-diff-lcs-162)
 
@@ -117,6 +119,24 @@ program's class table and a stub per method name.
 | `css("tr.r1 td.price")` + text | 1.5 ms | 5.0 ms |
 | `css("#t a")` + `["href"]` | 1.3 ms | 1.2 ms |
 | `xpath("//tr[@class='r2']/td/a")` | 0.3 ms | 4.7 ms |
+
+## Images: ruby-vips
+
+`shims/vips.rb` runs libvips' command-line tools (`vips`, `vipsheader`), which have to be installed: `brew install vips`,
+or `libvips-tools` on Debian. The gem calls the library inside the process, so an image that crashes libvips takes the
+server with it; here only the tool dies, and it's a `Vips::Error`. An image is its file and the operations to do, done
+when it's written or measured: each is a process to start, and between two of them the image is a temporary file.
+
+It has what Active Storage and `image_processing` resize, crop, rotate, convert and measure with (`test/vips/images.rb`, against
+the gem). `Vips.block_untrusted` and `Vips.block("VipsForeignLoad…", true)` refuse the formats they do in the gem.
+Allowing one untrusted format alone raises, and so do the library's other operations, such as `composite` and `conv`
+(`sharpen:`). As the shim is always there, an app without the gem has its images measured too.
+
+## bcrypt
+
+The gem's Ruby runs as it is, on [bcrypt_elixir](https://github.com/riverrun/bcrypt_elixir)'s NIF in place of its C extension
+(`shims/bcrypt_ext.rb`). A password hashed under CRuby is checked here, and the other way round (`test/fixtures/bcrypt_engine.rb`).
+Hashing runs on a dirty scheduler, so other requests don't wait for it.
 
 ## A real gem: `text` 1.3.1
 

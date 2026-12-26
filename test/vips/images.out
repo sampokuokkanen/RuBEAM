@@ -1,0 +1,21 @@
+120
+80
+false
+3
+Vips::Error
+6
+[120, 80]
+[80, 120]
+[60, 40, "webpload"]
+[120, 80, "pngload"]
+[40, 40, "pngload"]
+[20, 30, "jpegload"]
+[30, 20, "jpegload"]
+[10, 20, "pngload"]
+[120, 80, "pngload"]
+Vips::Error
+Vips::Error
+Vips::Error
+Vips::Error
+Vips::Error
+read

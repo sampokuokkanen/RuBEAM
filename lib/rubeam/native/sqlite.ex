@@ -12,10 +12,6 @@ defmodule RuBEAM.Native.SQLite do
 
   Errors raise the gem's exception classes, picked from SQLite's message
   (exqlite reports messages, not result codes).
-
-  A NIF can't load from inside the escript archive: there, the shared library
-  and its loader module are written out to the cache directory once and loaded
-  from disk.
   """
 
   alias RuBEAM.RubyError
@@ -31,46 +27,7 @@ defmodule RuBEAM.Native.SQLite do
 
   # --- loading ----------------------------------------------------------
 
-  defp nif! do
-    case :persistent_term.get({__MODULE__, :loaded}, false) do
-      true ->
-        :ok
-
-      false ->
-        # the library is on disk (mix run, a release): the normal loader;
-        # inside the escript archive it isn't
-        if File.dir?(to_string(:code.priv_dir(:exqlite))) and Code.ensure_loaded?(NIF),
-          do: :ok,
-          else: load_extracted()
-        :persistent_term.put({__MODULE__, :loaded}, true)
-    end
-  end
-
-  # cache dir/nif/<hash>/exqlite/{ebin,priv}: on the code path ahead of the
-  # escript's copy, so the loader's :code.priv_dir(:exqlite) finds the library
-  defp load_extracted do
-    hash = :crypto.hash(:md5, @so_bin) |> Base.encode16(case: :lower)
-    root = Path.join([RuBEAM.Cache.dir(), "nif", hash, "exqlite"])
-    ebin = Path.join(root, "ebin")
-    so = Path.join([root, "priv", "sqlite3_nif.so"])
-
-    if not File.regular?(so) do
-      File.mkdir_p!(ebin)
-      File.mkdir_p!(Path.dirname(so))
-      File.write!(Path.join(ebin, "Elixir.Exqlite.Sqlite3NIF.beam"), @beam_bin)
-      tmp = so <> ".#{System.unique_integer([:positive])}"
-      File.write!(tmp, @so_bin)
-      File.rename!(tmp, so)
-    end
-
-    Code.prepend_path(ebin)
-    :code.purge(NIF)
-
-    case :code.load_abs(String.to_charlist(Path.join(ebin, "Elixir.Exqlite.Sqlite3NIF"))) do
-      {:module, NIF} -> :ok
-      err -> RubyError.raise!("LoadError", "sqlite3: cannot load the SQLite NIF (#{inspect(err)})")
-    end
-  end
+  defp nif!, do: RuBEAM.Native.Carried.load!(:exqlite, NIF, "sqlite3_nif.so", @so_bin, @beam_bin)
 
   # --- module functions -------------------------------------------------
 
