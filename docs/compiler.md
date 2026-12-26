@@ -177,6 +177,13 @@ runtime can explain the conversion instead of printing a bare syntax error.
 Compiled programs are cached in `~/.cache/rubeam` (by entry file, load path and RuBEAM build; a changed source file is noticed, and so is one added to `app/` or `config/initializers`); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
 
+`rubeam serve` doesn't serve from the run that compiles: with no program in the cache, the same command
+first runs in a process of its own with `RUBEAM_PREPARE=1`, which compiles, boots the app (compiling
+what the boot evals), writes the cache and exits; the server then loads the cache, its process id
+unchanged. Compiling leaves every module loaded, the compiler's context, and allocator carriers half
+full of freed literals, which the VM can't give back: the bench app's server held 715 MB so, and 221 MB
+now. `RUBEAM_PREPARE=1 rubeam serve app.ru` alone fills the cache (for an image built ahead of time).
+
 After an edit, only the classes whose generated code changed are compiled again. The whole program is
 parsed, analysed and its code generated as before, then a class whose code hashes to what it was at the
 last compile takes its modules from the old cache entry, so no dependencies are tracked. This needs

@@ -40,6 +40,13 @@ defmodule RuBEAM.Native.Server do
       thousand_island_options: [transport_options: [backlog: 1024], genserver_options: [hibernate_after: 100]]
     ]
 
+    # (the app has booted: its program and what the boot eval'd are in the
+    # cache once written; CLI.compile_apart)
+    if System.get_env("RUBEAM_PREPARE") not in [nil, ""] do
+      if main = :persistent_term.get(:rubeam_cached_main, nil), do: RuBEAM.Cache.store_evals(main)
+      System.halt(0)
+    end
+
     cable = Cable.start()
 
     server =

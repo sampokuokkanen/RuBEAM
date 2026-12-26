@@ -14,6 +14,7 @@ defmodule RuBEAM.CLI do
   alias RuBEAM.{Compiler, Interpreter, Parser, RubyError}
 
   def main(argv) do
+    Process.put(:rubeam_argv, argv)
     # (the escript starts no application of its own, mix.exs: Elixir's Logger
     # formats what libraries log, the rest start where they're used, the server
     # its own, the pool db_connection)
@@ -56,12 +57,40 @@ defmodule RuBEAM.CLI do
           ~s(require "rack"; require "rubeam/server"; ::RuBEAM::Server.run\(::Rack::Builder.new do; ) <>
             src <> ~s(\nend.to_app, Port: #{String.to_integer(port)}, Host: #{inspect(host)}\))
 
-        run_source(code, path, opts)
+        with 0 <- compile_apart(code, path, opts), do: run_source(code, path, opts)
 
       {:error, _} ->
         IO.puts(:stderr, "rubeam serve: no #{path}")
         2
     end
+  end
+
+  # A server that compiled its program keeps what compiling left: every module
+  # loaded, the compiler's context, and allocator carriers half full of freed
+  # literals, which can't go back to the system (715 MB against 199 for the
+  # bench app). So with no program in the cache, the same command runs first
+  # in a process of its own, which compiles, boots the app (compiling what it
+  # evals), writes the cache and exits (RUBEAM_PREPARE, Server.serve); this one,
+  # its process id unchanged, then loads the cache.
+  defp compile_apart(code, path, opts) do
+    o = cache_opts(opts, {:src, Path.expand(path), code}, RuBEAM.Views.dirs(Path.expand(path), opts))
+
+    with key when is_binary(key) <- o[:cache_key],
+         nil <- System.get_env("RUBEAM_PREPARE"),
+         false <- RuBEAM.Cache.ready?(key),
+         script when is_list(script) <- escript() do
+      IO.puts(:stderr, "rubeam serve: compiling in a process of its own")
+      {_, status} = System.cmd(Path.expand(script), Process.get(:rubeam_argv, []), env: [{"RUBEAM_PREPARE", "1"}], into: IO.stream(:stdio, :line))
+      status
+    else
+      _ -> 0
+    end
+  end
+
+  defp escript do
+    :escript.script_name()
+  rescue
+    _ -> nil
   end
 
   defp serve_flags([f, p | rest], _port, host, acc) when f in ["-p", "--port"], do: serve_flags(rest, p, host, acc)
