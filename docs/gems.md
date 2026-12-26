@@ -6,6 +6,7 @@ Gems that run unmodified, and the ones with C extensions that are replaced.
 - [Native shims: gems with C extensions](#native-shims-gems-with-c-extensions)
 - [Nokogiri](#nokogiri)
 - [Images: ruby-vips](#images-ruby-vips)
+- [bcrypt](#bcrypt)
 - [A real gem: `text` 1.3.1](#a-real-gem-text-131)
 - [A real gem: `diff-lcs` 1.6.2](#a-real-gem-diff-lcs-162)
 
@@ -130,6 +131,12 @@ It has what Active Storage and `image_processing` resize, crop, rotate, convert 
 the gem). `Vips.block_untrusted` and `Vips.block("VipsForeignLoad…", true)` refuse the formats they do in the gem.
 Allowing one untrusted format alone raises, and so do the library's other operations, such as `composite` and `conv`
 (`sharpen:`). As the shim is always there, an app without the gem has its images measured too.
+
+## bcrypt
+
+The gem's Ruby runs as it is, on [bcrypt_elixir](https://github.com/riverrun/bcrypt_elixir)'s NIF in place of its C extension
+(`shims/bcrypt_ext.rb`). A password hashed under CRuby is checked here, and the other way round (`test/fixtures/bcrypt_engine.rb`).
+Hashing runs on a dirty scheduler, so other requests don't wait for it.
 
 ## A real gem: `text` 1.3.1
 

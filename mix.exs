@@ -20,7 +20,9 @@ defmodule RuBEAM.MixProject do
   # exqlite: its low-level Exqlite.Sqlite3 NIF backs the sqlite3 gem shim
   # (ActiveRecord's SQLite adapter); the bundled SQLite amalgamation is
   # compiled with it
-  defp deps, do: [{:exqlite, "~> 0.44.0"}, 
+  defp deps, do: [{:exqlite, "~> 0.44.0"},
+    # the bcrypt gem's hashes (its C, compiled with RuBEAM)
+    {:bcrypt_elixir, "~> 4.0"},
     # 1.16.0 with three pull requests of nyo16's (775, 776, 777): what a WebSocket
     # is given at once goes out in one write
     {:bandit, github: "sampokuokkanen/bandit", ref: "80e1474dc0a2c6db4f665170f3fd1a2dcb2c7baf"}]

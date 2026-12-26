@@ -54,7 +54,7 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - The `mail` gem (2.9.1) builds, parses and delivers (`:test`) messages as in CRuby
   (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP is
   untested. A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
-- bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
+- bcrypt (`has_secure_password`) works, but for `$2x$` hashes, a crypt_blowfish bug's from before 2011: checking one raises.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also
   one loaded later.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.

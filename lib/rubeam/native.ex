@@ -24,7 +24,7 @@ defmodule RuBEAM.Native do
               "JSON" => RuBEAM.Native.JSON, "Digest" => RuBEAM.Native.Digest, "Zlib" => RuBEAM.Native.Zlib,
               "Cell" => RuBEAM.Native.Cell, "SQLite" => RuBEAM.Native.SQLite,
               "Marshal" => RuBEAM.Native.Marshal, "Pool" => RuBEAM.Native.Pool,
-              "Thread" => RuBEAM.Native.Thread, "Startup" => RuBEAM.Native.Startup, "Gemfile" => RuBEAM.Gemfile, "Vips" => RuBEAM.Native.Vips, "Files" => RuBEAM.Native.Files, "Routes" => RuBEAM.Native.Routes,
+              "Thread" => RuBEAM.Native.Thread, "Startup" => RuBEAM.Native.Startup, "Gemfile" => RuBEAM.Gemfile, "Vips" => RuBEAM.Native.Vips, "BCrypt" => RuBEAM.Native.BCrypt, "Files" => RuBEAM.Native.Files, "Routes" => RuBEAM.Native.Routes,
               "Holder" => RuBEAM.Holder, "View" => RuBEAM.Native.View, "SharedMap" => RuBEAM.Native.SharedMap,
               "Memo" => RuBEAM.Native.Memo, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record,
               "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
