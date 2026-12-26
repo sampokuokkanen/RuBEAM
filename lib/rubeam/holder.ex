@@ -135,6 +135,10 @@ defmodule RuBEAM.Holder do
   # without copying, and from then on only what differs from the base travels.
   # When the difference has grown (statements prepared since), it becomes part
   # of a new base: rarely, as replacing one makes the VM scan every process.
+  # One process publishes at a time, and nobody waits to: the VM writes persistent
+  # terms one by one, and of 100 connections opened together under load the last
+  # held up its request for 0.9 s. Until its turn comes a connection has no base
+  # (its limit is nil), and its whole state travels.
   @rebase_words 20_000
 
   @doc """
@@ -144,26 +148,46 @@ defmodule RuBEAM.Holder do
   def give(%Obj{ivars: %{__holder__: root}} = v) do
     case PD.delete({:rubeam_held, root}) do
       nil ->
-        publish_base(v, root, @rebase_words)
-        {v, %{}}
+        ids = for {id, _} <- collect(v, %{}), PD.get({:rubeam_holder, id}) != nil, do: id
+        if publish_now(v, root, @rebase_words), do: {v, %{}}, else: carry(v, {ids, nil}, changes(ids))
+
+      {_, nil} = held ->
+        if publish_now(v, root, @rebase_words), do: {v, %{}}, else: carry(v, held, changes(elem(held, 0)))
 
       {ids, limit} = held ->
         delta = changes(ids)
-
-        if map_size(delta) > 0 and :erts_debug.flat_size(delta) > limit do
-          publish_base(v, root, limit * 2)
-          {v, %{}}
-        else
-          RuBEAM.Native.SharedMap.share(delta)
-          forget(held, delta)
-          {v, delta}
-        end
+        grown? = map_size(delta) > 0 and :erts_debug.flat_size(delta) > limit
+        if grown? and publish_now(v, root, limit * 2), do: {v, %{}}, else: carry(v, held, delta)
     end
   end
 
+  defp carry(v, held, delta) do
+    RuBEAM.Native.SharedMap.share(delta)
+    forget(held, delta)
+    {v, delta}
+  end
+
+  # false when another process is publishing
+  defp publish_now(v, root, limit) do
+    turn = turn()
+
+    if :atomics.compare_exchange(turn, 1, 0, 1) == :ok do
+      try do
+        publish_base(v, root, limit)
+        true
+      after
+        :atomics.put(turn, 1, 0)
+      end
+    else
+      false
+    end
+  end
+
+  defp turn, do: :persistent_term.get({__MODULE__, :turn}, nil) || RuBEAM.Once.put({__MODULE__, :turn}, :atomics.new(1, []))
+
   @doc "Install what `give/1` returned in this process."
   def take({%Obj{ivars: %{__holder__: root}} = v, delta}) do
-    PD.put({:rubeam_held, root}, :persistent_term.get({:rubeam_base, root}))
+    PD.put({:rubeam_held, root}, :persistent_term.get({:rubeam_base, root}, nil) || {Map.keys(delta), nil})
 
     for {id, {changed, dropped}} <- delta do
       st = :persistent_term.get({:rubeam_holder, id}, %{}) |> Map.merge(changed) |> Map.drop(dropped)
@@ -203,12 +227,22 @@ defmodule RuBEAM.Holder do
     # (a holder another owner published, like a route set, stays its own)
     own = for {id, st} <- collect(v, %{}), id in old or PD.get({:rubeam_holder, id}) != nil, do: {id, st}
 
-    for {id, st} <- own do
-      :persistent_term.put({:rubeam_holder, id}, st)
-      PD.delete({:rubeam_holder, id})
-    end
+    changed? =
+      for {id, st} <- own, reduce: false do
+        changed? ->
+          PD.delete({:rubeam_holder, id})
 
-    RuBEAM.Native.Notify.bump()
+          case :persistent_term.get({:rubeam_holder, id}, nil) do
+            ^st -> changed?
+            was -> (:persistent_term.put({:rubeam_holder, id}, st); changed? or was != nil)
+          end
+      end
+
+    # (a new connection's state is nothing another process has read: when each
+    # one opened made every request work its kept answers out again, 100 opening
+    # under load wrote 7 of them 1,800 times, and the VM's scans for that kept
+    # 3 cores busy for seconds)
+    if changed?, do: RuBEAM.Native.Notify.bump()
 
     ids = Enum.map(own, &elem(&1, 0))
     for id <- old -- ids, do: :persistent_term.erase({:rubeam_holder, id})

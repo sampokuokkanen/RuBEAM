@@ -21,7 +21,13 @@ defmodule RuBEAM.Native.Record do
     st = Map.delete(Holder.state(iv), :"@attributes")
     # (only plain values: the template is copied into other records, and read
     # by every process)
-    if RuBEAM.Native.Memo.plain?(st), do: :persistent_term.put({__MODULE__, c}, {key, record, st})
+    # (kept already by a request that was first: replacing it would make the VM
+    # scan every process)
+    with false <- match?({^key, _, _}, :persistent_term.get({__MODULE__, c}, nil)), true <- RuBEAM.Native.Memo.plain?(st) do
+      new = {key, record, st}
+      if not match?({^key, _, _}, RuBEAM.Once.put({__MODULE__, c}, new)), do: :persistent_term.put({__MODULE__, c}, new)
+    end
+
     record
   end
 

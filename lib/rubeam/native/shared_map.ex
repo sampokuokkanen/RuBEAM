@@ -53,8 +53,13 @@ defmodule RuBEAM.Native.SharedMap do
 
           nil ->
             n = order()
-            :persistent_term.put(key, {n, v})
-            :ets.insert(table(), {{id, n}, k})
+
+            case RuBEAM.Once.put(key, {n, v}) do
+              {^n, _} -> :ets.insert(table(), {{id, n}, k})
+              {_, ^v} -> :ok
+              # (another process was first, with another value: the last one stays)
+              {n, _} -> :persistent_term.put(key, {n, v})
+            end
         end
 
       %{^k => {n, _}} = m ->
@@ -68,10 +73,22 @@ defmodule RuBEAM.Native.SharedMap do
   end
 
   @doc "put unless there is one; the value that's there (another process may have been first)"
-  def put_new(m, k, v) do
+  def put_new({:shared_map, id} = m, k, v) do
     case get(m, k) do
-      @missing -> put(m, k, v)
-      old -> old
+      @missing ->
+        if PD.get({__MODULE__, id}) == nil do
+          share(v)
+          share(k)
+          n = order()
+          {there, v} = RuBEAM.Once.put({__MODULE__, id, k}, {n, v})
+          if there == n, do: :ets.insert(table(), {{id, n}, k})
+          v
+        else
+          put(m, k, v)
+        end
+
+      old ->
+        old
     end
   end
 

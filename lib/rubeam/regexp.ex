@@ -41,7 +41,7 @@ defmodule RuBEAM.Regexp do
         pat = if foreign?, do: {:foreign, rx.re_pattern}, else: rx.re_pattern
         entry = {pat, Regex.names(rx), rx, if(String.valid?(src), do: literal(src, flags) || prog(src, flags))}
         if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
-        :persistent_term.put(key, entry)
+        RuBEAM.Once.put(key, entry)
         entry
 
       re ->

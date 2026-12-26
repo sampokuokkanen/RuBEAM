@@ -21,13 +21,13 @@ Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
 
 | | RuBEAM | CRuby 4.0 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 0.55 ms | 0.18 ms |
-| `/posts/3`, one request | 0.46 ms | 0.14 ms |
-| `/posts`, 8 cores, 32 connections | 7,500 requests/s | 11,400 requests/s (8 processes) |
-| `/posts/3`, 8 cores, 32 connections | 8,900 requests/s | 15,900 requests/s |
+| `/posts`, one request | 0.44 ms | 0.19 ms |
+| `/posts/3`, one request | 0.39 ms | 0.15 ms |
+| `/posts`, 8 cores, 32 connections | 10,100 requests/s | 13,700 requests/s (8 processes) |
+| `/posts/3`, 8 cores, 32 connections | 11,400 requests/s | 15,600 requests/s |
 
-A request takes about 3× as long here as on YJIT, and a loaded server answers 1.5–1.8× fewer
-(load average 6-17). Little of that is one place: when first counted, a request made about
+A request takes 2.3-2.6× as long here as on YJIT, and a loaded server answers 1.4× fewer
+(load average 4-12). Little of that is one place: when first counted, a request made about
 2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
 from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
@@ -39,26 +39,33 @@ been done so far is below, by subject. Each entry gives the times of its own day
 `zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.5 and Falcon 0.57
 (CRuby 4.0.10 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
 Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
-of 2 s a cell. Apple M1 Pro, 2026-12-23, load average 8-12, the bench's own included:
+of 2 s a cell, each warmed up with as many connections but the "first" one. Apple M1 Pro, OTP 29.2.1,
+2026-12-26, load average 4-12, the bench's own included, `kern.ipc.somaxconn` at 1024:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 1,415 | 3,337 | 3,022 |
-| `/posts`, 32 connections | 8,816 (7 ms) | 12,492 (24 ms) | 13,298 (7 ms) |
-| `/posts`, 256 connections | 6,645 (107 ms) | 12,459 (86 ms) | 13,786 (52 ms) |
-| `/posts/3`, 32 connections | 10,512 (6 ms) | 14,697 (21 ms) | 16,134 (5 ms) |
-| 50 ms of waiting, 256 connections | 4,750 (53 ms) | 393 (1.9 s) | 4,701 (56 ms) |
-| `/posts`, 32, while 2 others compute | 7,098 (10 ms) | 9,600 (84 ms) | 10,142 (8 ms) |
-| `/posts`, 32, while 8 others compute | 4,921 (17 ms) | 1,701 (124 ms) | 127 (535 ms) |
-| memory after the load | 649 MB | 775 MB | 850 MB |
+| `/posts`, 1 connection | 1,635 | 3,265 | 3,110 |
+| `/posts`, 32 connections | 10,109 (6 ms) | 12,207 (31 ms) | 13,685 (5 ms) |
+| `/posts`, 256 connections, first load | 10,518 (44 ms) | 11,500 (386 ms) | 13,914 (131 ms) |
+| `/posts`, 256 connections | 10,709 (40 ms) | 11,588 (378 ms) | 14,051 (109 ms) |
+| `/posts/3`, 1 connection | 1,977 | 3,764 | 3,733 |
+| `/posts/3`, 32 connections | 11,353 (5 ms) | 14,267 (25 ms) | 15,572 (5 ms) |
+| `/posts/3`, 256 connections | 11,806 (37 ms) | 14,014 (342 ms) | 16,544 (71 ms) |
+| 50 ms of waiting, 256 connections | 4,739 (58 ms) | 394 (1.8 s) | 4,739 (58 ms) |
+| `/posts`, 32, while 2 others compute | 8,431 (9 ms) | 10,447 (75 ms) | 11,095 (7 ms) |
+| `/posts`, 32, while 8 others compute | 6,299 (19 ms) | 3,876 (743 ms) | 3,866 (546 ms) |
+| memory after the load | 301 MB | 781 MB | 872 MB |
 
-- **Plain pages:** Puma and Falcon answer 1.4-1.5 times as many requests with 32 connections, and
-  about twice as many with 1 or 256.
+- **Plain pages:** Puma and Falcon answer 1.1-1.4 times as many requests with 32 or 256 connections, and
+  about twice as many with one.
+- **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections: `sudo sysctl
+  kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
 - **Waiting:** Puma is held by its threads. With 32 a process it does 4,280 (one run).
 - **Computing:** the BEAM takes turns between requests on a core. Falcon runs a request until it waits,
-  so 8 computing requests can hold all 8 of its processes; with 2 it does well. The computing is
+  so 8 computing requests can hold all 8 of its processes: 1% wait half a second, and in an earlier
+  run one round was down to 132 requests/s. With 2 it does well. The computing is
   200 ms by the clock, so RuBEAM's requests compute less in that time than the others' do.
-- **Database connections:** the table is from before the change below, with a pool of 16.
+- **Database connections:** 16 a core for RuBEAM (see "Waiting for a connection" below), 5 a process for the others.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
 escript turns that off (`+sbwt none` and its two siblings, `emu_args` in `mix.exs`): a server with 5,000
@@ -136,6 +143,26 @@ needed. An app that sets
 `pool` or `max_connections` gets what it asks for, and the `database.yml` Rails generates does: it says
 `ENV.fetch("RAILS_MAX_THREADS") { 5 }`. **Set `RAILS_MAX_THREADS` to 16 times the cores there.** Requests that do
 wait are told when a connection is free; before, each asked again after 1, 2, 4… ms.
+
+**The first load of many connections.** The VM writes persistent terms one process at a time, and
+replacing one makes it scan every process. Going from 32 clients to 256, the slowest 1% waited 546 ms, and
+2-3 cores stayed busy for seconds after the load, which slowed whatever came next. Three causes:
+
+- Caches filled while serving had no guard: every request that found one empty wrote it, 11 keys 1,785
+  times. `RuBEAM.Once` writes a key once (`persistent_term:put_new`, new in OTP 29).
+- Each database connection that opened bumped `Native.Notify`'s version, so every request worked out its
+  kept answers again and replaced them. Now only a change another process could have read does.
+- A connection's state is published as its base when it's first given back, and requests queued for that,
+  the last for 918 ms. Now one publishes at a time, and the others' state travels whole until their turn.
+
+On that first load, load average 6-20 (before: OTP 28; after: 29, two runs):
+
+| | before | after |
+|---|---:|---:|
+| slowest 1% | 546 ms | 53-55 ms |
+| requests/s | 6,649 | 9,342-9,652 |
+
+Warm, with 1 and 32 clients, the two are the same (four alternating rounds, both on OTP 29).
 
 **The last connection given back goes out first.** `DBConnection` hands out the slot that has been idle
 longest, and each slot had its own connection, so a steady load went round all of them: 128 SQLite
