@@ -80,3 +80,50 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: every view and controller makes a LookupContext, and each works out
+# the default details again: the locale with its fallbacks, the formats, the
+# handlers (about 1,400 runtime calls a /posts request). They follow from the
+# thread's locale, default locale and fallbacks table (each can be the
+# thread's own), and settings that change only by a write every process sees
+# (ActionView::Base.default_formats, a template handler registered: each bumps
+# Native.Notify's version), so with no details given they're kept by those. A
+# table changed in place needs nothing more: a locale's fallbacks, once looked
+# up, stay as they were, in Ruby too. With a detail registered by the app,
+# Rails' way.
+module ActionView
+  class LookupContext
+    RUBEAM_DETAILS = [:locale, :formats, :variants, :handlers].freeze # :nodoc:
+
+    def initialize_details(target, details)
+      if details.empty? && target.empty? && LookupContext.registered_details == RUBEAM_DETAILS
+        key = [__native__(:Notify, :version), I18n.locale, I18n.default_locale,
+               (I18n.fallbacks if I18n.respond_to?(:fallbacks))]
+        found = __native__(:Memo, :get, :lookup_details, key)
+        return found unless found == :__missing__
+
+        found = {}
+        RUBEAM_DETAILS.each { |k| found[k] = LookupContext.default_procs[k].call }
+        return __native__(:Memo, :put, :lookup_details, key, found)
+      end
+
+      LookupContext.registered_details.each do |k|
+        target[k] = details[k] || LookupContext.default_procs[k].call
+      end
+      target
+    end
+    private :initialize_details
+  end
+end
+
+# RuBEAM: Rails sets the locale on I18n.config (or the config it wraps), an
+# object it holds for a moment. Under value semantics that's a copy and the
+# write would be lost; I18n.locale= stores it in the thread's config itself.
+module ActionView
+  class LookupContext
+    def locale=(value)
+      I18n.locale = value if value
+      super(default_locale)
+    end
+  end
+end

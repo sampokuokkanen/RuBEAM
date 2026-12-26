@@ -599,6 +599,17 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   is the template method's argument, so it's used instead, except in a block (`with_output_buffer` may run it
   with another). The check of a tag's name is a byte scan, not a regexp. A row of a rendered collection
   3.8 → 3.4 µs (CRuby with YJIT: 2.4), in two alternated rounds at load average 3-4.
+- **A lookup context's default details, kept.** Every view and controller makes a `LookupContext`,
+  and each worked out its default details again: the locale with its fallbacks, the 35 formats, the
+  handlers. They follow from the thread's locale, default locale and fallbacks table, and from
+  settings that change only by writes every process sees (`ActionView::Base.default_formats`, a
+  template handler registered: each bumps `Native.Notify`'s version), so with no details given
+  they're kept in `Memo` under those
+  (shims/patches/action_view/lookup_context.after.rb). 1,385 fewer runtime calls a `/posts`
+  request (79,710 → 78,325); `/posts` 465-480 → 461 µs, `/posts/3` the same within noise (three
+  alternated rounds at load average 7). `test/rails/lookup_details.rb` changes each of them
+  between contexts and compares with CRuby. It found `LookupContext#locale=` setting the locale on
+  a copy of `I18n.config`, which lost it; it goes through `I18n.locale=` now.
 
 ## Requests, events and logging
 
@@ -937,10 +948,29 @@ such names are far fewer (`superclass=`, `title_was`; not keeping them at all co
 
 ## Next
 
-Types for parameters and method results, so that more ivars type.
+Measured on `/posts` (December 2026): 3,420 compiled Ruby calls a request, 3,190 into the runtime,
+1,550 core builtins, 1,110 holder reads, 560 `persistent_term` reads, 330 `MethodCache` lookups.
+In that order:
+
+- **Rails code that repeats the same work every request.** About 1,100 of a request's ~11,800
+  calls give the same answer every time after boot. The first part is done (the lookup context's
+  default details, in Views and tags). Still to do: the notification groups (`Fanout#groups_for`,
+  `all_listeners_for`, `silenced?`), the layout name and view paths, template search
+  (`find_best_by_details`), the parameter encoding check, connection lookups, and `Mime[]`.
+- **Specializing after boot.** Boot state read as constants: methods defined at run time called
+  directly, `class_attribute` and config values, `respond_to?`, callback chains, with a fallback
+  when something changes after boot. The reads of boot state (persistent terms, `CoreChanged`,
+  `MethodCache`, `const_get`) all answer the same after warm-up; folding them would save about
+  30-40 µs (7-8% of `/posts`).
+- **Fixed object layouts.** Once a class's ivars are known, ivars become tuple slots, as YJIT's
+  shapes do, but decided when compiling.
+- **Types from the booted app.** Values seen at boot feed type inference, so fewer calls go
+  through the protocol for mutating names. Types for parameters and method results, so that more
+  ivars type.
 
 Measured and not worth doing (December 2026, load average 2–4):
 
+- **Short lists kept as lists** in vector locals (lists of 8 or fewer elements): no gain.
 - **Typing more receivers of mutating names.** A call by a name some class mutates through, on a
   core receiver the compiler can't type (a method's result, a local), goes through
   `RT.obj_value_mcall`: about 12 ns more a call than the plain path, and `/posts` makes ~140 of
