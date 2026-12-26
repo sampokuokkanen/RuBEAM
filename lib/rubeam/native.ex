@@ -82,8 +82,9 @@ defmodule RuBEAM.Native do
     lookup = fn want -> source("patches/" <> want) end
 
     # (the app/ of Rails' own engines, activestorage/app/controllers/…: an app's
-    # own files aren't a gem's)
-    case Regex.run(~r{.*/(?:lib|(?:activestorage|actiontext|actionmailbox)(?:-[\w.]+)?/app/[a-z_]+(?:/concerns)?)/(.+)\.rb$}, path) do
+    # own files aren't a gem's; net/http is a gem's or, with no newer one installed,
+    # Ruby's own: …/lib/ruby/4.0.0/net/http.rb)
+    case Regex.run(~r{.*/(?:lib(?:/ruby/\d+\.\d+\.\d+)?|(?:activestorage|actiontext|actionmailbox)(?:-[\w.]+)?/app/[a-z_]+(?:/concerns)?)/(.+)\.rb$}, path) do
       [_, rel] -> {lookup.(rel), lookup.(rel <> ".after")}
       nil -> {nil, nil}
     end
