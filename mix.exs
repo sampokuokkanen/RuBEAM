@@ -2,6 +2,8 @@ defmodule RuBEAM.MixProject do
   use Mix.Project
 
   def project do
+    patch_exqlite()
+
     [
       app: :rubeam,
       version: "0.1.0",
@@ -24,6 +26,36 @@ defmodule RuBEAM.MixProject do
     # 1.16.0 with three pull requests of nyo16's (775, 776, 777): what a WebSocket
     # is given at once goes out in one write
     {:bandit, github: "sampokuokkanen/bandit", ref: "80e1474dc0a2c6db4f665170f3fd1a2dcb2c7baf"}]
+
+  # exqlite as it's fetched, with patches/exqlite.patch: a short read runs
+  # without waking a dirty scheduler (docs/performance.md, "Short reads"). It's
+  # applied when mix next starts after a `mix deps.get`, and exqlite compiled again.
+  defp patch_exqlite do
+    dep = Path.join(__DIR__, "deps/exqlite")
+    patch = Path.join(__DIR__, "patches/exqlite.patch")
+    stamp = Path.join(dep, ".rubeam_patch")
+    hash = :crypto.hash(:sha256, File.read!(patch)) |> Base.encode16(case: :lower)
+
+    case File.dir?(dep) && File.read(stamp) do
+      false ->
+        :ok
+
+      {:ok, ^hash} ->
+        :ok
+
+      {:ok, _} ->
+        Mix.raise("deps/exqlite has an earlier patches/exqlite.patch: run `mix deps.clean exqlite` and `mix deps.get`")
+
+      {:error, _} ->
+        case System.cmd("patch", ["-p1", "-N", "-i", patch], cd: dep, stderr_to_stdout: true) do
+          {_, 0} -> File.write!(stamp, hash)
+          {out, _} -> Mix.raise("patches/exqlite.patch doesn't apply to deps/exqlite:\n" <> out)
+        end
+
+        # (without this file, mix takes the dependency as not compiled yet)
+        for f <- Path.wildcard(Path.join(__DIR__, "_build/*/lib/exqlite/.mix/compile.elixir_scm"), match_dot: true), do: File.rm!(f)
+    end
+  end
 
   # xmerl (OTP, no download) backs the Nokogiri shim
   def application, do: [extra_applications: [:logger, :xmerl]]

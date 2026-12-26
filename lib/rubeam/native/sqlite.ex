@@ -417,7 +417,9 @@ defmodule RuBEAM.Native.SQLite do
       bind_all(stmt, binds, 1)
       # (without RETURNING, these have none)
       cols = if counted and not (sql =~ ~r/returning/i), do: [], else: columns(db, stmt)
-      rows = step_all(db, stmt, [])
+      # (a short read runs on this scheduler: no dirty one to wake. What isn't
+      # short, or can't be sure to be, moves there by itself: patches/exqlite.patch)
+      rows = if readonly, do: stepped(NIF.read_step(db, stmt, @chunk), db, stmt, []), else: step_all(db, stmt, [])
       put_state(stmt, :done, true)
 
       affected =
@@ -440,8 +442,10 @@ defmodule RuBEAM.Native.SQLite do
   defp bind_all(_stmt, [], _i), do: :ok
   defp bind_all(stmt, [v | rest], i), do: (bind(stmt, i, v); bind_all(stmt, rest, i + 1))
 
-  defp step_all(db, stmt, acc) do
-    case NIF.multi_step(db, stmt, @chunk) do
+  defp step_all(db, stmt, acc), do: stepped(NIF.multi_step(db, stmt, @chunk), db, stmt, acc)
+
+  defp stepped(result, db, stmt, acc) do
+    case result do
       {:rows, rows} ->
         # (partway, should this process be killed before the rest)
         if acc == [], do: put_state(stmt, :done, false)

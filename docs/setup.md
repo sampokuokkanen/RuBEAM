@@ -7,6 +7,8 @@ Versions, the test suites and what each needs. [AGENTS.md](../AGENTS.md) has the
   `f44e5f76f`, OTP 29.2.1; until 2026-12-22, OTP 28.
 - `mix deps.get && mix escript.build`. exqlite compiles its NIF and the SQLite amalgamation, so a
   C compiler is needed (Xcode command line tools on macOS).
+  `mix.exs` applies `patches/exqlite.patch` to it first (with `patch`). After a change to that file:
+  `mix deps.clean exqlite && mix deps.get`.
 - `mix test`: the compiler, interpreter and parser tests. The parser oracle test uses `ruby` (Prism)
   and skips itself without it.
 - **For Rails:** a checkout of Rails master, by default at `~/rubeam-vendor/rails-master`

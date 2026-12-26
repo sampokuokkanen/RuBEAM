@@ -539,6 +539,26 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `Post.order(:id).to_a` 195 -> 142, `/posts/3` 598 -> 544, `/posts` 719 -> 647 (best of four
   alternating rounds, load average 12-20).
 
+- **Short reads.** Finding a row by its id takes SQLite about 1 µs, and waking a dirty scheduler for it 5-20. A
+  SELECT now starts on the scheduler its process is on (`read_step`, added to exqlite by `patches/exqlite.patch`,
+  which `mix.exs` applies). It goes to a dirty one, from its first row, when it uses up its budget (about 4,000 of
+  SQLite's opcodes; the statement goes there directly from then on), when the database is locked, when another
+  process is using the connection, or when the statement can write. After 0.2 ms it hands back the rows it has, and a
+  dirty scheduler reads the rest. What the budget can't see is a slow disk: a page SQLite reads from it holds up the
+  other processes on that scheduler. The call alone, µs, median and slowest tenth, 3,000 of each interleaved
+  (load average 20-45):
+
+  | | dirty | here |
+  |---|---:|---:|
+  | one row by id, one after another | 6.5, 9.6 | 1.0, 1.1 |
+  | one row by id, 200 µs apart | 8.4, 22.0 | 1.0, 2.7 |
+  | 10 rows, one after another | 8.3, 13.0 | 3.6, 4.4 |
+  | 10 rows, 200 µs apart | 12.4, 26.5 | 3.7, 6.0 |
+
+  With one client, the best of six rounds went from 1,300 to 1,357 requests/s for `/posts` and 1,487 to 1,562 for
+  `/posts/3` (load average 31-55: to be measured again on a quiet machine, and with 32 clients, where the noise was
+  larger than any difference).
+
 - **Prepared statements kept.** `StatementPool` keeps a Hash per `Process.pid`, and its `[]=`
   wrote into the Hash that `cache` returned: a copy here, so no statement was kept and every query
   prepared its own. The patch keeps one Hash (a RuBEAM program can't fork). With the native
