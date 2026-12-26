@@ -8,7 +8,8 @@
 #   /posts, /posts/3   with 1, 32 and 256 connections
 #   /posts, first      the first load of 256 connections, after a warmup with 32
 #                      (the others are warmed up with as many as they measure)
-#   /wait              50 ms of sleeping, 256 connections: how much waits at once
+#   /compute           a fixed amount of Ruby work, 1, 32 and 256 connections
+#   /wait              50 ms of sleeping, 32 and 256 connections: how much waits at once
 #   /posts, 2, 8 busy  its latency while 2 or 8 other connections ask for 200 ms of
 #                      computing (by the clock: a server that shares a core between
 #                      requests computes less in it)
@@ -61,7 +62,8 @@ for s in $@; do
   for u in posts posts/3; do wrk -t4 -c32 -d2s $U/$u >/dev/null; done   # warm up: YJIT compiles, connections open
   load "/posts, 256, first" /posts 256 cold
   for u in posts posts/3; do for c in 1 32 256; do load "/$u, $c conn." /$u $c; done; done
-  load "/wait, 256 conn." /wait 256
+  for c in 1 32 256; do load "/compute, $c conn." /compute $c; done
+  for c in 32 256; do load "/wait, $c conn." /wait $c; done
   for b in 2 8; do
     wrk -t1 -c$b -d$(( ${S%s} + 2 ))s $U/busy >/dev/null & B=$!
     sleep 1; load "/posts, 32, $b busy" /posts 32; wait $B
