@@ -1,0 +1,175 @@
+--- a/c_src/sqlite3_nif.c
++++ b/c_src/sqlite3_nif.c
+@@ -89,6 +89,10 @@
+     int progress_handler_steps;
+     ErlNifEnv* callback_env; // for enif_is_process_alive
+     ErlNifPid caller_pid;
++
++    // read_step: progress callbacks left before the read moves to a dirty
++    // scheduler, -1 outside it. Guarded by mutex (the handlers run under it).
++    int read_budget;
+ } connection_t;
+ 
+ struct statement
+@@ -96,6 +100,7 @@
+     connection_t* conn;
+     sqlite3_stmt* statement;
+     deferred_finalize_t* slot;
++    int long_read; // outgrew read_step once: guarded by conn->mutex
+ };
+ 
+ static void connection_drain_deferred(connection_t* conn);
+@@ -435,6 +440,12 @@
+ exqlite_busy_handler(void* arg, int count)
+ {
+     connection_t* conn = (connection_t*)arg;
++
++    // on a normal scheduler: never sleep, a dirty one waits instead
++    if (conn->read_budget >= 0) {
++        return 0;
++    }
++
+     int cancelled;
+     int timeout_ms;
+     ErlNifEnv* callback_env;
+@@ -501,6 +512,13 @@
+     connection_t* conn = (connection_t*)arg;
+     int cancelled;
+ 
++    if (conn->read_budget == 0) {
++        return 1;
++    }
++    if (conn->read_budget > 0) {
++        conn->read_budget--;
++    }
++
+     enif_mutex_lock(conn->interrupt_mutex);
+     cancelled = conn->cancelled;
+     enif_mutex_unlock(conn->interrupt_mutex);
+@@ -590,6 +608,7 @@
+     conn->cancelled              = 0;
+     conn->busy_timeout_ms        = 2000; // default matches sqlite3_busy_timeout(db, 2000)
+     conn->progress_handler_steps = 1000;
++    conn->read_budget            = -1;
+     conn->callback_env           = NULL;
+ 
+     conn->finalize_mutex = enif_mutex_create("exqlite:finalize");
+@@ -842,6 +861,7 @@
+     }
+     statement->statement = NULL;
+     statement->conn      = NULL;
++    statement->long_read = 0;
+     statement->slot      = enif_alloc(sizeof(deferred_finalize_t));
+     if (!statement->slot) {
+         enif_release_resource(statement);
+@@ -1195,6 +1215,88 @@
+     return enif_make_tuple2(env, am_rows, rows);
+ }
+ 
++// ---------------------------------------------------------------------------
++// multi_step for a read that is probably short, on a normal scheduler: waking
++// a dirty one costs more than a primary key lookup. What may take long goes to
++// a dirty scheduler as multi_step does: a statement that can write, a
++// connection in use, a locked database, and a read that uses up its budget
++// (it starts over there, and its statement goes there directly from then on).
++//
++// The statement must be reset: a read that starts over starts from its first row.
++// ---------------------------------------------------------------------------
++#define READ_BUDGET 4                   // times progress_handler_steps opcodes
++#define READ_SLICE_NS (200 * 1000)      // hand back the rows there are after this
++
++ERL_NIF_TERM
++exqlite_read_step(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
++{
++    statement_t* statement = NULL;
++    connection_t* conn     = NULL;
++    int chunk_size;
++
++    if (argc != 3 || !enif_get_resource(env, argv[0], connection_type, (void**)&conn) ||
++        !enif_get_resource(env, argv[1], statement_type, (void**)&statement) ||
++        !enif_get_int(env, argv[2], &chunk_size) || chunk_size < 1 ||
++        conn != statement->conn || conn->progress_handler_steps < 1 ||
++        enif_mutex_trylock(conn->mutex) != 0) {
++        // (multi_step reports what is wrong with the arguments)
++        return enif_schedule_nif(env, "multi_step", ERL_NIF_DIRTY_JOB_IO_BOUND, exqlite_multi_step, argc, argv);
++    }
++
++    sqlite3_stmt* stmt = statement->statement;
++    if (!stmt || statement->long_read || sqlite3_stmt_busy(stmt) || !sqlite3_stmt_readonly(stmt)) {
++        connection_release_lock(conn);
++        return enif_schedule_nif(env, "multi_step", ERL_NIF_DIRTY_JOB_IO_BOUND, exqlite_multi_step, argc, argv);
++    }
++
++    ErlNifTime start = enif_monotonic_time(ERL_NIF_NSEC);
++    ErlNifTime spent = 0;
++    ERL_NIF_TERM rows   = enif_make_list_from_array(env, NULL, 0);
++    ERL_NIF_TERM result = am_rows;
++    int rc              = SQLITE_ROW;
++    int again           = 0;
++
++    connection_stash_caller(conn, env);
++    conn->read_budget = READ_BUDGET;
++
++    for (int i = 0; i < chunk_size && spent < READ_SLICE_NS; i++) {
++        rc = sqlite3_step(stmt);
++        if (rc != SQLITE_ROW) {
++            break;
++        }
++        rows  = enif_make_list_cell(env, make_row(env, stmt), rows);
++        spent = enif_monotonic_time(ERL_NIF_NSEC) - start;
++    }
++
++    if (rc != SQLITE_ROW) {
++        sqlite3_reset(stmt);
++        if (rc == SQLITE_DONE) {
++            result = am_done;
++        } else {
++            // Out of budget, locked, or a real error: multi_step runs it from
++            // its start, and reports the error if there still is one.
++            if (rc == SQLITE_INTERRUPT && conn->read_budget == 0) {
++                statement->long_read = 1;
++            }
++            again = 1;
++        }
++    }
++
++    conn->read_budget = -1;
++    connection_clear_caller(conn);
++    connection_release_lock(conn);
++
++    spent       = enif_monotonic_time(ERL_NIF_NSEC) - start;
++    int percent = (int)(spent / 10000); // of a 1 ms timeslice
++    enif_consume_timeslice(env, percent < 1 ? 1 : percent > 100 ? 100 : percent);
++
++    if (again) {
++        return enif_schedule_nif(env, "multi_step", ERL_NIF_DIRTY_JOB_IO_BOUND, exqlite_multi_step, argc, argv);
++    }
++
++    return enif_make_tuple2(env, result, rows);
++}
++
+ ///
+ /// Invokes one step on the SQLite prepared statement's results. If multiple
+ /// steps are being taken, throughput may suffer, but this does allow for
+@@ -2366,6 +2468,7 @@
+   {"bind_null", 2, exqlite_bind_null, 0},
+   {"step", 2, exqlite_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
+   {"multi_step", 3, exqlite_multi_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
++  {"read_step", 3, exqlite_read_step, 0},
+   {"columns", 2, exqlite_columns, ERL_NIF_DIRTY_JOB_IO_BOUND},
+   {"last_insert_rowid", 1, exqlite_last_insert_rowid, ERL_NIF_DIRTY_JOB_IO_BOUND},
+   {"transaction_status", 1, exqlite_transaction_status, ERL_NIF_DIRTY_JOB_IO_BOUND},
+--- a/lib/exqlite/sqlite3_nif.ex
++++ b/lib/exqlite/sqlite3_nif.ex
+@@ -65,6 +65,11 @@
+           :busy | {:rows, [row()]} | {:done, [row()]} | {:error, reason()}
+   def multi_step(_conn, _statement, _chunk_size), do: :erlang.nif_error(:not_loaded)
+ 
++  @doc "`multi_step/3` for a read that is probably short: starts on a normal scheduler"
++  @spec read_step(db(), statement(), integer()) ::
++          :busy | {:rows, [row()]} | {:done, [row()]} | {:error, reason()}
++  def read_step(_conn, _statement, _chunk_size), do: :erlang.nif_error(:not_loaded)
++
+   @spec columns(db(), statement()) :: {:ok, list(binary())} | {:error, reason()}
+   def columns(_conn, _statement), do: :erlang.nif_error(:not_loaded)
+ 

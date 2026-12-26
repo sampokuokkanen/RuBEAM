@@ -134,7 +134,8 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   lookup reads first; a lookup is ~140 ns, nearly all of it the snapshot's map lookup).
 - **Sealed methods** (`lib/rubeam/sealed.ex`): core methods compiled inline, which a program can't
   redefine. Adding to the list is how a core read gets a fast path. Rails must not redefine them.
-- **exqlite calls run on dirty schedulers** (about 1.6 µs per call): batch them.
+- **exqlite calls run on dirty schedulers** (about 1.6 µs per call, 5-20 when one has to wake): batch them.
+  Short SELECTs don't (`read_step`, `patches/exqlite.patch`).
 
 ## Known problems
 
