@@ -238,7 +238,6 @@ defmodule RuBEAM.Timing do
       end
 
     rows = Enum.filter(rows, &(elem(&1, 1) > 0))
-    total = rows |> Enum.map(&elem(&1, 2)) |> Enum.sum()
     if d = System.get_env("RUBEAM_PROFILE_DUMP"), do: File.write!(d, :erlang.term_to_binary(rows))
 
     # by layer: the program's own code, code eval'd at run time, the runtime's modules
@@ -272,31 +271,6 @@ defmodule RuBEAM.Timing do
 
       for {{m, f, a}, n, us} <- rows |> Enum.sort_by(&-elem(&1, i)) |> Enum.take(70),
           do: IO.puts(:stderr, "  #{n}  #{us}  #{Float.round(100 * us / max(total, 1), 1)}%  #{m |> inspect() |> String.replace(~r/^RuBEAM\.Prog\.\w+\./, "")}.#{f}/#{a}")
-    end
-  end
-
-  # from the first sample of interest on: garbage collections, and writes to
-  # persistent_term (changing a key there makes the VM scan every process)
-  defp trace(pid) do
-    me = self()
-
-    tracer =
-      spawn(fn ->
-        traced(%{t0: System.monotonic_time(:microsecond), gc: 0, n: 0, start: 0, puts: %{}})
-      end)
-
-    :erlang.trace_pattern({:persistent_term, :put, 2}, true, [:global])
-    :erlang.trace(pid, true, [:garbage_collection, :call, :monotonic_timestamp, {:tracer, tracer}])
-    Process.put(:traced, {tracer, me})
-  end
-
-  defp traced(s) do
-    receive do
-      {:trace_ts, _, k, _, t} when k in [:gc_minor_start, :gc_major_start] -> traced(%{s | start: t})
-      {:trace_ts, _, k, _, t} when k in [:gc_minor_end, :gc_major_end] -> traced(%{s | gc: s.gc + t - s.start, n: s.n + 1})
-      {:trace_ts, _, :call, {_, _, [key, _]}, _} -> traced(%{s | puts: Map.update(s.puts, key, 1, &(&1 + 1))})
-      {:report, to} -> send(to, {:traced, Map.put(s, :t1, System.monotonic_time(:microsecond))})
-      _ -> traced(s)
     end
   end
 
@@ -358,6 +332,31 @@ defmodule RuBEAM.Timing do
     IO.puts(:stderr, "[profile] garbage collection: #{s.n} times, #{round(System.convert_time_unit(s.gc, :native, :millisecond))} of #{div(s.t1 - s.t0, 1000)} ms")
     IO.puts(:stderr, "[profile] persistent_term writes: #{s.puts |> Map.values() |> Enum.sum()}")
     for {k, n} <- s.puts |> Enum.sort_by(&-elem(&1, 1)) |> Enum.take(12), do: IO.puts(:stderr, "  #{n}  #{inspect(k, limit: 12, printable_limit: 60)}")
+  end
+
+  # from the first sample of interest on: garbage collections, and writes to
+  # persistent_term (changing a key there makes the VM scan every process)
+  defp trace(pid) do
+    me = self()
+
+    tracer =
+      spawn(fn ->
+        traced(%{t0: System.monotonic_time(:microsecond), gc: 0, n: 0, start: 0, puts: %{}})
+      end)
+
+    :erlang.trace_pattern({:persistent_term, :put, 2}, true, [:global])
+    :erlang.trace(pid, true, [:garbage_collection, :call, :monotonic_timestamp, {:tracer, tracer}])
+    Process.put(:traced, {tracer, me})
+  end
+
+  defp traced(s) do
+    receive do
+      {:trace_ts, _, k, _, t} when k in [:gc_minor_start, :gc_major_start] -> traced(%{s | start: t})
+      {:trace_ts, _, k, _, t} when k in [:gc_minor_end, :gc_major_end] -> traced(%{s | gc: s.gc + t - s.start, n: s.n + 1})
+      {:trace_ts, _, :call, {_, _, [key, _]}, _} -> traced(%{s | puts: Map.update(s.puts, key, 1, &(&1 + 1))})
+      {:report, to} -> send(to, {:traced, Map.put(s, :t1, System.monotonic_time(:microsecond))})
+      _ -> traced(s)
+    end
   end
 
   defp under?(_, only) when only in ["1", "true"], do: true

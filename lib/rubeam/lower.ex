@@ -726,30 +726,6 @@ defmodule RuBEAM.Lower do
     dm_register("__define_singleton_method", walk(r || %{"type" => "self_node", "line" => l}, owner), name_node, b, l, owner)
   end
 
-  # a define_method block as the hidden method __dm_N (captured locals first),
-  # and the call registering it under the computed name on `recv`
-  defp dm_register(reg_name, recv, name_node, b, l, owner) do
-    target = "__dm_#{RuBEAM.Fresh.id(l)}"
-    bparams = b["parameters"] && b["parameters"]["parameters"]
-    caps = free_locals(b)
-    cap_params = Enum.map(caps, &%{"type" => "required_parameter_node", "name" => &1, "line" => l})
-    empty = %{"type" => "parameters_node", "line" => l, "requireds" => [], "optionals" => [], "rest" => nil, "posts" => [],
-              "keywords" => [], "keyword_rest" => nil, "block" => nil}
-    params = Map.update!(Map.merge(empty, bparams || %{}), "requireds", &(cap_params ++ (&1 || [])))
-    parts = String.split(owner, "::")
-    lex = if owner == "Object", do: [], else: for(i <- length(parts)..1//-1, do: parts |> Enum.take(i) |> Enum.join("::"))
-
-    d = %{"type" => "def_node", "name" => target, "line" => l, "receiver" => nil, "parameters" => params, "body" => b["body"], "__lex" => lex}
-    Process.put({__MODULE__, :dm_defs}, [walk(d, owner) | Process.get({__MODULE__, :dm_defs}, [])])
-
-    %{"type" => "call_node", "name" => reg_name, "line" => l, "block" => nil, "receiver" => recv,
-      "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
-        walk(name_node, owner),
-        %{"type" => "string_node", "unescaped" => target, "line" => l},
-        %{"type" => "array_node", "line" => l, "elements" => Enum.map(caps, &%{"type" => "local_variable_read_node", "name" => &1, "line" => l})}
-      ]}}
-  end
-
   # `define_method(:x, Kernel.instance_method(:y))`: x calls the core method y
   # (whatever the class defines as y)
   defp walk(%{"type" => "call_node", "name" => "define_method", "receiver" => nil, "block" => nil,
@@ -889,6 +865,30 @@ defmodule RuBEAM.Lower do
   defp walk(%{} = n, owner), do: walk_map(n, owner)
   defp walk(list, owner) when is_list(list), do: Enum.map(list, &walk(&1, owner))
   defp walk(other, _owner), do: other
+
+  # a define_method block as the hidden method __dm_N (captured locals first),
+  # and the call registering it under the computed name on `recv`
+  defp dm_register(reg_name, recv, name_node, b, l, owner) do
+    target = "__dm_#{RuBEAM.Fresh.id(l)}"
+    bparams = b["parameters"] && b["parameters"]["parameters"]
+    caps = free_locals(b)
+    cap_params = Enum.map(caps, &%{"type" => "required_parameter_node", "name" => &1, "line" => l})
+    empty = %{"type" => "parameters_node", "line" => l, "requireds" => [], "optionals" => [], "rest" => nil, "posts" => [],
+              "keywords" => [], "keyword_rest" => nil, "block" => nil}
+    params = Map.update!(Map.merge(empty, bparams || %{}), "requireds", &(cap_params ++ (&1 || [])))
+    parts = String.split(owner, "::")
+    lex = if owner == "Object", do: [], else: for(i <- length(parts)..1//-1, do: parts |> Enum.take(i) |> Enum.join("::"))
+
+    d = %{"type" => "def_node", "name" => target, "line" => l, "receiver" => nil, "parameters" => params, "body" => b["body"], "__lex" => lex}
+    Process.put({__MODULE__, :dm_defs}, [walk(d, owner) | Process.get({__MODULE__, :dm_defs}, [])])
+
+    %{"type" => "call_node", "name" => reg_name, "line" => l, "block" => nil, "receiver" => recv,
+      "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+        walk(name_node, owner),
+        %{"type" => "string_node", "unescaped" => target, "line" => l},
+        %{"type" => "array_node", "line" => l, "elements" => Enum.map(caps, &%{"type" => "local_variable_read_node", "name" => &1, "line" => l})}
+      ]}}
+  end
 
   # Calls through a reader of the same class (`registrations[k] = v` with
   # `attr_reader :registrations`; `registry.register(…)` with a class-level
@@ -1067,6 +1067,8 @@ defmodule RuBEAM.Lower do
     %{b | "body" => Enum.flat_map(stmts, fn st -> (body_stmt(st, owner) ++ walk(back_writer(st), owner)) |> keep_private(st) |> keep_clex(st) end)}
   end
 
+  defp walk_body(other, owner), do: walk(other, owner)
+
   # private and protected methods marked as such ("__private" => :private or
   # :protected), on the def, attr_* or define_method that makes them. (`private
   # :x` of a method from elsewhere, an accessor's writer alone: the compiler's
@@ -1204,8 +1206,6 @@ defmodule RuBEAM.Lower do
   end
 
   defp back_writer(_), do: []
-
-  defp walk_body(other, owner), do: walk(other, owner)
 
   # a macro call spliced from a concern (tagged "__clex"): what it generates
   # resolves constants there too

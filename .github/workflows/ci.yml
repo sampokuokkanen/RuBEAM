@@ -32,7 +32,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - run: mix test </dev/null
+      # RuBEAM's own code and its tests compile without a warning
+      - run: MIX_ENV=test mix compile --warnings-as-errors
+      - run: mix test --warnings-as-errors </dev/null
 
   spec:
     name: ruby/spec

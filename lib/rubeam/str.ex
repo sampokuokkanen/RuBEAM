@@ -260,6 +260,11 @@ defmodule RuBEAM.Str do
     end
   end
 
+  def slice(s, i, l) do
+    len = __MODULE__.length(s)
+    if i + len < 0, do: nil, else: slice(s, i + len, l)
+  end
+
   # {the byte offset i codepoints on, b plus the bytes walked, how many of the i
   # were left at the end}: s is UTF-8. (Clauses that all match a binary: the
   # match context is kept from one byte to the next, 17 -> 4 ns a byte)
@@ -267,11 +272,6 @@ defmodule RuBEAM.Str do
   defp walk(<<_, rest::binary>>, i, b) when i > 0, do: walk(rest, i - 1, b + 1)
   defp walk(<<>>, i, b), do: {b, i}
   defp walk(<<_, _::binary>>, 0, b), do: {b, 0}
-
-  def slice(s, i, l) do
-    len = __MODULE__.length(s)
-    if i + len < 0, do: nil, else: slice(s, i + len, l)
-  end
 
   @doc """
   Ruby's String#inspect: control characters, line/paragraph separators and

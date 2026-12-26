@@ -175,6 +175,8 @@ defmodule RuBEAM.Native.Record do
     nil
   end
 
+  def register_columns(_, _, _), do: nil
+
   # (written once a class: rewriting a key makes the VM scan every process)
   defp put_columns(mod, cols) do
     t = List.to_tuple(cols)
@@ -199,8 +201,6 @@ defmodule RuBEAM.Native.Record do
   end
 
   defp list(v), do: RuBEAM.Values.to_list(RuBEAM.Runtime.unvec(v))
-
-  def register_columns(_, _, _), do: nil
 
   @doc "c's attribute methods were undefined (reset_column_information): Rails' readers until they're defined again"
   def unregister_columns(%Obj{mod: mod}) when mod != nil do
