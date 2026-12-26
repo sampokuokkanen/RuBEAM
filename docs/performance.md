@@ -667,6 +667,16 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   each setting between queries. Only Rails' own subscribers are trusted this way: when a
   subscriber of the app's own has a `silenced?`, which may read anything, the answer for its
   events is worked out each time, as before.
+  `Notifications.instrument` also asks `listening?(name)`, which asked every subscriber's
+  `silenced?` each time; it's kept with the groups now, under the same rules, with whether every
+  group is a built-in one (`__rubeam_start`). `Native.Notify.kept`/`keep` read and keep an answer
+  in one call (version, a process's own settings and the map together). `notifier` returns
+  `@notifier` (RuBEAM has no Ractor, so `Ractors.main?` is always true), and `instrumenter`
+  compares the notifier it was made for with `equal?`: `==` on two Fanouts was a dispatch that
+  compared them whole. Calls from notification code 4,802 → 3,115 a `/posts` request (54 events);
+  `/posts` 460-469 → 451-459 µs, `/posts/3` 401-408 → 392-397 (`phases.rb`, three alternated
+  rounds, load average 4.5-7). What's left, about 19 calls an event in `Instrumenter#instrument`,
+  is the compiler's: the protocol for mutating names on `payload` and `@id`, and the block's box.
 - **Controller config inherits live.** A controller class's config is an InheritableOptions over
   its superclass's. In Ruby the parent is that object; here it was a copy made with the subclass,
   so a setting made on `ActionController::Base` later (a logger, `config.x = v`) never reached
@@ -980,8 +990,8 @@ In that order:
 
 - **Rails code that repeats the same work every request.** About 1,100 of a request's ~11,800
   calls give the same answer every time after boot. The first part is done (the lookup context's
-  default details, in Views and tags). Still to do: the notification groups (`Fanout#groups_for`,
-  `all_listeners_for`, `silenced?`), the layout name and view paths, template search
+  default details, in Views and tags; `listening?` and the instrumenter, in Requests, events and
+  logging). Still to do: the layout name and view paths, template search
   (`find_best_by_details`), the parameter encoding check, connection lookups, and `Mime[]`.
 - **Specializing after boot.** Boot state read as constants: methods defined at run time called
   directly, `class_attribute` and config values, `respond_to?`, callback chains, with a fallback

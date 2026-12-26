@@ -2,7 +2,7 @@ defmodule RuBEAM.Native.Notify do
   require RuBEAM.PD, as: PD
 
   @moduledoc """
-  What keeps Fanout#groups_for's answers (shims/patches/active_support/notifications.after.rb):
+  What keeps Fanout#groups_for's and listening?'s answers (shims/patches/active_support/notifications/fanout.after.rb):
   which subscribers hear an event depends on settings that change rarely
   (subscriptions, logger levels, the event reporter's subscribers), and working
   it out took ~10 µs an instrumented event, most of a request's instrumenting.
@@ -32,7 +32,33 @@ defmodule RuBEAM.Native.Notify do
   def bump, do: (:atomics.add(counter(), 1, 1); nil)
 
   @doc "starts working out an answer: nothing has tainted it yet"
-  def begin_answer, do: (PD.put({__MODULE__, :tainted}, false); nil)
+  def begin_answer, do: (PD.put({__MODULE__, :tainted}, false); PD.put({__MODULE__, :at}, version()); nil)
+
+  @doc """
+  the answer kept in `map` (a Concurrent::Map's SharedMap) for `key`, if it was
+  worked out at this version and this process has no setting of its own; else
+  :__missing__. One call for what an event asks twice (groups_for, listening?)
+  """
+  def kept(map, key) do
+    if local?() do
+      {:sym, "__missing__"}
+    else
+      at = version()
+
+      case RuBEAM.Native.SharedMap.get(map, key) do
+        {__MODULE__, ^at, found} -> found
+        _ -> {:sym, "__missing__"}
+      end
+    end
+  end
+
+  @doc "keeps `found`, worked out since begin_answer, unless tainted or worked out alone; returns it"
+  def keep(map, key, found) do
+    if not tainted?() and not local?(),
+      do: RuBEAM.Native.SharedMap.put(map, key, {__MODULE__, PD.get({__MODULE__, :at}), found})
+
+    found
+  end
 
   @doc "what's being worked out depends on something not to keep"
   def taint, do: (PD.put({__MODULE__, :tainted}, true); nil)
