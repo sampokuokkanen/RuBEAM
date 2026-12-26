@@ -1701,6 +1701,8 @@ defmodule RuBEAM.Interpreter do
   def compare(a, b, _env) when is_binary(a) and is_binary(b), do: cmp3(a, b)
   def compare({:sym, a}, {:sym, b}, _env), do: cmp3(a, b)
 
+  def compare(a, %Obj{ivars: %{__value__: b}}, env) when is_list(a) and is_list(b), do: compare(a, b, env)
+
   def compare(a, b, env) when is_list(a) and is_list(b) do
     Enum.zip(a, b)
     |> Enum.reduce_while(0, fn {x, y}, _ ->

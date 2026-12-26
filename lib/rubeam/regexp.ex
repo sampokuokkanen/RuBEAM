@@ -36,8 +36,8 @@ defmodule RuBEAM.Regexp do
     case :persistent_term.get(key, nil) do
       nil ->
         rx = do_compile(src, flags)
-        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags) || prog(src, flags)}
-        if utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
+        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags) || (String.valid?(src) && prog(src, flags)) || nil}
+        if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
         :persistent_term.put(key, entry)
         entry
 
@@ -53,8 +53,9 @@ defmodule RuBEAM.Regexp do
   defp do_compile(src, flags) do
     # UTF-8, but not PCRE's UCP: in Ruby \w, \d, \s and \b are ASCII-only
     # (POSIX classes and \p{...} are Unicode; see posix/1)
+    # (a pattern with bytes that aren't UTF-8, `/[#{"\x7f-\xff".b}]/n`, matches bytes)
     opts =
-      [:unicode, :multiline] ++
+      if(String.valid?(src), do: [:unicode, :multiline], else: [:multiline]) ++
         if(String.contains?(flags, "i"), do: [:caseless], else: []) ++
         if(String.contains?(flags, "x"), do: [:extended], else: []) ++
         if(String.contains?(flags, "m"), do: [:dotall], else: [])

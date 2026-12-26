@@ -14,6 +14,8 @@ defmodule RuBEAM.Equal do
   @doc "Ruby's `a == b` (for an element, after `equal?`, as rb_equal)"
   def same?(a, b, _env) when a === b, do: true
   def same?(a, b, env) when is_list(a) and is_list(b), do: same_lists?(a, b, env)
+  # (an instance of a class that extends Array)
+  def same?(a, %Obj{ivars: %{__value__: b}}, env) when is_list(a) and is_list(b), do: same_lists?(a, b, env)
   # (before `==`, Erlang's: it takes the keys 1 and 1.0 for the same)
   def same?({:hash, _} = a, b, env), do: same_hashes?(a, b, env)
   def same?({k, _, _} = a, b, env) when k in [:dhash, :mhash], do: same_hashes?(a, b, env)

@@ -1272,10 +1272,34 @@ defmodule RuBEAM.Loader do
   end
 
   defp parse(src, path, opts) do
-    Parser.parse!(src, path, opts)
+    ast = Parser.parse!(src, path, opts)
+    ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
+    if src =~ "$VERBOSE", do: Map.new(ast, fn {k, v} -> {k, without_verbose(v)} end), else: ast
   rescue
     e -> if System.get_env("RUBEAM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[unparsed] #{path}: #{Exception.message(e)}"); nil), else: reraise(e, __STACKTRACE__)
   end
+
+  # the mail gem's `register_autoload :SMTP, "mail/…/smtp"`: an autoload, which it calls
+  defp autoloads(%{"type" => "call_node", "receiver" => nil, "name" => "register_autoload",
+                   "arguments" => %{"arguments" => [%{"type" => "symbol_node"}, %{"type" => "string_node"}]}} = n), do: %{n | "name" => "autoload"}
+  defp autoloads(%{} = n), do: Map.new(n, fn {k, v} -> {k, autoloads(v)} end)
+  defp autoloads(l) when is_list(l), do: Enum.map(l, &autoloads/1)
+  defp autoloads(x), do: x
+
+  # A file wrapped in `begin; old, $VERBOSE = $VERBOSE, nil; …; ensure $VERBOSE = old; end`
+  # (the mail gem's parsers) is what's in it: RuBEAM gives no such warnings
+  defp without_verbose(%{"type" => "statements_node", "body" => stmts} = b) do
+    %{b | "body" => Enum.flat_map(stmts, fn
+      %{"type" => "begin_node", "rescue_clause" => nil, "ensure_clause" => %{"statements" => %{"body" => ens}}, "statements" => %{"body" => [first | rest]}} = st ->
+        if names_verbose?(first) and Enum.all?(ens, &names_verbose?/1), do: rest, else: [st]
+      st -> [st]
+    end)}
+  end
+
+  defp without_verbose(x), do: x
+
+  defp names_verbose?(%{"type" => t} = n) when t in ["multi_write_node", "global_variable_write_node"], do: n |> nodes() |> Enum.any?(&(&1["name"] == "$VERBOSE"))
+  defp names_verbose?(_), do: false
 
   # {statement with nested requires replaced by nil, [require nodes]}
   defp take_nested_requires(%{"type" => _} = st) do

@@ -1370,6 +1370,13 @@ defmodule RuBEAM.Runtime do
   def writer?(env, %Obj{} = o, attr), do: I.user_method(o, attr <> "=", env.program, true) != nil
   def writer?(_, _, _), do: true
 
+  @doc "the object with `new` where its reader `attr`, which has no public writer, reads it from"
+  def back_through(env, outer, attr, new, m) do
+    if I.call(outer, attr, [], nil, nil, env) === new,
+      do: outer,
+      else: env |> write_through(outer, attr, new, :mutated, m) |> elem(1)
+  end
+
   def find_dyn(program, %Obj{} = s, name) do
     case I.user_method(s, name, program, true) do
       {:dynamic, _} = d -> d
@@ -1751,6 +1758,8 @@ defmodule RuBEAM.Runtime do
     args =
       case args do
         [l] when is_list(l) and n > 1 -> l
+        # an instance of a class that extends Array
+        [%Obj{ivars: %{__value__: l}}] when is_list(l) and n > 1 -> l
         _ -> args
       end
 
@@ -1774,11 +1783,15 @@ defmodule RuBEAM.Runtime do
   end
 
   def mlhs(v, n) when is_list(v), do: pad(v, n)
+  def mlhs(%Obj{ivars: %{__value__: v}}, n) when is_list(v), do: pad(v, n)
   def mlhs(v, n), do: pad([v], n)
 
   @doc "`{ |a, *rest| }`: a lone array is taken apart, as for `|a, b|` (not for `|*rest|`)"
   def block_rest([l], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
+  def block_rest([%Obj{ivars: %{__value__: l}}], n) when is_list(l) and n > 0, do: mlhs_rest(l, n)
   def block_rest(args, n), do: mlhs_rest(args, n)
+
+  def mlhs_rest(%Obj{ivars: %{__value__: v}}, n) when is_list(v), do: mlhs_rest(v, n)
 
   def mlhs_rest(v, n) do
     l = if is_list(v), do: v, else: [v]

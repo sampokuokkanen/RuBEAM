@@ -75,13 +75,15 @@ defmodule RuBEAM.Native do
   end
 
   @doc """
-  Patches for a gem file at `path` (…/lib/<rel>.rb) -> {replacement | nil, appended | nil}:
+  Patches for a gem file at `path` (…/lib/<rel>.rb, or an engine's …/app/models/<rel>.rb) -> {replacement | nil, appended | nil}:
   `patches/<rel>.rb` replaces the file, `patches/<rel>.after.rb` runs after it.
   """
   def patch(path) do
     lookup = fn want -> source("patches/" <> want) end
 
-    case Regex.run(~r{.*/lib/(.+)\.rb$}, path) do
+    # (the app/ of Rails' own engines, activestorage/app/controllers/…: an app's
+    # own files aren't a gem's)
+    case Regex.run(~r{.*/(?:lib|(?:activestorage|actiontext|actionmailbox)(?:-[\w.]+)?/app/[a-z_]+(?:/concerns)?)/(.+)\.rb$}, path) do
       [_, rel] -> {lookup.(rel), lookup.(rel <> ".after")}
       nil -> {nil, nil}
     end
