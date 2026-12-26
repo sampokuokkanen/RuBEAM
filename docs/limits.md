@@ -73,6 +73,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - Sentry's Ruby SDK doesn't start: it adds its modules to other libraries' classes at run time.
 - A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`:
   `include?`, `is_a?` and `===` say false (to be fixed).
+- A method made private or protected at run time (`private(name)` in a class method, `class_eval`'d text) is so to
+  `respond_to?`, `public_send` and `send`, but `object.name` written in the program still reaches it: calls are
+  checked for the names that are private when compiling.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
   fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).

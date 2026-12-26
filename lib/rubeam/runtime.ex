@@ -737,21 +737,26 @@ defmodule RuBEAM.Runtime do
     :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
     names = :persistent_term.get({:rubeam_dyn_names, main}, %{})
     if not is_map_key(names, name), do: :persistent_term.put({:rubeam_dyn_names, main}, Map.put(names, name, true))
-    put_dyn_private(main, c, name, false)
+    put_dyn_visibility(main, c, name, nil)
     RuBEAM.Native.Record.method_defined(main, name)
     RuBEAM.MethodCache.changed()
     {:sym, name}
   end
 
   @doc "is a method private by what the program did as it ran"
-  def dyn_private?(main, c, name), do: is_map_key(:persistent_term.get({:rubeam_dyn_private, main}, %{}), {c, name})
+  def dyn_private?(main, c, name), do: dyn_visibility(main, c, name) in [:private, :protected]
 
-  # (public ones aren't recorded: put_dyn defines a method public)
-  def put_dyn_private(main, c, name, private?) do
+  @doc "the visibility the program gave a method as it ran (:private, :protected, :public), or nil"
+  def dyn_visibility(main, c, name), do: Map.get(:persistent_term.get({:rubeam_dyn_private, main}, %{}), {c, name})
+
+  # (nil: as it's defined, public for one of put_dyn's)
+  def put_dyn_visibility(main, c, name, vis) do
     t = :persistent_term.get({:rubeam_dyn_private, main}, %{})
 
-    if private? != is_map_key(t, {c, name}) do
-      :persistent_term.put({:rubeam_dyn_private, main}, if(private?, do: Map.put(t, {c, name}, true), else: Map.delete(t, {c, name})))
+    if vis != Map.get(t, {c, name}) do
+      :persistent_term.put({:rubeam_dyn_private, main}, if(vis, do: Map.put(t, {c, name}, vis), else: Map.delete(t, {c, name})))
+      # (what `public?` has kept)
+      for {:rubeam_public, _, ^name} = k <- :erlang.get_keys(), do: :erlang.erase(k)
       RuBEAM.MethodCache.changed()
     end
   end
@@ -804,7 +809,7 @@ defmodule RuBEAM.Runtime do
     key = {:rubeam_dm, main, c}
 
     case :persistent_term.get(key, %{}) do
-      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); put_dyn_private(main, c, name, false); RuBEAM.MethodCache.changed(); true)
+      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); put_dyn_visibility(main, c, name, nil); RuBEAM.MethodCache.changed(); true)
       _ -> false
     end
   end
@@ -1325,7 +1330,9 @@ defmodule RuBEAM.Runtime do
   end
 
   defp kin?(env, me, recv, name) do
-    has = fn k -> if(is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0), do: {k.mod, name}) end
+    main = env.program[:main]
+    dyn? = fn k -> main != nil and is_map_key(dyn_table(main, k.name), name) end
+    has = fn k -> if(is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0) or dyn?.(k), do: {k.mod, name}) end
     at = fn k -> (h = has.(k)) && (def_line(env, elem(h, 0), :i, name) || h) end
     wanted = I.find_in_chain(Values.class_of(recv), env.program, at)
     wanted != nil and I.find_in_chain(Values.class_of(me), env.program, &(at.(&1) == wanted)) == true

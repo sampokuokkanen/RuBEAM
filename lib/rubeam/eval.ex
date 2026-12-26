@@ -151,7 +151,7 @@ defmodule RuBEAM.Eval do
   defp install(main, owner, entries) do
     for {k, name, e} <- entries do
       if k == :visibility,
-        do: Runtime.put_dyn_private(main, owner, name, e == :private),
+        do: Runtime.put_dyn_visibility(main, owner, name, if(e == :private, do: :private)),
         else: Runtime.put_dyn(main, entry_owner(k, owner), name, e)
     end
 

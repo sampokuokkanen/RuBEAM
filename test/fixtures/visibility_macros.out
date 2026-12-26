@@ -1,0 +1,11 @@
+[:a, :b]
+"HI"
+true
+[:a, :b, :c]
+String
+[false, false, true]
+:a
+:c
+protected method 'text' called for an instance of Letter
+private method 'a' called for an instance of Letter
+undefined method 'missing' for class 'Letter'

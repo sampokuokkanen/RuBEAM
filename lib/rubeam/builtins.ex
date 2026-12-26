@@ -1622,6 +1622,20 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  # `private(name)` as the program runs: in a class method that defines methods.
+  # (Alone, it's for the defs after it: a class method has none)
+  defp klass(_c, v__m, _v, [], nil, _env) when v__m in [:private, :protected, :public], do: nil
+
+  defp klass(c, v__m, _v, args, nil, env) when v__m in [:private, :protected, :public] do
+    for n <- List.flatten(args) do
+      name = RuBEAM.Runtime.method_name(n, env)
+      if I.user_method(%Obj{class: c}, name, env.program, true) == nil, do: err("NameError", "undefined method '#{name}' for class '#{c}'")
+      RuBEAM.Runtime.put_dyn_visibility(env.program.main, c, name, v__m)
+    end
+
+    case args do [one] -> one; _ -> args end
+  end
+
   # `include Module.new` at run time (generated method modules)
   defp klass(c, :include, _, [_ | _] = mods, nil, env) do
     for {:class, "#<" <> _ = m} <- mods, do: RuBEAM.Runtime.dyn_include(env.program.main, c, m)
