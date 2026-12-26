@@ -164,8 +164,10 @@ defmodule RuBEAM.Lower do
   # (Action Text's engine): methods can only be added by reopening. The block's
   # variables aren't there then, so a hook using one stays. So do modules named by
   # a constant (`include ActiveStorage::Attached::Model`): models' bodies run when
-  # the program loads, before the initializers, and need them
-  defp take_hooks(%{"type" => "call_node", "receiver" => nil, "name" => "initializer", "block" => %{"type" => "block_node", "body" => %{"body" => stmts} = b} = blk} = n, path, sites) do
+  # the program loads, before the initializers, and need them. The same in
+  # `config.after_initialize do … end` (Propshaft's railtie)
+  defp take_hooks(%{"type" => "call_node", "receiver" => on, "name" => name, "block" => %{"type" => "block_node", "body" => %{"body" => stmts} = b} = blk} = n, path, sites)
+       when (name == "initializer" and on == nil) or (name == "after_initialize" and :erlang.map_get("name", on) == "config") do
     {stmts, found} =
       Enum.map_reduce(stmts, [], fn
         %{"type" => "call_node", "name" => "on_load", "block" => %{"parameters" => ps, "body" => %{"body" => body} = b} = blk} = st, acc ->

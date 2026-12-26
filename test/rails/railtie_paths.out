@@ -1,0 +1,12 @@
+["app", "app/models", "public", "config/cable"]
+"/srv/site/config/cable.yml"
+["/srv/site/public", "/srv/site/static", "/srv/site/more"]
+["/srv/site/public", "/srv/site/static", "/srv/site/more"]
+["/srv/site/www"]
+false
+[["/srv/site/app/models"]]
+4
+"*"
+["/srv/other/app/models"]
+/srv/app/config/cable.yml
+badge of Page
