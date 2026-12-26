@@ -329,6 +329,16 @@ defmodule RuBEAM.Lower do
   # top level `Integer.include M` / `Foo::Bar.prepend M`: a reopening with `include M`
   defp reopen_loop(st, path \\ [])
 
+  # `QRCode.send :include, M`, as it was written while include was private
+  defp reopen_loop(%{"type" => "call_node", "name" => s, "receiver" => %{"type" => rt}, "block" => nil,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m} | [_ | _] = mods]} = args} = c, path)
+       when s in ["send", "__send__", "public_send"] and m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] do
+    case reopen_loop(%{c | "name" => m, "arguments" => %{args | "arguments" => mods}}, path) do
+      [%{"type" => "call_node"}] -> [c]
+      reopened -> reopened
+    end
+  end
+
   defp reopen_loop(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "block" => nil,
                      "arguments" => %{"arguments" => [_ | _] = mods}} = c, path)
        when m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] do

@@ -1,6 +1,9 @@
 # `require "json"` for RuBEAM: the json gem's API on a native parser and
 # generator (RuBEAM::Native::JSON, OTP's :json). Output matches the gem.
 module JSON
+  # (the gem's it answers as: libraries ask)
+  VERSION = "3.3.0"
+
   class JSONError < StandardError; end
   class ParserError < JSONError; end
   class NestingError < ParserError; end

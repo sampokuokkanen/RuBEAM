@@ -263,6 +263,17 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  # (the second argument is the requiring file's directory: Desugar)
+  defp k("require_relative", [name, dir], _, _) when is_binary(name) do
+    path = Path.expand(name, dir)
+
+    cond do
+      RuBEAM.Loader.loaded_path?(path) -> {:ok, false}
+      File.regular?(path) or File.regular?(path <> ".rb") -> k("require_relative", [name], nil, nil)
+      true -> err("LoadError", "cannot load such file -- #{path}")
+    end
+  end
+
   defp k(r, args, _, _) when r in ["require", "require_relative", "load"],
     do: err("NotImplementedError", "#{r} #{inspect(List.first(args))} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
 
@@ -1456,6 +1467,12 @@ defmodule RuBEAM.Builtins do
 
   defp dyn_entry(other), do: err("NotImplementedError", "method object #{inspect(other)}")
 
+  defp attr_entry(c, name, env) do
+    attr = String.trim_trailing(name, "=")
+    mod = I.find_in_chain(c, env.program, fn k -> if(List.keymember?(k.attrs, attr, 0), do: k.mod) end)
+    {:fn, mod, String.to_atom("rb_" <> name), is_map_key(mod.__mut__(), name)}
+  end
+
   # --- Class -------------------------------------------------------------
   # an anonymous module (`Module.new`): no name, and only methods defined at
   # run time (module_eval of source, define_method)
@@ -1589,6 +1606,8 @@ defmodule RuBEAM.Builtins do
 
     case I.user_method(%Obj{class: c}, o, env.program, true) do
       nil -> err("NameError", "undefined method '#{o}' for class '#{c}'")
+      # (of an attr_accessor: the class's module has a function for it)
+      {kind, _} when kind in [:reader, :writer] -> RuBEAM.Runtime.put_dyn(env.program.main, c, RuBEAM.Runtime.method_name(new, env), attr_entry(c, o, env))
       m -> RuBEAM.Runtime.put_dyn(env.program.main, c, RuBEAM.Runtime.method_name(new, env), dyn_entry(m))
     end
   end

@@ -1306,7 +1306,8 @@ defmodule RuBEAM.Compiler.Namespaces do
               %{"type" => "def_node", "name" => n} <- b, do: n)
       )
 
-    self_ref = fn l -> %{"type" => "constant_read_node", "name" => full, "line" => l} end
+    # (__own: private ones too, `DEFAULT = new(…)` after `private_class_method :new`)
+    self_ref = fn l -> %{"type" => "constant_read_node", "name" => full, "line" => l, "__own" => true} end
 
     {inner, keep} =
       Enum.reduce(stmts, {[], []}, fn
