@@ -192,12 +192,15 @@ defmodule RuBEAM.Builtins do
   defp k("lambda", [], %Proc{} = blk, _), do: {:ok, %{blk | lambda: true}}
   defp k("proc", [], blk, _) when blk != nil, do: {:ok, blk}
   defp k("block_given?", [], _, env), do: {:ok, env.block != nil}
+  # (until it's killed)
+  defp k("sleep", a, _, _) when a in [[], [nil]], do: Process.sleep(:infinity)
   defp k("sleep", [n], _, _), do: (Process.sleep(round(n * 1000)); {:ok, round(n)})
   defp k("rand", [], _, _), do: {:ok, :rand.uniform()}
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
   defp k("rand", [{:range, a, b, ex}], _, _), do: {:ok, Enum.random(Values.to_list({:range, a, b, ex}))}
   defp k(f, [fmt | rest], _, env) when f in ["format", "sprintf"], do: {:ok, format(fmt, rest, env)}
   defp k("gets", [], _, _), do: {:ok, IO.gets("") |> then(&if(&1 == :eof, do: nil, else: &1))}
+  defp k("at_exit", [], blk, _) when blk != nil, do: {:ok, RuBEAM.AtExit.add(blk)}
   defp k("exit", args, _, _), do: throw({:rubeam_exit, List.first(args) || 0})
 
   defp k("Integer", [s], _, _) when is_binary(s) do

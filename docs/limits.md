@@ -76,6 +76,11 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - A method made private or protected at run time (`private(name)` in a class method, `class_eval`'d text) is so to
   `respond_to?`, `public_send` and `send`, but `object.name` written in the program still reaches it: calls are
   checked for the names that are private when compiling.
+- A `Queue` that nobody will push to waits for ever: CRuby notices when every thread waits, and raises. One made after
+  boot ends a minute after the last thread that used it.
+- `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
+- `ActionController::Live` and `config.active_record.async_query_executor` raise: a thread would write to a copy of the
+  response, or fill in a copy of the result. `load_async` without an executor runs its query when it's called.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
   fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).

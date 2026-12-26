@@ -1,0 +1,32 @@
+4950
+true
+true
+nil
+ClosedQueueError
+"queue closed"
+true
+[:go, nil, true]
+nil
+true
+nil
+3
+3
+1
+2
+3
+nil
+ThreadError: queue empty
+ArgumentError: can't set a timeout if non_block is enabled
+TypeError: can't convert Integer into Array
+ArgumentError: queue size must be positive
+1
+0
+2
+nil
+queue full
+[1, 2, 3, 4, 5, 6]
+:pushed
+queue closed
+1
+2
+nil
