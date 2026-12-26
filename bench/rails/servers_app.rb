@@ -1,5 +1,5 @@
 # The bench app for comparing servers (servers.sh): its pages, one that waits
-# and one that computes.
+# and two that compute.
 require_relative "app"
 
 class WorkController < ActionController::Base
@@ -16,10 +16,24 @@ class WorkController < ActionController::Base
     n += 1 while Process.clock_gettime(Process::CLOCK_MONOTONIC) < till
     render plain: "computed"
   end
+
+  # A fixed amount of Ruby work (a few ms): unlike busy, the faster server
+  # answers more
+  def compute
+    squares = (1..20_000).map { |i| i * i % 1_000 }
+    words = squares.first(2_000).map { |n| "w#{n % 97}" }
+    counts = words.tally
+    render plain: "#{squares.sum} #{counts.size} #{counts.values.max} #{fib(20)}"
+  end
+
+  private
+
+  def fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2)
 end
 
 ROUTES.draw do
   resources :posts, only: [:index, :show]
   get "/wait", to: "work#wait"
   get "/busy", to: "work#busy"
+  get "/compute", to: "work#compute"
 end

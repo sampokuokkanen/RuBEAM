@@ -1,5 +1,5 @@
 | Command | Mean Wall Time [ms] | Change | Factor |
 |:---|---:|---:|:---|
-| `yjit` | 153.6 ± 3.2 |  |  |
-| `ruby` | 315.2 ± 2.8 | +105.2% | (2.1x slower) |
-| `rubeam` | 366.0 ± 9.1 | +138.3% | (2.4x slower) |
+| `yjit` | 65.5 ± 0.2 |  |  |
+| `ruby` | 220.4 ± 0.9 | +236.7% | (3.4x slower) |
+| `rubeam` | 295.3 ± 5.3 | +351.1% | (4.5x slower) |

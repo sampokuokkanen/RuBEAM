@@ -1,8 +1,8 @@
-benchmark            yjit       ruby     rubeam       interp
-fib                 0.030      0.185        0.031       21.913
-fib_typed           0.029      0.185        0.023       22.033
-loop                0.428      1.084        0.275            -
-objects             0.188      0.557        0.374       50.543
-collections         0.299      0.332        0.693            -
-strings             0.215      0.190        0.418        2.344
-weakness_push       0.001      0.001        0.795        0.995
+benchmark            yjit       ruby       rubeam       interp
+fib                 0.031      0.189        0.035       32.276
+fib_typed           0.029      0.184        0.027       34.248
+loop                0.438      1.083        0.270            -
+objects             0.195      0.544        0.249       70.028
+collections         0.331      0.309        0.409            -
+strings             0.207      0.186        0.282        3.071
+weakness_push       0.001      0.001        0.006        1.243
