@@ -3418,12 +3418,49 @@ defmodule RuBEAM.Builtins do
     lo != nil and hi != nil and lo <= 0 and (hi < 0 or (hi == 0 and not ex))
   end
 
-  defp rng({:range, a, _, _}, n__m, _n, [], _, _) when n__m in [:first, :begin, :min], do: a
+  # what every object answers is about the range, not a list of it
+  defp rng(r, n__m, n, args, blk, env) when n__m in [:freeze, :dup, :clone, :itself, :eql?, :equal?, :object_id, :__id__, :instance_variables,
+         :instance_variable_get, :instance_variable_defined?, :singleton_methods, :display, :extend, :instance_variable_set],
+    do: generic(r, n__m, n, args, blk, env)
+
+  # an empty range has neither (a block's order is the list's, below)
+  defp rng({:range, a, b, ex}, n__m, _n, [], nil, _) when n__m in [:min, :max, :minmax] and is_integer(a) and is_integer(b) do
+    last = if ex, do: b - 1, else: b
+
+    case n__m do
+      :minmax -> if last < a, do: [nil, nil], else: [a, last]
+      _ when last < a -> nil
+      :min -> a
+      :max -> last
+    end
+  end
+
+  defp rng({:range, a, _, _}, n__m, _n, [], _, _) when n__m in [:first, :begin], do: a
+  defp rng({:range, a, _, _}, :min, _n, [], nil, _), do: a
+
+  # (whole numbers one at a time, where a list of them all isn't needed)
+  defp rng({:range, a, b, ex}, n__m, _n, [k], nil, _) when n__m in [:first, :take] and is_integer(a) and is_integer(b) and is_integer(k) and k >= 0,
+    do: ints(a, b, ex) |> Enum.take(k)
+
+  defp rng({:range, a, b, ex} = r, :each, _, [], blk, env) when blk != nil and is_integer(a) and is_integer(b),
+    do: (Enum.each(ints(a, b, ex), &yield1(blk, &1, env)); r)
+
+  defp rng({:range, a, b, ex}, n__m, _, [], blk, env) when blk != nil and n__m in [:find, :detect] and is_integer(a) and is_integer(b),
+    do: Enum.find(ints(a, b, ex), &t?(yield1(blk, &1, env)))
+
+  defp rng({:range, a, b, ex}, :take_while, _, [], blk, env) when blk != nil and is_integer(a) and is_integer(b),
+    do: Enum.take_while(ints(a, b, ex), &t?(yield1(blk, &1, env)))
+
+  # (no number is nil or false)
+  defp rng({:range, a, b, ex}, n__m, _, [], nil, _) when n__m in [:any?, :none?] and is_integer(a) and is_integer(b),
+    do: Enum.empty?(ints(a, b, ex)) == (n__m == :none?)
+
   # (1..), (1..Float::INFINITY): lazily
   defp rng({:range, a, b, _}, :first, _, [n], _, _) when is_integer(a) and b in [nil, :infinity], do: Enum.to_list(a..(a + n - 1)//1)
   defp rng({:range, _, b, _}, n__m, _n, [], _, _) when b in [nil, :infinity] and n__m in [:size, :count], do: :infinity
-  defp rng({:range, _, b, false}, n__m, _n, [], _, _) when n__m in [:last, :max], do: b
-  defp rng({:range, _, b, true}, :max, _, [], _, _), do: b - 1
+  defp rng({:range, _, b, false}, n__m, _n, [], _, _) when n__m == :last, do: b
+  defp rng({:range, _, b, false}, :max, _n, [], nil, _), do: b
+  defp rng({:range, _, b, true}, :max, _, [], nil, _), do: b - 1
   defp rng({:range, _, b, _}, :end, _, [], _, _), do: b
   defp rng({:range, _, _, ex}, :exclude_end?, _, [], _, _), do: ex
 
@@ -3473,6 +3510,8 @@ defmodule RuBEAM.Builtins do
     do: generic(r, n__m, n, args, blk, env)
 
   defp rng(r, n__m, n, args, blk, env), do: arr(Values.to_list(r), n__m, n, args, blk, env)
+
+  defp ints(a, b, ex), do: a..if(ex, do: b - 1, else: b)//1
 
   # --- Proc --------------------------------------------------------------
   defp prc(r, n, args, blk, env), do: prc(r, ma(n), n, args, blk, env)

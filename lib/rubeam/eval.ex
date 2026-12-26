@@ -180,6 +180,15 @@ defmodule RuBEAM.Eval do
           os = Enum.reject(os, &(&1["type"] in ["symbol_node", "string_node"]))
           {defs ++ ds, vis ++ for(m <- names, do: {:visibility, m, given}), other ++ os, now}
 
+        # `ruby2_keywords :x if respond_to?(:ruby2_keywords, true)`: as without the check
+        %{"type" => "if_node", "subsequent" => nil, "statements" => %{"body" => body},
+          "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "respond_to?", "arguments" => %{"arguments" => [%{"unescaped" => n} | _]}}} = st,
+        {defs, vis, other, now} when n in @hints ->
+          case declarations(body) do
+            {[], [], []} -> {defs, vis, other, now}
+            _ -> {defs, vis, other ++ [st], now}
+          end
+
         %{"type" => "def_node", "receiver" => nil} = d, {defs, vis, other, now} ->
           {defs ++ [d], vis ++ [{:visibility, d["name"], now}], other, now}
 

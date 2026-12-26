@@ -141,7 +141,8 @@ boot is known, so `RuBEAM.Lower` generates it at compile time as plain definitio
 | `x.blank?`, `x.present?` (ActiveSupport's, on every core class) | answered inline for nil, true/false, numbers, String, Array, Hash and Symbol (`RT.blank?`); only an object calls its method. Done only while each core class's `blank?`/`present?` is still the one from `core_ext/object/blank.rb` |
 | `Range.prepend(M)`, `prepend M` | M's methods win; the class's own move aside for M's `super` |
 | `include Other` in a module | Other's methods copied in (own ones win), transitively |
-| `undef_method :x`, `ruby2_keywords`, `silence_redefinition_of_method` | `undef x`; no-ops |
+| `undef_method :x`, `silence_redefinition_of_method` | `undef x`; a no-op |
+| `ruby2_keywords def x(*args) = y(*args)` | `def x(*args, **kw) = y(*args, **kw)` (`RuBEAM.Ruby2Keywords`) |
 
 A macro with computed arguments stays a call, and fails as unsupported. A few files lean on CRuby
 details and are patched (`shims/patches/active_support/`, each says why): the `remove_const` +
