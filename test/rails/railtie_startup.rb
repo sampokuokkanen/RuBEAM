@@ -15,3 +15,10 @@ request = Rack::MockRequest.new(Rails.application)
   response = request.get(path, "HTTP_HOST" => "localhost")
   puts "#{path} #{response.status} #{response["x-stamp"]} #{response.body}"
 end
+
+puts Connection.new.open
+begin
+  Connection.new.close
+rescue NoMethodError => e
+  puts e.message[/private method 'close'/]
+end

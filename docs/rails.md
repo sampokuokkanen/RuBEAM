@@ -73,7 +73,13 @@ route. It boots through railties' initializers. What railties needs that a scrip
   (`test/rails/railtie_engine_helpers.rb`).
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
   something are reopenings of the class that runs them, placed after its definition (`Lower`).
-  Cookies, flash and the permissions policy reach `ActionDispatch::Request` so.
+  Cookies, flash and the permissions policy reach `ActionDispatch::Request` so. A hook in an `initializer` or
+  `config.after_initialize` counts, as do `X.send :include, Y` when X runs the hook, `if defined?(X)` around it, and
+  `X.send(:public, :y)` in the application's own initializers (`test/rails/railtie_paths.rb`, `railtie_startup.rb`).
+- **Objects Rails shares are holders**: an application's `paths`, the collector `respond_to` and `mail` give their
+  block, a mailer, as controllers and views are (`views_mime_types.rb`, `mailer_basics.rb`).
+- **Action Mailer** builds, renders and delivers mail. A delivery method of your own (`add_delivery_method :x`) needs
+  `class_attribute :x_settings` in `ActionMailer::Base`.
 - **Callbacks run inside their target** (`shims/patches/active_support/callbacks.after.rb`):
   master runs each through a lambda given the target, which here would change a copy. Symbol
   callbacks are `send`s on self, blocks `instance_exec`s, callback objects get self. Each chain's

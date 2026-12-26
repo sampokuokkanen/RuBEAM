@@ -1,0 +1,13 @@
+Pins of Pins
+app => app.js
+chart => chart.min.js
+lib/a => lib/a.js
+lib/b => lib/b.js
+PRIVATE METHODS TOO => PRIVATE METHODS TOO.js
+1
+["one"]
+2
+0
+nope
+true
+true

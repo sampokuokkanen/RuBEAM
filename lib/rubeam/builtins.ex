@@ -817,6 +817,10 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  # obj.instance_eval("source", file, line): a file that's a DSL (importmap.rb)
+  def mutate(%Obj{} = o, :instance_eval, _, [src | at], nil, %{program: %{main: _}} = env) when is_binary(src),
+    do: RuBEAM.Eval.instance_eval(env, o, src, to_string(Enum.at(at, 0) || "(eval)"), Enum.at(at, 1) || 1)
+
   # an instance of `class X < Hash` (or Array/String): builtin methods act on the value
   def mutate(%Obj{ivars: %{__value__: v}} = o, op__m, op, args, blk, env) do
     case mutate(v, op__m, op, args, blk, env) do
@@ -1886,7 +1890,9 @@ defmodule RuBEAM.Builtins do
     # (a top-level method is a private one of every object)
     I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
       if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name)) or
-      class_enumerable?(c, name, env)
+      class_enumerable?(c, name, env) or
+      (I.user_method({:class, c}, "respond_to_missing?", env.program, false) != nil and
+         t?(I.call({:class, c}, "respond_to_missing?", [{:sym, name}, List.first(rest) || false], nil, nil, env)))
   end
 
   defp klass("Dir", n__m, n, [p | _], blk, env) when n__m in [:foreach, :each_child] do

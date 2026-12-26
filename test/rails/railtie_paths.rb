@@ -29,7 +29,20 @@ module Badge
   def badge = "badge of #{self.class}"
 end
 
+module Titled
+  extend ActiveSupport::Concern
+  included { class_attribute :title, default: "Untitled" }
+end
+
+module Stamped
+  def stamp = "stamped"
+end
+
 class Page
+  ActiveSupport.run_load_hooks(:page, self)
+end
+
+class Leaflet
   ActiveSupport.run_load_hooks(:page, self)
 end
 
@@ -42,6 +55,21 @@ class PageRailtie < Rails::Railtie
       include Badge
     end
   end
+
+  initializer :page_stamp do |app|
+    ActiveSupport.on_load :page do
+      Page.send :include, Stamped
+    end
+  end
+
+  initializer "page.title" do
+    ActiveSupport.on_load(:page) do
+      if defined?(Rails::Paths)
+        include Titled
+      end
+      include Missing::Titled if defined?(Missing)
+    end
+  end
 end
 
 class PathsApp < Rails::Application
@@ -52,3 +80,4 @@ class PathsApp < Rails::Application
 end
 PathsApp.initialize!
 puts Page.new.badge
+p Page.title, Page.new.title, Page.new.stamp, Leaflet.new.respond_to?(:stamp), Leaflet.title

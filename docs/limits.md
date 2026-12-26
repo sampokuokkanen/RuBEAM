@@ -12,6 +12,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `x.y = v` has the value `v`, except as the last line of a block (`map { |o| o.y = v }`), where it's
   what `y=` returned. So has `x[k] = v` everywhere, when the class defines its own `[]=`.
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
+- `instance_eval` of source text runs with the object as `self`, but doesn't see the caller's local variables, and
+  raises when the text defines a method.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it

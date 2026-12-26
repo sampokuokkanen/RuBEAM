@@ -35,6 +35,28 @@ defmodule RuBEAM.Eval do
     end
   end
 
+  @doc """
+  `obj.instance_eval("source", file, line)`: {value, the object after it}. The
+  source is a private method of the object's class, compiled (and kept by the
+  cache) as module_eval's are.
+  """
+  def instance_eval(env, %RuBEAM.Obj{class: c} = obj, src, file, line) do
+    name = "__evald_" <> (:crypto.hash(:sha256, [src, 0, file, 0, to_string(line)]) |> Base.encode16(case: :lower) |> binary_part(0, 16))
+    code = "private def #{name}; #{src}\nend"
+
+    if RuBEAM.Cache.eval_hit(env.program.main, RuBEAM.Cache.eval_key(c, code, file, line)) == nil, do: no_defs!(src, file)
+    module_eval(env, c, code, file, line)
+    {:dynamic_in, _, e} = Runtime.dyn_method(env.program, c, name)
+    {v, new, _} = Runtime.mutating_dyn(env, obj, e, [], nil, nil)
+    {v, new}
+  end
+
+  # (they would be every such object's, not this one's)
+  defp no_defs!(src, file) do
+    for %{"type" => "def_node", "name" => n} <- body_list(RuBEAM.Parser.parse_string!(src, file)["statements"]),
+        do: RubyError.raise!("NotImplementedError", "instance_eval of source text that defines a method (#{n}) isn't supported by RuBEAM: define it in the object's class")
+  end
+
   defp compile_eval(env, owner, src, file, line, ekey) do
     if System.get_env("RUBEAM_DEBUG_EVAL"),
       do: IO.puts(:stderr, "[eval] #{inspect(owner)} #{file}:#{line} in #{inspect(self())} #{inspect(binary_part(src, 0, min(byte_size(src), 160)))}")

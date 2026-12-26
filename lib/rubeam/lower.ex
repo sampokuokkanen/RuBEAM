@@ -22,7 +22,7 @@ defmodule RuBEAM.Lower do
   @thread ~w(thread_mattr_reader thread_cattr_reader thread_mattr_writer thread_cattr_writer thread_mattr_accessor thread_cattr_accessor)
 
   def run(ast) do
-    ast = update_in(ast, ["statements"], &(&1 && &1 |> config_accessors() |> load_hooks()))
+    ast = update_in(ast, ["statements"], &(&1 && &1 |> config_accessors() |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
@@ -69,6 +69,82 @@ defmodule RuBEAM.Lower do
 
   defp config_accessors(n), do: n
 
+  # `class Current < ActiveSupport::CurrentAttributes; attribute :user, …`: the
+  # methods Rails makes from strings, from the same names here. The attributes'
+  # are in a module the class includes, for its own `def user=(value); super`;
+  # the class has each of its instance's public methods.
+  defp current_attributes(%{"type" => "statements_node", "body" => stmts} = b) do
+    supers = Enum.reduce(stmts, %{}, &superclasses(&1, [], &2))
+    names = current_classes(supers, MapSet.new(["ActiveSupport::CurrentAttributes"]))
+    if MapSet.size(names) == 1, do: b, else: %{b | "body" => Enum.map(stmts, &current_class(&1, [], names))}
+  end
+
+  defp current_attributes(other), do: other
+
+  defp superclasses(%{"type" => t, "body" => body} = n, path, acc) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+    sup = n["superclass"] && RuBEAM.Compiler.Namespaces.path_name(n["superclass"])
+    acc = if sup, do: Map.put(acc, Enum.join(path, "::"), {sup, path}), else: acc
+    Enum.reduce((body && body["body"]) || [], acc, &superclasses(&1, path, &2))
+  end
+
+  defp superclasses(_, _, acc), do: acc
+
+  defp current_classes(supers, found) do
+    more =
+      for {name, {sup, path}} <- supers, name not in found,
+          Enum.any?(0..(length(path) - 1), &(Enum.join(Enum.take(path, &1) ++ [String.trim_leading(sup, "::")], "::") in found)),
+          into: found, do: name
+
+    if more == found, do: found, else: current_classes(supers, more)
+  end
+
+  defp current_class(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = n, path, names) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+    full = Enum.join(path, "::")
+    stmts = Enum.map(stmts, &current_class(&1, path, names))
+    stmts = if full != "ActiveSupport::CurrentAttributes" and full in names, do: with_attributes(stmts, n["line"]), else: stmts
+    %{n | "body" => %{b | "body" => stmts}}
+  end
+
+  defp current_class(n, _, _), do: n
+
+  # (what CurrentAttributes' class has itself, or a class does: not replaced)
+  @current_own ~w(initialize instance attribute set reset defaults defaults= resets before_reset after_reset clear_all)
+
+  defp with_attributes(stmts, line) do
+    attributes =
+      Enum.flat_map(stmts, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => "attribute", "arguments" => %{"arguments" => args}} ->
+          for %{"type" => t, "unescaped" => a} when t in ["symbol_node", "string_node"] <- args, do: a
+
+        _ ->
+          []
+      end)
+
+    own = for %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => m} <- stmts, do: m
+
+    {publics, _} =
+      Enum.flat_map_reduce(stmts, true, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => nil}, _ when v in ["private", "protected", "public"] -> {[], v == "public"}
+        %{"type" => "def_node", "receiver" => nil, "name" => m}, true -> {[m], true}
+        _, public? -> {[], public?}
+      end)
+
+    readers = attributes -- own
+    writers = Enum.map(attributes, &(&1 <> "=")) -- own
+    others = Enum.reject(Enum.uniq(publics), &(&1 in own or &1 in readers or &1 in writers or &1 in @current_own or RuBEAM.MethodTables.class?(&1) or not String.match?(&1, ~r/\A[a-z_]\w*[?!=]?\z/)))
+
+    src =
+      if(attributes == [], do: "", else: "module AttributeMethods__\n" <> Enum.map_join(attributes, "", &"def #{&1} = @attributes[:#{&1}]\ndef #{&1}=(value)\n@attributes[:#{&1}] = value\nend\n") <> "end\ninclude AttributeMethods__\n") <>
+        Enum.map_join(readers, "", &"def self.#{&1} = instance.#{&1}\n") <>
+        Enum.map_join(writers ++ others, "", fn m ->
+          if String.ends_with?(m, "="), do: "def self.#{m}(value)\ninstance.#{String.trim_trailing(m, "=")} = value\nend\n", else: "def self.#{m}(...) = instance.#{m}(...)\n"
+        end)
+
+    (src |> RuBEAM.Parser.parse_string!("(attribute)") |> get_in(["statements", "body"]) |> Kernel.||([]) |> reline(line)) ++ stmts
+  end
+
   # `ActiveSupport.on_load(:action_view) { include X; … }`, where a class runs
   # those hooks (`run_load_hooks(:action_view, self)`): a hook that declares
   # something reopens the class. It goes after the class's definition or where
@@ -91,16 +167,23 @@ defmodule RuBEAM.Lower do
       |> Enum.map_reduce([], fn {st, i}, moved ->
         {st, found} = take_hooks(st, [], sites)
         {defined, found} = Enum.split_with(found, &(elem(&1, 0) == :defined))
-        new = for {hook, reopen} <- found, {c, at} <- Enum.uniq(sites[hook]), node = reopen.(c), uniq: true, do: {max(i, at), node}
+        {given, found} = Enum.split_with(found, &(elem(&1, 0) == :visibility))
+        Process.put({__MODULE__, :visibility}, Process.get({__MODULE__, :visibility}, []) ++ Enum.map(given, &elem(&1, 1)))
+        # ({hook, class}: only when that's the class it runs on)
+        new = for {hook, reopen} <- found, {c, at} <- hook_classes(sites, hook), node = reopen.(c), uniq: true, do: {max(i, at), node}
         new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ new
         {st, moved ++ new}
       end)
 
+    stmts = with_visibility(stmts, Enum.group_by(Process.delete({__MODULE__, :visibility}) || [], &elem(&1, 0), &elem(&1, 1)), [])
     by_pos = Enum.group_by(moved, &elem(&1, 0), &elem(&1, 1))
     %{b | "body" => stmts |> Enum.with_index() |> Enum.flat_map(fn {st, i} -> [st | Map.get(by_pos, i, [])] end)}
   end
 
   defp load_hooks(other), do: other
+
+  defp hook_classes(sites, {hook, class}), do: for({^class, _} = s <- Enum.uniq(sites[hook]), do: s)
+  defp hook_classes(sites, hook), do: Enum.uniq(sites[hook])
 
   defp class_spots(%{"type" => t} = n, path, acc) when t in ["class_node", "module_node"] do
     path = path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
@@ -171,6 +254,7 @@ defmodule RuBEAM.Lower do
     {stmts, found} =
       Enum.map_reduce(stmts, [], fn
         %{"type" => "call_node", "name" => "on_load", "block" => %{"parameters" => ps, "body" => %{"body" => body} = b} = blk} = st, acc ->
+          {st, body, acc} = take_sent(st, body |> Enum.flat_map(&settled/1), path, sites, acc)
           {mixins, rest} = Enum.split_with(body, &named_mixin?/1)
 
           cond do
@@ -202,7 +286,10 @@ defmodule RuBEAM.Lower do
     {stmts, found} =
       Enum.flat_map_reduce(stmts, [], fn
         %{"type" => "call_node", "name" => "on_load", "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body} = b} = blk} = st, acc ->
+          {given, body} = Enum.split_with(body, &(module_visibility(&1) != nil))
+          acc = acc ++ Enum.map(given, &{:visibility, module_visibility(&1)})
           {declared, rest} = Enum.split_with(body, &declares?/1)
+          st = if given == [], do: st, else: %{st | "block" => %{blk | "body" => %{b | "body" => body}}}
 
           if declared == [] or not is_map_key(sites, hook_name(st)) or free_locals(blk) != [] do
             {[st], acc}
@@ -213,13 +300,51 @@ defmodule RuBEAM.Lower do
           end
 
         st, acc ->
-          {[st], acc}
+          case module_visibility(st) do
+            nil -> {[st], acc}
+            given -> {[], acc ++ [{:visibility, given}]}
+          end
       end)
 
     {put_in(n, ["arguments", "arguments", Access.at(3), "body", "body"], stmts), found}
   end
 
   defp take_hooks(n, _, _), do: {n, []}
+
+  # `if defined?(ActiveJob) … end` in a hook (Turbo's, for its models' module): the
+  # program has that class or module, so what's within always runs
+  defp settled(%{"type" => "if_node", "subsequent" => nil, "statements" => %{"body" => body}, "predicate" => %{"type" => "defined_node", "value" => v}} = st) do
+    name = RuBEAM.Compiler.Namespaces.path_name(v)
+    if name && is_map_key(Process.get({__MODULE__, :hook_classes}), String.trim_leading(name, "::")), do: Enum.flat_map(body, &settled/1), else: [st]
+  end
+
+  defp settled(st), do: [st]
+
+  # `ActionController::Base.send :include, X` in a hook that class runs
+  # (geared_pagination's): `include X`, for that class alone
+  defp take_sent(%{"block" => %{"body" => b} = blk} = st, body, path, sites, acc) do
+    classes = for {c, _} <- Map.get(sites, hook_name(st), []), do: c
+
+    {sent, rest} =
+      Enum.split_with(body, fn
+        %{"type" => "call_node", "name" => "send", "receiver" => %{"type" => t} = on, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m}, _ | _]}}
+        when m in ["include", "extend", "prepend"] and t in ["constant_read_node", "constant_path_node"] ->
+          String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on) || "", "::") in classes
+
+        _ ->
+          false
+      end)
+
+    found =
+      Enum.flat_map(sent, fn %{"receiver" => on, "arguments" => %{"arguments" => [%{"unescaped" => m} | mods]} = args} = c ->
+        mixin = rooted_mixin(%{c | "receiver" => nil, "name" => m, "arguments" => %{args | "arguments" => mods}}, path)
+        {_, f} = take_hooks(%{st | "block" => %{blk | "parameters" => nil, "body" => %{b | "body" => [mixin]}}}, path, sites)
+        class = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on), "::")
+        Enum.map(f, fn {hook, reopen} -> {{hook, class}, reopen} end)
+      end)
+
+    {if(sent == [], do: st, else: %{st | "block" => %{blk | "body" => %{b | "body" => rest}}}), rest, acc ++ found}
+  end
 
   defp named_mixin?(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => mods}}) when m in ["include", "extend", "prepend"],
     do: Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"]))
@@ -241,6 +366,35 @@ defmodule RuBEAM.Lower do
 
     %{c | "arguments" => %{args | "arguments" => mods}}
   end
+
+  # the modules' bodies with `public :x` at their end ({module => calls})
+  defp with_visibility(stmts, given, _) when given == %{}, do: stmts
+
+  defp with_visibility(stmts, given, path) do
+    Enum.map(stmts, fn
+      %{"type" => t, "body" => %{"type" => "statements_node", "body" => body} = b} = n when t in ["class_node", "module_node"] ->
+        path = path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+        %{n | "body" => %{b | "body" => with_visibility(body, given, path) ++ Map.get(given, Enum.join(path, "::"), [])}}
+
+      n ->
+        n
+    end)
+  end
+
+  # `M.send(:public, :x)`, M a module of the program: {M, `public :x`}. Its
+  # methods are compiled in the classes that include or prepend it, so they're
+  # made public (or private) as that's done
+  defp module_visibility(%{"type" => "call_node", "name" => "send", "receiver" => %{"type" => t} = on, "block" => nil,
+                           "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => v} | [_ | _] = names]} = args} = c)
+       when v in ["public", "private", "protected"] and t in ["constant_read_node", "constant_path_node"] do
+    full = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on) || "", "::")
+
+    if Process.get({__MODULE__, :hook_classes})[full] == "module_node" and Enum.all?(names, &(&1["type"] == "symbol_node")) do
+      {full, %{c | "receiver" => nil, "name" => v, "arguments" => %{args | "arguments" => names}}}
+    end
+  end
+
+  defp module_visibility(_), do: nil
 
   defp hook_name(%{"arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook} | _]}}), do: hook
   defp hook_name(_), do: nil

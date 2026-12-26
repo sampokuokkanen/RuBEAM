@@ -1734,6 +1734,21 @@ defmodule RuBEAM.Compiler.Namespaces do
           # hidden method, which the super calls
           {%{"type" => "def_node"} = d, _} ->
             case cur[key.(d)] do
+              # the class's own (`def self.x`, or one a concern's `included` block
+              # defines: _helpers in AbstractController::Helpers) comes before a
+              # module's it's extended with, whichever is first in the body; its
+              # super is the module's
+              prev when prev != nil and not is_map_key(prev, "__mixin_cm") and is_map_key(d, "__mixin_cm") ->
+                if calls_super?(prev["body"]) do
+                  hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
+                  d2 = %{d | "name" => hidden, "body" => pin_super(d["body"], d["name"])}
+                  prev2 = %{prev | "body" => rewrite_super(prev["body"], hidden, forwarded_args(prev["parameters"]))}
+                  out = Enum.map(out, &if(&1 === prev, do: prev2, else: &1))
+                  {[d2 | out], cur |> Map.put(key.(d), prev2) |> Map.put(key.(d2), d2)}
+                else
+                  {out, cur}
+                end
+
               %{"__mixin_cm" => true} = prev when d != prev ->
                 if calls_super?(d["body"]) do
                   hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
