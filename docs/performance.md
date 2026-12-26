@@ -21,13 +21,13 @@ Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
 
 | | RuBEAM | CRuby 4.0 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 0.55 ms | 0.18 ms |
-| `/posts/3`, one request | 0.46 ms | 0.14 ms |
-| `/posts`, 8 cores, 32 connections | 7,500 requests/s | 11,400 requests/s (8 processes) |
-| `/posts/3`, 8 cores, 32 connections | 8,900 requests/s | 15,900 requests/s |
+| `/posts`, one request | 0.44 ms | 0.19 ms |
+| `/posts/3`, one request | 0.39 ms | 0.15 ms |
+| `/posts`, 8 cores, 32 connections | 10,100 requests/s | 13,700 requests/s (8 processes) |
+| `/posts/3`, 8 cores, 32 connections | 11,400 requests/s | 15,600 requests/s |
 
-A request takes about 3× as long here as on YJIT, and a loaded server answers 1.5–1.8× fewer
-(load average 6-17). Little of that is one place: when first counted, a request made about
+A request takes 2.3-2.6× as long here as on YJIT, and a loaded server answers 1.4× fewer
+(load average 4-12). Little of that is one place: when first counted, a request made about
 2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
 from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
@@ -40,21 +40,21 @@ been done so far is below, by subject. Each entry gives the times of its own day
 (CRuby 4.0.10 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
 Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
 of 2 s a cell, each warmed up with as many connections but the "first" one. Apple M1 Pro, OTP 29.2.1,
-2026-12-26, load average 6-12, the bench's own included, `kern.ipc.somaxconn` at 1024:
+2026-12-26, load average 4-12, the bench's own included, `kern.ipc.somaxconn` at 1024:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 1,622 | 3,139 | 3,108 |
-| `/posts`, 32 connections | 10,085 (6 ms) | 12,096 (29 ms) | 13,463 (6 ms) |
-| `/posts`, 256 connections, first load | 10,310 (42 ms) | 12,021 (387 ms) | 13,748 (139 ms) |
-| `/posts`, 256 connections | 10,588 (39 ms) | 11,585 (377 ms) | 13,991 (107 ms) |
-| `/posts/3`, 1 connection | 1,927 | 3,767 | 3,729 |
-| `/posts/3`, 32 connections | 11,372 (5 ms) | 14,402 (25 ms) | 15,968 (4 ms) |
-| `/posts/3`, 256 connections | 11,808 (38 ms) | 13,807 (338 ms) | 16,662 (69 ms) |
-| 50 ms of waiting, 256 connections | 4,734 (60 ms) | 391 (1.9 s) | 4,794 (59 ms) |
-| `/posts`, 32, while 2 others compute | 9,258 (7 ms) | 10,408 (85 ms) | 11,230 (7 ms) |
-| `/posts`, 32, while 8 others compute | 7,675 (12 ms) | 3,490 (902 ms) | 3,858 (538 ms) |
-| memory after the load | 302 MB | 780 MB | 875 MB |
+| `/posts`, 1 connection | 1,635 | 3,265 | 3,110 |
+| `/posts`, 32 connections | 10,109 (6 ms) | 12,207 (31 ms) | 13,685 (5 ms) |
+| `/posts`, 256 connections, first load | 10,518 (44 ms) | 11,500 (386 ms) | 13,914 (131 ms) |
+| `/posts`, 256 connections | 10,709 (40 ms) | 11,588 (378 ms) | 14,051 (109 ms) |
+| `/posts/3`, 1 connection | 1,977 | 3,764 | 3,733 |
+| `/posts/3`, 32 connections | 11,353 (5 ms) | 14,267 (25 ms) | 15,572 (5 ms) |
+| `/posts/3`, 256 connections | 11,806 (37 ms) | 14,014 (342 ms) | 16,544 (71 ms) |
+| 50 ms of waiting, 256 connections | 4,739 (58 ms) | 394 (1.8 s) | 4,739 (58 ms) |
+| `/posts`, 32, while 2 others compute | 8,431 (9 ms) | 10,447 (75 ms) | 11,095 (7 ms) |
+| `/posts`, 32, while 8 others compute | 6,299 (19 ms) | 3,876 (743 ms) | 3,866 (546 ms) |
+| memory after the load | 301 MB | 781 MB | 872 MB |
 
 - **Plain pages:** Puma and Falcon answer 1.1-1.4 times as many requests with 32 or 256 connections, and
   about twice as many with one.
