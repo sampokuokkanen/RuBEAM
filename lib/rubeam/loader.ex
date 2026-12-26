@@ -1528,8 +1528,11 @@ defmodule RuBEAM.Loader do
 
       # `begin; require "vips"; rescue LoadError; raise LoadError, "… requires the ruby-vips gem"; end`
       {nil, %{"type" => "begin_node", "statements" => %{"body" => sts},
-              "rescue_clause" => %{"statements" => %{"body" => [%{"type" => "call_node", "name" => "raise", "receiver" => nil} = r]}}}} ->
-        why = Enum.find_value(sts, &statement_error(&1, path, load_path))
+              "rescue_clause" => %{"statements" => %{"body" => handler}}}} ->
+        # (Rails' deprecated Redis store has a `warn` before the `raise`)
+        last = Enum.drop_while(handler, &match?(%{"type" => "call_node", "name" => "warn", "receiver" => nil}, &1))
+        r = with [%{"type" => "call_node", "name" => "raise", "receiver" => nil} = r] <- last, do: r
+        why = is_map(r) and Enum.find_value(sts, &statement_error(&1, path, load_path))
 
         why && case r["arguments"] do
           %{"arguments" => [_, %{"type" => "string_node", "unescaped" => msg}]} -> msg
