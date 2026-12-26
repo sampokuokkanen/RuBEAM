@@ -1,0 +1,37 @@
+#<OpenStruct name="Ann", age=3>
+"Ann"
+3
+3
+nil
+#<OpenStruct name="Ann", age=4, city="Turku", zip=20100, tags=[]>
+{name: "Ann", age: 4, city: "Turku", zip: 20100, tags: []}
+{"name" => "Ann", "age" => 4, "city" => "Turku", "zip" => 20100, "tags" => []}
+true
+true
+false
+20100
+nil
+:none
+no field 'zip' in #<OpenStruct name="Ann", age=4, city="Turku", tags=[]>
+NoMethodError
+[[:name, "Ann"], [:age, 4], [:city, "Turku"], [:tags, []]]
+name=Ann age=4 city=Turku tags=[] 
+true
+false
+2
+"pdf"
+1
+true
+"x"
+7
+"t"
+2
+3
+4
+5
+"A B"
+#<Settings first="A", last="B">
+"C B"
+true
+1
+"changed"

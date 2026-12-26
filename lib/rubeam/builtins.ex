@@ -124,20 +124,21 @@ defmodule RuBEAM.Builtins do
   defp k("puts", args, _, env), do: (Enum.each(args, &puts_one(&1, env)); {:ok, nil})
   # (`uplevel:` and `category:` are options, not something to print)
   defp k("warn", args, _, env) do
-    {msgs, prefix} =
-      case List.last(args) do
-        {:hash, [_ | _] = o} ->
-          if Enum.all?(o, fn {k, _} -> k in [{:sym, "uplevel"}, {:sym, "category"}] end),
-            do: {Enum.drop(args, -1), if(List.keymember?(o, {:sym, "uplevel"}, 0), do: "warning: ", else: "")},
-            else: {args, ""}
+    {msgs, opts} =
+      with {:hash, [_ | _] = o} <- List.last(args),
+           true <- Enum.all?(o, fn {k, _} -> k in [{:sym, "uplevel"}, {:sym, "category"}] end),
+           do: {Enum.drop(args, -1), o},
+           else: (_ -> {args, []})
 
-        _ ->
-          {args, ""}
-      end
+    prefix = if List.keyfind(opts, {:sym, "uplevel"}, 0, {nil, nil}) |> elem(1), do: "warning: ", else: ""
+    category = List.keyfind(opts, {:sym, "category"}, 0, {nil, nil}) |> elem(1) |> warn_category()
 
-    Enum.each(msgs, &IO.puts(:stderr, prefix <> str(&1, env)))
+    if List.flatten(msgs) != [] and warns?(category, env),
+      do: warning(IO.iodata_to_binary([prefix | Enum.map(msgs, &warn_lines(&1, env))]), category, env)
+
     {:ok, nil}
   end
+
   defp k("print", args, _, env), do: (Enum.each(args, &IO.write(str(&1, env))); {:ok, nil})
 
   defp k(p, args, _, env) when p in ["p", "pp"] do
@@ -279,6 +280,40 @@ defmodule RuBEAM.Builtins do
     if RuBEAM.Loader.loaded?(name),
       do: {:ok, false},
       else: err("NotImplementedError", "require #{inspect(name)} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
+  end
+
+  @warnings ~w(deprecated experimental performance strict_unused_block)
+  defp warn_category(nil), do: nil
+  defp warn_category({:sym, c}) when c in @warnings, do: {:sym, c}
+  defp warn_category({:sym, c}), do: err("ArgumentError", "unknown category: #{c}")
+  defp warn_category(c) when is_binary(c), do: warn_category({:sym, c})
+  defp warn_category(c), do: err("TypeError", "no implicit conversion of #{Values.class_of(c)} into Symbol")
+
+  # (shims/rubeam/warning.rb is there when the program names Warning: else the
+  # categories are as Ruby starts, and nothing has replaced Warning.warn)
+  defp warns?(nil, _), do: true
+  defp warns?(c, env), do: if(warning_module?(env), do: I.call({:class, "Warning"}, "[]", [c], nil, nil, env), else: c == {:sym, "experimental"})
+
+  defp warning_module?(env), do: is_map_key(env.program.classes, "Warning")
+
+  defp warning(text, category, env) do
+    w = {:class, "Warning"}
+
+    cond do
+      not warning_module?(env) -> IO.write(:stderr, text)
+      # (`def Warning.warn(message)`, written before there were categories)
+      meth({:method, w, "warn"}, :arity, "arity", [], nil, env) == 1 -> I.call(w, "warn", [text], nil, nil, env)
+      true -> I.call(w, "warn", [text], [{{:sym, "category"}, category}], nil, env)
+    end
+  end
+
+  # as puts writes them
+  defp warn_lines(l, env) when is_list(l), do: Enum.map(l, &warn_lines(&1, env))
+  defp warn_lines(nil, _), do: "\n"
+
+  defp warn_lines(v, env) do
+    s = str(v, env)
+    if String.ends_with?(s, "\n"), do: s, else: [s, "\n"]
   end
 
   defp puts_one(v, env), do: puts_one(:stdio, v, env)
