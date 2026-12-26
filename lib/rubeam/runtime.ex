@@ -132,7 +132,7 @@ defmodule RuBEAM.Runtime do
   defp value_call({:class, _} = r, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
   defp value_call(r, name, args, kw, blk, env) do
     case core_dyn(env, r, name) do
-      nil -> Builtins.call(r, name, wk(args, kw), blk, env)
+      nil -> builtin_kw(r, name, args, kw, blk, env)
       e -> call_dyn(env, r, e, args, kw, blk)
     end
   end
@@ -288,7 +288,7 @@ defmodule RuBEAM.Runtime do
     case RuBEAM.CoreChanged.Mains.changed?(env.program.main) and core_dyn_send(env, r, name, args) do
       {e, dargs} -> {call_dyn(env, r, e, dargs, kw, blk), r, outs(pos, args)}
       _ when mut? -> builtin_mcall(env, r, ma, name, args, kw, blk, outs(pos, args))
-      _ -> {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
+      _ -> {builtin_kw(r, ma, name, args, kw, blk, env), r, outs(pos, args)}
     end
   end
 
@@ -296,6 +296,27 @@ defmodule RuBEAM.Runtime do
   @compile {:inline, wk: 2}
   defp wk(args, nil), do: args
   defp wk(args, kw), do: I.with_kw(args, kw)
+
+  # a builtin method takes keywords as a Hash after the others; the object's own
+  # method_missing, called for a name nothing has, as keywords
+  defp builtin_kw(r, ma, name, args, nil, blk, env), do: Builtins.call(r, ma, name, args, blk, env)
+
+  defp builtin_kw(r, ma, name, args, kw, blk, env) do
+    if mm = kw_missing(r, name, kw, env),
+      do: I.invoke_value(mm, r, [{:sym, name} | args], kw, blk, env),
+      else: Builtins.call(r, ma, name, wk(args, kw), blk, env)
+  end
+
+  def builtin_kw(r, name, args, nil, blk, env), do: Builtins.call(r, name, args, blk, env)
+
+  def builtin_kw(r, name, args, kw, blk, env) do
+    if mm = kw_missing(r, name, kw, env),
+      do: I.invoke_value(mm, r, [{:sym, name} | args], kw, blk, env),
+      else: Builtins.call(r, name, wk(args, kw), blk, env)
+  end
+
+  defp kw_missing(%Obj{} = r, name, [_ | _], env) when name != "method_missing", do: if(missing?(env, r, name), do: I.user_method(r, "method_missing", env.program, true))
+  defp kw_missing(_, _, _, _), do: nil
 
   # (the positions a call hands back: mostly the first few, as a list literal)
   defp outs([], _), do: []
@@ -371,7 +392,7 @@ defmodule RuBEAM.Runtime do
     case core_dyn_call(env, r, name, args) do
       nil ->
         case ext(env, r, name) do
-          nil -> Builtins.call(r, name, wk(args, kw), blk, env)
+          nil -> builtin_kw(r, name, args, kw, blk, env)
           {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
         end
 
@@ -395,7 +416,7 @@ defmodule RuBEAM.Runtime do
     case core_dyn_call(env, r, name, args) do
       nil ->
         case ext(env, r, name) do
-          nil -> Builtins.call(r, ma, name, wk(args, kw), blk, env)
+          nil -> builtin_kw(r, ma, name, args, kw, blk, env)
           {mod, f, _} -> apply(mod, f, [r, args, kw, blk])
         end
 
@@ -413,7 +434,7 @@ defmodule RuBEAM.Runtime do
 
   def call_plain(env, r, ma, name, args, kw, blk) do
     case core_dyn_call(env, r, name, args) do
-      nil -> Builtins.call(r, ma, name, wk(args, kw), blk, env)
+      nil -> builtin_kw(r, ma, name, args, kw, blk, env)
       {e, args} -> call_dyn(env, r, e, args, kw, blk)
     end
   end
@@ -575,7 +596,7 @@ defmodule RuBEAM.Runtime do
       {:mut, mod, f} -> apply(mod, f, [r, args, kw, blk])
       {:plain, mod, f} -> {apply(mod, f, [r, args, kw, blk]), r, outs(pos, args)}
       {:new, mod} -> {apply(mod, :__new__, [args, kw, blk]), r, outs(pos, args)}
-      :builtin -> {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs(pos, args)}
+      :builtin -> {builtin_kw(r, ma, name, args, kw, blk, env), r, outs(pos, args)}
       :none -> {I.no_user_method(r, name, args, kw, blk, env), r, outs(pos, args)}
       _ -> {call(env, r, name, args, kw, blk), r, outs(pos, args)}
     end
@@ -618,7 +639,7 @@ defmodule RuBEAM.Runtime do
   defp builtin_mcall(env, r, ma, name, args, kw, blk, outs) do
     case Builtins.mutate(r, ma, name, wk(args, kw), blk, env) do
       {ret, new} -> {ret, new, outs}
-      :none -> {Builtins.call(r, ma, name, wk(args, kw), blk, env), r, outs}
+      :none -> {builtin_kw(r, ma, name, args, kw, blk, env), r, outs}
     end
   end
 
@@ -773,7 +794,7 @@ defmodule RuBEAM.Runtime do
 
   # I.no_user_method of an object: its class's builtin, by the name's atom
   defp no_user_builtin(env, r, ma, name, args, kw, blk) when is_atom(ma) and ma != nil,
-    do: Builtins.call(r, ma, name, wk(args, kw), blk, env)
+    do: builtin_kw(r, ma, name, args, kw, blk, env)
 
   defp no_user_builtin(env, r, _ma, name, args, kw, blk), do: I.no_user_method(r, name, args, kw, blk, env)
   def static_rest_plain(env, r, ma, name, args, kw, blk), do: call_plain(env, r, ma, name, args, kw, blk)
@@ -928,7 +949,7 @@ defmodule RuBEAM.Runtime do
     end
   end
 
-  def obj_builtin(env, r, name, args, kw, blk), do: Builtins.call(r, name, wk(args, kw), blk, env)
+  def obj_builtin(env, r, name, args, kw, blk), do: builtin_kw(r, name, args, kw, blk, env)
 
   @doc """
   `super` (or an inherited method) into the builtin class of a value subclass
@@ -1410,15 +1431,20 @@ defmodule RuBEAM.Runtime do
   # a name the object doesn't have, for a method_missing that may change self
   # (`bag.color = "red"`): {value, new self}
   defp via_missing(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil and name != "method_missing" do
-    if is_map_key(m.__mut__(), "method_missing") and I.user_method(r, "method_missing", env.program, true) != nil and
-         not RuBEAM.MethodTables.object?(name) and not value_method?(r, name) and
-         not (RuBEAM.MethodTables.responds?("Enumerable", name) and RuBEAM.Values.is_a?(r, "Enumerable", env.program)) do
+    if is_map_key(m.__mut__(), "method_missing") and missing?(env, r, name) do
       {v, new, _} = apply(m, :rb_method_missing, [r, [{:sym, name} | args], kw, blk])
       {v, new}
     end
   end
 
   defp via_missing(_, _, _, _, _, _), do: nil
+
+  # is it for the object's own method_missing (no builtin method has the name)?
+  defp missing?(env, r, name) do
+    I.user_method(r, "method_missing", env.program, true) != nil and
+      not RuBEAM.MethodTables.object?(name) and not value_method?(r, name) and
+      not (RuBEAM.MethodTables.responds?("Enumerable", name) and RuBEAM.Values.is_a?(r, "Enumerable", env.program))
+  end
 
   # a Hash or Array subclass's instance (ActiveSupport::OrderedOptions) answers
   # its value's own methods; any other name reaches method_missing

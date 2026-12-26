@@ -1016,7 +1016,7 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
-  def no_user_method(recv, name, args, kw, blk, env), do: Builtins.call(recv, name, with_kw(args, kw), blk, env)
+  def no_user_method(recv, name, args, kw, blk, env), do: RuBEAM.Runtime.builtin_kw(recv, name, args, kw, blk, env)
 
   # whether c has a class-level method_missing follows from the class table
   # alone: kept (MethodCache.static), the chain walked only for the few that do.

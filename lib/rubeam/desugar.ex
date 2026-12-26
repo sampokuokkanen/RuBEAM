@@ -571,7 +571,7 @@ defmodule RuBEAM.Desugar do
   # `response`. With values, later reads of `response` become
   # `[status, headers, body]` and `response[i] = x` assigns the i-th local.
   def run(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
-    do: %{n | "body" => body |> Enum.flat_map(&splice_sclass/1) |> Enum.map(&run/1) |> alias_destructured()}
+    do: %{n | "body" => body |> Enum.flat_map(&splice_sclass/1) |> RuBEAM.Ruby2Keywords.statements() |> Enum.map(&run/1) |> alias_destructured()}
 
   # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;
   # attr_accessor :name; end }`): `def self.…` methods
