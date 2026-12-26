@@ -91,7 +91,9 @@ defmodule RuBEAM.Cache do
 
   defp toolchain do
     _ = Application.load(:compiler)
-    {System.build_info(), :erlang.system_info(:system_version), Application.spec(:compiler, :vsn), System.get_env("ERL_COMPILER_OPTIONS")}
+    # (not system_version: it names the number of cores, and a program compiled on
+    # one machine, for an image say, was compiled again on a smaller one)
+    {System.build_info(), :erlang.system_info(:otp_release), :erlang.system_info(:version), Application.spec(:compiler, :vsn), System.get_env("ERL_COMPILER_OPTIONS")}
   end
 
   defp modules do
