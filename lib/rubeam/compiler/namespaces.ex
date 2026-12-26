@@ -737,7 +737,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         # (what the module itself is_a?)
         extends =
           if(c["__extend_self"], do: [c["name"] | mod_includes], else: []) ++
-            for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table), x <- trans.(trans, full, []), do: x
+            for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table) || builtin_mixin(path_name(m)), x <- trans.(trans, full, []), do: x
 
         Map.merge(%{c | "body" => %{b | "body" => body ++ added}}, %{"__includes" => mod_includes, "__extends" => Enum.uniq(extends)})
 
@@ -818,7 +818,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
         extended =
           (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} = ext <- body,
-               m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table), do: full) ++
+               m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table) || builtin_mixin(path_name(m)), do: full) ++
             # (extending an object runs `extended`, not `included`)
             if(c["__hidden"], do: [], else: Enum.flat_map(included, &Map.get(hooks, &1, [])))
 

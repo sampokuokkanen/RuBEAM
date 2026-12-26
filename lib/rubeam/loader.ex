@@ -814,7 +814,7 @@ defmodule RuBEAM.Loader do
           {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{i, c, p}]}
 
         _ ->
-          {stripped, found} = strip_autoloads(st, [])
+          {stripped, found} = st |> engine_helpers() |> strip_autoloads([])
           {stripped, acc ++ for({c, p} <- Enum.reverse(found) ++ engine_files(st), do: {i, c, p})}
       end
     end)
@@ -841,6 +841,50 @@ defmodule RuBEAM.Loader do
     do: Enum.flat_map(stmts, &engine_files/1)
 
   defp engine_files(_), do: []
+
+  # `helper Turbo::Engine.helpers` in an engine's class: Rails makes a module of all
+  # those in the engine's app/helpers, found by their files' names. Named here.
+  defp engine_helpers(%{"type" => "class_node", "superclass" => %{}} = n) do
+    case app_dirs(n) do
+      {:engine, dirs, _} ->
+        rels = for {dir, rel} <- dir_files(Enum.filter(dirs, &(Path.basename(elem(&1, 0)) == "helpers"))), String.ends_with?(rel, "_helper"), do: rel
+        name = n["constant_path"] |> RuBEAM.Compiler.Namespaces.path_name() |> String.split("::") |> List.last()
+        named_helpers(n, name, rels)
+
+      _ ->
+        n
+    end
+  end
+
+  defp engine_helpers(%{"type" => t, "body" => %{"body" => stmts} = b} = n) when t in ["module_node", "class_node"] and is_list(stmts),
+    do: %{n | "body" => %{b | "body" => Enum.map(stmts, &engine_helpers/1)}}
+
+  defp engine_helpers(n), do: n
+
+  defp named_helpers(%{"type" => "call_node", "receiver" => nil, "name" => "helper", "arguments" => %{"arguments" => args} = as} = c, engine, rels) do
+    args =
+      Enum.flat_map(args, fn
+        %{"type" => "call_node", "name" => "helpers", "arguments" => nil, "receiver" => r} = a ->
+          if List.last(String.split(RuBEAM.Compiler.Namespaces.path_name(r) || "", "::")) == engine, do: Enum.map(rels, &helper_const(&1, a["line"])), else: [a]
+
+        a ->
+          [a]
+      end)
+
+    %{c | "arguments" => %{as | "arguments" => args}}
+  end
+
+  defp named_helpers(%{} = n, engine, rels), do: Map.new(n, fn {k, v} -> {k, named_helpers(v, engine, rels)} end)
+  defp named_helpers(l, engine, rels) when is_list(l), do: Enum.map(l, &named_helpers(&1, engine, rels))
+  defp named_helpers(x, _, _), do: x
+
+  defp helper_const(rel, l) do
+    [first | rest] = rel |> String.split("/") |> Enum.map(&camelize(&1, %{}))
+
+    Enum.reduce(rest, %{"type" => "constant_read_node", "name" => first, "line" => l}, fn name, outer ->
+      %{"type" => "constant_path_node", "parent" => outer, "name" => name, "line" => l}
+    end)
+  end
 
   # {:engine | :application | nil, [{dir, folders in it that aren't autoloaded}], acronyms}
   defp app_dirs(n) do

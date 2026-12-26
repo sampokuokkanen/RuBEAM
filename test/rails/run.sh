@@ -43,6 +43,7 @@ run_one() {
     aj_*) I="$AR -I $V/activejob/lib" ;;
     cable_*) I="$AP -I $V/actioncable/lib" ;;
     active_storage*|action_text*) I="-I $V/activestorage/app/models -I $V/activestorage/app/jobs -I $V/activerecord/lib -I $V/activejob/lib -I $V/activestorage/lib -I $V/actiontext/lib $AP" ;;
+    railtie_engine_helpers) I="-I test/rails/helpers_engine/lib $AP -I $V/railties/lib" ;;
     railtie_*) I="$AP -I $V/railties/lib" ;;
     gem_views) I="-I test/rails/gem_views_gem/lib $AP" ;;
     *) I=$AP ;;

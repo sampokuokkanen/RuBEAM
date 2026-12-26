@@ -1,4 +1,5 @@
-# Gem::Version for RuBEAM: libraries compare versions with it as they load.
+# Gem::Version for RuBEAM: libraries compare versions with it as they load, and
+# Gem::Specification: the gems of the program's Gemfile.lock.
 module Gem
   # no gem directories: programs are compiled from their load path
   def self.path = []
@@ -47,6 +48,30 @@ module Gem
       end
       0
     end
+  end
+
+  class LoadError < ::LoadError; end
+  class MissingSpecError < LoadError; end
+
+  # a gem's name and version (its files are the compiler's)
+  class Specification
+    extend Enumerable
+    attr_reader :name, :version
+
+    def self.each(&block) = __native__(:Gemfile, :locked).map { |name, version| new(name, version) }.each(&block)
+    def self.find_all_by_name(name) = select { |spec| spec.name == name }
+
+    def self.find_by_name(name, *requirements)
+      raise NotImplementedError, "Gem::Specification.find_by_name with a requirement isn't supported by RuBEAM: compare the spec's version" unless requirements.empty?
+      find_all_by_name(name).first || raise(MissingSpecError, "Could not find '#{name}' in the Gemfile.lock")
+    end
+
+    def initialize(name, version)
+      @name = name
+      @version = Version.new(version)
+    end
+
+    def full_name = "#{@name}-#{@version}"
   end
 
   # `extend Gem::Deprecate; deprecate :old, "new", 2026, 1`: the warning that a

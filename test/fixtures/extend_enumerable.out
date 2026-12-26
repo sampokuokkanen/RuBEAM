@@ -1,0 +1,18 @@
+["RED", "BLUE"]
+["red", "blue"]
+true
+"red"
+["blue", "red"]
+2
+true
+true
+[["red", 0], ["blue", 1]]
+"blue"
+["red"]
+[1, 2, 3]
+6
+6
+[6, 2, 4]
+undefined method 'no_such' for class Colors
+false
+false

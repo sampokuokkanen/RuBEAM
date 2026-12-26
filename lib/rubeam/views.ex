@@ -176,6 +176,11 @@ defmodule RuBEAM.Views do
     scan(n["body"], full, acc)
   end
 
+  # `ActiveSupport.on_load(:action_controller_base) { helper Turbo::DriveHelper }`: a library's too
+  defp scan(%{"type" => "call_node", "name" => "on_load", "arguments" => %{"arguments" => [%{"unescaped" => "action_controller" <> _} | _]},
+              "block" => %{"body" => %{"body" => stmts}}}, _path, acc),
+       do: Enum.reduce(stmts, acc, &helper_call/2)
+
   defp scan(%{} = n, path, acc), do: Enum.reduce(Map.values(n), acc, &scan(&1, path, &2))
   defp scan(l, path, acc) when is_list(l), do: Enum.reduce(l, acc, &scan(&1, path, &2))
   defp scan(_, _, acc), do: acc

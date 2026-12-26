@@ -1868,7 +1868,8 @@ defmodule RuBEAM.Builtins do
     name = const_str(m)
     # (a top-level method is a private one of every object)
     I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
-      if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name))
+      if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name)) or
+      class_enumerable?(c, name, env)
   end
 
   defp klass("Dir", n__m, n, [p | _], blk, env) when n__m in [:foreach, :each_child] do
@@ -1952,7 +1953,18 @@ defmodule RuBEAM.Builtins do
   defp klass("Math", _f__m, f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
 
   defp klass("Integer", :sqrt, _, [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
-  defp klass(c, n__m, n, a, b, env), do: generic({:class, c}, n__m, n, a, b, env)
+
+  # `extend Enumerable`: as in an object, on what the class's own `each` yields
+  defp klass(c, n__m, n, a, b, env) do
+    if n__m != :each and class_enumerable?(c, n, env),
+      do: arr(enum_items({:class, c}, env), n__m, n, a, b, env),
+      else: generic({:class, c}, n__m, n, a, b, env)
+  end
+
+  defp class_enumerable?(c, n, env) do
+    RuBEAM.MethodTables.responds?("Enumerable", n) and Values.is_a?({:class, c}, "Enumerable", env.program) and
+      I.user_method({:class, c}, "each", env.program, false) != nil
+  end
 
   defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity], do: x
   defp math_float(nil, _env), do: err("TypeError", "can't convert nil into Float")

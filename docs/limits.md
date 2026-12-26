@@ -70,6 +70,11 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `Warning`: the categories work, and a program can replace `Warning.warn` (in a reopening, not with
   `def Warning.warn` at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't
   reported. The categories are the process's: set them while the program starts, not in a request.
+- Sentry's Ruby SDK doesn't start: it adds its modules to other libraries' classes at run time.
+- A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`:
+  `include?`, `is_a?` and `===` say false (to be fixed).
+- `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
+  fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).
   UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
   closing stays open until it ends: no garbage collector closes it.

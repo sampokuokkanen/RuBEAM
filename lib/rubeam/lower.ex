@@ -90,7 +90,9 @@ defmodule RuBEAM.Lower do
       |> Enum.with_index()
       |> Enum.map_reduce([], fn {st, i}, moved ->
         {st, found} = take_hooks(st, [], sites)
+        {defined, found} = Enum.split_with(found, &(elem(&1, 0) == :defined))
         new = for {hook, reopen} <- found, {c, at} <- Enum.uniq(sites[hook]), node = reopen.(c), uniq: true, do: {max(i, at), node}
+        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ new
         {st, moved ++ new}
       end)
 
@@ -125,7 +127,7 @@ defmodule RuBEAM.Lower do
 
   defp hook_sites(_, _, _), do: []
 
-  # {the statement without the hooks that declare, [{hook, fn class -> reopening}]}
+  # {the statement without the hooks that declare, [{hook, fn class -> reopening} | {:defined, class or module}]}
   defp take_hooks(%{"type" => "call_node", "name" => "on_load", "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body}},
                     "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => hook}]}} = n, path, sites) do
     if is_map_key(sites, hook) and Enum.any?(body, &declares?/1) do
@@ -179,6 +181,10 @@ defmodule RuBEAM.Lower do
             not is_map_key(sites, hook_name(st)) -> {%{"type" => "nil_node", "line" => st["line"]}, acc}
             true -> (fn {st, f} -> {st, acc ++ f} end).(take_hooks(st, path, sites))
           end
+
+        # `module ::ActionController; … end` (jbuilder's): the same outside the block
+        %{"type" => t, "constant_path" => %{"type" => "constant_path_node", "parent" => nil}} = st, acc when t in ["class_node", "module_node"] ->
+          {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{:defined, st}]}
 
         st, acc ->
           {st, acc}

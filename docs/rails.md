@@ -68,6 +68,9 @@ route. It boots through railties' initializers. What railties needs that a scrip
 - **Run-time `include`, `extend` and `attr_accessor`** of a class are no-ops when it already has what
   they'd add, declared in its body (a patch, for a library: `ActionController::Base` gets the routes'
   helper modules that way, `Application::Reloader` its `routes_reloader`); otherwise they raise.
+- **An engine's helpers** (`helper Turbo::Engine.helpers`): the modules of its `app/helpers` are named when
+  compiling, and every view has them. `module ::X … end` in an initializer is defined before it runs
+  (`test/rails/railtie_engine_helpers.rb`).
 - **Load hooks** (`ActiveSupport.on_load(:action_dispatch_request) { include … }`) that declare
   something are reopenings of the class that runs them, placed after its definition (`Lower`).
   Cookies, flash and the permissions policy reach `ActionDispatch::Request` so.
@@ -159,6 +162,8 @@ Stdlib pieces that are C in CRuby are shims: `date` (a Julian Day Number; civil 
 anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's emitter layout),
 `json`, `digest`, `openssl` (digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`), `securerandom`,
 `socket` ([below](#sockets-and-redis)), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, `coax` (its configuration: Action Cable needs no other server here), `resque/pool` (it forks: starting a pool raises), `concurrent-ruby`'s `Map`/atomics.
+`erb` (a template becomes Ruby, compiled as a method when it's first run and kept in the cache for the next
+boot: `config/database.yml` and other settings with `<%= … %>`, `test/fixtures/erb_templates.rb`).
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
 `class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks

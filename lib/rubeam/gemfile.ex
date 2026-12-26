@@ -119,6 +119,16 @@ defmodule RuBEAM.Gemfile do
     end
   end
 
+  @doc "[[name, version]] of the lock's gems, for Gem::Specification; none without a lock"
+  def locked do
+    if p = lock_path() do
+      # (nokogiri 1.18.0-arm64-darwin: the platform isn't the version)
+      cached(:locked, fn -> for {name, version, _} <- p |> File.read!() |> parse(), uniq: true, do: [name, version |> String.split("-") |> hd()] end)
+    else
+      []
+    end
+  end
+
   @doc "why a file wasn't found, given the installed copy a program without a lock would take"
   def why(file, installed, gem_dirs) do
     with [_ | _] = libs <- libs(gem_dirs) do
