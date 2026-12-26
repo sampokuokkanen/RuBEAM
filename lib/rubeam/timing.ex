@@ -106,19 +106,38 @@ defmodule RuBEAM.Timing do
               under?(st, only),
               # (a thread waiting for another: the time is the other's)
               not match?([{RuBEAM.Native.Thread, :outcome, _} | _], st),
-              do: st
+              do: {p, st}
 
         if found != [] and Process.get(:traced) == nil do
-          cond do
-            System.get_env("RUBEAM_PROFILE_SITES") -> count_sites()
-            System.get_env("RUBEAM_PROFILE_CALLERS") -> count_callers()
-            System.get_env("RUBEAM_PROFILE_CALLS") -> count_calls()
-            true -> trace(pid)
+          # Setting a trace pattern on every module takes seconds, and a short
+          # run would be over before counting began: the processes found wait
+          # until it's set, so the count starts at the first sample
+          ps = for {p, _} <- found, suspend(p), do: p
+          t0 = System.monotonic_time(:millisecond)
+
+          try do
+            cond do
+              System.get_env("RUBEAM_PROFILE_SITES") -> count_sites()
+              System.get_env("RUBEAM_PROFILE_CALLERS") -> count_callers()
+              System.get_env("RUBEAM_PROFILE_CALLS") -> count_calls()
+              true -> trace(pid)
+            end
+          after
+            for p <- ps, do: :erlang.resume_process(p)
           end
+
+          IO.puts(:stderr, "[profile] counting from the first sample (#{System.monotonic_time(:millisecond) - t0} ms to set up, the run paused meanwhile)")
         end
 
-        sample(pid, found ++ acc)
+        sample(pid, Enum.map(found, &elem(&1, 1)) ++ acc)
     end
+  end
+
+  # (a process may have ended since it was sampled)
+  defp suspend(p) do
+    :erlang.suspend_process(p)
+  catch
+    _, _ -> false
   end
 
   # RUBEAM_PROFILE_CALLS=1: every call from the first sample of interest on,

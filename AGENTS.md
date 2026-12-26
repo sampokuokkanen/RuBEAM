@@ -70,10 +70,10 @@ each edit. Build before the last run of the tests all the same: the build is wha
 | `RUBEAM_DEBUG_SCHEMA=1` | the schema cache read and the attribute readers compiled from it (`RuBEAM.SchemaReaders`), as Ruby source |
 | `RUBEAM_TIME=1` | time per compilation phase |
 | `RUBEAM_PROFILE=<fn>` | samples the processes running a function whose name contains `<fn>` (`prb_index`, `rs_find`) |
-| `RUBEAM_PROFILE_CALLS=1` | with `RUBEAM_PROFILE`: every call from the first sample on, counted and timed (each function's own time, untraced callees included), with totals by layer |
+| `RUBEAM_PROFILE_CALLS=1` | with `RUBEAM_PROFILE`: every call from the first sample on, counted and timed (each function's own time, untraced callees included), with totals by layer. Setting the trace takes seconds; the processes sampled wait meanwhile, so a short run is counted whole, but other processes (the next requests of a server) aren't paused |
 | `RUBEAM_PROFILE_OVERHEAD_NS=<ns>` | with `RUBEAM_PROFILE_CALLS`: takes what tracing adds to each call off each function's time. Calibrate so the total matches the untraced time ((traced − untraced) / calls; about 76 ns on an M-series laptop, OTP 29) |
 | `RUBEAM_PROFILE_CALLERS=<runs>` | with `RUBEAM_PROFILE`: every call into the runtime, exactly counted, by callee, by caller and by pair, per run |
-| `RUBEAM_PROFILE_RUBY=1` | with `RUBEAM_PROFILE_CALLERS`: compiled Ruby functions counted too (how many runtime calls each Ruby call costs). Setting the trace takes seconds: run thousands of requests and normalize by a function called once per request |
+| `RUBEAM_PROFILE_RUBY=1` | with `RUBEAM_PROFILE_CALLERS`: compiled Ruby functions counted too (how many runtime calls each Ruby call costs). Normalize by a function called once per request |
 | `RUBEAM_PROFILE_SITES=<n>` | with `RUBEAM_PROFILE`: each dispatch through the runtime from compiled code (`obj_value_mcall`, `call`, `core_call`, …), by calling function, method name and receiver class; prints the n busiest sites and how many dispatches saw one class only |
 | `RUBEAM_PROFILE_DUMP=f.bin` | with `RUBEAM_PROFILE_CALLERS`, `_CALLS` or `_SITES`: the full counts (and times) as a binary term, for your own sums. Call times minus ~100 ns a traced call (calibrate against the untraced time) estimate each function's own cost |
 | `RUBEAM_REDUCTIONS=<n>` | the reductions (BEAM work) of each thread, averaged over the last n: compares two builds on a busy machine, where timing can't |
