@@ -158,7 +158,7 @@ Stdlib pieces that are C in CRuby are shims: `date` (a Julian Day Number; civil 
 (a YAML 1.1 subset in Ruby: block and flow collections, Psych's scalar resolution, block scalars,
 anchors/aliases/`<<` merges, `permitted_classes`/`aliases:` checks, and Psych's emitter layout),
 `json`, `digest`, `openssl` (digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`), `securerandom`,
-`socket` (constants only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, `coax` (its configuration: Action Cable needs no other server here), `concurrent-ruby`'s `Map`/atomics.
+`socket` (constants only), `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, `coax` (its configuration: Action Cable needs no other server here), `resque/pool` (it forks: starting a pool raises), `concurrent-ruby`'s `Map`/atomics.
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
 `class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks
