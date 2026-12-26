@@ -866,6 +866,9 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
   `/posts` 505–515 → 487–494 µs, `/posts/3` 423–434 → 413–418 µs (`phases.rb`, best of
   8×1000, four alternated rounds, load average 4–11). What's left of a lookup is the snapshot's
   map itself: about 80 ns even with atom keys, so fewer lookups is what would save more.
+  The snapshot also carries the version's counters, so a lookup it answers reads one persistent
+  term instead of two (90–98 → 72–80 ns a lookup in a fresh process, a loop of 40 keys, load
+  average 4.8; ~120 lookups on `/posts`, about 2 µs).
 
 - **`blank?`/`present?` lowered** for core values. A Relation's `blank?` loads its records, so the
   name mutates and every `x.blank?` went through the protocol: 4% fewer reductions and 2–3% less
