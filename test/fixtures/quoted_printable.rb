@@ -11,3 +11,12 @@ control = "\x00-\x1f\x7f-\xff".dup.force_encoding(Encoding::BINARY)
 unsafe = /[#{Regexp.quote "()<>[]:;@\\,.\""}#{control}]/n
 p unsafe.match?("Bob"), unsafe.match?("a@b"), unsafe.match?("a\x01"), unsafe.match?("å日".b)
 p "a,b" =~ unsafe, "日".b.gsub(unsafe) { |c| "%02X" % c.ord }
+
+# without /n it's a pattern in another encoding, which UTF-8 text can't be matched with
+other = Regexp.new("れ".encode("euc-jp"))
+begin
+  "あれ".gsub(other) { "x" }
+rescue Encoding::CompatibilityError => e
+  p e.class
+end
+p "abc".match?(other)

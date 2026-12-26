@@ -28,3 +28,5 @@ true
 true
 1
 "E697A5"
+Encoding::CompatibilityError
+false

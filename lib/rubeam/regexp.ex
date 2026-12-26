@@ -36,7 +36,10 @@ defmodule RuBEAM.Regexp do
     case :persistent_term.get(key, nil) do
       nil ->
         rx = do_compile(src, flags)
-        entry = {rx.re_pattern, Regex.names(rx), rx, literal(src, flags) || (String.valid?(src) && prog(src, flags)) || nil}
+        # (bytes that aren't UTF-8, without /n: a pattern in another encoding)
+        foreign? = not String.valid?(src) and not String.contains?(flags, "n")
+        pat = if foreign?, do: {:foreign, rx.re_pattern}, else: rx.re_pattern
+        entry = {pat, Regex.names(rx), rx, if(String.valid?(src), do: literal(src, flags) || prog(src, flags))}
         if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
         :persistent_term.put(key, entry)
         entry
@@ -136,6 +139,11 @@ defmodule RuBEAM.Regexp do
   rescue
     e in ArgumentError ->
       cond do
+        match?({:foreign, _}, pat) ->
+          if String.valid?(str) and String.match?(str, ~r/[^\x00-\x7f]/),
+            do: RubyError.raise!("Encoding::CompatibilityError", "incompatible encoding regexp match (BINARY (ASCII-8BIT) regexp with UTF-8 string)"),
+            else: :re.run(str, elem(pat, 1), opts)
+
         String.valid?(str) -> reraise(e, __STACKTRACE__)
         :persistent_term.get({:rubeam_re_utf8, pat}, false) -> RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
         true -> binary_run(str, pat, opts)
