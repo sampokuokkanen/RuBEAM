@@ -36,22 +36,28 @@ defmodule RuBEAM.MethodCache do
 
   @doc "the method `find` finds, for this program, kind of receiver, class and name"
   def method(program, key, name, find) do
-    {t, c} = state()
-    v = :counters.get(c, 1)
     k = {program.main, key}
 
     # (the published snapshot first: it's read without copying, and in a
     # request's new process the process's own copy nearly always misses, a
-    # second hash of the key for nothing)
+    # second hash of the key for nothing. It holds the counters too, so a hit
+    # reads one persistent term, not two)
     case :persistent_term.get(@snap, nil) do
-      {^v, %{^k => found}} ->
-        resolve(found, program, name, find)
+      {c, v, %{^k => found}} ->
+        if :counters.get(c, 1) == v, do: resolve(found, program, name, find), else: unpublished(k, program, name, find)
 
       _ ->
-        case PD.get(k) do
-          {^v, found} -> found
-          _ -> shared(t, k, v, program, name, find)
-        end
+        unpublished(k, program, name, find)
+    end
+  end
+
+  defp unpublished(k, program, name, find) do
+    {t, c} = state()
+    v = :counters.get(c, 1)
+
+    case PD.get(k) do
+      {^v, found} -> found
+      _ -> shared(t, k, v, program, name, find)
     end
   end
 
@@ -113,7 +119,7 @@ defmodule RuBEAM.MethodCache do
 
     # (published with the rest, whatever the version: read without copying)
     case :persistent_term.get(@snap, nil) do
-      {_, %{^k => found}} ->
+      {_, _, %{^k => found}} ->
         found
 
       _ ->
@@ -149,7 +155,7 @@ defmodule RuBEAM.MethodCache do
           v = :counters.get(c, 1)
           # (and static's rows, at version 0, which no definition makes wrong)
           rows = :ets.select(t, [{{:"$1", v, :"$2"}, [], [{{:"$1", :"$2"}}]}, {{:"$1", 0, :"$2"}, [], [{{:"$1", :"$2"}}]}])
-          :persistent_term.put(@snap, {v, Map.new(rows)})
+          :persistent_term.put(@snap, {c, v, Map.new(rows)})
         end
 
         publisher(t, c)
