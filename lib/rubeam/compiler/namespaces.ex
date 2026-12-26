@@ -686,11 +686,13 @@ defmodule RuBEAM.Compiler.Namespaces do
 
         added = for d <- ext_defs, not MapSet.member?(own_s, d["name"]), do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
 
-        # (its own `def self.eager_load!` calling super into Other's)
-        ext_names = MapSet.new(ext_defs, & &1["name"])
+        # (its own `def self.eager_load!` calling super into Other's, or, under
+        # `extend self`, into the module's own instance method)
+        supers = ext_defs ++ if(c["__extend_self"], do: for(%{"type" => "def_node"} = d <- Map.get(table, c["name"], []), do: d), else: [])
+        ext_names = MapSet.new(supers, & &1["name"])
         {own_super, body} = Enum.split_with(body, &(&1["type"] == "def_node" and MapSet.member?(ext_names, &1["name"]) and calls_super?(&1["body"])))
         super_names = MapSet.new(own_super, & &1["name"])
-        body = body ++ (ext_defs |> Enum.filter(&MapSet.member?(super_names, &1["name"])) |> singleton_supers(own_super))
+        body = body ++ (supers |> Enum.filter(&MapSet.member?(super_names, &1["name"])) |> singleton_supers(own_super))
 
         # `extend self`: its own methods come before those of the modules it extends
         selves =

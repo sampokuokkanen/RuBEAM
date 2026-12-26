@@ -216,10 +216,10 @@ defmodule RuBEAM.Native.Server do
 
   # The heap a request's process starts with, in words. A /posts request grows
   # its heap to about 1 MB from 20,000 words, and each request running holds its
-  # own: 256 at once peaked at 506-569 MB, 11,167-11,919 requests/s. From 2,000,
-  # it collects more as it goes: 377-397 MB, 9,248-10,202 (load average 14-18).
+  # own: 256 at once peaked at 413-425 MB, and at 312-323 from 50,000, for as many
+  # requests/s (docs/performance.md). From 2,000 it collects more as it goes.
   # RUBEAM_REQUEST_HEAP chooses, for an app short of memory.
-  @request_heap 20_000
+  @request_heap 50_000
 
   defp request_heap do
     case System.get_env("RUBEAM_REQUEST_HEAP") do

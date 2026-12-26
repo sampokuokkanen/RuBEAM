@@ -19,3 +19,37 @@ module ActionView
     include RuBEAM::Holder
   end
 end
+
+# Rails tells an ArgumentError of the template's call (a local it doesn't declare, or
+# one it needs) from one raised further in by the error's backtrace, which has no
+# Ruby frames here: the call failed if the locals don't fit the parameters. (Rails
+# also takes one raised by the template's own code for the call's, and adds "for
+# <template>" to its message; here it's left as it was raised.)
+module ActionView
+  class Base
+    def _run(method, template, locals, buffer, add_to_stack: true, has_strict_locals: false, &block)
+      _old_output_buffer, _old_virtual_path, _old_template = @output_buffer, @virtual_path, @current_template
+      @current_template = template if add_to_stack
+      @output_buffer = buffer
+
+      if has_strict_locals
+        begin
+          public_send(method, locals, buffer, **locals, &block)
+        rescue ArgumentError => argument_error
+          parameters = self.class.instance_method(method).parameters
+          needed = parameters.filter_map { |kind, name| name if kind == :keyreq }
+          declared = needed + parameters.filter_map { |kind, name| name if kind == :key }
+          any = parameters.any? { |kind, _| kind == :keyrest }
+          if (needed - locals.keys).any? || (!any && (locals.keys - declared).any?)
+            raise ActionView::StrictLocalsError.new(argument_error, @current_template)
+          end
+          raise
+        end
+      else
+        public_send(method, locals, buffer, &block)
+      end
+    ensure
+      @output_buffer, @virtual_path, @current_template = _old_output_buffer, _old_virtual_path, _old_template
+    end
+  end
+end

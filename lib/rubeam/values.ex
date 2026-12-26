@@ -506,7 +506,14 @@ defmodule RuBEAM.Values do
 
   def to_list({:range, a, b, ex}) when is_integer(a) and is_integer(b) do
     last = if ex, do: b - 1, else: b
-    if last < a, do: [], else: Enum.to_list(a..last//1)
+
+    cond do
+      last < a -> []
+      # (1.6 GB: more would take the machine's memory, and a constant of 2**64
+      # numbers did, without a word)
+      last - a >= 100_000_000 -> RuBEAM.RubyError.raise!("NotImplementedError", "a list of the #{last - a + 1} numbers in #{a}..#{last} is too big: go through it with each, find, take or step")
+      true -> Enum.to_list(a..last//1)
+    end
   end
 
   def to_list({:range, a, b, ex}) when is_binary(a) and is_binary(b), do: RuBEAM.Str.upto(a, b, ex)

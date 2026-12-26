@@ -25,7 +25,7 @@ defmodule RuBEAM.Loader do
   @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "copy_stream" => "io/copy_stream", "lazy" => "lazy", "to_set" => "set",
-              "ObjectSpace" => "rubeam/object_space", "Marshal" => "rubeam/marshal",
+              "ObjectSpace" => "rubeam/object_space", "Warning" => "rubeam/warning", "Marshal" => "rubeam/marshal",
               "caller_locations" => "rubeam/backtrace", "caller" => "rubeam/backtrace"}
 
   def expand(ast, file, load_path \\ []) do
@@ -235,7 +235,7 @@ defmodule RuBEAM.Loader do
                   # end with the helpers: here, required from template.rb, that reopening
                   # would load Base, whose :action_view hooks need LookupContext, which
                   # may be the file being loaded)
-                  [base | table] = RuBEAM.Views.stmts(Process.get(:rubeam_views, []))
+                  [base | table] = RuBEAM.Views.stmts(Process.get(:rubeam_views, []), RuBEAM.Views.gem_dirs(load_path))
                   Process.put(:rubeam_views_base, base)
                   expand_stmts(table, file, load_path, MapSet.put(seen, "rubeam/views")))
 

@@ -1649,6 +1649,7 @@ defmodule RuBEAM.Lower do
         |> RuBEAM.Parser.parse_string!("(class_eval)")
         |> Map.fetch!("statements")
         |> Map.fetch!("body")
+        |> RuBEAM.Ruby2Keywords.statements()
         |> reline(c["line"])
         |> Enum.flat_map(&body_stmt(&1, owner))
 

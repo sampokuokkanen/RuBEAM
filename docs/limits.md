@@ -55,6 +55,16 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP needs client
   sockets (below). A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
 - bcrypt (`has_secure_password`): the gem loads, and hashing or checking a password raises NotImplementedError.
+- A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
+  (`bag.color = "red"`): `bag.add(1)`, a name no class defines, isn't seen as a change. Define the method.
+- A `ruby2_keywords` method that changes `args` (`args.pop`, `args = …`) passes the keywords on as a Hash.
+- A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError.
+  `each`, `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
+- An `OpenStruct` field named as a method every object has (`method`, `class`, `then`) raises
+  NotImplementedError: name it otherwise, or use a Hash.
+- `Warning`: the categories work, and a program can replace `Warning.warn` (in a reopening, not with
+  `def Warning.warn` at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't
+  reported. The categories are the process's: set them while the program starts, not in a request.
 - Ruby code has no client sockets, so no Redis client. `require "io/wait"` and `"fcntl"` load; the methods aren't there.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A model's first query reads its table's structure from SQLite three times, where CRuby does twice.

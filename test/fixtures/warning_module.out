@@ -1,0 +1,18 @@
+true
+false
+[:deprecated, :experimental, :performance, :strict_unused_block]
+Module
+true
+[ArgumentError, "unknown category: nope"]
+[ArgumentError, "unknown category: nope"]
+[TypeError, "wrong argument type String (expected Symbol)"]
+[ArgumentError, "unknown category: nope"]
+1
+[nil] seen
+[nil] one
+two
+
+3
+[:experimental] shown
+[:experimental] a string
+nil

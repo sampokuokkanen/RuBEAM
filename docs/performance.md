@@ -125,6 +125,21 @@ memory goes back to the system, the difference is small: `/posts` with 128 clien
 
 (Before, with 256 clients: 506-569 MB from 20,000 and 377-397 from 2,000, for 11,167-11,919 and
 9,248-10,202 requests/s.)
+**`RUBEAM_REQUEST_HEAP=<words>`** sets the heap a request's process starts with (50,000 words, 400 KB,
+unless set). A request's process grows to what the request needs, and each request running at the time
+holds its own, so the server's peak grows with how many run at once. `/posts`, 4 s a load, four rounds in
+swapped order, OTP 29 (load average 3-10):
+
+| words | clients | peak, MB | after, MB | requests/s |
+|---:|---:|---:|---:|---:|
+| 20,000 (before) | 32 | 312-325 | 296-299 | 7,814-7,959 |
+| 50,000 | 32 | 294-300 | 251-256 | 8,200-8,270 |
+| 20,000 (before) | 256 | 413-425 | 383-408 | 9,997-10,290 |
+| 50,000 | 256 | 312-323 | 266-277 | 9,962-10,347 |
+
+100,000 is no better: 273-276 MB after the load. A bare response costs the same with 32 clients, and up
+to 2% of its requests/s with 256 (77,461-79,549 against 79,941-81,011). In an earlier measurement 2,000
+words took less memory than 20,000 and gave 10-15% fewer requests/s.
 
 **The program's table, compressed where it is rarely read.** A compiled program's table of
 classes (`Env__.__env__()`, a literal loaded with the program) was 9.6 MB for the bench app. Two
@@ -232,7 +247,11 @@ the app has its own `beat` or `transmit`: then each process wakes for it. A serv
 the connection, its channels. Three things made it 37 KB and more:
 
 - A process woken by an event grew its heap, and kept it until it hibernated a second later. It
-  now does after 100 ms.
+  now does after 100 ms. Its CPU cost doesn't show in requests: with each connection pausing
+  200 ms between requests (so that 100 ms hibernates each time and 500 ms or 1 s never does),
+  100 ms, 500 ms, 1 s and never took 1,238-1,336 µs of CPU a request at best, each within the
+  others' noise (four alternated rounds, load average 5-6). Alone, hibernating and waking again
+  costs about 10 µs a cycle for a process with a 415 KB working heap (495 vs 506 µs a cycle).
 - The VM keeps a receive buffer for each socket, 9 KB. A WebSocket's is 1 KB.
 - The state of a `RuBEAM::Holder` outlives its handle, as the BEAM can't collect it: each broadcast left its
   payload, each record an action loaded stayed. `Holder.sweep` forgets what the process no longer refers
@@ -761,6 +780,10 @@ one process has read of the schema, the others now find (`SchemaCache.shared`).
     make more: `/posts` 448–450 → 425–427 µs, `/posts/3` 380–384 → 361–367 µs, the index without
     its layout 263–266 → 246–248 µs (`phases.rb`, best of 8×1000, four alternated rounds, load
     average 2–7);
+    and the names turned into atoms most (`[]`, `[]=`, `to_s`, `==`, `frozen?` and about 40
+    more, counted on `/posts` and the index's render) are matched as binaries before the atom
+    table is asked: 30 → 9 ns a conversion, ~170 a page request (2–4 µs, within `phases.rb`'s
+    noise);
   - a name no core class has a compiled method of (`Compiler.ext_names`) skips the look for one
     (`RT.call_plain`; the look, `ext`, was about 110 ns);
   - a call on an object of a class the compiler can't tell calls the class module's function
