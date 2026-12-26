@@ -32,6 +32,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      # (test/vips_test.exs, skipped without them)
+      - run: sudo apt-get update -q && sudo apt-get install -yq libvips-tools
       # RuBEAM's own code and its tests compile without a warning
       - run: MIX_ENV=test mix compile --warnings-as-errors
       - run: mix test --warnings-as-errors </dev/null
