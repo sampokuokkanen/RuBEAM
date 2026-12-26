@@ -1,6 +1,6 @@
 "Both"
 ["app@example.com"]
-nil
+["you@example.com"]
 ["help@example.com"]
 true
 "multipart/alternative"
@@ -14,3 +14,9 @@ true
 "the notes"
 ["text/plain", "text/plain"]
 "notes"
+delivered Both
+delivered One
+["Both", "One"]
+You've accessed the message
+["attached", "both", "nothing", "one"]
+25

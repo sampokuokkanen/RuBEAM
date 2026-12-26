@@ -847,7 +847,7 @@ defmodule RuBEAM.Loader do
   defp engine_helpers(%{"type" => "class_node", "superclass" => %{}} = n) do
     case app_dirs(n) do
       {:engine, dirs, _} ->
-        rels = for {dir, rel} <- dir_files(Enum.filter(dirs, &(Path.basename(elem(&1, 0)) == "helpers"))), String.ends_with?(rel, "_helper"), do: rel
+        rels = for {_, rel} <- dir_files(Enum.filter(dirs, &(Path.basename(elem(&1, 0)) == "helpers"))), String.ends_with?(rel, "_helper"), do: rel
         name = n["constant_path"] |> RuBEAM.Compiler.Namespaces.path_name() |> String.split("::") |> List.last()
         named_helpers(n, name, rels)
 
