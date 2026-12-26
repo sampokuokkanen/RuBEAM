@@ -165,6 +165,15 @@ defmodule RuBEAM.Cache do
 
   defp path(key), do: Path.join(dir(), key <> ".cache")
 
+  @doc "Whether load/1 would find the program, without loading it."
+  def ready?(key) do
+    with %{version: @version} = e <- index(path(key)),
+         true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end),
+         true <- Enum.all?(e.globs, fn {g, h} -> glob_hash(Path.wildcard(g)) == h end),
+         do: File.exists?(Path.join([dir(), e.dir, @ctx])),
+         else: (_ -> false)
+  end
+
   @doc """
   Readies a cached program when every source file still matches.
   Returns {:ok, main} or :miss, which leaves what can be used again of the

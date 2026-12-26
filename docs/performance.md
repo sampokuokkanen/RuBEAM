@@ -80,8 +80,9 @@ on computing. \*\* 26-43 requests timed out.
   (an earlier run, 132). RuBEAM's pages carry on, 6,374-7,846.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections: `sudo sysctl
   kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
-- **Memory:** a first boot of a new build compiles code at run time and holds about 750 MB; these are
-  later boots.
+- **Memory:** a first boot of a new build compiled in the server's own process and held about 750 MB;
+  it now compiles in a process of its own ([how](compiler.md#the-compile-cache)), and the server
+  holds what a later boot does.
 - **Database connections:** 16 a core for RuBEAM (see "Waiting for a connection" below), 5 a process for the others.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The
@@ -112,6 +113,13 @@ three alternating runs of `/posts` for 10 s, load average 6-12:
 | requests/s, 128 connections | 13,150-13,925 | 13,209-13,564 |
 
 `ERL_FLAGS="+MMmcs 10"` keeps them again.
+
+**A new build compiles apart.** The server that compiled its program held 715 MB, 20 s after it
+started serving, against 199 MB for the next boot of the same build. Code loaded was 129 against 48 MB, the compiler's
+context 123 MB of persistent terms, and `literal_alloc` (code constants and persistent terms) had 297 MB
+of carriers for 151 MB in use: what was freed sits between live constants, so it can't go back. `serve`
+now compiles in a process of its own and loads the cache: 221 MB after every page was asked for, and
+46 s to listening, about 4 s more than compiling took ([how](compiler.md#the-compile-cache)).
 
 **`RUBEAM_LOW_MEMORY=1`** is for `RUBEAM_EAGER_LOAD=1` ([modules load when they're first called](compiler.md#the-compile-cache)
 otherwise) and for the run that compiles: it loads a program 8 modules at a time on 4 cores, instead of 64 on all. Loading
