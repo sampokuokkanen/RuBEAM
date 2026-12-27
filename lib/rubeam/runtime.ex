@@ -157,6 +157,19 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (a class or module: what the call answers follows from the class table too,
+  # unless the class has a method of its own for it: 0.5-0.7 -> 0.1 us)
+  def respond_to(%{program: %{main: _} = program} = env, {:class, c} = r, name) do
+    ask = fn -> call(env, r, "respond_to?", [{:sym, name}], nil, nil) end
+
+    found =
+      RuBEAM.MethodCache.method(program, {:class_responds, c, name}, name, fn ->
+        if Enum.any?(["respond_to?", "respond_to_missing?"], &(I.user_method(r, &1, program, false) != nil)), do: :own, else: Values.truthy(ask.())
+      end)
+
+    if found == :own, do: ask.(), else: found
+  end
+
   def respond_to(env, r, name), do: call(env, r, "respond_to?", [{:sym, name}], nil, nil)
 
   @doc """

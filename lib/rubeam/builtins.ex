@@ -1909,7 +1909,7 @@ defmodule RuBEAM.Builtins do
   defp klass(c, :respond_to?, _, [m | rest], _, env) do
     name = const_str(m)
     # (a top-level method is a private one of every object)
-    I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
+    (I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil and (t?(List.first(rest)) or not I.private?({:class, c}, name, env.program))) or
       if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name)) or
       class_enumerable?(c, name, env) or
       (I.user_method({:class, c}, "respond_to_missing?", env.program, false) != nil and

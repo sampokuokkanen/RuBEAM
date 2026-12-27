@@ -1135,6 +1135,12 @@ no query and no body** were four `HashWithIndifferentAccess`es, copied and merge
 copy of one is `Hash#dup`, and a response without a `Vary` gets it without splitting and comparing (24 → 16 µs for the
 parameters, 158 → 148 for `render plain:`, load average 15-20).
 
+**The content type** of a page is set once, and was the busiest place of a request for calls through the runtime: the
+charset lowercased, four encodings compared, two patterns matched. The header made of a registered type is kept by the type
+and the charset (5.1 → 1.7 µs). `respond_to?` of a class or module is answered from `MethodCache`, as an object's is
+(0.45-0.77 → 0.09 µs). Both together, best of each of four alternated rounds, load average 4-5: `/posts/3` 328-341 → 312-323 µs, `/posts`
+379-390 → 373-383.
+
 ## Next
 
 Measured on `/posts` (December 2026): 3,420 compiled Ruby calls a request, 3,190 into the runtime,
