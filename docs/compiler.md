@@ -61,7 +61,14 @@ BEAM variable and every method call target is known at compile time.
 ## Instance variable types
 
 (A name a core class changes its receiver with, like `push` or `delete`, keeps doing so when the
-program defines it too: the program's methods add to what the core's does.)
+program defines it too: the program's methods add to what the core's does. So does a setter, `x=`,
+when the only one the program defines changes nothing but its argument.)
+
+A method of an object with identity (`include RuBEAM::Holder`: records, controllers, views) that writes
+its ivars doesn't count as changing its receiver: they're kept outside the value, so the caller's
+handle is as good as before. Inside such a method self is still one that changes, so that each write
+is carried out (`effects.writers` in `RuBEAM.Mutation`). A holder that is also a Hash, Array or String
+subclass does count: its core value is in the object itself.
 
 The analysis goes by name, so if any class's `include?` changes its receiver, `@set.include?(x)`
 returns `{value, receiver, inout args}` and `@set` is stored back, and so is `self`, which a block

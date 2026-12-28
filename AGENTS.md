@@ -35,7 +35,7 @@ interpreter runs too, or one with a test of its own, is named (in `test/rubeam_t
 fixing a core method, `UPDATE=1` takes what passes now off the lists in `test/spec/known/`: read the
 diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` leaves each example's result and message.
 
-What to run, and when (all 84 Rails scripts take 23 minutes compiled cold on a laptop, under half of that
+What to run, and when (all the Rails scripts take 23 minutes compiled cold on a laptop, under half of that
 after a change to RuBEAM that leaves most generated code as it was, and 46 s from the cache; CI runs them in 8
 parallel jobs, split by the times in `test/rails/seconds.txt`: on `main` compiled cold, 15-28 minutes a job; on a
 pull request with the classes that are as they were taken from main's last run):
@@ -125,7 +125,8 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   Adding a new key copies the whole table.
 - **A call whose name may mutate** (the analysis goes by name: if any class's `size` mutates, every
   `x.size` might) returns `{value, receiver, inout args}`, and the caller stores the receiver back
-  (`RuBEAM.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). Where the receiver's type
+  (`RuBEAM.Mutation`, `RT.obj_value_mcall`, `Compiler.c_mut_call`). A holder's methods don't count: their writes aren't in
+  the value. Where the receiver's type
   is known (an ivar, an RBS-typed parameter, self, a constant), the call is checked by that type
   instead (`typed_read?`). It costs little: a core receiver of a name that mutates elsewhere takes
   about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), tuples between compiled methods a

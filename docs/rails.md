@@ -186,8 +186,8 @@ boot: `config/database.yml` and other settings with `<%= … %>`, `test/fixtures
 `Array#pack`/`String#unpack` cover integer (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 
 `class_attribute` is lowered (each class keeps its value in a class-level box, and the reader walks
-up to the defining class; `test/rails/class_attr.rb`). Not there yet: `ActiveSupport::Concern`'s `included do`/`class_methods`, TimeWithZone
-(`super` into builtin class methods, `SafeBuffer`'s loops over `String` methods), BigDecimal.
+up to the defining class; `test/rails/class_attr.rb`). `ActiveSupport::Concern`'s
+`included do` and `class_methods`, `TimeWithZone`, `SafeBuffer` and BigDecimal work too.
 
 ## ActiveRecord on SQLite
 
@@ -197,8 +197,7 @@ the connections and replaces one whose process died; callers wait in order of ar
 `checkout_timeout`. Unless the app says how many, there are 16 a core, opened as they're needed;
 the connection given back last is the next one out, so as many are open as requests ran at once. Writers to one file
 take turns (see `performance.md`). `Thread` is a BEAM process (`test/rails/ar_pool.rb` runs several against one
-pool). Not supported: async queries, `pin_connection!`; a `Queue` is a value, so pushes from another
-thread aren't seen.
+pool). Not supported: async queries, `pin_connection!`.
 
 **`enum`** works as in Rails (`ar_enum.rb`): predicates, `failed!`, scopes, prefixes, validation and
 conflicts. Its methods are made as the program starts (`shims/patches/active_record/enum.after.rb`).

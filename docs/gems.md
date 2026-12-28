@@ -107,7 +107,7 @@ imported.
 
 Six scripts (`test/fixtures/nokogiri_*.rb`: parsing, 76 XPath expressions, encodings, editing,
 namespaces) give output identical to the real gem (1.19.7, libxml2), recorded in the test suite.
-RuBEAM floats have no NaN/Infinity, so those XPath results come back as `nil`, and nodes have
+An XPath number that is NaN or Infinity comes back as `nil` (Ruby code has both), and nodes have
 no `0x…` address in `inspect`.
 
 **Loofah runs unmodified.** `loofah` 2.25.3 with `crass` 1.0.8 (its CSS parser), straight

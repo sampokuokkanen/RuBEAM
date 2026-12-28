@@ -2,10 +2,14 @@
 
 What differs from CRuby or is missing. Limits of one feature are with that feature.
 
+- A block changes its own copy of what it's given: `posts.each { |p| p.views += 1 }`, `for p in posts` and
+  `names.each { |s| s.upcase! }` leave the array as it was, without an error. So does changing what a variable was given
+  (`p = posts.first; p.views = 1`). Use `posts.map! { |p| p.views += 1; p }` or `posts[0].views = 1`. Objects that must
+  be shared are holders, as Active Record's models are: `require "rubeam/holder"`, and `include RuBEAM::Holder` in the class.
 - Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add`
   returns `self`) changes the copy the first call returned: `builder` gets only the first
-  change, unless it's a holder. Write the calls as separate statements.
-
+  change, unless it's a holder. Write the calls as separate statements, or keep the result
+  (`builder = builder.add(1).add(2)`).
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
@@ -16,24 +20,32 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   raises when the text defines a method.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
+- `instance_variables` gives the names in no particular order, not the one they were set in.
+- An `attr_writer` can't be redefined at run time: after `Point.define_method(:x=) { … }`, `point.x = 1` still does what
+  the `attr_writer` did, without an error.
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
   (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - `File.mtime` is to the second. `FileUtils` has only `mkdir_p`, `rm_rf`,
   `remove_entry` and `mv`.
-- `a.b << a.b.pop` appends to `a.b` as it was before the `pop`. Take the element first.
+- `@list << @list.pop` appends to `@list` as it was before the `pop`, and so does `h[:k] << h[:k].pop`. Take the
+  element first. (`list << list.pop` and `a.list << a.list.pop`, on variables, are right.)
+- A method that changes its argument changes a variable, an ivar or an attribute, but not an element: after
+  `add!(h[:k], 1)`, `h[:k]` is as it was. Nor does it when called through a Method object (`method(:add!).call(list, 1)`).
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One
   raised in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
-- What a block changed is lost when it then raises, and the caller rescues that.
+- What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
+  others that run as [loops](semantics.md#the-rules).)
 - After a `transaction do … end` around a save rolls back, `changed` on the record is still empty (Rails: what the
-  save had written). `new_record?` and `persisted?` are right, and the next save writes it all.
-- A record made in one thread can't be read in another (`undefined method 'fetch_value!' for nil`):
+  save had written), and a new record keeps the `id` it was given. `new_record?` and `persisted?` are right, and the
+  next save writes it all.
+- A record made in one thread can't be read in another (`undefined method 'fetch_value_at!' for nil`):
   its attributes stay in the process that made it. Pass its id.
-- A file whose first mention of an autoloaded class (`ActiveRecord::Base`) is inside a method it then
-  calls finds the class not loaded yet. Mention it at the top level first. A script that sets something on
-  one at the top level (`ActionView::Base.x = true`) after code that already used it can find it half
-  loaded (`undefined method 'each' for nil`): set it before, or in a method.
+- A script whose first mention of an autoloaded class (`ActionView::LookupContext`) is inside a method it then
+  calls can find it half loaded (`undefined method 'each' for nil`). Mention it at the top level first. The same
+  can happen when a script sets something on one at the top level (`ActionView::Base.x = true`) after code that
+  already used it: set it before, or in a method.
 - A model's attribute reader compiled from the schema cache is the class's own method:
   `Post.instance_method(:title).owner` is `Post`, not `Post::GeneratedAttributeMethods`.
 - A plain ActiveModel class (no table) doesn't get an attribute method it defines itself (an
@@ -41,20 +53,19 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block
   that also has a default (`|a = 1, *b, last|`), and raises.
 - The VM keeps every atom, 1,048,576 at most. Compiling ActiveRecord, Action Pack and 50 models and
-  controllers makes 119,000: it was 970,000 before methods shared the names of their temporaries and
-  a tag to throw was made only where something throws it (`RuBEAM.Fresh`). Running it from the
-  cache takes 60,000, of which a model with its controller is about 60. `RUBEAM_TIME=1` prints the
-  count.
+  controllers makes 119,000. Running it from the cache takes 60,000, of which a model with its controller
+  is about 60. `RUBEAM_TIME=1` prints the count.
 - A program that runs from the cache needs its files there until it ends ([modules load when they're first
   called](compiler.md#the-compile-cache)).
 - An association's own methods (`has_many :posts do … end`, or `extend: Totals`) work when the modules are
   named in the `has_many`, and are the proxy's (`room.posts.total`), not those of a relation made from it
   (`room.posts.where(…).total`). A block with parameters isn't supported.
-- An association added to a class that already has subclasses raises when it's used (`undefined method
+- An association added to a class that already has subclasses raises (`undefined method
   '__class_attr__reflections_owner'`). Declare it in the class's first body.
 - A change made by a class's own method (`[]=` of a Hash subclass, `add`) through a reader of what a call with
-  arguments returned (`header[:x].parameters["a"] = 1`) is lost, without an error. Put the first part in a
-  variable: `field = header[:x]; field.parameters["a"] = 1`.
+  arguments returned (`header.get(:x).parameters["a"] = 1`) is lost, without an error. With `header[:x]` it raises, unless
+  the class has a `[]=`, which then gets the change. Put the first part in a variable
+  (`field = header.get(:x); field.parameters["a"] = 1`): the change is in `field`.
 - The `mail` gem (2.9.1) builds, parses and delivers (`:test`) messages as in CRuby
   (`test/fixtures/mail_messages.rb`). Fetching over IMAP raises NotImplementedError, and SMTP is
   untested. A quoted-printable body that isn't ASCII decodes with `\n` line ends, where CRuby keeps `\r\n`.
@@ -91,45 +102,55 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   response, or fill in a copy of the result. `load_async` without an executor runs its query when it's called.
 - `to_hash` of an instance of a Hash subclass gives a plain Hash, where CRuby gives the object itself. A response's headers are
   made so: a middleware finds them by their lowercase names (`headers["vary"]`), and `headers["Vary"]` is nil.
+- A response is sent once its body is complete: a body that yields piece by piece is collected first, and one that
+  takes a stream (`->(stream) { … }`) gives an empty response, without an error.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a
   fixture file's ERB, helpers of `ActiveRecord::FixtureSet.context_class` aren't there.
 - Action Cable's broadcasts reach the clients of one server. Several servers would need an adapter that sends
   them between connected Erlang nodes, which isn't written; Rails' `redis` adapter is untested.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)).
-  UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`) don't yet. A socket the program drops without
-  closing stays open until it ends: no garbage collector closes it.
-- A `Queue` is a value: a thread can't push to one made outside it (it raises).
+  UDP, `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`, so also `https:` with `net/http`) don't
+  yet. A socket the program drops without closing stays open until it ends: no garbage collector closes it.
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the
   lock: Erlang has no `flock`.
+- SQLite is the only database: there's nothing in place of the C extensions `pg` and `mysql2`.
 - SQLite can't call Ruby: `define_function` on a connection is accepted, and a query that uses the function
   raises, saying so.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
-- A model's first query reads its table's structure from SQLite three times, where CRuby does twice.
-- `ActiveSupport::Subscriber.subscribers` stays empty: `subscribers << s` appends to what
-  `@@subscribers ||= []` returned. The subscriptions themselves are made.
+- An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby
+  gives the file, line and method (`test/fixtures/exception_full_message.rb`).
+- An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
+  what's changed in it that way is lost, silently. One whose `initialize` makes a `Mutex` or a `Monitor` is shared
+  instead ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in
+  Ruby too. An object that isn't made in a constant (`@instance ||= new`) is a copy even with a lock:
+  `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
+- `instance` of a class with `include Singleton` is a new object at each call, so it remembers nothing: what a method
+  changes (`Conf.instance.add(1)`) is lost without an error, and `Conf.instance.v = 1` raises.
+  Write `def self.instance = @instance ||= new`, in a class that includes `RuBEAM::Shared`.
+- A String and an instance of a String subclass (a `SafeBuffer`) with the same text are `==`, but not the same key of a
+  Hash, and Array's `-`, `|` and `&` can take them for two.
+- `send(:name)` and `method(:name)` don't find a method defined at the top level of the main file (`NoMethodError`).
+- `author.posts.class` is `ActiveRecord::Associations::CollectionProxy`, and that of `author.posts.where(…)`
+  `ActiveRecord::AssociationRelation`, where Rails makes subclasses for each model (`Post::ActiveRecord_AssociationRelation`).
+- Dividing by `0.0` raises ZeroDivisionError where both are known to be floats when compiling (`x = 1.5; y = 0.0; x / y`).
+  Elsewhere it's Infinity or NaN, as in Ruby.
+- Reading an array by index takes longer the further in it is (an ivar's 8,000th element: 17 µs), but for local
+  variables indexed in a loop. So does reading a large hash that has a default or is of a Hash subclass, by key.
+- An object an app keeps in its instance variables doesn't carry over from one request to the next
+  ([gems.md](gems.md#rack-and-the-http-server)).
 
-An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby
-gives the file, line and method (`test/fixtures/exception_full_message.rb`).
+Ruby that doesn't work yet, most of it with an error when compiling or running:
 
-Persistent vectors for every `Array` (only vec-mode locals have them) and a map-backed `Hash`, static type errors at compile
-time (signatures are only checked at runtime), `case/in` pattern matching, modules in the interpreter,
-inout inference through `send`/`method`, streaming Rack bodies (`body.call(stream)`),
-an app server that keeps app-object state across requests,
-ahead-of-time `.beam` output to cut startup (compiling Rack takes ~15 s, ActiveRecord over a minute), NaN floats and
-more native shims.
-
-An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
-what's changed in it that way is lost, silently. One whose `initialize` makes a `Mutex` or a `Monitor` is shared
-instead ([semantics.md](semantics.md), "Objects shared by threads"): give such a class a lock, which it needs in
-Ruby too. An object with a lock that isn't made in a constant (`@instance ||= new`) is still a copy.
-
-`instance_variables` gives the names in no particular order, not the one they were set in.
-Redefining an `attr_writer`'s method at run time (`define_method(:x=)` on the class that has it) has no effect: the
-writer that was compiled stays.
-
-Array's `-` and `|` don't see that an instance of a String subclass (a `SafeBuffer`) equals the plain String.
-`send(name)` with a name known only at run time doesn't find a method defined at the top level of the main file
-(`NoMethodError`). `helper do … end` with methods in the block doesn't compile.
-
-`author.posts` is an `ActiveRecord::AssociationRelation` where Rails makes a per-model subclass
-(`Post::ActiveRecord_AssociationRelation`), as every relation class is (see `DelegateCache`).
+- `case/in` and `value => pattern`.
+- `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant
+  (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after `class X <`.
+- `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
+  `object.define_singleton_method`) and `refine`.
+- `eval`, `binding`, and globals of your own.
+- Enumerators are arrays: there's no `next` and no `Enumerator.new`, a method that yields for ever doesn't return from
+  `to_enum`, and `sort_by.with_index` (also `max_by`, `group_by`) gives the block's results instead of sorting, without an
+  error. `lazy` works on ranges and arrays.
+- Fibers (`resume`), `Timeout.timeout`, `ObjectSpace.each_object` and Complex numbers.
+- `ARGV`, `trap`, and starting programs other than with backticks (`system`, `spawn`, `IO.popen`, `Open3`). `$?` isn't there.
+- The interpreter, which runs what the compiler can't, has no modules.
+- Type signatures are only checked when running, not when compiling.

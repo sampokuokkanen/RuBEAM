@@ -129,7 +129,7 @@ defmodule RuBEAM.Compiler do
     stmts = self_bangs(stmts)
     {classes, top} = collect(stmts, main)
     ivars = RuBEAM.Timing.phase("ivar types", fn -> RuBEAM.Compiler.IvarTypes.infer(stmts, classes, file) end)
-    typing = %{ivars: ivars, resolve: ivar_resolver(classes)}
+    typing = %{ivars: ivars, resolve: ivar_resolver(classes), holders: plain_holders(classes)}
     {mut, effects} = RuBEAM.Timing.phase("mutation analysis", fn -> RuBEAM.Mutation.analyze_typed(stmts, typing) end)
     RuBEAM.Mutation.put(mut)
     if System.get_env("RUBEAM_DEBUG_MUT"), do: IO.inspect(Map.take(mut, String.split(System.get_env("RUBEAM_DEBUG_MUT"), ",")), label: "mut")
@@ -1910,6 +1910,10 @@ defmodule RuBEAM.Compiler do
       end
   end
 
+  # a holder's method that writes its state, though its caller needn't know (Mutation)
+  defp holder_writer?(d, %{ityping: %{effects: %{writers: ws}}} = ctx), do: MapSet.member?(ws, RuBEAM.Mutation.def_key(d, ctx.class))
+  defp holder_writer?(_, _), do: false
+
   defp method_defs2(d, fun, ctx) do
     # a method copied from a module (include/extend) resolves constants where it was written
     ctx = if d["__lex"], do: %{ctx | lex: d["__lex"]}, else: ctx
@@ -1961,7 +1965,7 @@ defmodule RuBEAM.Compiler do
       ctx
       | method: name,
         def_key: {d["line"], d["name"]},
-        mut?: minfo != nil and minfo.self and ctx.kind == :instance,
+        mut?: ctx.kind == :instance and ((minfo != nil and minfo.self) or holder_writer?(d, ctx)),
         mconv: mconv,
         ret_tag: tag,
         ret_self: false,
@@ -7501,6 +7505,14 @@ defmodule RuBEAM.Compiler do
     Enum.any?(chain(ctx, name), &("RuBEAM::Holder" in &1.includes))
   end
 
+  # The holder classes whose whole state is the holder's. (An instance of a Hash,
+  # Array or String subclass keeps its core value in the object itself.)
+  defp plain_holders(classes) do
+    ctx = %{classes: classes}
+    core? = fn c -> Enum.any?(chain(ctx, c), &(&1.name in ~w(Hash Array String) or &1.sup in ~w(Hash Array String))) end
+    for {c, _} <- classes, holder_class?(ctx, c), not core?.(c), into: MapSet.new(), do: c
+  end
+
   defp dyn_call(mod, fun, args), do: {{:., [], [mod, fun]}, [], args}
 
   defp c_send(n, ctx) do
@@ -8727,6 +8739,8 @@ defmodule RuBEAM.Compiler do
     info = ctx.classes[ctx.class] || unsupported(n, "super outside a class (in #{inspect(ctx.class)})")
     # an alias forwarding to the inherited method of another name
     name = n["__super_name"] || ctx.method
+    # (by the name called, which needn't be this method's: one kept as `__super_x`)
+    mut_conv? = is_map_key(ctx.mut, name)
 
     cond do
       ctx.init? or (name == "initialize" and ctx.kind == :instance) ->
@@ -8743,7 +8757,7 @@ defmodule RuBEAM.Compiler do
         case find_method(ctx, info.sup, name, :smethods) do
           # a mutating-convention method returns {value, self, outs}: the value,
           # and the arguments it changed (`def self.valid(o) = super + [:b]`)
-          {_, owner} when ctx.mconv != nil ->
+          {_, owner} when mut_conv? ->
             {r, outs} = {tmp(), tmp()}
             call = dyn_call(owner.mod, sname(name), [self_var(), aq, kw, bq])
             {block([quote(do: {unquote(r), _, unquote(outs)} = unquote(call)), quote(do: _ = unquote(outs))] ++ super_outs(n, name, outs, ctx) ++ [r]), ctx}
@@ -8759,7 +8773,7 @@ defmodule RuBEAM.Compiler do
 
       true ->
         case find_method(ctx, info.sup, name) do
-          {_, owner} when ctx.mconv != nil ->
+          {_, owner} when mut_conv? ->
             {r, s2, outs} = {tmp(), tmp(), tmp()}
             call = dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq])
             upd = if ctx.mut?, do: quote(do: rb_self = unquote(s2)), else: quote(do: _ = unquote(s2))
@@ -8768,12 +8782,12 @@ defmodule RuBEAM.Compiler do
           {_, owner} -> {dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq]), ctx}
 
           # the end of a copying method's chain: Object's initialize_dup runs initialize_copy
-          nil when ctx.mconv != nil and name in ["initialize_copy", "initialize_dup", "initialize_clone"] ->
+          nil when name in ["initialize_copy", "initialize_dup", "initialize_clone"] ->
             upd = if ctx.mut?, do: quote(do: rb_self = RT.copy_super(env(), rb_self, unquote(name), unquote(aq))), else: quote(do: _ = unquote(aq))
             {block([upd, quote(do: rb_self)]), ctx}
 
           # into the builtin class of `class X < Hash`: may mutate the value
-          nil when ctx.mconv != nil ->
+          nil when mut_conv? ->
             if value_base(ctx, info.name) do
               {r, s2} = {tmp(), tmp()}
               upd = if ctx.mut?, do: quote(do: rb_self = unquote(s2)), else: quote(do: _ = unquote(s2))

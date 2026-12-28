@@ -1,0 +1,3 @@
+[:a, :seen]
+{adapter: [:inline], other: :o}
+[1]

@@ -57,8 +57,10 @@ defmodule RuBEAM.Mutation do
 
   def mutator?(name) do
     name in @mutators or RuBEAM.MethodTables.core_bang?(name) or undefined_bang?(name) or
-      (String.ends_with?(name, "=") and name not in @not_setters)
+      setter?(name)
   end
+
+  defp setter?(name), do: String.ends_with?(name, "=") and name not in @not_setters
 
   @bangs :rubeam_defined_bangs
 
@@ -121,6 +123,7 @@ defmodule RuBEAM.Mutation do
   @owner :rubeam_mut_owner
   @inst_owner :rubeam_mut_inst_owner
   @def :rubeam_mut_def
+  @holders :rubeam_mut_holders
 
   @doc """
   `analyze/1` where some instance variables' classes are known
@@ -129,8 +132,15 @@ defmodule RuBEAM.Mutation do
   resolve: fn class, name -> {:def, def} | :builtin | :unknown end}`.
   Returns `{info, effects}`, effects being each def's own `{self?, inout}`
   (`typed_effect/3` reads them).
+
+  `typing.holders`: the classes whose objects are handles (RuBEAM.Holder). Their
+  methods write instance variables outside the value, so none changes its self:
+  the caller's handle is as good as before. (`Post#title` counted as changing the
+  post, and with it every `title` in the program.) `effects.writers` has those that
+  do write: inside them self is one that changes, so each write is carried out.
   """
   def analyze_typed(stmts, typing) do
+    Process.put(@holders, typing[:holders])
     defs = owned_defs(stmts, "Object", [])
     base = with_core(dynamic_mutators(stmts), defs)
     uses = block_uses(defs, stmts)
@@ -140,6 +150,7 @@ defmodule RuBEAM.Mutation do
       typed_fix(defs, base, base, uses, typing, %{})
     after
       Process.delete(@typing)
+      Process.delete(@holders)
       Process.delete(@owner)
       Process.delete(@inst_owner)
       Process.delete(@def)
@@ -261,13 +272,16 @@ defmodule RuBEAM.Mutation do
     per_def =
       for %{"receiver" => nil, "name" => n} = d <- defs, n not in @queries do
         b = block_param(d)
-        {n, uses_block?(d["body"], b), self_block_calls(d["body"], n, b, [])}
+        # (a holder's method and its block work on one state as it is)
+        {n, uses_block?(d["body"], b), if(holder?(d), do: [], else: self_block_calls(d["body"], n, b, []))}
       end
 
     # and blocks outside any method, which instance_exec may run on an object
     # (`draw { scope(:x) { get "/" } }`)
     [{nil, false, loose_calls(stmts, false, [])} | per_def]
   end
+
+  defp holder?(d), do: (hs = Process.get(@holders)) != nil and MapSet.member?(hs, d["__owner"])
 
   defp loose_calls(%{"type" => "def_node"}, _, acc), do: acc
   defp loose_calls(%{"type" => t} = n, _, acc) when t in ~w(class_node module_node singleton_class_node), do: n |> children() |> loose_calls(false, acc)
@@ -355,13 +369,17 @@ defmodule RuBEAM.Mutation do
   defp round(defs, info, base, uses) do
     {new, found} =
       Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), {base, %{}}, fn d, {acc, found} ->
-        {self?, inout} = scan(d, info)
+        {self?, inout, writes?} = scan(d, info)
 
         if (dbg = System.get_env("RUBEAM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
           do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(RuBEAM.Loader.decode_line(d["line"]))} in #{d["__owner"]} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
 
         acc =
           if self? or inout != [] do
+            # (a setter may always change its receiver, whatever this one does: with
+            # only a `list=` that changes its argument known, `a.b.list = x` on
+            # another class's object wasn't stored back)
+            self? = self? or setter?(d["name"])
             Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
               Map.merge(old, %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))})
             end)
@@ -369,6 +387,7 @@ defmodule RuBEAM.Mutation do
             acc
           end
 
+        found = if writes? and not self?, do: Map.update(found, :writers, MapSet.new([def_key(d)]), &MapSet.put(&1, def_key(d))), else: found
         {acc, if(self? or inout != [], do: Map.put(found, def_key(d), {self?, inout}), else: found)}
       end)
 
@@ -387,14 +406,15 @@ defmodule RuBEAM.Mutation do
   defp collect(_, acc), do: acc
   defp collect_children(n, acc), do: n |> children() |> collect(acc)
 
-  # {mutates self?, inout positions} for one def
+  # {does the caller's self change?, inout positions, does the method write its
+  # state?} for one def: the first and the last differ in a holder's
   defp scan(d, info) do
     if Map.has_key?(d, "__owner"), do: (Process.put(@owner, d["__owner"]); Process.put(@def, {d["line"], d["name"]}); Process.put(@inst_owner, d["__inst_owner"]))
     req = req_params(d)
     body = d["body"]
     # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
     # mutates self as the overridden method does
-    self? = mutates_self?(body, info) or (mutator?(d["name"]) and any?(body, &(&1["type"] in ["super_node", "forwarding_super_node"]))) or
+    writes? = mutates_self?(body, info) or (mutator?(d["name"]) and any?(body, &(&1["type"] in ["super_node", "forwarding_super_node"]))) or
         any?(body, &(&1["type"] == "super_node" and is_binary(&1["__super_name"]) and mutator?(&1["__super_name"])))
     reassigned = writes(body, MapSet.new())
 
@@ -404,7 +424,7 @@ defmodule RuBEAM.Mutation do
           mutates_local?(body, p, info),
           do: i
 
-    {self?, inout}
+    {writes? and not holder?(d), inout, writes?}
   end
 
   # positional parameters (required, then optional), in call order

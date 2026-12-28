@@ -58,7 +58,7 @@ rule, and strings and regexps.
 ## Rails
 
 Rails master is used as it is, and never edited. Files that lean on shared objects are patched in
-`shims/patches/`, each patch saying why. 39 scripts in `test/rails/` have their output compared with
+`shims/patches/`, each patch saying why. 86 scripts in `test/rails/` have their output compared with
 CRuby's.
 
 | | |

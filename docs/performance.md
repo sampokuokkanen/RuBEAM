@@ -914,6 +914,17 @@ what the dispatch did.
   on what a computed reader returns can't be written back through it: 6,821 → 6,376 names mutate.
   `blank?`/`present?` on core values are lowered (a Relation's `blank?` loads its records, so the
   name mutates): 2–3% less time for `/posts`.
+- **Holders' methods don't count as changing their receiver** ([how](compiler.md#instance-variable-types)):
+  they write outside the value, so there's nothing to store back. `Post#title` made every `title` in the program use the
+  protocol. 6,557 → 5,292 names mutate, and of the 1,992 calls between compiled methods in a `/posts` request, 1,340 use
+  the protocol instead of 1,602. Behind the server, about 2% less CPU a request. Sixteen alternated rounds, load average 9-24;
+  the ranges overlap a little, but it was less in 13 of the 16 rounds for `/posts` and in 14 for `/posts/3`:
+
+  | CPU a request, µs: mean (range) | Before | After |
+  |---|---:|---:|
+  | `/posts`, 32 connections | 500 (487-524) | 490 (479-499) |
+  | `/posts/3`, 32 connections | 441 (432-463) | 432 (423-439) |
+  | `/posts`, 1 connection | 408 (389-441) | 396 (385-409) |
 - **Storing back only what changed.** A receiver read through a reader (`klass._find_callbacks.empty?`)
   goes back through the writer only when it changed (2.5 µs a time), and a class's writer is
   called only when the value did (`Runtime.unchanged?`). A block writes its captured variables
@@ -1250,7 +1261,8 @@ Measured and not worth doing (December 2026, load average 2–4):
 - **Typing more receivers of mutating names.** A call by a name some class mutates through, on a
   core receiver the compiler can't type (a method's result, a local), goes through
   `RT.obj_value_mcall`: about 12 ns more a call than the plain path, and `/posts` makes ~140 of
-  them that change nothing (another ~45 really mutate). Tuples between compiled methods cost
+  them that change nothing (another ~45 really mutate). (Those are the calls through the runtime. Compiled
+  methods calling each other by such names are many more: Calls and method lookup.) Tuples between compiled methods cost
   2–4 ns a call. Together about 2–3 µs of a 490 µs request.
 
 ## Small benchmarks against YJIT
