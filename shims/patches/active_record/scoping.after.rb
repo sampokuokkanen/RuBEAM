@@ -50,3 +50,16 @@ module ActiveRecord
     end
   end
 end
+
+# Asked by every find. A thread that never set a scope has no registry, and
+# isn't given one to look in.
+module ActiveRecord
+  module Scoping
+    class ScopeRegistry
+      def self.current_scope(model, skip_inherited_scope = false)
+        registry = ActiveSupport::IsolatedExecutionState[:active_record_scope_registry]
+        registry.current_scope(model, skip_inherited_scope) if registry
+      end
+    end
+  end
+end

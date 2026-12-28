@@ -28,6 +28,7 @@ module ActiveRecord
 
     def initialize(query_builder, bind_map, model)
       __rails_initialize(query_builder, bind_map, model)
+      @__name = "#{model.name} Load"
       @__own_find = model.method(:find_by_sql).owner != ActiveRecord::Base.method(:find_by_sql).owner
     end
 
@@ -36,7 +37,7 @@ module ActiveRecord
 
       binds = @bind_map.bind(params)
       sql = @query_builder.sql_for(binds, connection)
-      result = connection.select_all(sql, "#{@model.name} Load", binds, preparable: true, allow_retry: @query_builder.retryable)
+      result = connection.select_all(sql, @__name, binds, preparable: true, allow_retry: @query_builder.retryable)
       @model._load_from_sql(result, &block)
     rescue ::RangeError
       []

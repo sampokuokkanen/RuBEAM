@@ -502,6 +502,28 @@ Apple M1 Max, 2026-12-28, load average 7-9:
   expired. It's kept only while at most half of the pool is out, so others always have the rest, and only
   in a pool of RuBEAM's own size: an app that sets `max_connections` or `pool` (as the `database.yml` Rails
   generates does) has all of them for others, and doesn't gain this.
+- **What a query asks of its model is kept until a setting changes** (`RuBEAM.Native.Facts`). Ten queries, 32 connections:
+  10,704-10,998 → 12,260-12,680 requests/s, and 777-785 → 669-677 µs of CPU a request; `/posts/3` 20,465-21,210 → 21,790-22,251
+  requests/s; `/posts` within the noise (four alternated rounds, load average 9-10). µs a call, on a connection held (three
+  alternated rounds, load average 6-9):
+
+  | | before | after | CRuby 4.1 |
+  |---|---:|---:|---:|
+  | finding the model's pool | 1.3 | 0.7 | 0.18 |
+  | making one record of its row | 3.3 | 1.9 | 0.7 |
+  | `select_all`, one row | 12.8 | 11.0 | 11.6 |
+  | `find_by_sql`, one row | 22.2 | 17.6 | 14.2 |
+  | `find` | 25.7 | 16.7 | 12.3 |
+
+  A query read about twenty class-level settings: the pool's name, role and shard, the primary key, the inheritance column,
+  strict loading, callbacks, scopes. What they come to is now one lookup for the pool, one for `find` and one for loading records.
+  Any write of class-level state, a method defined at run time, and a pool made or removed make the next to ask work it out
+  again (`test/rails/ar_settings_changed.rb`). A model that has its own method for one of these (`def self.primary_key`)
+  is asked each time, as is the pool inside `connected_to`. The facts are persistent terms: one that went stale is
+  replaced at most once a second, as replacing it makes the VM scan every process. So a program that keeps writing
+  class-level state gains nothing from them.
+
+  A query's `begin … ensure` blocks, three inside each other, are one (1.8 µs).
 - **What each query repeats is done once, or not at all.** Ten queries, 32 connections: 9,268-9,555 → 10,636-10,897 requests/s, and
   921-938 → 786-797 µs of CPU a request (four alternated rounds, load average 8-10). µs a call, on a connection held:
 
@@ -539,8 +561,7 @@ With ten queries a page Puma and Falcon still answer more, medians of three roun
   one, a query outside a transaction doesn't ask for the current one, and whether statements are prepared doesn't make a
   Set in each thread (3 together); the rows of a `SELECT *` are used as they are without comparing the columns one by one (0.5).
 
-What's left of a `find`'s 31 µs is spread: running the statement 3-4, the rest of `select_all` 11, the record 4, and a
-`with_connection`, two events and the statement cache's calls.
+What's left of a `find` (16.7 µs since) is mostly `select_all`, 11 with the statement's own 3; the record takes 2.
 
 - **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
   switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.

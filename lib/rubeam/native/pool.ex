@@ -46,10 +46,12 @@ defmodule RuBEAM.Native.Pool do
   def pool_put(k, v) do
     reg_put(k, v)
     :persistent_term.put({__MODULE__, k}, RuBEAM.Native.SharedMap.share(v))
+    # (each model keeps its pool: RuBEAM.Native.Facts)
+    RuBEAM.Native.Notify.bump()
     v
   end
 
-  def pool_delete(k), do: (v = reg_delete(k); :persistent_term.erase({__MODULE__, k}); v)
+  def pool_delete(k), do: (v = reg_delete(k); :persistent_term.erase({__MODULE__, k}); RuBEAM.Native.Notify.bump(); v)
 
   @doc "Values whose (list) key starts with `first`, oldest first."
   def reg_values(first) do

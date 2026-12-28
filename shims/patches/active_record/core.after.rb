@@ -1,9 +1,57 @@
-# RuBEAM: `find` and `find_by` ask for their kept statement first. Rails gives the
-# cache a block that would make it, and that block takes the keys and values
-# along: built and passed down for each find, 4 of its 31 µs.
+# RuBEAM: a `find` asks its model for the primary key, scopes, its own
+# default_scope and the statements it keeps, and hands the cache a block that would make
+# the statement, with the keys and values in it: 9 of its 31 µs. The settings are kept
+# until one changes (RuBEAM.Native.Facts), and the statement is asked for first.
 module ActiveRecord
   module Core
     module ClassMethods
+      alias_method :__rails_initialize_find_by_cache, :initialize_find_by_cache
+
+      # (the facts below hold the old one)
+      def initialize_find_by_cache # :nodoc:
+        made = __rails_initialize_find_by_cache
+        __native__(:Notify, :bump)
+        made
+      end
+
+      def find(*ids, &block) # :nodoc:
+        id = ids[0]
+        if ids.length == 1 && !block && (Integer === id || String === id) && !Scoping::ScopeRegistry.current_scope(self)
+          keys, statements = __find_facts
+          if keys
+            found = with_connection do |connection|
+              statement = statements[connection.prepared_statements][keys]
+              statement ? statement.execute(ids, connection).first : cached_find_by(keys, ids)
+            end
+            return found if found
+            raise RecordNotFound.new("Couldn't find #{name} with '#{primary_key}'=#{id.inspect}", name, primary_key, id)
+          end
+        end
+
+        # (as Rails has it, for a model whose settings aren't all its own. Its `super`
+        # is Querying's, which is this)
+        return all.find(*ids, &block) if ids.length != 1 || block || primary_key.nil? || scope_attributes? || StatementCache.unsupported_value?(id)
+
+        cached_find_by([primary_key], [id]) ||
+          raise(RecordNotFound.new("Couldn't find #{name} with '#{primary_key}'=#{id.inspect}", name, primary_key, id))
+      end
+
+      # [[primary key], the kept statements]; [] for a model whose find Rails has to do
+      def __find_facts # :nodoc:
+        facts = __native__(:Facts, :get, :find, self)
+        return facts unless :__missing__ == facts
+
+        plain = String === primary_key && !has_default_scope? &&
+          __rails_own?(:primary_key, :scope_attributes?, :current_scope, :schema_context, :with_connection)
+        __native__(:Facts, :keep, :find, self, plain ? [[primary_key], schema_context.find_by_statement_cache] : [])
+      end
+
+      # Does the model have these methods from Rails? One of its own may answer
+      # differently each time.
+      def __rails_own?(*names) # :nodoc:
+        names.all? { |m| method(m).owner == Base.method(m).owner }
+      end
+
       private
         alias_method :__rails_cached_find_by, :cached_find_by
 
