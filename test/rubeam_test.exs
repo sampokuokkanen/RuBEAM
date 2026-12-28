@@ -300,7 +300,7 @@ defmodule RuBEAMTest do
     {:ok, l} = :gen_tcp.listen(0, [])
     {:ok, port} = :inet.port(l)
     :gen_tcp.close(l)
-    handler = fn [_req] -> [200, [["content-type", "text/plain"]], "ok"] end
+    handler = fn [_env, _input] -> [200, [["content-type", "text/plain"]], "ok"] end
     server = Task.async(fn -> RuBEAM.Native.Server.serve("127.0.0.1", port, handler, {:hash, [{"quiet", true}, {"max_requests", 2}]}) end)
     {:ok, s} = Enum.find_value(1..50, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(20); nil) end)
 
@@ -320,11 +320,11 @@ defmodule RuBEAMTest do
     {:ok, port} = :inet.port(l)
     :gen_tcp.close(l)
 
-    handler = fn [{:hash, req}] ->
-      req = Map.new(req)
+    handler = fn [{:mhash, env, keys}, input] ->
+      assert Enum.sort(keys) == Enum.sort(Map.keys(env))
 
-      case req["path"] do
-        "/echo" -> [200, [["content-type", "text/plain"]], "#{req["method"]} #{req["query"]} #{req["version"]} #{req["body"]}"]
+      case env["PATH_INFO"] do
+        "/echo" -> [200, [["content-type", "text/plain"]], "#{env["REQUEST_METHOD"]} #{env["QUERY_STRING"]} #{env["SERVER_PROTOCOL"]} #{input}"]
         "/cookies" -> [200, [["Set-Cookie", "a=1"], ["Set-Cookie", "b=2"]], "c"]
         "/empty" -> [304, [["etag", "x"]], ""]
         "/raise" -> raise "no"

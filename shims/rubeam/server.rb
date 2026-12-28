@@ -13,69 +13,36 @@ module RuBEAM
     def self.run(app, **opts)
       host = opts[:Host] || opts[:host] || "0.0.0.0"
       port = (opts[:Port] || opts[:port] || 9292).to_i
-      handler = ->(req) { RuBEAM::Server.handle(app, req, host, port) }
+      handler = ->(env, input) { RuBEAM::Server.handle(app, env, input) }
       __native__(:Server, :serve, host, port, handler,
-                 { "max_requests" => opts[:max_requests], "quiet" => opts[:quiet] })
+                 { "max_requests" => opts[:max_requests], "quiet" => opts[:quiet], "to_s" => ->(v) { v.to_s } })
     end
 
-    def self.env_for(req, host, port)
-      env = {
-        "REQUEST_METHOD" => req["method"],
-        "SCRIPT_NAME" => "",
-        "PATH_INFO" => req["path"],
-        "QUERY_STRING" => req["query"],
-        "SERVER_NAME" => host,
-        "SERVER_PORT" => port.to_s,
-        "SERVER_PROTOCOL" => req["version"],
-        "REMOTE_ADDR" => req["remote_addr"],
-        "rack.url_scheme" => "http",
-        "rack.input" => StringIO.new(req["body"]),
-        "rack.errors" => $stderr,
-        "rack.multithread" => true,
-        "rack.multiprocess" => false,
-        "rack.run_once" => false,
-        "rack.hijack?" => false
-      }
-      req["headers"].each do |name, value|
-        key = name.upcase.tr("-", "_")
-        if key == "CONTENT_TYPE" || key == "CONTENT_LENGTH"
-          env[key] = value
-        else
-          key = "HTTP_#{key}"
-          sep = key == "HTTP_COOKIE" ? "; " : ", "
-          env[key] = env.key?(key) ? "#{env[key]}#{sep}#{value}" : value
-        end
+    # One request: `env` is the Rack env, but for what's made here, and `input` the
+    # request's body. The status, the headers as the app gave them and the body as a
+    # string go back (RuBEAM::Native::Server makes both ends).
+    def self.handle(app, env, input)
+      env["rack.input"] = StringIO.new(input)
+      env["rack.errors"] = $stderr
+      status, headers, body = app.call(env)
+      unless headers.is_a?(Hash) || headers.is_a?(Array)
+        pairs = []
+        headers.each { |k, v| pairs << [k, v] }
+        headers = pairs
       end
-      if (h = env["HTTP_HOST"])
-        name, p = h.split(":", 2)
-        env["SERVER_NAME"] = name
-        env["SERVER_PORT"] = p if p
-      end
-      env
-    end
-
-    def self.handle(app, req, host, port)
-      status, headers, body = app.call(env_for(req, host, port))
-      out = []
-      headers.each do |k, v|
-        if v.is_a?(Array)
-          v.each { |x| out << [k.to_s, x.to_s] }
-        else
-          v.to_s.split("\n").each { |x| out << [k.to_s, x] }
-        end
-      end
-      [status.to_i, out, body_string(body)]
+      [status.to_i, headers, body_string(body)]
     end
 
     def self.body_string(body)
-      parts = []
       if body.respond_to?(:to_ary)
-        body.to_ary.each { |s| parts << s.to_s }
-      elsif body.respond_to?(:each)
-        body.each { |s| parts << s.to_s }
+        parts = body.to_ary
+      else
+        parts = []
+        body.each { |s| parts << s } if body.respond_to?(:each)
       end
+      parts.size == 1 ? parts[0].to_s : parts.join
+    ensure
       body.close if body.respond_to?(:close)
-      parts.join
     end
   end
 end

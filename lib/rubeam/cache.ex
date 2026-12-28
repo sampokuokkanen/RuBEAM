@@ -596,6 +596,12 @@ defmodule RuBEAM.Cache do
     found
   end
 
+  @doc "What matches these patterns was looked at: when that changes, the program is compiled again"
+  def watch(patterns) do
+    for p <- patterns, not is_map_key(Process.get(:rubeam_globs, %{}), p), do: glob(p)
+    :ok
+  end
+
   defp glob_hash(paths), do: paths |> Enum.sort() |> :erlang.term_to_binary() |> :erlang.md5()
 
   # (whether a source changed: md5 is built in, crypto a NIF to load)

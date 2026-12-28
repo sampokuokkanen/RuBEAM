@@ -178,7 +178,7 @@ runtime can explain the conversion instead of printing a bare syntax error.
 
 ## The compile cache
 
-Compiled programs are cached in `~/.cache/rubeam` (by entry file, load path and RuBEAM build; a changed source file is noticed, and so is one added to `app/` or `config/initializers`); the first run of a
+Compiled programs are cached in `~/.cache/rubeam` (by entry file, load path and RuBEAM build; a changed source file is noticed, and so is one added to `app/` or `config/initializers`, or a gem installed since: any gem for a program without a Gemfile.lock that looked for a file in the gems, else one of the lock's that was missing); the first run of a
 Rails script compiles for a minute or two, later runs load in about a second.
 
 `rubeam serve` doesn't serve from the run that compiles: with no program in the cache, the same command

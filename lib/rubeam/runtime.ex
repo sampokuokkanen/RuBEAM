@@ -280,6 +280,14 @@ defmodule RuBEAM.Runtime do
   def obj_value_mcall(r, _fun, ma, _, [], nil, nil, pos, _mut?, _env) when is_list(r) and ma in [:size, :length], do: {length(r), r, outs(pos, [])}
   def obj_value_mcall(r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env) when is_list(r), do: {r == [], r, outs(pos, [])}
 
+  # (the busiest of what's left on core values, all sealed)
+  def obj_value_mcall({:hash, p}, _fun, :"[]=", _, [k, v] = args, nil, nil, pos, true, _env), do: {v, Values.mh({:hash, Values.h_put(p, k, v)}), outs(pos, args)}
+  def obj_value_mcall({:mhash, _, _} = r, _fun, :"[]=", _, [k, v] = args, nil, nil, pos, true, _env), do: {v, Values.mh_put(r, k, v), outs(pos, args)}
+  def obj_value_mcall([x | _] = r, _fun, :first, _, [], nil, nil, pos, _mut?, _env), do: {x, r, outs(pos, [])}
+  def obj_value_mcall(r, _fun, :empty?, _, [], nil, nil, pos, _mut?, _env) when is_binary(r), do: {r == "", r, outs(pos, [])}
+  def obj_value_mcall({:sym, s} = r, _fun, :name, _, [], nil, nil, pos, _mut?, _env) when is_binary(s), do: {s, r, outs(pos, [])}
+  def obj_value_mcall({:sym, _} = r, _fun, :to_sym, _, [], nil, nil, pos, _mut?, _env), do: {r, r, outs(pos, [])}
+
   def obj_value_mcall({:class, _} = r, _fun, ma, name, args, kw, blk, pos, _mut?, env), do: class_mcall(env, r, ma, name, args, kw, blk, pos)
 
   def obj_value_mcall(r, _fun, _ma, name, args, kw, blk, pos, _mut?, env) when is_struct(r, Obj),
@@ -393,6 +401,8 @@ defmodule RuBEAM.Runtime do
   def obj_core_call({:class, _} = r, _fun, "==", [x], nil, nil, _env), do: r == x
   def obj_core_call({:class, _} = r, _fun, "!=", [x], nil, nil, _env), do: r != x
   def obj_core_call({:class, _} = r, _fun, "equal?", [x], nil, nil, _env), do: r == x
+  def obj_core_call(r, _fun, "to_s", [], nil, nil, _env) when is_binary(r), do: r
+  def obj_core_call({:sym, s}, _fun, "to_s", [], nil, nil, _env) when is_binary(s), do: s
   def obj_core_call(r, _fun, name, args, kw, blk, env), do: call(env, r, name, args, kw, blk)
 
   def call(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
@@ -415,6 +425,12 @@ defmodule RuBEAM.Runtime do
   end
 
   @doc "call/6 with the name's atom, from the compiler (see core_call/6)"
+  # (sealed, and the busiest on core values: nothing of the program's to look for)
+  def call(_env, r, :to_s, _name, [], nil, nil) when is_binary(r), do: r
+  def call(_env, {:sym, s}, :to_s, _name, [], nil, nil) when is_binary(s), do: s
+  def call(_env, {:hash, p}, :"[]", _name, [k], nil, nil), do: (case Values.h_find(p, k) do {_, v} -> v; nil -> nil end)
+  def call(_env, {:mhash, _, _} = r, :"[]", _name, [k], nil, nil), do: (case Values.mh_get(r, k) do {:ok, v} -> v; _ -> nil end)
+
   def call(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil and is_atom(ma) and ma != nil and is_map_key(env.program, :main) do
     case cached_method({:rubeam_dm_obj, m, ma}, fn -> I.user_method(r, name, env.program, false) end) do
       nil -> I.no_user_method(r, name, args, kw, blk, env)

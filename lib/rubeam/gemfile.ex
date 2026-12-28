@@ -119,6 +119,11 @@ defmodule RuBEAM.Gemfile do
     end
   end
 
+  @doc "The directories the lock's gems are looked for in, while one of them isn't installed; [] when all are"
+  def incomplete(gem_dirs) do
+    if Enum.any?(libs(gem_dirs) || [], &match?({_, _, nil}, &1)), do: with([] <- bundle_dirs(Path.dirname(lock_path())), do: gem_dirs), else: []
+  end
+
   @doc "[[name, version]] of the lock's gems, for Gem::Specification; none without a lock"
   def locked do
     if p = lock_path() do

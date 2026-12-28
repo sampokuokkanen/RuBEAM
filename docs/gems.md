@@ -26,7 +26,8 @@ rubeam serve [config.ru] [-p 9292] [-o 0.0.0.0]
 `RuBEAM::Server` (`require "rubeam/server"`; also `Rackup::Handler::RuBEAM`). The server is
 [Bandit](https://github.com/mtrudel/bandit), Phoenix's own, with the app as its Plug (`lib/rubeam/native/server.ex`):
 a BEAM process per connection and one per request, HTTP/1.1 and HTTP/2 without TLS. A request body can be
-64 MB (then 413). Nothing is compressed unless the app does it (`Rack::Deflater`), as under Puma. Because values are immutable, connections share nothing and need no locks. Each request runs
+64 MB (then 413). Nothing is compressed unless the app does it (`Rack::Deflater`), as under Puma. Elixir makes the Rack env
+and sends the app's headers. A header may be a String, whose lines are sent as one header each, or an Array. A body is closed when `each` raises too. Because values are immutable, connections share nothing and need no locks. Each request runs
 the app on its own copy, so state an app object keeps in ivars **doesn't carry over between
 requests**. Constants and class-level state do.
 

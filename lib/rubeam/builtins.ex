@@ -1468,6 +1468,9 @@ defmodule RuBEAM.Builtins do
   def call({:dhash, p, _}, name__m, name, args, blk, env), do: hsh({:hash, p}, name__m, name, args, blk, env)
   def call({:range, _, _, _} = r, name__m, name, args, blk, env), do: checked(rng(r, name__m, name, args, blk, env))
   def call({:future, _} = r, name__m, name, args, blk, env), do: future(r, name__m, name, args, blk, env)
+  # (the class may have its own ==)
+  def call(%Obj{ivars: %{__value__: _}} = r, :"!=", _, [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
+
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # a method the value doesn't have goes to the class's method_missing
     # (StringInquirer#ab?), when it defines one
@@ -3520,7 +3523,9 @@ defmodule RuBEAM.Builtins do
   defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, for(k <- Enum.uniq(ks), pair <- [Values.h_find(p, k)], pair != nil, do: pair)}
   defp hsh({:hash, p}, :except, _, ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> Equal.member?(k, ks) end)}
   defp hsh({:hash, p}, :compact, _, [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
-  defp hsh({:hash, _} = h, :"==", _, [{:hash, _} = o], _, env), do: Equal.same?(h, o, env)
+  # (the other may have a default, or be an instance of a class that extends Hash)
+  defp hsh({:hash, _} = h, :"==", _, [o], _, env), do: Equal.same?(h, o, env)
+  defp hsh({:hash, _} = h, :eql?, _, [o], _, _), do: Equal.eql?(h, o)
   defp hsh({:hash, p}, :hash, _, [], _, _), do: :erlang.phash2(Enum.sort(p))
 
   defp hsh({:hash, p}, n__m, _n, [], _, env) when n__m in [:inspect, :to_s] do

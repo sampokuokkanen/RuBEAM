@@ -9,10 +9,10 @@ defmodule RuBEAM.Native.Marshal do
 
   @tag "\x04\x08CRM"
 
-  def dump(v), do: @tag <> :erlang.term_to_binary(v)
+  def dump(v), do: @tag <> :erlang.term_to_binary(RuBEAM.Holder.pack(v))
 
   def load(@tag <> bin) do
-    :erlang.binary_to_term(bin)
+    RuBEAM.Holder.unpack(:erlang.binary_to_term(bin))
   rescue
     ArgumentError -> RubyError.raise!("ArgumentError", "marshal data too short")
   end

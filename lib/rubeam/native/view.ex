@@ -13,9 +13,8 @@ defmodule RuBEAM.Native.View do
 
   @doc "template text, as is"
   def text(%Obj{ivars: %{__holder__: id}}, bin) do
-    k = {:rubeam_holder, id}
-    st = PD.get(k)
-    PD.put(k, %{st | @raw => [st[@raw], bin]})
+    st = PD.get(id)
+    PD.put(id, %{st | @raw => [st[@raw], bin]})
     nil
   end
 
@@ -33,13 +32,12 @@ defmodule RuBEAM.Native.View do
   def out(buf, %Obj{class: "ActiveSupport::SafeBuffer", ivars: %{__value__: v} = iv}) when is_binary(v) and not is_map_key(iv, :"@html_unsafe"), do: put(buf, v)
 
   # another buffer (`<%= capture { } %>` returning one): its content as it is
-  def out(buf, %Obj{class: "ActionView::OutputBuffer", ivars: %{__holder__: id}}), do: put(buf, PD.get({:rubeam_holder, id})[@raw])
+  def out(buf, %Obj{class: "ActionView::OutputBuffer", ivars: %{__holder__: id}}), do: put(buf, PD.get(id)[@raw])
   def out(_buf, _), do: false
 
   defp put(%Obj{ivars: %{__holder__: id}}, io) do
-    k = {:rubeam_holder, id}
-    st = PD.get(k)
-    PD.put(k, %{st | @raw => [st[@raw], io]})
+    st = PD.get(id)
+    PD.put(id, %{st | @raw => [st[@raw], io]})
     true
   end
 

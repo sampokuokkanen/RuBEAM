@@ -131,9 +131,9 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), tuples between compiled methods a
   few ns.
 - **Holders** (`include RuBEAM::Holder`) keep an object's state in the process dictionary, so
-  copies share it: connections, requests, controllers, views, the output buffer. A read is ~34 ns,
-  nearly all of it the dictionary lookup (inlining the two calls around it saves ~4 ns; `/posts`
-  reads ~350).
+  copies share it: connections, requests, controllers, views, the output buffer. The key is
+  an integer (`Holder.new_id`), which the VM doesn't hash: 8-13 ns a lookup, where `{:rubeam_holder, ref}` took
+  32-56 (`/posts` reads ~350). Keep nothing else in the process dictionary under an integer.
 - **Dynamic dispatch** (receiver's class unknown at compile time): objects call their class
   module's function directly. Class receivers and methods defined at run time go through
   `MethodCache` (shared ETS table, versioned, published as a `persistent_term` snapshot that a

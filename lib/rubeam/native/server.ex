@@ -6,9 +6,9 @@ defmodule RuBEAM.Native.Server do
   connection, and one per request (see respond_apart). Ruby values are immutable,
   so they share nothing: each request runs the app on its own copy of it.
 
-  The Ruby side is a handler proc: it gets a request hash (method, path,
-  query, headers, body, ...), builds the Rack env, calls the app and returns
-  `[status, [[name, value], ...], body]` with the body already joined.
+  The Ruby side is a handler proc: it gets the Rack env (rack_env/2) and the
+  request's body, calls the app and returns `[status, headers, body]`: the
+  headers as the app gave them (response_headers/2), the body already joined.
   """
 
   @behaviour Plug
@@ -16,6 +16,18 @@ defmodule RuBEAM.Native.Server do
   alias RuBEAM.Native.Cable
 
   @max_body 64 * 1024 * 1024
+
+  # headers whose env keys are ready-made: what browsers, proxies and API clients send
+  @known_headers ~w(host connection cache-control user-agent accept accept-encoding accept-language accept-charset cookie
+    referer origin authorization content-type content-length content-encoding transfer-encoding upgrade upgrade-insecure-requests pragma
+    if-none-match if-modified-since if-match if-range range expect te dnt date via priority forwarded
+    x-requested-with x-csrf-token x-forwarded-for x-forwarded-proto x-forwarded-host x-forwarded-port x-real-ip x-request-id
+    sec-ch-ua sec-ch-ua-mobile sec-ch-ua-platform sec-fetch-site sec-fetch-mode sec-fetch-user sec-fetch-dest sec-gpc
+    sec-websocket-key sec-websocket-version sec-websocket-extensions sec-websocket-protocol)
+
+  # the env's own keys, newest first (rack_env/3)
+  @env_keys Enum.reverse(~w(REQUEST_METHOD SCRIPT_NAME PATH_INFO QUERY_STRING SERVER_NAME SERVER_PORT SERVER_PROTOCOL REMOTE_ADDR
+    rack.url_scheme rack.multithread rack.multiprocess rack.run_once rack.hijack?))
 
   @doc """
   Serve until stopped; with `max_requests`, stop after that many responses
@@ -28,7 +40,7 @@ defmodule RuBEAM.Native.Server do
 
     bandit = [
       # (only a server that counts its requests hears of each one)
-      plug: {__MODULE__, {if(opts["max_requests"], do: self()), handler, {request_heap(), heap_sizes()}}},
+      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, {request_heap(), heap_sizes()}}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -49,18 +61,24 @@ defmodule RuBEAM.Native.Server do
 
     cable = Cable.start()
 
+    # the app has booted: core classes close (Runtime.boot_done), before the port
+    # opens: the first request may come at once
+    RuBEAM.Runtime.boot_done()
+
     server =
       case start(bandit) do
-        {:ok, pid} -> pid
-        {:error, why} -> RubyError.raise!("Errno::EADDRINUSE", "#{listen_error(why)} - bind(2) for #{host}:#{port}")
+        {:ok, pid} ->
+          pid
+
+        {:error, why} ->
+          RuBEAM.Runtime.boot_undone()
+          RubyError.raise!("Errno::EADDRINUSE", "#{listen_error(why)} - bind(2) for #{host}:#{port}")
       end
 
     {:ok, {_, actual}} = ThousandIsland.listener_info(server)
     if opts["quiet"] != true, do: IO.puts(:stderr, "RuBEAM listening on http://#{host}:#{actual}")
 
     RuBEAM.Timing.memory("serving")
-    # the app has booted: core classes close (Runtime.boot_done)
-    RuBEAM.Runtime.boot_done()
     # (now: a server is mostly stopped by a signal, which nothing runs after)
     if main = :persistent_term.get(:rubeam_cached_main, nil), do: (RuBEAM.Cache.store_evals(main); RuBEAM.Cache.store_served(main))
 
@@ -170,7 +188,7 @@ defmodule RuBEAM.Native.Server do
   end
 
   defp answer(conn, {status, headers, out}),
-    do: Plug.Conn.send_resp(%{conn | resp_headers: for([k, v] <- headers, do: {String.downcase(k), v})}, status, out)
+    do: Plug.Conn.send_resp(%{conn | resp_headers: headers}, status, out)
 
   # In this process, the connection's: what the app makes for the WebSocket has
   # to be where its messages arrive (RuBEAM.Native.Cable)
@@ -320,22 +338,10 @@ defmodule RuBEAM.Native.Server do
     end
   end
 
-  defp respond(handler, req) do
-    rb_req =
-      {:hash,
-       [
-         {"method", req.method},
-         {"path", req.path},
-         {"query", req.query},
-         {"version", req.version},
-         {"headers", Enum.map(req.headers, fn {k, v} -> [k, v] end)},
-         {"body", req.body},
-         {"remote_addr", req.peer}
-       ]}
-
+  defp respond({handler, to_s, host, port}, req) do
     try do
-      case run(handler, rb_req) do
-        [status, headers, body] when is_integer(status) and is_list(headers) and is_binary(body) -> {status, headers, body}
+      case run(handler, [rack_env(req, host, port), req.body]) do
+        [status, headers, body] when is_integer(status) -> {status, response_headers(headers, to_s), text(body, to_s)}
         other -> error_response("bad response from app: #{inspect(other)}")
       end
     rescue
@@ -347,11 +353,122 @@ defmodule RuBEAM.Native.Server do
     end
   end
 
-  defp run(%RuBEAM.Proc{env: env} = pr, req), do: Interpreter.call_block(pr, [req], env)
-  defp run(f, req) when is_function(f, 1), do: f.([req])
+  defp run(%RuBEAM.Proc{env: env} = pr, args), do: Interpreter.call_block(pr, args, env)
+  defp run(f, args) when is_function(f, 1), do: f.(args)
+
+  # The Rack env as a Ruby Hash, but for rack.input and rack.errors, which are
+  # Ruby objects (shims/rubeam/server.rb). Made here: in Ruby each header took
+  # 1.7 us, a browser's sixteen 30. It's a large hash (Values.mh_put) however few
+  # the headers: Rails adds its own to it and reads it all through a request.
+  defp rack_env(req, host, port) do
+    env = %{
+      "REQUEST_METHOD" => req.method,
+      "SCRIPT_NAME" => "",
+      "PATH_INFO" => req.path,
+      "QUERY_STRING" => req.query,
+      "SERVER_NAME" => host,
+      "SERVER_PORT" => port,
+      "SERVER_PROTOCOL" => req.version,
+      "REMOTE_ADDR" => req.peer,
+      "rack.url_scheme" => "http",
+      "rack.multithread" => true,
+      "rack.multiprocess" => false,
+      "rack.run_once" => false,
+      "rack.hijack?" => false
+    }
+
+    {env, keys} = env_headers(req.headers, env, @env_keys)
+
+    env =
+      case env do
+        %{"HTTP_HOST" => h} -> server_name(env, h)
+        _ -> env
+      end
+
+    {:mhash, env, keys}
+  end
+
+  # (the keys of the env above, newest first, as a large hash keeps them)
+  defp env_headers([], env, keys), do: {env, keys}
+
+  defp env_headers([{name, value} | rest], env, keys) do
+    key = env_key(name)
+
+    case env do
+      %{^key => was} -> env_headers(rest, %{env | key => again(key, was, value)}, keys)
+      _ -> env_headers(rest, Map.put(env, key, value), [key | keys])
+    end
+  end
+
+  # a header sent twice
+  defp again(key, _was, value) when key in ["CONTENT_TYPE", "CONTENT_LENGTH"], do: value
+  defp again("HTTP_COOKIE", was, value), do: was <> "; " <> value
+  defp again(_, was, value), do: was <> ", " <> value
+
+  for name <- @known_headers do
+    key = name |> String.upcase() |> String.replace("-", "_")
+    defp env_key(unquote(name)), do: unquote(if(key in ["CONTENT_TYPE", "CONTENT_LENGTH"], do: key, else: "HTTP_" <> key))
+  end
+
+  # (CONTENT_TYPE, however it's spelled: `Content_Type` too)
+  defp env_key(name) do
+    case for(<<c <- name>>, into: "", do: <<env_char(c)>>) do
+      key when key in ["CONTENT_TYPE", "CONTENT_LENGTH"] -> key
+      key -> "HTTP_" <> key
+    end
+  end
+
+  defp env_char(c) when c in ?a..?z, do: c - 32
+  defp env_char(?-), do: ?_
+  defp env_char(c), do: c
+
+  # (an IPv6 address has colons of its own: `[::1]:9292`)
+  defp server_name(env, host) do
+    from = if(String.starts_with?(host, "["), do: byte_size(hd(:binary.split(host, "]"))), else: 0)
+
+    case :binary.match(host, ":", scope: {from, byte_size(host) - from}) do
+      :nomatch ->
+        %{env | "SERVER_NAME" => host}
+
+      {at, 1} ->
+        env = %{env | "SERVER_NAME" => binary_part(host, 0, at)}
+        port = binary_part(host, at + 1, byte_size(host) - at - 1)
+        if port == "", do: env, else: %{env | "SERVER_PORT" => port}
+    end
+  end
+
+  # What the app answered with, a Hash (or an instance of a subclass of it, as
+  # Rack::Headers) or pairs, as Plug has headers. A value is a string, whose
+  # lines are a header each, or a list of them.
+  defp response_headers({:hash, pairs}, to_s), do: Enum.flat_map(pairs, fn {k, v} -> header(name_of(k, to_s), v, to_s) end)
+  defp response_headers({t, _, _} = h, to_s) when t in [:mhash, :dhash], do: response_headers(RuBEAM.Values.to_list(h), to_s)
+  defp response_headers(%RuBEAM.Obj{ivars: %{__value__: h}}, to_s), do: response_headers(h, to_s)
+  defp response_headers(v, to_s), do: for(pair <- list(v), [k, v] = list(pair), h <- header(name_of(k, to_s), v, to_s), do: h)
+
+  defp name_of(k, to_s), do: k |> text(to_s) |> String.downcase(:ascii)
+
+  defp header(k, v, _) when is_binary(v) do
+    case :binary.match(v, "\n") do
+      :nomatch -> [{k, v}]
+      _ -> for line <- v |> String.trim_trailing("\n") |> :binary.split("\n", [:global]), do: {k, line}
+    end
+  end
+
+  defp header(_, nil, _), do: []
+  defp header(k, v, to_s), do: if(l = list(v), do: Enum.map(l, &{k, text(&1, to_s)}), else: header(k, text(v, to_s), to_s))
+
+  # a Ruby Array's elements, or nil
+  defp list(v) when is_list(v), do: v
+  defp list(%RuBEAM.Obj{ivars: %{__value__: v}}) when is_list(v), do: v
+  defp list(v), do: if(RuBEAM.Runtime.vec?(v), do: RuBEAM.Runtime.unvec(v))
+
+  # (`to_s` is Ruby's, for what isn't a string: a number, an object of the app's)
+  defp text(s, _) when is_binary(s), do: s
+  defp text(%RuBEAM.Obj{ivars: %{__value__: s}}, _) when is_binary(s), do: s
+  defp text(v, to_s), do: to_s |> run([v]) |> text(nil)
 
   defp error_response(msg) do
     IO.puts(:stderr, "rubeam/server: 500: #{msg}")
-    {500, [["content-type", "text/plain"]], "Internal Server Error"}
+    {500, [{"content-type", "text/plain"}], "Internal Server Error"}
   end
 end

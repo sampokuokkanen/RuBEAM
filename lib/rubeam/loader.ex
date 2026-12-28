@@ -2164,10 +2164,15 @@ defmodule RuBEAM.Loader do
     cond do
       String.starts_with?(name, ".") or Path.type(name) == :absolute -> nil
       # an application's Gemfile.lock says which gems there are
-      locked != nil -> Map.get(locked_index(locked), file)
-      true -> newest_gem_file(file)
+      locked != nil -> (watch_gems(RuBEAM.Gemfile.incomplete(gem_dirs())); Map.get(locked_index(locked), file))
+      true -> (watch_gems(gem_dirs()); newest_gem_file(file))
     end
   end
+
+  # What's found here, or isn't, depends on the gems installed: with one more the
+  # answer may be another, so the compile cache keeps which there were. (A program
+  # that rescued the LoadError of a missing gem went on without it once installed.)
+  defp watch_gems(dirs), do: RuBEAM.Cache.watch(for d <- dirs, of <- [["gems"], ["bundler", "gems"]], do: Path.join([d | of] ++ ["*"]))
 
   defp locked_index(locked) do
     with nil <- Process.get(:rubeam_locked_index) do

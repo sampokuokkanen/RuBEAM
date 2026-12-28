@@ -425,6 +425,58 @@ defmodule CompilerTest do
     assert Task.await(task, 120_000) == "served\n"
   end
 
+  test "rubeam/server makes the Rack env, and takes headers and bodies as an app may give them" do
+    {:ok, l} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(l)
+    :gen_tcp.close(l)
+    System.put_env("PORT", Integer.to_string(port))
+
+    get = fn path, headers ->
+      {:ok, s} = Enum.find_value(1..400, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(50); nil) end)
+      :ok = :gen_tcp.send(s, ["GET #{path} HTTP/1.1\r\n", for({k, v} <- headers, do: [k, ": ", v, "\r\n"]), "Connection: close\r\n\r\n"])
+      read = fn read, acc -> case(:gen_tcp.recv(s, 0, 5000), do: ({:ok, d} -> read.(read, acc <> d); _ -> acc)) end
+      [head, body] = read.(read, "") |> String.split("\r\n\r\n", parts: 2)
+      :gen_tcp.close(s)
+      {head, body}
+    end
+
+    env = fn path, headers -> get.(path, headers) |> elem(1) |> String.split("\n", trim: true) |> Map.new(&List.to_tuple(String.split(&1, "=", parts: 2))) end
+
+    log =
+      capture_io(:stderr, fn ->
+        task = Task.async(fn -> capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/server_env.rb", %{mode: :compile, load_path: []}) end) end)
+
+        e = env.("/env?a=1", [{"Host", "x.test:81"}, {"Cookie", "a=1"}, {"Cookie", "b=2"}, {"X-Odd_Name", "o"}, {"X-Odd-Name", "p"}, {"Content-Type", "t/x"}, {"If-None-Match", ""}])
+        assert %{"SERVER_NAME" => "x.test", "SERVER_PORT" => "81", "HTTP_HOST" => "x.test:81", "HTTP_COOKIE" => "a=1; b=2", "HTTP_X_ODD_NAME" => "o, p"} = e
+        assert %{"CONTENT_TYPE" => "t/x", "HTTP_IF_NONE_MATCH" => "", "QUERY_STRING" => "a=1", "REMOTE_ADDR" => "127.0.0.1", "added" => "1", "SCRIPT_NAME" => ""} = e
+        refute Map.has_key?(e, "HTTP_CONTENT_TYPE")
+        assert %{"SERVER_NAME" => "[::1]", "SERVER_PORT" => "82"} = env.("/env", [{"Host", "[::1]:82"}])
+        assert %{"SERVER_NAME" => "[::1]"} = env.("/env", [{"Host", "[::1]"}])
+        assert %{"SERVER_NAME" => "h", "SERVER_PORT" => own} = env.("/env", [{"Host", "h"}])
+        assert own == Integer.to_string(port)
+
+        {head, "ok"} = get.("/headers", [{"Host", "h"}])
+        assert head =~ ~r/^x-empty: ?\r$/m
+        assert head =~ "x-lines: a\r\nx-lines: b\r\n" and head =~ "x-list: 1\r\nx-list: 2\r\n" and head =~ "x-sym: 3"
+        assert head =~ "x-safe: safe" and head =~ "x-own: shown"
+        refute head =~ "x-nil"
+        assert {_, "<b>"} = get.("/safe", [{"Host", "h"}])
+        assert {_, "shown"} = get.("/own", [{"Host", "h"}])
+
+        assert {"HTTP/1.1 202" <> rest, "éb"} = get.("/pairs", [{"Host", "h"}])
+        assert rest =~ "x-a: 1\r\nx-a: 2"
+        assert {"HTTP/1.1 204" <> _, ""} = get.("/none", [{"Host", "h"}])
+        assert {"HTTP/1.1 500" <> _, _} = get.("/broken", [{"Host", "h"}])
+        get.("/none", [{"Host", "h"}])
+
+        # (a body is closed when it has failed too)
+        send(self(), {:out, Task.await(task, 60_000)})
+      end)
+
+    assert_received {:out, "closed\nclosed\n"}
+    assert log =~ "broken body"
+  end
+
   # (the Nokogiri and stdlib shim fixtures run with every other: rubeam_test.exs)
 
   test "strings are UTF-8; other encodings convert at the boundary like CRuby" do

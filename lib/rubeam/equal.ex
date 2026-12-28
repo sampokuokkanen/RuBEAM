@@ -47,6 +47,8 @@ defmodule RuBEAM.Equal do
   defp pairs({:hash, p}), do: p
   defp pairs({:dhash, p, _}), do: p
   defp pairs({:mhash, _, _} = h), do: elem(RuBEAM.Values.hn(h), 1)
+  # (an instance of a class that extends Hash)
+  defp pairs(%Obj{ivars: %{__value__: h}}) when is_tuple(h), do: pairs(h)
   defp pairs(_), do: nil
 
   @doc "may a key equal another with different contents: an object whose class has its own `eql?` and `hash`, or an Array with one"
@@ -58,6 +60,19 @@ defmodule RuBEAM.Equal do
   def eql?(a, b) when a === b, do: true
   def eql?(%Obj{mod: m} = a, %Obj{} = b) when m != nil, do: own?(a) and RuBEAM.Values.truthy(ask(m, :rb_eql?, "eql?", a, [b]))
   def eql?([a | as], [b | bs]), do: eql?(a, b) and eql?(as, bs)
+  # (whatever the order of the keys)
+  def eql?({:hash, p}, b) do
+    q = pairs(b)
+
+    q != nil and length(p) == length(q) and
+      Enum.all?(p, fn {k, v} ->
+        case RuBEAM.Values.h_find(q, k) do
+          {k1, w} -> not (is_number(k) and k !== k1) and eql?(v, w)
+          nil -> false
+        end
+      end)
+  end
+
   def eql?(_, _), do: false
 
   @doc "Ruby's `a.hash`: the same for values that are eql?"

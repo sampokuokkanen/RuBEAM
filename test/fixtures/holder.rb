@@ -125,3 +125,12 @@ class PlainBatch
 end
 q = PlainBatch.new(3)
 p q.a, q.b
+
+# Marshal takes the state along, and what's loaded is a copy with one of its own
+conn = Conn.new(1)
+data = Marshal.dump([conn, { again: conn }])
+conn.bump
+first, second = Marshal.load(data)
+p [conn.n, first.n, second[:again].n]
+first.bump
+p [conn.n, first.n, second[:again].n, first.tx.class]

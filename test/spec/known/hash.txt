@@ -62,23 +62,15 @@ fails	hash/element_set	Hash#[]= raises a FrozenError if called on a frozen insta
 fails	hash/element_set	Hash#[]= returns the assigned value
 runner	hash/element_set	Hash#[]= stores unequal keys that hash to the same value
 design	hash/eql	Hash#eql? (:eql?) compares keys with matching hash codes via eql?
-fails	hash/eql	Hash#eql? (:eql?) compares the values in self to values in other hash
 design	hash/eql	Hash#eql? (:eql?) compares values when keys match
 fails	hash/eql	Hash#eql? (:eql?) computes equality for complex recursive hashes
 fails	hash/eql	Hash#eql? (:eql?) computes equality for recursive hashes
-fails	hash/eql	Hash#eql? (:eql?) does not call to_hash on hash subclasses
 design	hash/eql	Hash#eql? (:eql?) doesn't call to_hash on objects
-fails	hash/eql	Hash#eql? (:eql?) ignores hash class differences
-fails	hash/eql	Hash#eql? (:eql?) returns true if other Hash has the same number of keys and each key-value pair matches, even though the default-value are not same
 design	hash/equal_value	Hash#== (:==) compares keys with matching hash codes via eql?
-fails	hash/equal_value	Hash#== (:==) compares the values in self to values in other hash
 design	hash/equal_value	Hash#== (:==) compares values when keys match
 fails	hash/equal_value	Hash#== (:==) computes equality for complex recursive hashes
 fails	hash/equal_value	Hash#== (:==) computes equality for recursive hashes
-fails	hash/equal_value	Hash#== (:==) does not call to_hash on hash subclasses
 design	hash/equal_value	Hash#== (:==) doesn't call to_hash on objects
-fails	hash/equal_value	Hash#== (:==) ignores hash class differences
-fails	hash/equal_value	Hash#== (:==) returns true if other Hash has the same number of keys and each key-value pair matches, even though the default-value are not same
 fails	hash/except	Hash#except retains compare_by_identity flag
 design	hash/except	Hash#except returns a new duplicate hash without arguments
 runner	hash/fetch	Hash#fetch gives precedence to the default block over the default argument when passed both
@@ -173,7 +165,6 @@ design	hash/shift	Hash#shift returns nil if the Hash is empty
 fails	hash/slice	*
 fails	hash/store	Hash#store is an alias of Hash#[]=
 fails	hash/to_h	Hash#to_h when called on a subclass of Hash retains compare_by_identity flag
-fails	hash/to_h	Hash#to_h when called on a subclass of Hash returns a new Hash instance
 fails	hash/to_h	Hash#to_h with block coerces returned pair to Array with #to_ary
 fails	hash/to_h	Hash#to_h with block does not coerce returned pair to Array with #to_a
 fails	hash/to_h	Hash#to_h with block does not retain the default value

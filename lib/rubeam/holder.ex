@@ -22,10 +22,46 @@ defmodule RuBEAM.Holder do
 
   @doc "The ivars map of a new holder-backed object."
   def new(ivars \\ %{}) do
-    id = make_ref()
-    PD.put({:rubeam_holder, id}, ivars)
+    id = new_id()
+    PD.put(id, ivars)
     %{__holder__: id}
   end
+
+  # An object's id is its state's key in the process dictionary: an integer,
+  # which the VM's dictionary doesn't hash (a read 31 -> 8 ns, a write 38 -> 12
+  # against `{:rubeam_holder, ref}`). Nothing else keeps anything there under one.
+  # The VM hands these out 32 apart, and the dictionary's buckets go by the low
+  # bits, so those that never change go to the top (with 10,000 objects a read is
+  # 13 ns so, 78 without). No two alike in this VM; another one has the same, so
+  # what leaves it takes the states with it (pack/1)
+  defp new_id do
+    u = :erlang.unique_integer([:positive])
+    :erlang.bor(:erlang.bsr(u, 5), :erlang.bsl(:erlang.band(u, 31), 53))
+  end
+
+  # --- out of this VM, and back (Marshal) ----------------------------------
+  @doc "v with the state of every holder it reaches, for unpack/1; v itself when there's none"
+  def pack(v) do
+    case collect(v, %{}) do
+      none when none == %{} -> v
+      states -> {:rubeam_holders, v, states}
+    end
+  end
+
+  @doc "What pack/1 made, as new objects: a copy, as Marshal.load's is"
+  def unpack({:rubeam_holders, v, states}) do
+    ids = Map.new(states, fn {id, _} -> {id, new_id()} end)
+    for {id, st} <- states, do: PD.put(:erlang.map_get(id, ids), renew(st, ids))
+    renew(v, ids)
+  end
+
+  def unpack(v), do: v
+
+  defp renew(%{__holder__: id} = iv, ids) when is_map_key(ids, id), do: %{iv | __holder__: :erlang.map_get(id, ids)}
+  defp renew(m, ids) when is_map(m), do: m |> :maps.to_list() |> Map.new(fn {k, v} -> {renew(k, ids), renew(v, ids)} end)
+  defp renew([h | t], ids), do: [renew(h, ids) | renew(t, ids)]
+  defp renew(t, ids) when is_tuple(t), do: t |> Tuple.to_list() |> renew(ids) |> List.to_tuple()
+  defp renew(v, _ids), do: v
 
   # --- an object every process shares --------------------------------------
   # (Compiler.SharedObjects: one a constant holds, with a lock of its own.) Its
@@ -60,9 +96,9 @@ defmodule RuBEAM.Holder do
 
     # (values nearly always: only a quick walk to see that)
     if inner(v, []) != [] do
-      for {id, _} <- collect(v, %{}), st = PD.get({:rubeam_holder, id}), st != nil do
+      for {id, _} <- collect(v, %{}), st = PD.get(id), st != nil do
         :persistent_term.put({:rubeam_holder, id}, st)
-        PD.delete({:rubeam_holder, id})
+        PD.delete(id)
       end
     end
 
@@ -80,7 +116,7 @@ defmodule RuBEAM.Holder do
   # into the compiled read instead it was 30 ns, with 1.6% more code and no
   # request measurably faster)
   def miss(%{__holder__: id}, key) do
-    case :erlang.get({:rubeam_holder, id}) do
+    case :erlang.get(id) do
       %{^key => v} -> v
       x when x in [:undefined, nil] -> shared_miss(id, key)
       _ -> nil
@@ -115,7 +151,7 @@ defmodule RuBEAM.Holder do
   def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
     case state_of(id) do
       %{^key => ^v} -> o
-      st -> (PD.put({:rubeam_holder, id}, Map.put(st, key, v)); o)
+      st -> (PD.put(id, Map.put(st, key, v)); o)
     end
   end
 
@@ -134,7 +170,7 @@ defmodule RuBEAM.Holder do
   end
 
   def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
-    PD.put({:rubeam_holder, id}, :maps.merge(state_of(id), :maps.from_list(kvs)))
+    PD.put(id, :maps.merge(state_of(id), :maps.from_list(kvs)))
     o
   end
 
@@ -143,8 +179,7 @@ defmodule RuBEAM.Holder do
   def drop(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, key), do: (:ets.delete(@shared, {ref, key}); o)
 
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
-    k = {:rubeam_holder, id}
-    PD.put(k, Map.delete(state_of(id), key))
+    PD.put(id, Map.delete(state_of(id), key))
     o
   end
 
@@ -156,8 +191,7 @@ defmodule RuBEAM.Holder do
   end
 
   def merge(%{__holder__: id} = iv, new) do
-    k = {:rubeam_holder, id}
-    PD.put(k, Map.merge(state_of(id), new))
+    PD.put(id, Map.merge(state_of(id), new))
     iv
   end
 
@@ -170,13 +204,13 @@ defmodule RuBEAM.Holder do
 
   @doc "Forget an object's state (its handles read as empty)."
   def release(%Obj{ivars: %{__holder__: {:shared, ref}}}), do: (:ets.match_delete(@shared, {{ref, :_}, :_}); nil)
-  def release(%Obj{ivars: %{__holder__: id}}), do: (PD.delete({:rubeam_holder, id}); nil)
+  def release(%Obj{ivars: %{__holder__: id}}), do: (PD.delete(id); nil)
   def release(_), do: nil
 
   defp state_of({:shared, ref}), do: Map.new(:ets.match(@shared, {{ref, :"$1"}, :"$2"}), fn [k, v] -> {k, v} end)
 
   defp state_of(id) do
-    case PD.get({:rubeam_holder, id}) do
+    case PD.get(id) do
       nil -> :persistent_term.get({:rubeam_holder, id}, %{})
       st -> st
     end
@@ -192,7 +226,7 @@ defmodule RuBEAM.Holder do
 
     for {id, st} <- collect(v, %{}) do
       :persistent_term.put({:rubeam_holder, id}, st)
-      PD.delete({:rubeam_holder, id})
+      PD.delete(id)
     end
 
     RuBEAM.Native.Notify.bump()
@@ -206,7 +240,7 @@ defmodule RuBEAM.Holder do
   keeps it so (`@app_env_config ||= …`) keeps it for itself: the next one does it again.
   """
   def set_here do
-    for {{:rubeam_holder, id}, st} <- :erlang.get(), base = :persistent_term.get({:rubeam_holder, id}, nil), base != nil,
+    for {id, st} when is_integer(id) <- :erlang.get(), base = :persistent_term.get({:rubeam_holder, id}, nil), base != nil,
         set = (for {k, v} <- st, not match?(%{^k => ^v}, base), do: Atom.to_string(k)), set != [],
         do: [base |> Map.keys() |> Enum.map(&Atom.to_string/1) |> Enum.sort(), Enum.sort(set)]
   end
@@ -231,7 +265,7 @@ defmodule RuBEAM.Holder do
   def give(%Obj{ivars: %{__holder__: root}} = v) do
     case PD.delete({:rubeam_held, root}) do
       nil ->
-        ids = for {id, _} <- collect(v, %{}), PD.get({:rubeam_holder, id}) != nil, do: id
+        ids = for {id, _} <- collect(v, %{}), PD.get(id) != nil, do: id
         if publish_now(v, root, @rebase_words), do: {v, %{}}, else: carry(v, {ids, nil}, changes(ids))
 
       {_, nil} = held ->
@@ -274,7 +308,7 @@ defmodule RuBEAM.Holder do
 
     for {id, {changed, dropped}} <- delta do
       st = :persistent_term.get({:rubeam_holder, id}, %{}) |> Map.merge(changed) |> Map.drop(dropped)
-      PD.put({:rubeam_holder, id}, st)
+      PD.put(id, st)
     end
 
     v
@@ -283,7 +317,7 @@ defmodule RuBEAM.Holder do
   @doc "Remove v's state from this process for good (a connection that's closed)."
   def drop_held(%Obj{ivars: %{__holder__: root}} = v) do
     case PD.delete({:rubeam_held, root}) do
-      nil -> for {id, _} <- collect(v, %{}), do: PD.delete({:rubeam_holder, id})
+      nil -> for {id, _} <- collect(v, %{}), do: PD.delete(id)
       {ids, _} = held -> forget(held, changes(ids)); erase_base(v)
     end
 
@@ -308,12 +342,12 @@ defmodule RuBEAM.Holder do
     end
 
     # (a holder another owner published, like a route set, stays its own)
-    own = for {id, st} <- collect(v, %{}), id in old or PD.get({:rubeam_holder, id}) != nil, do: {id, st}
+    own = for {id, st} <- collect(v, %{}), id in old or PD.get(id) != nil, do: {id, st}
 
     changed? =
       for {id, st} <- own, reduce: false do
         changed? ->
-          PD.delete({:rubeam_holder, id})
+          PD.delete(id)
 
           case :persistent_term.get({:rubeam_holder, id}, nil) do
             ^st -> changed?
@@ -333,15 +367,15 @@ defmodule RuBEAM.Holder do
   end
 
   defp forget({ids, _}, delta) do
-    for id <- ids, do: PD.delete({:rubeam_holder, id})
-    for {id, _} <- delta, do: PD.delete({:rubeam_holder, id})
+    for id <- ids, do: PD.delete(id)
+    for {id, _} <- delta, do: PD.delete(id)
   end
 
   # id => {instance variables set since the base, those removed}
   defp changes(ids), do: Enum.reduce(ids, %{}, &changed/2)
 
   defp changed(id, delta) do
-    with false <- is_map_key(delta, id), st when st != nil <- PD.get({:rubeam_holder, id}) do
+    with false <- is_map_key(delta, id), st when st != nil <- PD.get(id) do
       base = :persistent_term.get({:rubeam_holder, id}, %{})
       set = :maps.filter(fn k, v -> not match?(%{^k => ^v}, base) end, st)
       gone = for {k, _} <- base, not is_map_key(st, k), do: k
@@ -391,13 +425,13 @@ defmodule RuBEAM.Holder do
   Only for when no Ruby is running, as what the stack refers to isn't seen:
   the roots are the process dictionary's other entries.
 
-  Any reference met counts as a holder's, so an id kept on its own keeps its state.
+  Any integer met that is a holder's id counts as one, so an id kept on its own keeps its state.
   """
   def sweep do
-    {holders, roots} = Enum.split_with(:erlang.get(), &match?({{:rubeam_holder, _}, _}, &1))
-    held = for {{_, id}, st} <- holders, into: %{}, do: {id, st}
+    {holders, roots} = Enum.split_with(:erlang.get(), &is_integer(elem(&1, 0)))
+    held = Map.new(holders)
     dead = mark(roots, held)
-    for id <- Map.keys(dead), do: PD.delete({:rubeam_holder, id})
+    for id <- Map.keys(dead), do: PD.delete(id)
     map_size(dead)
   end
 
@@ -405,9 +439,9 @@ defmodule RuBEAM.Holder do
   # of the map as it's met.)
   defp mark([h | t], left), do: mark(t, mark(h, left))
 
-  defp mark(ref, left) when is_reference(ref) do
+  defp mark(id, left) when is_integer(id) do
     case left do
-      %{^ref => st} -> mark(st, Map.delete(left, ref))
+      %{^id => st} -> mark(st, Map.delete(left, id))
       _ -> left
     end
   end
