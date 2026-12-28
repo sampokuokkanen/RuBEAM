@@ -77,12 +77,12 @@ string/encode	String#encode! (:encode!) given the fallback option given a proc c
 string/encode	String#encode! (:encode!) given the fallback option given a proc does not call to_s on the returned value
 string/equal_value	String#== returns obj == self if obj responds to to_str
 string/match	String#match tries to convert pattern to a string via to_str
-string/modulo	String#% (#<Proc:0x0000000119dc26d8 /Users/sampokuokkanen/.cache/rubeam-spec/src/core/string/modulo_spec.rb:8 (lambda)>) integer formats converts argument into Integer with to_i if to_int isn't available
-string/modulo	String#% (#<Proc:0x0000000119dc26d8 /Users/sampokuokkanen/.cache/rubeam-spec/src/core/string/modulo_spec.rb:8 (lambda)>) integer formats converts argument into Integer with to_int
-string/modulo	String#% (#<Proc:0x0000000119dc26d8 /Users/sampokuokkanen/.cache/rubeam-spec/src/core/string/modulo_spec.rb:8 (lambda)>) reference by name %{name} style converts value to String with to_s
-string/modulo	String#% (#<Proc:0x0000000119dc26d8 /Users/sampokuokkanen/.cache/rubeam-spec/src/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true does not warns if too many keyword arguments are passed
-string/modulo	String#% (#<Proc:0x0000000119dc26d8 /Users/sampokuokkanen/.cache/rubeam-spec/src/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true doesn't warns if keyword arguments are passed and none are used
-string/modulo	String#% (#<Proc:0x0000000119dc26d8 /Users/sampokuokkanen/.cache/rubeam-spec/src/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true warns if too many arguments are passed
+string/modulo	String#% (#<Proc>) integer formats converts argument into Integer with to_i if to_int isn't available
+string/modulo	String#% (#<Proc>) integer formats converts argument into Integer with to_int
+string/modulo	String#% (#<Proc>) reference by name %{name} style converts value to String with to_s
+string/modulo	String#% (#<Proc>) when $VERBOSE is true does not warns if too many keyword arguments are passed
+string/modulo	String#% (#<Proc>) when $VERBOSE is true doesn't warns if keyword arguments are passed and none are used
+string/modulo	String#% (#<Proc>) when $VERBOSE is true warns if too many arguments are passed
 string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
 string/rindex	String#rindex with String tries to convert start_offset to an integer via to_int
 string/rindex	String#rindex with object tries to convert obj to a string via to_str
