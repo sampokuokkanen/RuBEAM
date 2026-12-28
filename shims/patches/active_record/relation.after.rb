@@ -137,3 +137,194 @@ module ActiveRecord
       end
   end
 end
+
+# RuBEAM: a relation's values, `where_clause` and the rest. Rails writes these
+# methods as text for each name of VALUE_METHODS and evals it, and a method
+# made while the program boots is looked up at each call, where a compiled one is
+# called: `Post.order(:id).last` calls 24. These are the same methods, in the class
+# itself, before Rails' own in QueryMethods. A name Rails adds is still there, as Rails
+# makes it.
+module ActiveRecord
+  class Relation
+    def includes_values = @values.fetch(:includes, FROZEN_EMPTY_ARRAY)
+    def eager_load_values = @values.fetch(:eager_load, FROZEN_EMPTY_ARRAY)
+    def preload_values = @values.fetch(:preload, FROZEN_EMPTY_ARRAY)
+    def select_values = @values.fetch(:select, FROZEN_EMPTY_ARRAY)
+    def group_values = @values.fetch(:group, FROZEN_EMPTY_ARRAY)
+    def order_values = @values.fetch(:order, FROZEN_EMPTY_ARRAY)
+    def fallback_order_values = @values.fetch(:fallback_order, FROZEN_EMPTY_ARRAY)
+    def joins_values = @values.fetch(:joins, FROZEN_EMPTY_ARRAY)
+    def left_outer_joins_values = @values.fetch(:left_outer_joins, FROZEN_EMPTY_ARRAY)
+    def references_values = @values.fetch(:references, FROZEN_EMPTY_ARRAY)
+    def extending_values = @values.fetch(:extending, FROZEN_EMPTY_ARRAY)
+    def unscope_values = @values.fetch(:unscope, FROZEN_EMPTY_ARRAY)
+    def optimizer_hints_values = @values.fetch(:optimizer_hints, FROZEN_EMPTY_ARRAY)
+    def annotate_values = @values.fetch(:annotate, FROZEN_EMPTY_ARRAY)
+    def with_values = @values.fetch(:with, FROZEN_EMPTY_ARRAY)
+    def distinct_on_values = @values.fetch(:distinct_on, FROZEN_EMPTY_ARRAY)
+    def limit_value = @values.fetch(:limit, nil)
+    def offset_value = @values.fetch(:offset, nil)
+    def lock_value = @values.fetch(:lock, nil)
+    def readonly_value = @values.fetch(:readonly, nil)
+    def reordering_value = @values.fetch(:reordering, nil)
+    def strict_loading_value = @values.fetch(:strict_loading, nil)
+    def reverse_order_value = @values.fetch(:reverse_order, nil)
+    def distinct_value = @values.fetch(:distinct, nil)
+    def create_with_value = @values.fetch(:create_with, FROZEN_EMPTY_HASH)
+    def skip_query_cache_value = @values.fetch(:skip_query_cache, nil)
+    def with_recursive_value = @values.fetch(:with_recursive, nil)
+    def where_clause = @values.fetch(:where, WhereClause.empty)
+    def having_clause = @values.fetch(:having, WhereClause.empty)
+    def from_clause = @values.fetch(:from, FromClause.empty)
+
+    def includes_values=(value)
+      assert_modifiable!
+      @values[:includes] = value
+    end
+
+    def eager_load_values=(value)
+      assert_modifiable!
+      @values[:eager_load] = value
+    end
+
+    def preload_values=(value)
+      assert_modifiable!
+      @values[:preload] = value
+    end
+
+    def select_values=(value)
+      assert_modifiable!
+      @values[:select] = value
+    end
+
+    def group_values=(value)
+      assert_modifiable!
+      @values[:group] = value
+    end
+
+    def order_values=(value)
+      assert_modifiable!
+      @values[:order] = value
+    end
+
+    def fallback_order_values=(value)
+      assert_modifiable!
+      @values[:fallback_order] = value
+    end
+
+    def joins_values=(value)
+      assert_modifiable!
+      @values[:joins] = value
+    end
+
+    def left_outer_joins_values=(value)
+      assert_modifiable!
+      @values[:left_outer_joins] = value
+    end
+
+    def references_values=(value)
+      assert_modifiable!
+      @values[:references] = value
+    end
+
+    def extending_values=(value)
+      assert_modifiable!
+      @values[:extending] = value
+    end
+
+    def unscope_values=(value)
+      assert_modifiable!
+      @values[:unscope] = value
+    end
+
+    def optimizer_hints_values=(value)
+      assert_modifiable!
+      @values[:optimizer_hints] = value
+    end
+
+    def annotate_values=(value)
+      assert_modifiable!
+      @values[:annotate] = value
+    end
+
+    def with_values=(value)
+      assert_modifiable!
+      @values[:with] = value
+    end
+
+    def distinct_on_values=(value)
+      assert_modifiable!
+      @values[:distinct_on] = value
+    end
+
+    def limit_value=(value)
+      assert_modifiable!
+      @values[:limit] = value
+    end
+
+    def offset_value=(value)
+      assert_modifiable!
+      @values[:offset] = value
+    end
+
+    def lock_value=(value)
+      assert_modifiable!
+      @values[:lock] = value
+    end
+
+    def readonly_value=(value)
+      assert_modifiable!
+      @values[:readonly] = value
+    end
+
+    def reordering_value=(value)
+      assert_modifiable!
+      @values[:reordering] = value
+    end
+
+    def strict_loading_value=(value)
+      assert_modifiable!
+      @values[:strict_loading] = value
+    end
+
+    def reverse_order_value=(value)
+      assert_modifiable!
+      @values[:reverse_order] = value
+    end
+
+    def distinct_value=(value)
+      assert_modifiable!
+      @values[:distinct] = value
+    end
+
+    def create_with_value=(value)
+      assert_modifiable!
+      @values[:create_with] = value
+    end
+
+    def skip_query_cache_value=(value)
+      assert_modifiable!
+      @values[:skip_query_cache] = value
+    end
+
+    def with_recursive_value=(value)
+      assert_modifiable!
+      @values[:with_recursive] = value
+    end
+
+    def where_clause=(value)
+      assert_modifiable!
+      @values[:where] = value
+    end
+
+    def having_clause=(value)
+      assert_modifiable!
+      @values[:having] = value
+    end
+
+    def from_clause=(value)
+      assert_modifiable!
+      @values[:from] = value
+    end
+  end
+end

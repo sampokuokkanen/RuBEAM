@@ -1,0 +1,44 @@
+includes_values: [] [:x] []
+eager_load_values: [] [:x] []
+preload_values: [] [:x] []
+select_values: [] [:x] []
+group_values: [] [:x] []
+order_values: [] [:x] []
+fallback_order_values: [] [:x] []
+joins_values: [] [:x] []
+left_outer_joins_values: [] [:x] []
+references_values: [] [:x] []
+extending_values: [] [:x] []
+unscope_values: [] [:x] []
+optimizer_hints_values: [] [:x] []
+annotate_values: [] [:x] []
+with_values: [] [:x] []
+distinct_on_values: [] [:x] []
+limit_value: nil [:x] nil
+offset_value: nil [:x] nil
+lock_value: nil [:x] nil
+readonly_value: nil [:x] nil
+reordering_value: nil [:x] nil
+strict_loading_value: nil [:x] nil
+reverse_order_value: nil [:x] nil
+distinct_value: nil [:x] nil
+create_with_value: {} [:x] {}
+skip_query_cache_value: nil [:x] nil
+with_recursive_value: nil [:x] nil
+true
+false
+true
+false
+true
+false
+ActiveRecord::UnmodifiableRelation
+nil
+1
+0
+1
+"b"
+"b"
+["a", "b"]
+[]
+nil
+SELECT "posts".* FROM "posts" WHERE "posts"."id" = 1 AND "posts"."title" = 'a' LIMIT 3
