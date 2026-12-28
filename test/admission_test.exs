@@ -89,6 +89,41 @@ defmodule RuBEAM.AdmissionTest do
     assert :ets.info(elem(a, 1), :size) == 0
   end
 
+  # (in a process of its own, as a request is: its reductions are all it did)
+  defp page(a, slot, work) do
+    Task.await(Task.async(fn ->
+      if work > 0, do: Enum.each(1..work, &:erlang.phash2/1)
+      Admission.done(a, slot)
+    end))
+  end
+
+  test "a page known to be quick doesn't wait, and one that isn't, or isn't known, does" do
+    a = strict(1)
+    Admission.enter(a)
+    page(a, 1, 0)
+    page(a, 2, 200_000)
+
+    assert Admission.enter(a, 1) == nil
+    assert :atomics.get(elem(a, 0), 1) == 1
+    assert Admission.leave(a, nil) == :ok
+
+    for slot <- [2, 3] do
+      {us, ticket} = :timer.tc(fn -> Admission.enter(a, slot) end)
+      assert us > 90_000
+      Admission.leave(a, ticket)
+    end
+  end
+
+  test "a page that did much once stands in line for a while" do
+    a = strict(1)
+    Admission.enter(a)
+    page(a, 1, 200_000)
+    page(a, 1, 0)
+    refute Admission.enter(a, 1) == nil
+    for _ <- 1..60, do: page(a, 1, 0)
+    assert Admission.enter(a, 1) == nil
+  end
+
   test "RUBEAM_REQUESTS_AT_ONCE: 0 is no limit, and what isn't a number is refused" do
     assert admission("0") == nil
     assert Admission.enter(nil) == nil

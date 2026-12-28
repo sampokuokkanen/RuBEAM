@@ -260,14 +260,14 @@ defmodule RuBEAM.Native.Server do
   # are a fixed array, so paths a client makes up can't grow it (two shapes
   # may share one: each then starts with the other's last size). Up to 8 MB.
   # Not used when RUBEAM_REQUEST_HEAP sets the heap.
-  @heap_slots 4096
+  @heap_slots Admission.slots()
   @heap_cap 1_000_000
 
   defp heap_sizes do
     if System.get_env("RUBEAM_REQUEST_HEAP") in [nil, ""], do: :atomics.new(@heap_slots, signed: false)
   end
 
-  defp heap_slot(path) do
+  defp path_slot(path) do
     shape = for seg <- :binary.split(path, "/", [:global]), do: if(digit?(seg), do: "_", else: seg)
     :erlang.phash2(shape, @heap_slots) + 1
   end
@@ -299,14 +299,17 @@ defmodule RuBEAM.Native.Server do
   # goes at once when it ends, most often without a garbage collection, and
   # nothing is left over for the connection's next request.
   defp respond_apart(handler, req, {heap, nil}, admission) do
-    ticket = Admission.enter(admission)
+    slot = path_slot(req.path)
+    ticket = Admission.enter(admission, slot)
     me = self()
     tag = make_ref()
     {pid, mon} =
       :erlang.spawn_opt(
         fn ->
           Pool.keep_here()
-          send(me, {tag, admitted(admission, ticket, handler, req)})
+          resp = admitted(admission, ticket, handler, req)
+          Admission.done(admission, slot)
+          send(me, {tag, resp})
           Pool.give_back()
         end,
         [:monitor, min_heap_size: heap]
@@ -316,10 +319,10 @@ defmodule RuBEAM.Native.Server do
   end
 
   defp respond_apart(handler, req, {heap, sizes}, admission) do
-    ticket = Admission.enter(admission)
+    slot = path_slot(req.path)
+    ticket = Admission.enter(admission, slot)
     me = self()
     tag = make_ref()
-    slot = heap_slot(req.path)
     # (a page that grows once, as /posts does from 50,000 words to 75,000, was
     # 2-5% slower starting at the size above: only one that would collect
     # several times starts bigger)
@@ -331,6 +334,7 @@ defmodule RuBEAM.Native.Server do
           Pool.keep_here()
           resp = admitted(admission, ticket, handler, req)
           :atomics.put(sizes, slot, min(heap_used(), @heap_cap))
+          Admission.done(admission, slot)
           send(me, {tag, resp})
           # (the client has its answer by now)
           Pool.give_back()
