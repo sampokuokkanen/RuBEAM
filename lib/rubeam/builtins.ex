@@ -1340,6 +1340,10 @@ defmodule RuBEAM.Builtins do
   # reaching a method costs 100-300 ns. Each does what its clause below does.
   def call(s, n__m, _n, [], _, _) when is_binary(s) and n__m in [:to_s, :to_str, :freeze, :"+@", :"-@", :dup], do: s
   def call(s, :empty?, _, [], _, _) when is_binary(s), do: s == ""
+  # (an object of a Hash subclass: a request's parameters, a response's headers)
+  def call(%Obj{ivars: %{__value__: {:hash, p}}}, :empty?, _, [], _, _), do: p == []
+  def call(%Obj{ivars: %{__value__: {:dhash, p, _}}}, :empty?, _, [], _, _) when is_list(p), do: p == []
+  def call(%Obj{ivars: %{__value__: {:hash, p}}}, n__m, _n, [], _, _) when n__m in [:size, :length], do: length(p)
   def call(r, :nil?, _, [], _, _) when not is_struct(r, Obj), do: r == nil
   def call(%Obj{ivars: iv} = r, :nil?, _, [], _, _) when not is_map_key(iv, :__value__), do: (_ = r; false)
   def call(%Obj{ivars: iv} = r, :class, _, [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.shown_class(Values.class_of(r))}
@@ -1920,7 +1924,7 @@ defmodule RuBEAM.Builtins do
   defp klass(c, :respond_to?, _, [m | rest], _, env) do
     name = const_str(m)
     # (a top-level method is a private one of every object)
-    I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil or
+    (I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil and (t?(List.first(rest)) or not I.private?({:class, c}, name, env.program))) or
       if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name)) or
       class_enumerable?(c, name, env) or
       (I.user_method({:class, c}, "respond_to_missing?", env.program, false) != nil and

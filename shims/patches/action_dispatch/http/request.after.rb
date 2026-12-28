@@ -73,3 +73,31 @@ module ActionDispatch
     alias :params :parameters
   end
 end
+
+# RuBEAM: the router sets each request's path parameters. Rails takes what it kept
+# of the last ones out of `env`, finds the controller's class by its name, asks it
+# for the action's encodings and puts both in `env`: four writes of the request, 4 us
+# in all. The class a name gives is kept (none is ever reloaded), and `env` is
+# written once. For a controller seen before, valid strings, and an action without
+# encodings of its own: anything else goes Rails' way.
+module ActionDispatch
+  class Request
+    alias_method :__rails_path_parameters=, :path_parameters=
+
+    def path_parameters=(parameters)
+      key = [self.class, parameters[:controller]]
+      found = __native__(:Memo, :get, :controller_class, key)
+      if found != :__missing__ && __native__(:View, :all_valid, parameters) && !found.action_encoding_template(parameters[:action])
+        env = @env
+        env.delete("action_dispatch.request.parameters")
+        env["action_dispatch.request.path_parameters"] = parameters
+        env["action_dispatch.request.controller_class"] = found
+        @env = env
+      else
+        self.__rails_path_parameters = parameters
+        found = @env["action_dispatch.request.controller_class"]
+        __native__(:Memo, :put, :controller_class, key, found) if found
+      end
+    end
+  end
+end

@@ -20,6 +20,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   raises when the text defines a method.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by
   the record, and isn't saved. Assign it: `comment.body += "!"`.
+- `instance_variables` gives the names in no particular order, not the one they were set in.
+- An `attr_writer` can't be redefined at run time: after `Point.define_method(:x=) { … }`, `point.x = 1` still does what
+  the `attr_writer` did, without an error.
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
   (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).

@@ -36,6 +36,39 @@ defmodule RuBEAM.Native.Memo do
     value
   end
 
+  # Answers read without copying them, for the few that are big and asked for by
+  # every request (a lookup context's details, with 35 formats: 1.4 us -> 0.3).
+  # Persistent terms: each new one copies the index of them all, so past the
+  # first @max_shared an answer goes to the table with the others.
+  @max_shared 500
+
+  @doc "get/2 of what put_shared/3 stored"
+  def get_shared(ns, key) do
+    case :persistent_term.get({__MODULE__, ns, key}, @missing) do
+      @missing -> get(ns, key)
+      v -> v
+    end
+  end
+
+  @doc "put/3 for an answer that's read often, big, and one of few"
+  def put_shared(ns, key, value) do
+    if plain?(key) and plain?(value) do
+      # (counted first: of many requests at once, none goes past the limit)
+      if :atomics.add_get(shared(), 1, 1) <= @max_shared,
+        do: RuBEAM.Once.put({__MODULE__, ns, key}, value),
+        else: put(ns, key, value)
+    end
+
+    value
+  end
+
+  defp shared do
+    case :persistent_term.get({__MODULE__, :shared}, nil) do
+      nil -> RuBEAM.Once.put({__MODULE__, :shared}, :atomics.new(1, []))
+      a -> a
+    end
+  end
+
   @doc false
   def plain?(%RuBEAM.Obj{ivars: %{__holder__: _}}), do: false
   def plain?(%RuBEAM.Obj{ivars: iv}), do: plain?(iv)

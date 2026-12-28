@@ -247,7 +247,8 @@ defmodule RuBEAM.Compiler.Namespaces do
 
               # a RuBEAM patch (shims/patches/*.after.rb) may replace a gem's method
               # (unless the patch keeps it under another name: `alias_method :__rails_x, :x`)
-              kept = for d <- new, {_, o} <- [alias_names(d)], do: {false, o}
+              # (in `class << self` too)
+              kept = for d <- new, {_, o} <- [alias_names(d)], do: {d["__singleton"] == true, o}
               patched = MapSet.new(for %{"type" => "def_node", "__patch" => true} = d <- new, do: key.(d)) |> MapSet.difference(MapSet.new(kept))
               old = Enum.reject(old, &(match?(%{"type" => "def_node"}, &1) and MapSet.member?(patched, key.(&1))))
 
