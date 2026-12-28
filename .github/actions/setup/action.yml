@@ -34,8 +34,23 @@ runs:
     - shell: bash
       run: echo "GEM_PATH=$(bundle exec ruby -e 'print Gem.dir')" >> "$GITHUB_ENV"
 
+    # The dependencies, compiled: SQLite alone takes half a minute. RuBEAM's own
+    # code never is in there. (test: for the job that runs `mix test`, whichever
+    # job saves them)
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: deps
+      with:
+        path: |
+          deps
+          _build/*/lib/*
+          !_build/*/lib/rubeam
+        key: deps-${{ runner.os }}-otp${{ env.OTP_VERSION }}-${{ env.ELIXIR_COMMIT }}-${{ hashFiles('mix.exs', 'mix.lock', 'patches/exqlite.patch') }}
     - shell: bash
       run: |
         mix local.hex --force
         mix deps.get --check-locked
-        mix escript.build
+    - if: steps.deps.outputs.cache-hit != 'true'
+      shell: bash
+      run: MIX_ENV=test mix deps.compile
+    - shell: bash
+      run: mix escript.build

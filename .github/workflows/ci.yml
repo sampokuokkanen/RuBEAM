@@ -8,9 +8,11 @@ on:
 permissions:
   contents: read
 
+# A newer push stops the run of an older one, on main too: its commits are in the
+# newer run, and pull requests wait for the same runners.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 # The versions docs/setup.md names. Rails and Elixir are pinned so that a failure
 # is this repository's: move them here and there together.
