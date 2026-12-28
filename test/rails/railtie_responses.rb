@@ -17,3 +17,18 @@ p Rails.application.config.notes.kind, Rails.application.config.notes.kinds.key?
 p ActionCable.server.pubsub.class
 ActionCable.server.broadcast("notes", { a: 1 })
 puts Rails.application.middleware.map(&:name)
+
+# fallbacks to the default locale, for what a locale lacks
+p I18n.backend.class.include?(I18n::Backend::Fallbacks), I18n.fallbacks[:fi]
+I18n.with_locale(:fi) do
+  p I18n.t(:hello), I18n.t(:only_english), I18n.t("date.formats.short"), I18n.exists?(:only_english), I18n.exists?(:only_english, fallback: false)
+  p I18n.t(:nowhere, default: "given"), I18n.t(:nowhere), I18n.t(:nowhere, default: [:only_english, "given"])
+end
+I18n.backend.store_translations(:en, later: "Later")
+p Thread.new { I18n.with_locale(:fi) { [I18n.t(:later), I18n.t(:hello)] } }.value
+
+# turned on for a backend that has translations already
+I18n.backend = I18n::Backend::Simple.new
+I18n.backend.store_translations(:en, stored: "Stored before")
+I18n::Railtie.include_fallbacks_module
+p I18n.t(:stored, locale: :fi)

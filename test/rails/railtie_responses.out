@@ -119,3 +119,15 @@ Rack::Head
 Rack::ConditionalGet
 Rack::ETag
 Rack::TempfileReaper
+true
+[:fi, :en]
+"Hei"
+"Only English"
+"%b %d"
+true
+false
+"given"
+"Translation missing: fi.nowhere"
+"Only English"
+["Later", "Hei"]
+"Stored before"

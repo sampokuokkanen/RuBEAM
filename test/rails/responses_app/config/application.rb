@@ -18,6 +18,8 @@ module Responses
       .tap { |logger| logger.formatter = PlainFormatter.new }
       .then { |logger| ActiveSupport::TaggedLogging.new(logger) }
     config.log_level = :warn
+    config.i18n.available_locales = [:en, :fi]
+    config.i18n.fallbacks = true
 
     # (Lexxy's engine: an initializer it has only with a new enough Rails, and
     # a short name for the settings it changes)
