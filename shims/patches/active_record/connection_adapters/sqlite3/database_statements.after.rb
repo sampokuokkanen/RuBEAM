@@ -77,7 +77,10 @@ module ActiveRecord
             return nil
           end
 
-          casted = binds.empty? ? binds : __native__(:Record, :casted_binds, binds) || type_casted_binds(binds)
+          casted = binds.empty? ? binds : __native__(:Record, :casted_binds, binds) || __casted_or_nil(binds)
+          # (a value the column can't hold: no row has it)
+          return ActiveRecord::Result.empty unless casted
+
           in_transaction = open_transactions > 0
           materialize_transactions if in_transaction
 
@@ -85,33 +88,46 @@ module ActiveRecord
             sql: sql, name: name, binds: binds, type_casted_binds: casted, async: false, allow_retry: allow_retry,
             connection: self, transaction: (current_transaction.user_transaction.presence if in_transaction), affected_rows: 0, row_count: 0
           }
-          result = nil
+          instrumenter = self.instrumenter
           open = instrumenter.__rubeam_open("sql.active_record", payload)
+          return __instrumented_select(payload, sql, binds, casted, preparable, in_transaction) unless open
+
+          # (`instrument` without its block, and one `ensure` for all: 4 µs)
+          result = nil
           begin
-            if open
-              # (`instrument` without its block: 2 µs)
-              begin
-                result = __run_select(sql, binds, casted, preparable)
-                payload[:row_count] = result.length
-              rescue Exception => e
-                payload[:exception] = [e.class.name, e.message]
-                payload[:exception_object] = e
-                raise e
-              ensure
-                instrumenter.__rubeam_close(open, "sql.active_record", payload)
-              end
-            else
-              instrumenter.instrument("sql.active_record", payload) do |pl|
-                result = __run_select(sql, binds, casted, preparable)
-                pl[:row_count] = result.length
-              end
+            result = __run_select(sql, binds, casted, preparable)
+            payload[:row_count] = result.length
+          rescue Exception => e
+            payload[:exception] = [e.class.name, e.message]
+            payload[:exception_object] = e
+            raise e unless ::RangeError === e
+            result = ActiveRecord::Result.empty
+          ensure
+            instrumenter.__rubeam_close(open, "sql.active_record", payload)
+            dirty_current_transaction if in_transaction
+          end
+          result
+        end
+
+        def __casted_or_nil(binds)
+          type_casted_binds(binds)
+        rescue ::RangeError
+          nil
+        end
+
+        # (for a subscriber that needs a Handle)
+        def __instrumented_select(payload, sql, binds, casted, preparable, in_transaction)
+          result = nil
+          begin
+            instrumenter.instrument("sql.active_record", payload) do |pl|
+              result = __run_select(sql, binds, casted, preparable)
+              pl[:row_count] = result.length
             end
           ensure
             dirty_current_transaction if in_transaction
           end
           result
         rescue ::RangeError
-          # (a value the column can't hold: no row has it)
           ActiveRecord::Result.empty
         end
 

@@ -106,8 +106,8 @@ module ActiveRecord
     alias_method :__rails_load_from_sql, :_load_from_sql
 
     def _load_from_sql(result_set, &block) # :nodoc:
-      if result_set.empty? || result_set.includes_column?(inheritance_column) ||
-          !(callbacks = __callbacks)[:find].empty? || !callbacks[:initialize].empty?
+      inheritance, builder, key, name = __load_facts
+      if !inheritance || result_set.empty? || result_set.includes_column?(inheritance)
         return __rails_load_from_sql(result_set, &block)
       end
 
@@ -118,7 +118,7 @@ module ActiveRecord
       if open
         records = nil
         begin
-          records = __build_records(result_set)
+          records = __build_records(result_set, builder, key)
         ensure
           instrumenter.__rubeam_close(open, "instantiation.active_record", payload)
         end
@@ -126,17 +126,28 @@ module ActiveRecord
       end
 
       instrumenter.instrument("instantiation.active_record", payload) do
-        records = __build_records(result_set)
+        records = __build_records(result_set, builder, key)
         # (with no callbacks to run after it, the block may as well run last)
         records.each(&block) if block
         records
       end
     end
 
-    def __build_records(result_set) # :nodoc:
-      builder = attributes_builder
+    # What a load asks of its model, kept until it changes (RuBEAM.Native.Facts):
+    # [inheritance column, attributes builder, the template's key, name]; [] for one with
+    # find or initialize callbacks, or its own methods for these
+    def __load_facts # :nodoc:
+      facts = __native__(:Facts, :get, :load, self)
+      return facts unless :__missing__ == facts
+
+      plain = _find_callbacks.empty? && _initialize_callbacks.empty? && inheritance_column &&
+        __rails_own?(:inheritance_column, :attributes_builder, :primary_key, :strict_loading_by_default, :strict_loading_mode, :name)
+      __native__(:Facts, :keep, :load, self,
+        plain ? [inheritance_column, attributes_builder, [primary_key, strict_loading_by_default, strict_loading_mode], name] : [])
+    end
+
+    def __build_records(result_set, builder, key) # :nodoc:
       rows, indexes = result_set.__rubeam_laid_out(builder.indexes)
-      key = [primary_key, strict_loading_by_default, strict_loading_mode]
       __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
         rows.map { |row| instantiate_instance_of(self, row, indexes) }
     end

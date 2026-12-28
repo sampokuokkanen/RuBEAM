@@ -1,0 +1,44 @@
+== primary key
+"a1"
+"ActiveRecord::RecordNotFound: Couldn't find ByCode with 'code'=1"
+== a key of the model's own
+"a1"
+"a2"
+"a1"
+== default scope
+"ActiveRecord::RecordNotFound: Couldn't find Scoped with 'id'=1 [WHERE \"posts\".\"title\" = ?]"
+"a2"
+"a0"
+== scoping
+["ActiveRecord::RecordNotFound: Couldn't find Post with 'id'=2 [WHERE \"posts\".\"title\" = ?]", "a0"]
+"a1"
+== inheritance column
+Post(id: integer, title: string, code: string, kind: string)
+"ActiveRecord::SubclassNotFound: The single-table inheritance mechanism failed to locate the subclass: 'k0'. This error is raised because the column 'kind' is reserved for storing the class in case of inheritance. Please rename this column if you didn't intend it to be used for storing the inheritance class or overwrite Post.inheritance_column to use another column for that information. If you wish to disable single-table inheritance for Post set Post.inheritance_column to nil"
+"k0"
+== callbacks
+found 2
+found 1
+found 3
+== strict loading
+found 1
+false
+found 1
+found 2
+true
+true
+found 1
+false
+== another database
+found 3
+"b1"
+"b0"
+"b2"
+== connected_to
+"a0"
+0
+["b0", 3]
+"a0"
+"ActiveRecord::ReadOnlyError: Write query attempted while in readonly mode: INSERT INTO \"posts\" (\"title\") VALUES (?) RETURNING \"id\""
+"a1"
+nil
