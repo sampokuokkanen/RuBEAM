@@ -31,6 +31,15 @@ module ActiveSupport
   end
 end
 
+module ActiveSupport
+  module Notifications
+    class NullInstrumenter
+      # (a connection with `sql_notifications: false`: Instrumenter's is below)
+      def __rubeam_open(_name, _payload) = nil # :nodoc:
+    end
+  end
+end
+
 # RuBEAM: an instrumenter made for the global notifier reads it when it
 # instruments. It kept the notifier it was given, which here is a copy: an
 # adapter's instrumenter, made when the connection opened, never saw a

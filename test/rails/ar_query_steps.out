@@ -57,6 +57,13 @@ true
 0
 "p2"
 [["p0", true]]
+== without notifications
+"p0"
+3
+"p1"
+1
+"still"
+false
 == callbacks
 checkout
 checkin
