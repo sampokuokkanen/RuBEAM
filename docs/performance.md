@@ -255,6 +255,42 @@ needed. An app that sets
 `ENV.fetch("RAILS_MAX_THREADS") { 5 }`. **Set `RAILS_MAX_THREADS` to 16 times the cores there.** Requests that do
 wait are told when a connection is free; before, each asked again after 1, 2, 4… ms.
 
+**Requests at once.** <a id="requests-at-once"></a>Every request running holds its heap and its database connection, and with the cores
+busy already, one more only makes the others take longer. With 256 connections, 256 requests that compute held 800-1,000 MB,
+and a page of ten queries answered a third fewer requests/s than with 32. Now 4 requests a core start at once
+(`RuBEAM.Native.Admission`). Past that a request starts when the cores have room, as they do while others wait for
+something, or when one is done. `RUBEAM_REQUESTS_AT_ONCE=<n>` sets the number, 0 for no limit. Medians and ranges of four
+alternated rounds, load average 11-16:
+
+| | no limit | 4 a core |
+|---|---:|---:|
+| ten queries, 256 connections, requests/s | 6,432 (5,069-6,877) | 8,729 (7,630-8,930) |
+| `/compute`, 256 connections, requests/s | 4,906 (4,736-4,945) | 5,152 (4,939-5,344) |
+| the same, most memory, MB | 793 (769-835) | 495 (458-534) |
+| `/posts`, 256 connections, requests/s | 18,553 (16,671-19,082) | 17,815 (17,587-18,179) |
+| the same, slowest 1%, ms | 25 (23-34) | 31 (28-32) |
+| ten queries, 32 connections, requests/s | 8,868 (8,641-9,195) | 9,246 (8,424-9,303) |
+| `/posts`, 32, while 64 others compute 200 ms each, requests/s | 4,486 (3,687-5,038) | 4,185 (3,656-4,708) |
+| `/posts`, 32, while 200 others wait 50 ms each, requests/s | 16,522 (16,043-16,600) | 14,387 (12,691-15,917) |
+
+Those are for a line that every request stands in, which cost a page of 0.4 ms 4-8% with 256 connections and up to half its
+requests/s beside 200 that wait. **So quick pages don't stand in it.** What a page's requests did last is kept in reductions (the
+VM's count of work, the same on a busy machine), and one under 30,000 goes ahead: `/posts` takes 20,000, the page of ten queries
+38,000, `/compute` 276,000. A page not seen yet counts as slow. And of those in line only the first looks for itself every 5 ms;
+all 216 did. Medians and ranges of five alternated rounds on an M1 Pro with 8 cores, load average 8-13, after a warmup:
+
+| | no limit | all in line | quick pages ahead |
+|---|---:|---:|---:|
+| `/posts`, 256 connections, requests/s | 15,345 (15,214-15,904) | 14,057 (11,236-14,671) | 15,356 (13,616-15,782) |
+| the same, slowest 1%, ms | 27 (26-32) | 36 (34-147) | 29 (27-127) |
+| `/posts`, 32, while 200 others wait 50 ms each, requests/s | 12,189 (9,585-12,524) | 6,580 (6,295-11,273) | 12,117 (10,693-12,495) |
+| ten queries, 256 connections, requests/s | 4,424 (3,625-4,974) | 6,704 (6,426-6,745) | 6,755 (5,932-6,785) |
+| `/compute`, 256 connections, most memory, MB | 688 (633-767) | 467 (442-523) | 459 (433-493) |
+
+A cold server's first load of 256 has requests that take 1.3-1.5 s, with or without a limit.
+A request counts for its first 20 ms only. With places kept until the end, the 64 computing requests left `/posts` 300 requests/s.
+So requests that compute for much longer than that still hold their memory all at once.
+
 **The first load of many connections.** The VM writes persistent terms one process at a time, and
 replacing one makes it scan every process. Going from 32 clients to 256, the slowest 1% waited 546 ms, and
 2-3 cores stayed busy for seconds after the load, which slowed whatever came next. Three causes:
@@ -456,6 +492,8 @@ Apple M1 Max, 2026-12-28, load average 7-9:
 | the same, 1 connection, CPU, µs | 1,038 (971-1,105) | 789 (778-805) |
 | `/posts`, 32 connections, CPU, µs | 454 (448-466) | 444 (442-447) |
 
+- **A relation's values are compiled methods** (`where_clause`, `limit_value`, …: `relation.after.rb`). Rails evals them from
+  a list of names while it boots, and each call of a method made then is looked up: 24 for `Post.order(:id).last`, 66 → 58 µs (CRuby: 23).
 - **The connection stays between queries.** Rails gives its connection back after each query, for other threads
   to use in between. In CRuby that's 2 µs; here the connection's state moved to the pool and back, 14 µs, and under
   load every query of every request went through the pool. Now a process that lives for one unit of work (a

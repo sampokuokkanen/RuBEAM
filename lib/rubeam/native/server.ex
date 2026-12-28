@@ -13,7 +13,7 @@ defmodule RuBEAM.Native.Server do
 
   @behaviour Plug
   alias RuBEAM.{Interpreter, RubyError}
-  alias RuBEAM.Native.{Cable, Pool}
+  alias RuBEAM.Native.{Admission, Cable, Pool}
 
   @max_body 64 * 1024 * 1024
 
@@ -40,7 +40,7 @@ defmodule RuBEAM.Native.Server do
 
     bandit = [
       # (only a server that counts its requests hears of each one)
-      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, {request_heap(), heap_sizes()}}},
+      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, {request_heap(), heap_sizes()}, Admission.new()}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -171,13 +171,13 @@ defmodule RuBEAM.Native.Server do
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, {server, handler, heap}) do
+  def call(conn, {server, handler, heap, admission}) do
     conn =
       case read_body(conn) do
         {:ok, body, conn} ->
           if Bandit.Headers.header_contains_token?(conn.req_headers, "upgrade", "websocket"),
             do: maybe_websocket(conn, handler, body),
-            else: answer(conn, respond_apart(handler, request(conn, body), heap))
+            else: answer(conn, respond_apart(handler, request(conn, body), heap, admission))
 
         {:too_large, conn} ->
           Plug.Conn.send_resp(conn, 413, "")
@@ -260,14 +260,14 @@ defmodule RuBEAM.Native.Server do
   # are a fixed array, so paths a client makes up can't grow it (two shapes
   # may share one: each then starts with the other's last size). Up to 8 MB.
   # Not used when RUBEAM_REQUEST_HEAP sets the heap.
-  @heap_slots 4096
+  @heap_slots Admission.slots()
   @heap_cap 1_000_000
 
   defp heap_sizes do
     if System.get_env("RUBEAM_REQUEST_HEAP") in [nil, ""], do: :atomics.new(@heap_slots, signed: false)
   end
 
-  defp heap_slot(path) do
+  defp path_slot(path) do
     shape = for seg <- :binary.split(path, "/", [:global]), do: if(digit?(seg), do: "_", else: seg)
     :erlang.phash2(shape, @heap_slots) + 1
   end
@@ -298,26 +298,31 @@ defmodule RuBEAM.Native.Server do
   # Each request runs in a process of its own: all it made (Rails makes a lot)
   # goes at once when it ends, most often without a garbage collection, and
   # nothing is left over for the connection's next request.
-  defp respond_apart(handler, req, {heap, nil}) do
+  defp respond_apart(handler, req, {heap, nil}, admission) do
+    slot = path_slot(req.path)
+    ticket = Admission.enter(admission, slot)
     me = self()
     tag = make_ref()
     {pid, mon} =
       :erlang.spawn_opt(
         fn ->
           Pool.keep_here()
-          send(me, {tag, respond(handler, req)})
+          resp = admitted(admission, ticket, handler, req)
+          Admission.done(admission, slot)
+          send(me, {tag, resp})
           Pool.give_back()
         end,
         [:monitor, min_heap_size: heap]
       )
 
-    await(tag, pid, mon)
+    await(tag, pid, mon, admission, ticket)
   end
 
-  defp respond_apart(handler, req, {heap, sizes}) do
+  defp respond_apart(handler, req, {heap, sizes}, admission) do
+    slot = path_slot(req.path)
+    ticket = Admission.enter(admission, slot)
     me = self()
     tag = make_ref()
-    slot = heap_slot(req.path)
     # (a page that grows once, as /posts does from 50,000 words to 75,000, was
     # 2-5% slower starting at the size above: only one that would collect
     # several times starts bigger)
@@ -327,8 +332,9 @@ defmodule RuBEAM.Native.Server do
       :erlang.spawn_opt(
         fn ->
           Pool.keep_here()
-          resp = respond(handler, req)
+          resp = admitted(admission, ticket, handler, req)
           :atomics.put(sizes, slot, min(heap_used(), @heap_cap))
+          Admission.done(admission, slot)
           send(me, {tag, resp})
           # (the client has its answer by now)
           Pool.give_back()
@@ -336,17 +342,31 @@ defmodule RuBEAM.Native.Server do
         [:monitor, min_heap_size: start]
       )
 
-    await(tag, pid, mon)
+    await(tag, pid, mon, admission, ticket)
   end
 
-  defp await(tag, pid, mon) do
+  # (its place is free before the client has its answer: the client's next
+  # request would find itself one too many)
+  defp admitted(admission, ticket, handler, req) do
+    respond(handler, req)
+  after
+    Admission.leave(admission, ticket)
+  end
+
+  defp await(tag, pid, mon, admission, ticket) do
     receive do
       {^tag, resp} ->
         Process.demonitor(mon, [:flush])
         resp
 
       {:DOWN, ^mon, :process, ^pid, why} ->
+        # (killed: it didn't give its place back)
+        if why == :killed, do: Admission.leave(admission, ticket)
         error_response("request process ended: #{inspect(why)}")
+    after
+      if(ticket, do: Admission.long(), else: :infinity) ->
+        Admission.leave(admission, ticket)
+        await(tag, pid, mon, nil, nil)
     end
   end
 
