@@ -73,10 +73,13 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
 - A StringIO is a value: an object given one (`Zlib::GzipWriter.new(io)`) writes to a copy of its own. Take the
   result from what gives it back (`gz.finish.string`).
-- In an included module's plain `def self.included(base)`, only calls on `base` and `base.class_eval` run. Other
-  statements there are skipped, without a message. (`included do` of a concern runs all of it.)
+- A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and `base.class_eval`
+  are part of the class's body, compiled with it, and the rest is a method called from there. So `base.attr_accessor :x`
+  under an `if` raises, as at any other time the program runs, and a `return` ends only the part that is a method.
 - `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
   raise. `rubyzip`, `jwt` and `web-push` load; reading and writing archives, and signing, don't work yet.
+- `Kernel.respond_to?(:puts)` is false, and `Kernel.public_send(:puts)` raises: Kernel's methods are called by their names
+  (`puts`, `Kernel.puts`).
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
   (`bag.color = "red"`): `bag.add(1)`, a name no class defines, isn't seen as a change. Define the method.
 - A `ruby2_keywords` method that changes `args` (`args.pop`, `args = …`) passes the keywords on as a Hash.
@@ -150,8 +153,9 @@ Ruby that doesn't work yet, most of it with an error when compiling or running:
   `object.define_singleton_method`) and `refine`.
 - `eval`, `binding`, and globals of your own.
 - Enumerators are arrays: there's no `next` and no `Enumerator.new`, and a method that yields for ever doesn't return from
-  `to_enum`. `xs.sort_by.with_index { … }` and the like work, but `each_slice(2).with_index { … }` and
-  `3.times.with_index { … }` have the block's results as their value, not the receiver. `lazy` works on ranges and arrays.
+  `to_enum`. `xs.sort_by.with_index { … }` and `xs.each_slice(2).with_index { … }` work. An enumerator kept in a variable first
+  (`e = xs.each_slice(2)`), or given a block with a `break`, has the block's results as its value where Ruby gives back `xs`.
+  `lazy` works on ranges and arrays.
 - Fibers (`resume`), `Timeout.timeout`, `ObjectSpace.each_object` and Complex numbers.
 - `ARGV`, `trap`, and starting programs other than with backticks (`system`, `spawn`, `IO.popen`, `Open3`). `$?` isn't there.
 - The interpreter, which runs what the compiler can't, has no modules.

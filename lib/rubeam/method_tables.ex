@@ -81,6 +81,31 @@ defmodule RuBEAM.MethodTables do
   def module?(m), do: MapSet.member?(@module_methods, m) or public_object?(m)
   def class?(m), do: m in ~w(new allocate superclass subclasses attached_object) or module?(m)
 
+  # The core classes' own methods (`Math.sqrt`, `File.read`), those that RuBEAM has:
+  # code asks for one to do something else without it. What a shim defines in Ruby is found
+  # as any class's. (test/fixtures/core_class_respond_to.rb calls each)
+  @own %{
+    "Math" => ~w(sqrt cbrt log log2 log10 hypot sin cos tan atan exp),
+    "Process" => ~w(clock_gettime pid),
+    "File" => ~w(open new read binread readlines write binwrite exist? file? directory? symlink? readable? writable? size size?
+                 zero? empty? basename dirname extname join split expand_path absolute_path absolute_path? realpath fnmatch fnmatch?
+                 chmod delete unlink rename),
+    "Dir" => ~w([] glob pwd getwd exist? entries children each_child foreach mkdir rmdir delete unlink),
+    "IO" => ~w(read binread readlines write binwrite),
+    "Regexp" => ~w(compile escape quote union),
+    "Encoding" => ~w(name_list find default_external default_internal default_external= default_internal=),
+    "Integer" => ~w(sqrt try_convert),
+    "Array" => ~w([] try_convert),
+    "Hash" => ~w([] try_convert ruby2_keywords_hash ruby2_keywords_hash?),
+    "String" => ~w(try_convert),
+    "Exception" => ~w(to_tty?)
+  }
+  @own Map.new(@own, fn {c, ms} -> {c, MapSet.new(ms)} end)
+  @own_names @own |> Map.values() |> Enum.reduce(&MapSet.union/2)
+
+  @doc "Does class c have m as a core class of its own or above it does (`up?`: is c that class, or under it)"
+  def own?(m, up?), do: MapSet.member?(@own_names, m) and Enum.any?(@own, fn {c, ms} -> MapSet.member?(ms, m) and up?.(c) end)
+
   def exception?(m), do: m in ~w(backtrace backtrace_locations cause detailed_message exception full_message message set_backtrace)
 
   # Object's, Kernel's and BasicObject's, private ones too

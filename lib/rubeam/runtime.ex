@@ -1590,7 +1590,7 @@ defmodule RuBEAM.Runtime do
     {nil, o2, k}
   rescue
     e in RuBEAM.RubyError ->
-      if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(e.value.ivars[:"@message"]), "'#{writer}'"),
+      if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(RuBEAM.Values.exc_message(e.value)), "'#{writer}'"),
         do: if(kind == :maybe, do: {nil, outer, :same}, else: temp_mutation_error(m)),
         else: reraise(e, __STACKTRACE__)
   end
@@ -2065,7 +2065,7 @@ defmodule RuBEAM.Runtime do
   def super_default_init(env, %Obj{} = self, sup, args, kw) do
     base = I.default_init(%Obj{class: sup}, args, kw, env)
     # an exception without a message is named after its own class, not sup
-    base = if base.ivars[:"@message"] == sup and args in [[], [nil]], do: %{base | ivars: %{base.ivars | "@message": self.class}}, else: base
+    base = if base.ivars[:__message] == sup and args in [[], [nil]], do: %{base | ivars: %{base.ivars | __message: self.class}}, else: base
     %{self | ivars: RuBEAM.Holder.merge(self.ivars, base.ivars)}
   end
 

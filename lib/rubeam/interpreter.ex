@@ -1042,7 +1042,7 @@ defmodule RuBEAM.Interpreter do
           Builtins.call(recv, name, with_kw(args, kw), blk, env)
         rescue
           e in RubyError ->
-            if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(e.value.ivars[:"@message"]), "'#{name}'"),
+            if match?(%Obj{class: "NoMethodError"}, e.value) and String.contains?(to_string(RuBEAM.Values.exc_message(e.value)), "'#{name}'"),
               do: invoke_value(mm, recv, [{:sym, name} | args], kw, blk, env),
               else: reraise(e, __STACKTRACE__)
         end
@@ -1323,9 +1323,9 @@ defmodule RuBEAM.Interpreter do
             text -> if args == [] or List.first(args) == nil, do: text, else: "#{text} - #{List.first(args)}"
           end
 
-        iv = Map.put(obj.ivars, :"@message", msg)
+        iv = Map.put(obj.ivars, :__message, msg)
         # NameError.new(message, name)
-        iv = if length(args) > 1 and Values.is_a?(obj, "NameError", env.program), do: Map.put(iv, :"@name", Enum.at(args, 1)), else: iv
+        iv = if length(args) > 1 and Values.is_a?(obj, "NameError", env.program), do: Map.put(iv, :__name, Enum.at(args, 1)), else: iv
         %{obj | ivars: iv}
 
       args == [] and kw == nil ->
@@ -1725,7 +1725,7 @@ defmodule RuBEAM.Interpreter do
     Exception.format_stacktrace(Enum.slice(st, 2, 8))
   end
 
-  defp exc(c, m), do: %Obj{class: c, ivars: %{"@message": m}}
+  defp exc(c, m), do: %Obj{class: c, ivars: %{__message: m}}
 
   def to_s(s, _env) when is_binary(s), do: s
 

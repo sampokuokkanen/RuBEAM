@@ -1,0 +1,86 @@
+each: [3, 1, 2]
+each_with_index: [3, 1, 2]
+each_index: [3, 1, 2]
+reverse_each: [3, 1, 2]
+map: [[3, 0], [1, 1], [2, 2]]
+flat_map: [3, 0, 1, 1, 2, 2]
+select: [1, 2]
+each_slice: [3, 1, 2]
+each_cons: [3, 1, 2]
+each_slice off: [3, 1, 2]
+each_slice ewi: [3, 1, 2]
+each_slice map: [4, 2]
+each_slice map wi: [[[3, 1], 0], [[2], 1]]
+each_slice wi map: [[[3, 1], 0], [[2], 1]]
+each_slice to_a: [[3, 1], [2]]
+each_slice size: 2
+each_slice each: [3, 1, 2]
+times: 3
+times ewi: 3
+times map: [0, 2, 4]
+times map wi: [0, 1, 4]
+times each: 3
+times to_a: [0, 1, 2]
+upto: 1
+downto: 3
+step: 1
+range each: 1..3
+range each_slice: 1..3
+range step: 1..5
+range ewi: 1..3
+hash each: {a: 1, b: 2}
+hash each_pair: {a: 1, b: 2}
+hash each_key: {a: 1, b: 2}
+hash each_value: {a: 1, b: 2}
+hash each_slice: {a: 1, b: 2}
+hash map: [[:a, 1, 0], [:b, 2, 1]]
+hash select: {a: 1}
+each_char: "abc"
+each_line: "a\nb"
+each_byte: "ab"
+each_entry: [3, 1, 2]
+chars: ["a", "b", "c"]
+each_char ewi: "abc"
+cycle: [3, 2, 4]
+each_char each: "abc"
+each_key each: {a: 1, b: 2}
+group_by: {0 => [3, 2], 1 => [1]}
+reject: [1, 2]
+each_index each: [3, 1, 2]
+nested: [3, 1, 2]
+[1, 2, 3]
+1
+[1, 2, 3]
+[1, 2, 3, 9]
+2
+[0, 1]
+[3, 1, 2]
+5
+[1, 2, 3]
+[1, 2, 3]
+1
+30
+[5, 6]
+[5, 6]
+[7]
+4
+4
+nil
+[[1, 2], [3]]
+[[:b, 1, 3]]
+[[2, 1], [4, 3]]
+[[[:a, 1], 0], [[:b, 2], 1]]
+[1, 2, 3]
+{1 => :a, 2 => :b}
+[2, 4, 6]
+[[3, 1], [2]]
+[[3, 1], [2]]
+[3, 1, 2]
+[[[3, 1], 0], [[2], 1]]
+[3, 1, 2]
+[3, 1, 2]
+[[1, 2]]
+Set
+Set
+[[1, 2], [3]]
+Set

@@ -61,6 +61,42 @@ defmodule RuBEAM.Desugar do
     run(%{"type" => if(t == "call_or_write_node", do: "or_node", else: "and_node"), "left" => read, "right" => setter_value(write), "line" => l})
   end
 
+  # `xs.each_slice(2).with_index { … }`, `3.times.each { … }`: the value is what
+  # each_slice was called on (`(xs.each_slice(2).with_index { … }; xs)`), as an
+  # enumerator here is an array of what the method would yield. Not where the
+  # value is thrown away, nor with a `break` in the block, whose value it may be.
+  def run(%{"type" => "call_node", "name" => n, "block" => %{}} = c)
+      when n in ["with_index", "each_with_index", "each", "each_slice", "each_cons", "each_entry"] and not is_map_key(c, "__own_value") do
+    c = Map.put(c, "__own_value", true)
+
+    # (`xs.each_with_index { … }` is the array already)
+    chain = if n in ["each_slice", "each_cons", "each_entry"], do: c, else: c["receiver"]
+
+    # (`&` alone: a block that may not be there, and has no name to ask)
+    own? = break?(c["block"]) or match?(%{"type" => "block_argument_node", "expression" => nil}, c["block"])
+
+    case not own? && iterated(chain) do
+      {over, how, call} ->
+        l = c["line"]
+
+        call = if chain == c, do: call, else: &%{c | "receiver" => call.(&1)}
+
+        {before, over, call} =
+          if over["type"] in ["local_variable_read_node", "instance_variable_read_node", "self_node", "integer_node"] do
+            {[], over, call.(over)}
+          else
+            t = "__over_#{RuBEAM.Fresh.id(l)}"
+            read = %{"type" => "local_variable_read_node", "name" => t, "line" => l}
+            {[%{"type" => "local_variable_write_node", "name" => t, "value" => over, "line" => l}], read, call.(read)}
+          end
+
+        run(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => before ++ over(how, call, over, l)}})
+
+      _ ->
+        run(c)
+    end
+  end
+
   # `yield source = self.source.dup` -> `source = …; yield source`: the variable
   # is there after the call, with what the block changed of it
   def run(%{"type" => "yield_node", "arguments" => %{"arguments" => [%{"type" => "local_variable_write_node", "name" => v} = w | rest]} = a} = n) do
@@ -195,6 +231,10 @@ defmodule RuBEAM.Desugar do
         %{"type" => "call_node", "name" => "each_with_object", "receiver" => %{}, "block" => %{"type" => "block_node"}, "line" => l,
           "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => n}]}} = c ->
           %{"type" => "local_variable_write_node", "name" => n, "line" => l, "value" => c}
+
+        # (its value isn't used: see iterated)
+        %{"type" => "call_node", "block" => %{}} = c ->
+          Map.put(c, "__own_value", true)
 
         n ->
           n
@@ -332,8 +372,7 @@ defmodule RuBEAM.Desugar do
 
   # `xs.each_slice(2) { |a, b| ... }` -> `xs.each_slice(2).to_a.each { |a, b| ... }`
   # (and each_cons, each_entry): `each` compiles to a loop that can rebind outer
-  # variables the block mutates. (The value is the slices, where Ruby returns the
-  # receiver; the result of each_slice with a block is rarely used.)
+  # variables the block mutates.
   def run(%{"type" => "call_node", "name" => n, "receiver" => recv, "block" => %{"type" => "block_node"} = blk} = c)
       when n in ["each_slice", "each_cons", "each_entry"] and recv != nil do
     line = c["line"]
@@ -833,6 +872,59 @@ defmodule RuBEAM.Desugar do
   defp setter_tail(other), do: setter_value(other)
 
   # reading it twice is the same as once
+  # The call, then the value: what it went over, or the call's own when `times`
+  # was of something else than an Integer (a reader of the program's), or when the
+  # `&blk` it passes on is nil
+  defp over(how, call, over, l) do
+    int? = %{"type" => "call_node", "name" => "is_a?", "receiver" => over, "block" => nil, "line" => l,
+             "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "constant_read_node", "name" => "Integer", "line" => l}]}}
+
+    asks =
+      if(how == "times" and over["type"] != "integer_node", do: [int?], else: []) ++
+        case call["block"] do
+          %{"type" => "block_argument_node", "expression" => %{"type" => "local_variable_read_node"} = blk} -> [blk]
+          _ -> []
+        end
+
+    if asks == [] do
+      [call, over]
+    else
+      v = "__value_#{RuBEAM.Fresh.id(l)}"
+      stmts = &%{"type" => "statements_node", "line" => l, "body" => [&1]}
+      test = Enum.reduce(asks, &%{"type" => "and_node", "left" => &2, "right" => &1, "line" => l})
+
+      [%{"type" => "local_variable_write_node", "name" => v, "value" => call, "line" => l},
+       %{"type" => "if_node", "predicate" => test, "statements" => stmts.(over), "line" => l,
+         "subsequent" => %{"type" => "else_node", "line" => l, "statements" => stmts.(%{"type" => "local_variable_read_node", "name" => v, "line" => l})}}]
+    end
+  end
+
+  # what a chain of enumerators goes over, how it was asked, and the chain as a
+  # function of it; nil when it doesn't start with a method that returns its
+  # receiver, given a block
+  @each_like ~w(each_slice each_cons each_entry each_index each_with_index times upto downto step each_pair each_key each_value
+                each_char each_line each_byte)
+  defp iterated(%{"safe_navigation" => true}), do: nil
+
+  defp iterated(%{"type" => "call_node", "name" => n, "receiver" => r} = c) do
+    deeper = if n in ["with_index", "each_with_index", "each"], do: iterated(r)
+
+    cond do
+      deeper != nil -> put_elem(deeper, 2, &%{c | "receiver" => elem(deeper, 2).(&1)})
+      n not in @each_like or (n in ["upto", "downto", "step"] and c["arguments"] == nil) -> nil
+      r != nil -> {r, n, &%{c | "receiver" => &1}}
+      String.starts_with?(n, "each_") -> {%{"type" => "self_node", "line" => c["line"]}, n, fn _ -> c end}
+      true -> nil
+    end
+  end
+
+  defp iterated(_), do: nil
+
+  defp break?(%{"type" => "break_node"}), do: true
+  defp break?(%{} = n), do: Enum.any?(Map.values(n), &break?/1)
+  defp break?(l) when is_list(l), do: Enum.any?(l, &break?/1)
+  defp break?(_), do: false
+
   defp pure?(%{"type" => t}) when t in ~w(local_variable_read_node instance_variable_read_node class_variable_read_node
                                           symbol_node string_node integer_node constant_read_node self_node nil_node true_node false_node), do: true
   defp pure?(%{"type" => "call_node", "name" => "[]", "receiver" => r} = c),

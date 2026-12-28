@@ -1,0 +1,23 @@
+"other"
+"b"
+[:@message]
+#<E2: other>
+"E3"
+[:@code]
+[]
+[]
+:nn
+:nope
+[]
+"ArgumentError"
+[]
+nil
+"given"
+[:@code]
+"a"
+[]
+true
+"zz"
+true
+"mine: a"
+"other"

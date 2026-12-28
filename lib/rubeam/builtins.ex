@@ -186,14 +186,14 @@ defmodule RuBEAM.Builtins do
 
     exc =
       case args do
-        [] -> %Obj{class: "RuntimeError", ivars: %{"@message": "unhandled exception"}}
-        [s] when is_binary(s) -> %Obj{class: "RuntimeError", ivars: %{"@message": s}}
+        [] -> %Obj{class: "RuntimeError", ivars: %{__message: "unhandled exception"}}
+        [s] when is_binary(s) -> %Obj{class: "RuntimeError", ivars: %{__message: s}}
         [{:class, c}] -> I.construct(c, [], nil, nil, env)
         [{:class, c}, msg] -> I.construct(c, [msg], nil, nil, env)
         [{:class, c}, msg, bt] -> I.construct(c, [msg], nil, nil, env) |> exc_put(:__backtrace, bt)
         [%Obj{} = e] -> e
-        [%Obj{} = e, msg] -> exc_put(e, :"@message", msg)
-        [%Obj{} = e, msg, bt] -> e |> exc_put(:"@message", msg) |> exc_put(:__backtrace, bt)
+        [%Obj{} = e, msg] -> exc_put(e, :__message, msg)
+        [%Obj{} = e, msg, bt] -> e |> exc_put(:__message, msg) |> exc_put(:__backtrace, bt)
         _ -> err("TypeError", "exception class/object expected")
       end
 
@@ -545,7 +545,7 @@ defmodule RuBEAM.Builtins do
             e -> {:error, e, __STACKTRACE__}
           catch
             :throw, _ ->
-              {:error, %RubyError{value: %Obj{class: "LocalJumpError", ivars: %{"@message": "break/return from spawn"}}}, []}
+              {:error, %RubyError{value: %Obj{class: "LocalJumpError", ivars: %{__message: "break/return from spawn"}}}, []}
           end
 
         serve(result)
@@ -1419,7 +1419,7 @@ defmodule RuBEAM.Builtins do
   def call(r, name__m, name, args, blk, env) when is_list(r), do: checked(arr(r, name__m, name, args, blk, env))
   def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, mh_args(args), blk, env))
 
-  def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and kind in ["each", "reverse_each", "map"],
+  def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and (kind in ["each", "reverse_each", "map"] or elem(kind, 0) == :over),
     do: {:enum, a |> Enum.with_index(List.first(off) || 0) |> Enum.map(fn {x, i} -> [x, i] end), kind}
 
   # `xs.sort_by.with_index { |x, i| … }`: the method itself, with a block that
@@ -1431,11 +1431,14 @@ defmodule RuBEAM.Builtins do
       "each" -> (numbered(start, blk, env, &Enum.each(a, fn x -> &1.([x]) end)); a)
       "reverse_each" -> (numbered(start, blk, env, &Enum.each(a, fn x -> &1.([x]) end)); Enum.reverse(a))
       {:of, h, op} -> numbered(start, blk, env, &call(h, op, [], &1, env))
+      {:over, r} -> (numbered(start, blk, env, &Enum.each(a, fn x -> &1.([x]) end)); r)
       op -> numbered(start, blk, env, &call(a, op, [], &1, env))
     end
   end
 
   def call({:enum, a, _kind}, n__m, _n, [], blk, _env) when n__m in [:to_a, :entries, :force] and blk == nil, do: a
+  # (`each` of a hash or a range, which it gives back)
+  def call({:enum, a, {:over, r}}, :each, _, [], blk, env) when blk != nil, do: (arr(a, :each, "each", [], blk, env); r)
   def call({:enum, a, _}, name__m, name, args, blk, env), do: arr(a, name__m, name, args, blk, env)
 
   # (an instance of a Hash subclass: a key it hasn't is its `default`'s to answer)
@@ -1927,9 +1930,14 @@ defmodule RuBEAM.Builtins do
     (I.user_method({:class, c}, name, env.program, t?(List.first(rest))) != nil and (t?(List.first(rest)) or not I.private?({:class, c}, name, env.program))) or
       if(Values.module?(c, env.program), do: RuBEAM.MethodTables.module?(name), else: RuBEAM.MethodTables.class?(name)) or
       class_enumerable?(c, name, env) or
+      RuBEAM.MethodTables.own?(name, &(&1 == c or Values.subclass?(c, &1, env.program))) or
       (I.user_method({:class, c}, "respond_to_missing?", env.program, false) != nil and
          t?(I.call({:class, c}, "respond_to_missing?", [{:sym, name}, List.first(rest) || false], nil, nil, env)))
   end
+
+  # (before what these classes take every other name for)
+  defp klass(c, n__m, n, [_ | _] = args, blk, env) when c in ["File", "Dir", "Math"] and n__m in [:send, :public_send, :__send__],
+    do: generic({:class, c}, n__m, n, args, blk, env)
 
   defp klass("Dir", n__m, n, [p | _], blk, env) when n__m in [:foreach, :each_child] do
     names = RuBEAM.Native.Files.call("Dir", if(n == "foreach", do: "entries", else: "children"), [p])
@@ -3489,7 +3497,7 @@ defmodule RuBEAM.Builtins do
     do: (Enum.each(p, fn {k, v} -> I.call_block(blk, [[k, v]], env) end); h)
 
   # without a block: an enumerator over the [key, value] pairs
-  defp hsh({:hash, p}, n__m, _n, [], nil, _) when n__m in [:each, :each_pair], do: {:enum, Enum.map(p, fn {k, v} -> [k, v] end), "map"}
+  defp hsh({:hash, p} = h, n__m, _n, [], nil, _) when n__m in [:each, :each_pair], do: {:enum, Enum.map(p, fn {k, v} -> [k, v] end), {:over, h}}
 
   defp hsh({:hash, p}, :each_key, _, [], nil, _), do: Enum.map(p, &elem(&1, 0))
   defp hsh({:hash, p}, :each_value, _, [], nil, _), do: Enum.map(p, &elem(&1, 1))
@@ -3666,6 +3674,7 @@ defmodule RuBEAM.Builtins do
   defp rng({:range, a, b, ex}, :to_s, _, [], _, env),
     do: str(a, env) <> if(ex, do: "...", else: "..") <> if(b == nil, do: "", else: str(b, env))
 
+  defp rng(r, :each, _, [], nil, _), do: {:enum, Values.to_list(r), {:over, r}}
   defp rng(r, :each, _, [], blk, env) when blk != nil, do: (arr(Values.to_list(r), :each, "each", [], blk, env); r)
   defp rng(r, n__m, _n, [], _, _) when n__m in [:to_a, :entries], do: Values.to_list(r)
   defp rng(r, n__m, n, args, blk, env) when n__m in [:"==", :"!=", :class, :is_a?, :nil?, :hash, :frozen?, :then, :tap, :send, :public_send, :__send__, :method, :instance_of?, :kind_of?, :respond_to?, :"!"],
@@ -3790,7 +3799,7 @@ defmodule RuBEAM.Builtins do
     end)
   end
 
-  defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> RuBEAM.Holder.state() |> Map.keys() |> Enum.reject(&(&1 in [:__identity__, :__value__])) |> Enum.map(&{:sym, Atom.to_string(&1)})
+  defp obj(%Obj{ivars: iv}, :instance_variables, _, [], _, _), do: iv |> RuBEAM.Holder.state() |> Map.keys() |> Enum.map(&Atom.to_string/1) |> Enum.filter(&match?("@" <> _, &1)) |> Enum.map(&{:sym, &1})
   # (a name with no atom was never set: asking makes none)
   defp obj(%Obj{ivars: iv}, :instance_variable_get, _, [n], _, _), do: (k = Values.existing_atom(const_str(n))) && RuBEAM.Holder.get(iv, k)
   defp obj(%Obj{ivars: iv}, :instance_variable_defined?, _, [n], _, _), do: (k = Values.existing_atom(const_str(n))) != nil and RuBEAM.Holder.key?(iv, k)
@@ -3807,7 +3816,7 @@ defmodule RuBEAM.Builtins do
     cond do
       not Values.is_a?(o, "Exception", env.program) -> generic(o, :exception, "exception", args, nil, env)
       args == [] -> o
-      true -> exc_put(o, :"@message", hd(args))
+      true -> exc_put(o, :__message, hd(args))
     end
   end
 
@@ -3817,11 +3826,11 @@ defmodule RuBEAM.Builtins do
   end
 
   defp obj(%Obj{} = o, :name, n, [], _, env) do
-    if Values.is_a?(o, "NameError", env.program), do: o.ivars[:"@name"], else: generic(o, :name, n, [], nil, env)
+    if Values.is_a?(o, "NameError", env.program), do: o.ivars[:__name], else: generic(o, :name, n, [], nil, env)
   end
 
   defp obj(%Obj{} = o, :message, n, [], _, env) do
-    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: generic(o, :message, n, [], nil, env)
+    if Values.is_a?(o, "Exception", env.program), do: Values.exc_message(o), else: generic(o, :message, n, [], nil, env)
   end
 
   defp obj(%Obj{} = o, n__m, n, args, _, env) when n__m in [:full_message, :detailed_message] and (args == [] or (tl(args) == [] and elem(hd(args), 0) == :hash)) do
@@ -3858,7 +3867,7 @@ defmodule RuBEAM.Builtins do
 
   defp obj(%Obj{} = o, :inspect, _, [], _, env) do
     if Values.is_a?(o, "Exception", env.program) do
-      "#<#{Values.shown_class(o.class)}: #{o.ivars[:"@message"]}>"
+      "#<#{Values.shown_class(o.class)}: #{Values.exc_message(o)}>"
     else
       attrs = I.all_attrs(o.class, env.program)
 
@@ -3873,7 +3882,7 @@ defmodule RuBEAM.Builtins do
   end
 
   defp obj(%Obj{} = o, :to_s, _, [], _, env) do
-    if Values.is_a?(o, "Exception", env.program), do: o.ivars[:"@message"], else: "#<#{Values.shown_class(o.class)}>"
+    if Values.is_a?(o, "Exception", env.program), do: Values.exc_message(o), else: "#<#{Values.shown_class(o.class)}>"
   end
 
   # Enumerable in a user class: the elements its `each` yields, then Array's version

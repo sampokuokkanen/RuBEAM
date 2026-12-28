@@ -359,7 +359,7 @@ defmodule RuBEAM.Native.Server do
     rescue
       e ->
         exc = Interpreter.to_exception(e)
-        error_response("#{exc.ivars[:"@message"]} (#{exc.class})")
+        error_response("#{RuBEAM.Values.exc_message(exc)} (#{exc.class})")
     catch
       kind, v -> error_response("#{kind}: #{inspect(v)}")
     end

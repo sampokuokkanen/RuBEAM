@@ -1,0 +1,94 @@
+Math.sqrt true true
+Math.cbrt true true
+Math.log true true
+Math.log2 true true
+Math.log10 true true
+Math.sin true true
+Math.cos true true
+Math.tan true true
+Math.atan true true
+Math.exp true true
+Math.hypot true true
+Process.clock_gettime true true
+Process.pid true true
+File.write true true
+File.binwrite true true
+File.open true true
+File.read true true
+File.binread true true
+File.readlines true true
+File.exist? true true
+File.file? true true
+File.directory? true true
+File.symlink? true true
+File.readable? true true
+File.writable? true true
+File.size true true
+File.size? true true
+File.zero? true true
+File.empty? true true
+File.basename true true
+File.dirname true true
+File.extname true true
+File.split true true
+File.expand_path true true
+File.absolute_path true true
+File.absolute_path? true true
+File.realpath true true
+File.join true true
+File.fnmatch true true
+File.fnmatch? true true
+File.chmod true true
+File.rename true true
+File.delete true true
+File.unlink true true
+Dir.mkdir true true
+Dir.glob true true
+Dir.[] true true
+Dir.exist? true true
+Dir.entries true true
+Dir.children true true
+Dir.each_child true true
+Dir.foreach true true
+Dir.rmdir true true
+Dir.pwd true true
+Dir.getwd true true
+Dir.delete true true
+Dir.unlink true true
+IO.write true true
+IO.binwrite true true
+IO.read true true
+IO.binread true true
+IO.readlines true true
+Regexp.compile true true
+Regexp.escape true true
+Regexp.quote true true
+Regexp.union true true
+Encoding.name_list true true
+Encoding.find true true
+Encoding.default_external true true
+Encoding.default_internal true true
+Integer.sqrt true true
+Integer.try_convert true true
+Array.[] true true
+Array.try_convert true true
+Hash.[] true true
+Hash.try_convert true true
+Hash.ruby2_keywords_hash? true true
+Hash.ruby2_keywords_hash true true
+String.try_convert true true
+Exception.to_tty? true true
+Math.no_such_method false false
+File.no_such_method false false
+Dir.no_such_method false false
+Process.no_such_method false false
+Integer.no_such_method false false
+Hash.no_such_method false false
+false
+false
+false
+true
+true
+false
+true
+true
