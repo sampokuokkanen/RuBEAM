@@ -1,0 +1,45 @@
+[[:@base, 1], [:@late, false], [:@one, nil], [:@two, :base]]
+"made"
+"ArgumentError: (given 1, expected 0)"
+"ArgumentError: (given 2, expected 0)"
+"ArgumentError: (given 1, expected 0)"
+"made"
+"made"
+[[:@base, 1], [:@late, [:loud, false]], [:@one, nil], [:@two, :base]]
+[[:@env, 2], [:@first, 1], [:@size, 1]]
+[[:@after, 2], [:@env, 2], [:@size, 2]]
+[[:@env, "x"], [:@size, []]]
+"ArgumentError: (given 1, expected 2)"
+"ArgumentError: (given 1, expected 0)"
+[[:@base, 1], [:@count, 3], [:@two, :base]]
+[[:@blk, 4], [:@env, 1], [:@kw, {z: 3}], [:@size, 2]]
+"ArgumentError: (given 1, expected 2)"
+[[:@base, 1], [:@list, [2]], [:@sum, 2], [:@two, :base]]
+true
+[[:@base, 1], [:@on, true], [:@two, :base]]
+[[:@on, false]]
+"bad"
+"Err"
+5
+7
+0
+"hash!"
+"BAD"
+[1]
+"st"
+[]
+"s"
+[1, 2, "Names::Real", Names::Real]
+4
+true
+0
+false
+nil
+false
+1
+true
+true
+"own"
+100
+0
+:later

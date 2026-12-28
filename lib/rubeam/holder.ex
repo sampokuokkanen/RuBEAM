@@ -162,19 +162,20 @@ defmodule RuBEAM.Holder do
     end
   end
 
-  @doc "put/3 of several ivars ([{key, value}], later ones win): one write"
+  @doc "put/3 of several ivars (key => value): one write"
   # (all at once: no other process sees some of them set)
   def put_many(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, kvs) do
-    :ets.insert(@shared, Map.values(Map.new(kvs, fn {k, v} -> {k, shared_row(ref, k, v)} end)))
+    :ets.insert(@shared, for({k, v} <- kvs, do: shared_row(ref, k, v)))
     o
   end
 
   def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
-    PD.put(id, :maps.merge(state_of(id), :maps.from_list(kvs)))
+    # (a new object's has none yet: it's the map as it is)
+    PD.put(id, :maps.merge(state_of(id), kvs))
     o
   end
 
-  def put_many(%Obj{ivars: iv} = o, kvs), do: %{o | ivars: :maps.merge(iv, :maps.from_list(kvs))}
+  def put_many(%Obj{ivars: iv} = o, kvs), do: %{o | ivars: :maps.merge(iv, kvs)}
 
   def drop(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, key), do: (:ets.delete(@shared, {ref, key}); o)
 
