@@ -22,17 +22,19 @@ Times against CRuby with YJIT, and what was done to get there. How to measure is
 post, from routes through ActionController::Base and ERB to ActiveRecord on SQLite.
 `bench/rails/request.sh` times one request, each in a fresh process as the server runs them.
 `bench/rails/load.sh` serves it and loads it with `wrk` (`BIN=ruby` for CRuby with YJIT under
-Falcon). Both return the same bytes. Apple M1 Pro, December 2026:
+Falcon). Both return the same bytes. Apple M1 Max, 2026-12-28:
 
 | | RuBEAM | CRuby 4.0 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 0.44 ms | 0.19 ms |
-| `/posts/3`, one request | 0.39 ms | 0.15 ms |
-| `/posts`, 8 cores, 32 connections | 12,600 requests/s | 15,900 requests/s (Falcon, 8 processes) |
-| `/posts/3`, 8 cores, 32 connections | 13,800 requests/s | 18,500 requests/s |
+| `/posts`, one request | 0.31 ms | 0.20 ms |
+| `/posts/3`, one request | 0.27 ms | 0.16 ms |
+| `/posts`, 32 connections | 18,600 requests/s | 15,200 requests/s (Falcon, 8 processes) |
+| `/posts/3`, 32 connections | 20,000 requests/s | 17,500 requests/s |
 
-A request takes 2.3-2.6× as long here as on YJIT (load average 4-12), and a loaded server answers
-1.25-1.35× fewer (2026-12-26, load average 6-10). Little of that is one place: when first counted, a request made about
+A request takes 1.5-1.7× as long here as on YJIT (load average 4-8, best of 12 rounds of 1,000 requests: YJIT
+is still a third slower after 1,500), but a loaded server answers more of them: one process shares its work
+between the cores, and a request on CRuby costs more CPU with every process added
+([below](#by-the-number-of-cores)). Little of that is one place: when first counted, a request made about
 2,600 calls of compiled Ruby and about 10,000 calls into the runtime. Most of the latter come
 from value semantics: a call to a method whose name may mutate returns
 `{value, receiver, inout args}`, the receiver is stored back, and objects with identity
@@ -43,46 +45,48 @@ been done so far is below, by subject. Each entry gives the times of its own day
 
 `zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.6 and Falcon 0.57
 (CRuby 4.0.7 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
-Requests/s, with the 99th percentile of the latency in brackets; medians of three alternating rounds
-of 3 s a cell, each warmed up with as many connections but the "first" one. Apple M1 Pro, OTP 29,
-2026-12-26, load average 6-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
+Requests/s, with the 99th percentile of the latency in brackets; medians of three rounds of 3 s a cell, the
+servers in another order each time, each warmed up with as many connections but the "first" one. Apple M1 Max
+(8 fast cores and 2 slow), OTP 29, 2026-12-28, load average 8-15, the bench's own included,
+`kern.ipc.somaxconn` at 1024:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 1,583 | 3,297 | 3,029 |
-| `/posts`, 32 connections | 12,577 (5 ms) | 15,508 (21 ms) | 15,899 (3 ms) |
-| `/posts`, 256 connections, first load | 12,938 (41 ms) | 15,235 (292 ms) | 15,626 (96 ms)\* |
-| `/posts`, 256 connections | 13,044 (34 ms) | 15,061 (289 ms) | 16,706 (29 ms)\* |
-| `/posts/3`, 1 connection | 1,762 | 4,370 | 3,811 |
-| `/posts/3`, 32 connections | 13,835 (4 ms) | 17,874 (20 ms) | 18,516 (3 ms) |
-| `/posts/3`, 256 connections | 14,403 (33 ms) | 17,693 (272 ms) | 19,106 (19 ms)\* |
-| 1.3 ms of computing, 1 connection | 668 | 719 | 702 |
-| 1.3 ms of computing, 32 connections | 4,974 (14 ms) | 5,634 (33 ms) | 5,287 (9 ms) |
-| 1.3 ms of computing, 256 connections | 4,230 (77 ms) | 5,314 (489 ms) | 5,136 (505 ms)\* |
-| 50 ms of waiting, 32 connections | 554 (64 ms) | 396 (580 ms) | 579 (59 ms) |
-| 50 ms of waiting, 256 connections | 4,873 (59 ms) | 379 (1.5 s)\*\* | 4,775 (59 ms) |
-| `/posts`, 32, while 2 others compute | 11,097 (6 ms) | 12,916 (83 ms) | 13,044 (5 ms) |
-| `/posts`, 32, while 8 others compute | 7,284 (14 ms) | 4,019 (819 ms) | 3,710 (26 ms) |
-| memory after the load | 253 MB | 838 MB | 1,014 MB |
+| `/posts`, 1 connection | 2,236 | 3,063 | 2,956 |
+| `/posts`, 32 connections | 18,648 (4 ms) | 14,712 (20 ms) | 15,180 (4 ms) |
+| `/posts`, 256 connections, first load | 17,559 (34 ms) | 15,450 (284 ms) | 16,149 (100 ms)\* |
+| `/posts`, 256 connections | 16,737 (32 ms) | 13,829 (284 ms) | 13,160 (123 ms)\* |
+| `/posts/3`, 1 connection | 2,429 | 4,037 | 3,569 |
+| `/posts/3`, 32 connections | 19,959 (3 ms) | 17,905 (20 ms) | 17,538 (3 ms) |
+| `/posts/3`, 256 connections | 18,607 (31 ms) | 16,637 (251 ms) | 18,120 (34 ms)\* |
+| 1.3 ms of computing, 1 connection | 813 | 707 | 687 |
+| 1.3 ms of computing, 32 connections | 6,435 (10 ms) | 5,262 (34 ms) | 5,326 (9 ms) |
+| 1.3 ms of computing, 256 connections | 5,546 (72 ms) | 5,273 (490 ms) | 4,944 (504 ms)\* |
+| 50 ms of waiting, 32 connections | 551 (71 ms) | 410 (556 ms) | 581 (59 ms) |
+| 50 ms of waiting, 256 connections | 4,771 (63 ms) | 404 (1.9 s)\*\* | 4,789 (76 ms)\* |
+| `/posts`, 32, while 2 others compute | 15,999 (4 ms) | 11,774 (86 ms) | 12,465 (5 ms) |
+| `/posts`, 32, while 8 others compute | 10,036 (17 ms) | 3,363 (667 ms) | 2,609 (471 ms) |
+| memory after the load | 290 MB | 970 MB | 1,194 MB |
 
-\* Falcon closed connections: wrk counted 30-2,600 read errors a round on the pages and 10,000-15,000
-on computing. \*\* 26-43 requests timed out.
+\* Falcon closed connections: wrk counted 50-4,700 read errors a round on the pages and about 11,500
+on computing. \*\* About 40 requests timed out.
 
-The README's table is a newer run, on an Apple M1 Max, 2026-12-27, load average 4-8: medians of three rounds, its memory
-from the one round that went up to 256 connections. It's from before [a heap the VM can reuse](#a-heap-the-vm-can-reuse), which
-gave RuBEAM about 9% more pages/s: two runs since, on a busy machine (load average 7-20), were too noisy to replace it.
+The second round was slower for all three (`/posts` with 32 connections: 13,772, 12,888 and 10,041). Comparing the best
+rounds instead, RuBEAM answers 16% more `/posts` than Falcon and 10% more `/posts/3`. The day before, with
+[a heap the VM can reuse](#a-heap-the-vm-can-reuse), [direct calls](#calls-and-method-lookup) and the controller's
+work (#133) not yet in, it answered 14,000 and 15,800, behind both. The README's table is this run.
 
-- **Plain pages:** Puma and Falcon answer 1.15-1.35 times as many requests with 32 or 256 connections,
-  and 1.9-2.5 times as many with one.
-- **Computing** (`/compute`: the same Ruby, 1.3 ms in a fresh process on either, its answer the same):
-  alone, the three are within 8%. With 32 connections Puma does 13% more and Falcon 6%. With 256,
-  RuBEAM does 15% less than with 32, and the others hold up, but they queue: their slowest 1% wait
-  half a second, RuBEAM's 77 ms, as the BEAM takes turns between all the requests on a core. Why
-  RuBEAM's throughput falls is still to be found.
+- **Plain pages:** RuBEAM answers 1.1-1.3 times as many requests as either with 32 connections. With one,
+  Puma answers 1.4-1.7 times as many: a request alone is still slower here.
+- **Computing** (`/compute`: the same Ruby, 1.3 ms in a fresh process on CRuby, its answer the same):
+  RuBEAM does 15% more than Puma alone and about 20% more with 32 connections. With 256 it does 14% less than
+  with 32, and the others hold up better, but they queue: their slowest 1% wait half a second, RuBEAM's
+  72 ms, as the BEAM takes turns between all the requests on a core. Why RuBEAM's throughput falls is
+  still to be found.
 - **Waiting:** Puma is held by its threads, 24 at a time. RuBEAM and Falcon wait for all at once.
 - **Computing beside pages:** `/busy` computes for 200 ms by the clock. Falcon runs a request until it
-  waits, so 8 of them can hold all 8 of its processes: its rounds gave 2,031-6,378 requests/s
-  (an earlier run, 132). RuBEAM's pages carry on, 6,374-7,846.
+  waits, so 8 of them can hold all 8 of its processes: its rounds gave 2,299-4,023 requests/s. RuBEAM's pages
+  carry on, 8,828-11,207.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections: `sudo sysctl
   kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
 - **Memory:** a first boot of a new build compiled in the server's own process and held about 750 MB;
@@ -304,17 +308,17 @@ RuBEAM uses more than one core for that; a process of CRuby can't.
 
 As in production, `N=8 zsh bench/cable/run.sh`: Puma (3 threads each) and Falcon run 8 processes with a Redis
 between them, RuBEAM is still one process without one. 1,000 connections, medians of three alternating rounds with their
-ranges, Apple M1 Max, 2026-12-27, load average 4-7 (Redis' own memory and CPU aren't counted):
+ranges, Apple M1 Max, 2026-12-28, load average 5-11 (Redis' own memory and CPU aren't counted):
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| broadcasts in a row, messages/s delivered | 522,570 (518,209-571,150) | 129,943 (128,794-131,476) | 118,065 (117,681-118,204) |
-| one broadcast reaches everyone, ms | 18.2 (16.5-18.4) | 26.0 (24.1-27.7) | 24.4 (19.6-27.2) |
-| actions called and answered, 50 clients, /s | 56,410 (56,246-57,291) | 30,578 (30,509-32,216) | 30,054 (28,650-30,191) |
-| connections opened and subscribed, /s | 3,254 (3,198-3,533) | 1,935 (1,912-1,959) | 1,437 (1,356-1,717) |
-| memory of the server, MB, with 1,000 connections | 150 | 431 | 484 |
-| the same after all of the above | 173 | 494 | 548 |
-| idle, % of a core | 0.8 | 1.8 | 2.5 |
+| broadcasts in a row, messages/s delivered | 571,690 (564,718-579,843) | 132,102 (129,357-137,799) | 119,017 (116,517-120,884) |
+| one broadcast reaches everyone, ms | 16.4 (13.5-19.5) | 18.0 (17.1-20.5) | 17.6 (17.4-20.1) |
+| actions called and answered, 50 clients, /s | 55,494 (54,416-56,581) | 30,814 (30,118-31,556) | 30,730 (27,888-31,571) |
+| connections opened and subscribed, /s | 3,354 (3,289-3,444) | 1,726 (1,678-1,731) | 1,443 (1,341-1,604) |
+| memory of the server, MB, with 1,000 connections | 152 | 445 | 493 |
+| the same after all of the above | 173 | 502 | 535 |
+| idle, % of a core | 0.7 | 2.0 | 2.5 |
 
 (`redis-client` 0.19.1 fails with `connection_pool` 3, and every client is dropped: these ran
 with `connection_pool` 2.4.1.)
@@ -925,6 +929,18 @@ what the dispatch did.
   | `/posts`, 32 connections | 500 (487-524) | 490 (479-499) |
   | `/posts/3`, 32 connections | 441 (432-463) | 432 (423-439) |
   | `/posts`, 1 connection | 408 (389-441) | 396 (385-409) |
+- **Calls by a mutating name go straight to the method.** A plain call on self, or on an object of a class
+  among the few that have the method, calls it directly with its arguments one by one (`prb_x`). A call by a name that
+  mutates somewhere went through the object's module (`mod.rb_x`), with the arguments in a list: 641 calls a `/posts`
+  request. They're direct now where plain ones are (`Compiler.self_static`, `obj_direct`): on self 22 → 9 ns, on another
+  object 21 → 12 (plain ones: 5 and 8). Compiling the bench app takes about 5% longer. CPU a request behind the server, nine
+  alternated rounds, load average 8-10, less in every round with 32 connections:
+
+  | µs: mean (range) | Before | After |
+  |---|---:|---:|
+  | `/posts`, 32 connections | 490 (484-493) | 471 (465-480) |
+  | `/posts/3`, 32 connections | 433 (429-439) | 418 (414-421) |
+  | `/posts`, 1 connection | 391 (384-409) | 389 (374-404) |
 - **Storing back only what changed.** A receiver read through a reader (`klass._find_callbacks.empty?`)
   goes back through the writer only when it changed (2.5 µs a time), and a class's writer is
   called only when the value did (`Runtime.unchanged?`). A block writes its captured variables
@@ -1241,12 +1257,20 @@ In that order:
   constant takes ~10 ns, so folding what's left would save at most ~10 µs, for code made
   again whenever one changes. Left: the calls around those reads (a run-time method called
   directly, callback chains).
-- **Types from the booted app.** Values seen at boot feed type inference, so fewer calls go
-  through the protocol for mutating names. Types for parameters and method results, so that more
-  ivars type.
-
 Measured and not worth doing (December 2026, load average 2–4):
 
+- **Fewer names that change an argument.** Of the 1,340 calls by mutating names a `/posts` request makes, 357 are so only
+  because some method of the name may change its argument. A name that changes both costs no more than one that changes
+  either, so only those 357 would gain, about 4 ns each now that they're direct: 1-2 µs. Nor are a few definitions behind
+  them: most of the methods only call something like `key.name` on the argument, a name that mutates in some other class.
+- **Core methods' return types from Ruby's RBS signatures** (`xs.map { … }` is an Array), in place of the few written by
+  hand in `Compiler.IvarTypes`. They agree with those, given whether the call has a block. But a `/posts` request makes 293
+  calls through the runtime, 208 of them on core values (`RUBEAM_PROFILE_SITES`), and knowing a type saves 10-12 ns: at
+  most 2.3 µs with every type known, and many of the values come from ivars, parameters and the Rack env, which these
+  signatures say nothing about.
+- **Types from the booted app.** Values seen at boot would type more receivers, so fewer calls would go through the protocol
+  for mutating names. Now that those calls are direct, the protocol costs about 4 ns each: ~5 µs for all 1,340 of a
+  `/posts` request, and the 2 µs above.
 - **`Mime[]`**: 0.16 µs a call, three a request. **`current_role` and `current_shard`** without the
   empty stack: 0.03 µs a call.
 - **Fixed object layouts** (ivars as tuple slots, as YJIT's shapes, but decided when compiling). At most

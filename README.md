@@ -109,22 +109,22 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 14,000 | 15,300 | 15,800 |
-| one post, 32 connections | 15,800 | 17,900 | 18,400 |
-| the list, while 2 other requests compute | 12,700 | 12,800 | 13,400 |
-| the list, while 8 other requests compute | 8,400 | 3,600 | 3,800 |
-| memory after the load | 256 MB | 841 MB | 1,021 MB |
+| a list of 10 posts, 32 connections | 18,600 | 14,700 | 15,200 |
+| one post, 32 connections | 20,000 | 17,900 | 17,500 |
+| the list, while 2 other requests compute | 16,000 | 11,800 | 12,500 |
+| the list, while 8 other requests compute | 10,000 | 3,400 | 2,600 |
+| memory after the load | 290 MB | 970 MB | 1,194 MB |
 
 Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes, with Redis between them:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| messages/s delivered, broadcasts in a row | 523,000 | 130,000 | 118,000 |
-| one broadcast reaches everyone | 18 ms | 26 ms | 24 ms |
-| actions called and answered/s, 50 clients | 56,000 | 31,000 | 30,000 |
-| memory with 1,000 clients | 150 MB | 431 MB | 484 MB |
+| messages/s delivered, broadcasts in a row | 572,000 | 132,000 | 119,000 |
+| one broadcast reaches everyone | 16 ms | 18 ms | 18 ms |
+| actions called and answered/s, 50 clients | 55,000 | 31,000 | 31,000 |
+| memory with 1,000 clients | 152 MB | 445 MB | 493 MB |
 
-One request alone takes 2.0-2.7 times as long as on YJIT: 0.39 ms for the list, against 0.18.
+One request alone still takes 1.5-1.7 times as long as on YJIT: 0.31 ms for the list, against 0.20.
 
 In small benchmarks, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
 collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and
@@ -133,7 +133,7 @@ what each optimization gained.
 ## Rails
 
 RuBEAM uses Rails master at a pinned commit. Where Rails or a gem relies on something RuBEAM does
-differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 86 scripts in
+differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 88 scripts in
 `test/rails/` are checked against the output CRuby gives for them.
 
 | Part | Works | Not yet |

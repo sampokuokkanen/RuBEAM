@@ -447,6 +447,26 @@ defmodule RuBEAM.Compiler do
   # self.name(...) through self's class module. In a reopened builtin
   # (Hash, String…) self is usually a raw value, whose method is the
   # builtin's own; a subclass instance (an Obj) still dispatches virtually.
+  # A call on self of a method its class has: directly, or by self's class where
+  # subclasses have their own. (Through `mod` it costs an export-table lookup and a
+  # list of the arguments: 22 ns, and 5 directly.)
+  defp self_static(ctx, name, aq, kw, bq) do
+    among = subclasses(ctx, ctx.class)
+
+    # (in a reopened core class self may be a bare value, `{}`, which no class's clause matches)
+    case if(not Values.builtin?(ctx.class), do: static_clauses(ctx, name, among, [self_var(), aq, kw, bq])) do
+      [{:->, _, [_, call]}] ->
+        call
+
+      nil ->
+        self_dispatch(ctx, name, [self_var(), aq, kw, bq])
+
+      _ ->
+        {pre, aq, kw, bq} = once(aq, kw, bq)
+        block(pre ++ [{:case, [], [self_var(), [do: static_clauses(ctx, name, among, [self_var(), aq, kw, bq])]]}])
+    end
+  end
+
   defp self_dispatch(ctx, name, args) do
     if Values.builtin?(ctx.class) do
       {_, owner} = find_method(ctx, ctx.class, name)
@@ -6701,7 +6721,7 @@ defmodule RuBEAM.Compiler do
           end])
 
         recv == nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
-          self_dispatch(ctx, name, [self_var(), aq, kw, bq])
+          self_static(ctx, name, aq, kw, bq)
 
         recv == nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil ->
           {_, owner} = find_method(ctx, ctx.class, name, :smethods)
@@ -6915,7 +6935,7 @@ defmodule RuBEAM.Compiler do
       end)
 
     slow = block([head] ++ self_upd ++ out_upd ++ [quote(do: _ = unquote(out_vars)), ret])
-    done = (core_read(call, name, slow, orig) || core_blank(call, name, slow, ctx) || slow) |> obj_direct()
+    done = (core_read(call, name, slow, orig) || core_blank(call, name, slow, ctx) || slow) |> obj_direct(ctx)
     hold = if orig, do: [quote(do: unquote(elem(orig, 0)) = unquote(elem(orig, 1)))], else: []
     # (an ivar is read after the arguments, which may change it: args_first)
     before = if ivar_moves?(recv, ctx), do: args_pre ++ hold, else: hold ++ args_pre
@@ -7368,7 +7388,7 @@ defmodule RuBEAM.Compiler do
   # An object calls its class module's function where the call is, not through
   # RT.obj_value_mcall's apply (~70 ns a call). Done last, on the finished code:
   # core_read and core_blank find the calls they rewrite by matching them.
-  defp obj_direct(q) do
+  defp obj_direct(q, ctx) do
     Macro.prewalk(q, fn
       {{:., _, [{:__aliases__, _, [:RT]}, :obj_value_mcall]} = f, meta, [r, fun, ma, nm, aq, kw, bq | rest]} = call ->
         if meta[:rubeam_direct] do
@@ -7390,7 +7410,9 @@ defmodule RuBEAM.Compiler do
             _ -> unquote(fallback)
           end
 
-          block(binds ++ [{:case, [], [r, [do: clauses]]}])
+          # (a method few classes have: called directly, 21 -> 12 ns)
+          known = if is_list(aq), do: static_clauses(ctx, nm, Map.keys(ctx.classes), [r, aq, kw, bq], hidden(ctx, nm)), else: nil
+          block(binds ++ [{:case, [], [r, [do: (known || []) ++ clauses]]}])
         end
 
       x ->
@@ -7470,20 +7492,7 @@ defmodule RuBEAM.Compiler do
               end])
 
             ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
-              among = subclasses(ctx, ctx.class)
-
-              case static_clauses(ctx, name, among, [self_var(), aq, kw, bq]) do
-                [_ | _] = clauses when length(clauses) == 1 ->
-                  [{:->, _, [_, call]}] = clauses
-                  call
-
-                nil ->
-                  self_dispatch(ctx, name, [self_var(), aq, kw, bq])
-
-                _ ->
-                  {pre, aq, kw, bq} = once(aq, kw, bq)
-                  block(pre ++ [{:case, [], [self_var(), [do: static_clauses(ctx, name, among, [self_var(), aq, kw, bq])]]}])
-              end
+              self_static(ctx, name, aq, kw, bq)
 
             ctx.kind == :class and name == "new" and find_method(ctx, ctx.class, "new", :smethods) == nil ->
               quote(do: RT.new(env(), rb_self, unquote(aq), unquote(kw), unquote(bq)))
