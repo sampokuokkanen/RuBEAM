@@ -2694,7 +2694,7 @@ defmodule RuBEAM.Compiler do
 
   defp assigned(%{"type" => t} = node)
        when t in ~w(instance_variable_write_node instance_variable_operator_write_node instance_variable_or_write_node
-                    instance_variable_target_node super_node forwarding_super_node),
+                    instance_variable_and_write_node instance_variable_target_node super_node forwarding_super_node),
        do: MapSet.put(assigned_children(node), "__self__")
 
   # calls of mutating methods rebind their receiver and inout argument variables
@@ -2705,9 +2705,10 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  defp assigned(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => n}} = node)
-       when t in ~w(index_operator_write_node index_or_write_node index_and_write_node call_operator_write_node call_or_write_node),
-       do: MapSet.put(assigned_children(node), n)
+  # `x[i] += 1`, `@x[i][j] |= y`, `@x.n += 1`, `self.n ||= 1`
+  defp assigned(%{"type" => t, "receiver" => r} = node)
+       when t in ~w(index_operator_write_node index_or_write_node index_and_write_node call_operator_write_node call_or_write_node call_and_write_node),
+       do: receiver_assigned(r, assigned_children(node))
 
   defp assigned(%{"type" => _} = node), do: assigned_children(node)
   defp assigned(list) when is_list(list), do: Enum.reduce(list, MapSet.new(), &MapSet.union(assigned(&1), &2))
@@ -2716,26 +2717,7 @@ defmodule RuBEAM.Compiler do
   defp assigned_mut(node, m) do
     s = assigned_children(node)
 
-    s =
-      if m.self do
-        case node["receiver"] do
-          nil -> MapSet.put(s, "__self__")
-          %{"type" => "self_node"} -> MapSet.put(s, "__self__")
-          %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
-          %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
-          %{"type" => "call_node", "name" => "[]"} = r ->
-            case RuBEAM.Mutation.root(r) do
-              %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
-              %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
-              _ -> s
-            end
-          %{"type" => "call_node"} = r -> reader_root_var(r, s)
-          _ -> s
-        end
-      else
-        s
-      end
-
+    s = if m.self, do: receiver_assigned(node["receiver"], s), else: s
     s = send_args_assigned(node, s)
 
     Enum.reduce(m.inout, s, fn i, s ->
@@ -2745,6 +2727,24 @@ defmodule RuBEAM.Compiler do
         _ -> s
       end
     end)
+  end
+
+  # the variable a change of this receiver goes back into
+  defp receiver_assigned(receiver, s) do
+    case receiver do
+      nil -> MapSet.put(s, "__self__")
+      %{"type" => "self_node"} -> MapSet.put(s, "__self__")
+      %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+      %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
+      %{"type" => "call_node", "name" => "[]"} = r ->
+        case RuBEAM.Mutation.root(r) do
+          %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
+          %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
+          _ -> s
+        end
+      %{"type" => "call_node"} = r -> reader_root_var(r, s)
+      _ -> s
+    end
   end
 
   # `v.public_send(m, self, x)` rebinds self and x (see c_mutating_cow)
@@ -2892,7 +2892,8 @@ defmodule RuBEAM.Compiler do
             {es, writes} =
               Enum.map_reduce(with_later(es), writes, fn
                 {%{"type" => t, "value" => %{} = v} = e, more}, writes when t in ["assoc_node", "assoc_splat_node"] ->
-                  {r, w} = if changed_by?(v, more ++ later), do: {v, []}, else: hoist_arg(v)
+                  # (`**h` copies: what a later argument takes out of h is in it)
+                  {r, w} = if t == "assoc_node" and changed_by?(v, more ++ later), do: {v, []}, else: hoist_arg(v)
                   {%{e | "value" => r}, w ++ writes}
 
                 {e, _}, writes ->
@@ -5081,11 +5082,12 @@ defmodule RuBEAM.Compiler do
       %{"type" => "assoc_node", "key" => k, "value" => val}, {acc, ctx} ->
         {kq, ctx} = c(k, ctx)
         {vq, ctx} = c(val, ctx)
-        {if(is_list(acc), do: acc ++ [{kq, vq}], else: quote(do: unquote(acc) ++ [{unquote(kq), unquote(vq)}])), ctx}
+        # (after a `**splat`, which may have the key: `link(**options, class: "x")`)
+        {if(is_list(acc), do: acc ++ [{kq, vq}], else: quote(do: RuBEAM.Values.h_put(unquote(acc), unquote(kq), unquote(vq)))), ctx}
 
       %{"type" => "assoc_splat_node", "value" => val}, {acc, ctx} ->
         {q, ctx} = c(val, ctx)
-        {quote(do: RT.hash_merge(unquote(acc), unquote(q))), ctx}
+        {quote(do: RT.hash_merge(env(), unquote(acc), unquote(q))), ctx}
     end)
   end
 
@@ -5987,7 +5989,13 @@ defmodule RuBEAM.Compiler do
         %{"type" => "keyword_hash_node", "elements" => els}, {pos, _, ctx} ->
           {q, ctx} = c_pairs(els, ctx)
           # only `**splats`: when they're empty, no keywords are passed at all
-          q = if Enum.all?(els, &(&1["type"] == "assoc_splat_node")), do: quote(do: RT.kw_or_nil(unquote(q))), else: q
+          q =
+            cond do
+              Enum.all?(els, &(&1["type"] == "assoc_splat_node")) -> quote(do: RT.kw_or_nil(unquote(q)))
+              # (keys only known when it runs may be the same)
+              is_list(q) and length(q) > 1 and not distinct_keys?(q) -> quote(do: RT.kw_uniq(unquote(q)))
+              true -> q
+            end
           {pos, q, ctx}
 
         a, {pos, kw, ctx} ->
@@ -8579,7 +8587,7 @@ defmodule RuBEAM.Compiler do
        do: RuBEAM.Mutation.plain_key?(key) and (through_reader?(rr) or index_through_reader?(rr)) and not RuBEAM.Mutation.fresh_value?(rr)
 
   defp index_through_reader?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{"type" => t}, "arguments" => %{"arguments" => [key]}})
-       when t in ["local_variable_read_node", "instance_variable_read_node"],
+       when t in ["local_variable_read_node", "instance_variable_read_node", "constant_read_node", "constant_path_node"],
        do: RuBEAM.Mutation.plain_key?(key)
 
   defp index_through_reader?(_), do: false

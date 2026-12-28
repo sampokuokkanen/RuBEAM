@@ -287,10 +287,17 @@ defmodule RuBEAM.Cache do
 
     named
     |> Task.async_stream(fn {m, file, b} ->
-      put_file(Path.join(d, file), :zlib.gzip(strip(b)))
-      {m, file}
+      # (raised by the caller, which rescues it: raised here it would end the
+      # caller too, and with it a program that only can't be cached)
+      try do
+        put_file(Path.join(d, file), :zlib.gzip(strip(b)))
+        {m, file}
+      rescue
+        e in File.Error -> e
+        e in File.RenameError -> e
+      end
     end, max_concurrency: System.schedulers_online(), ordered: true, timeout: :infinity)
-    |> Enum.map(fn {:ok, x} -> x end)
+    |> Enum.map(fn {:ok, {_, _} = x} -> x; {:ok, e} -> raise(e) end)
   end
 
   # (what Elixir's type checker and docs read of a module, a tenth of its size)
@@ -426,8 +433,12 @@ defmodule RuBEAM.Cache do
     d = Path.join(dir(), name)
 
     try do
-      File.mkdir_p!(d)
-      :ok = mark(d)
+      # (marked before it has its name: another program's prune deletes a
+      # directory that has no index yet and no mark)
+      new = Path.join(dir(), "new-#{name}") |> String.trim_trailing(".d")
+      File.mkdir_p!(new)
+      :ok = mark(new)
+      File.rename!(new, d)
       mods = write_beams(d, beams)
       put_file(Path.join(d, @ctx), :erlang.term_to_binary(:persistent_term.get({:rubeam_ctx, main}), compressed: 1))
       write(key, Map.merge(e, %{dir: name, mods: mods}))

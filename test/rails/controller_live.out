@@ -1,0 +1,20 @@
+[:pieces, 200, "piece 0\npiece 1\npiece 2\nlast\n"]
+[["cache-control", "no-cache"], ["content-type", "text/plain"]]
+[:download, 200, "a,b\n1,2\n"]
+[["cache-control", "no-cache"], ["content-disposition", "attachment; filename=\"list e.csv\"; filename*=UTF-8''list%20%C3%A9.csv"], ["content-type", "text/csv"]]
+[:kept, 200, "text"]
+[["cache-control", "max-age=3600, public"], ["content-disposition", "inline; filename=\"x.txt\"; filename*=UTF-8''x.txt"], ["content-type", "text/plain"]]
+[:plain, 200, "as ever"]
+[["cache-control", "no-cache"], ["content-type", "text/plain; charset=utf-8"]]
+early: ArgumentError: nothing sent yet
+log: IOError (closed stream):
+log: ArgumentError (after the start):
+[:late, 200, "start;"]
+[["cache-control", "no-cache"], ["content-type", "text/html; charset=utf-8"]]
+log: closed stream
+[:after_close, 200, "x"]
+[["cache-control", "no-cache"], ["content-type", "text/html; charset=utf-8"]]
+200
+true
+"0"
+closed

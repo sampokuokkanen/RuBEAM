@@ -17,7 +17,7 @@ defmodule RuBEAM.Regexp do
   frame-local in Ruby, so compiled methods that can match save and restore the
   caller's value (see `Compiler`).
   """
-  alias RuBEAM.{Interpreter, RubyError, Values}
+  alias RuBEAM.{Interpreter, RubyError, Str, Values}
   import Kernel, except: [inspect: 1]
 
   @last :rubeam_last_match
@@ -103,18 +103,18 @@ defmodule RuBEAM.Regexp do
   defp lit_body(<<>>, acc), do: IO.iodata_to_binary(acc)
 
   # first match at byte `offset`: :nomatch | [{start, len}, ...groups]
-  defp first({pat, _, _, nil}, str, offset), do: re_first(pat, str, offset)
+  defp first({_, _, _, nil} = entry, str, offset), do: re_first(entry, str, offset)
 
-  defp first({pat, _, _, {:prog, p}}, str, offset) do
+  defp first({_, _, _, {:prog, p}} = entry, str, offset) do
     case RuBEAM.Regexp.Simple.first(p, str, offset) do
-      :fallback -> re_first(pat, str, offset)
+      :fallback -> re_first(entry, str, offset)
       found -> found
     end
   end
 
-  defp first({pat, _, _, {lit, pre, suf}}, str, offset) do
+  defp first({_, _, _, {lit, pre, suf}} = entry, str, offset) do
     if (pre or suf) and :binary.match(str, "\n") != :nomatch do
-      re_first(pat, str, offset)
+      re_first(entry, str, offset)
     else
       size = byte_size(str)
       len = byte_size(lit)
@@ -129,10 +129,10 @@ defmodule RuBEAM.Regexp do
     end
   end
 
-  defp re_first(pat, str, offset) do
-    case re_run(str, pat, [{:offset, offset}, {:capture, :all, :index}]) do
+  defp re_first(entry, str, offset) do
+    case re_run(str, entry, [{:offset, offset}, {:capture, :all, :index}]) do
       :nomatch -> :nomatch
-      {:match, idxs} -> all_groups(idxs, group_count(pat))
+      {:match, idxs} -> all_groups(idxs, group_count(elem(entry, 0)))
     end
   end
 
@@ -143,7 +143,7 @@ defmodule RuBEAM.Regexp do
   defp all_groups(idxs, 0), do: idxs
   defp all_groups(idxs, n), do: if(length(idxs) > n, do: idxs, else: idxs ++ List.duplicate({-1, 0}, n + 1 - length(idxs)))
 
-  defp re_run(str, pat, opts) do
+  defp re_run(str, {pat, _, _, _} = entry, opts) do
     :re.run(str, pat, opts)
   rescue
     e in ArgumentError ->
@@ -155,28 +155,26 @@ defmodule RuBEAM.Regexp do
 
         String.valid?(str) -> reraise(e, __STACKTRACE__)
         :persistent_term.get({:rubeam_re_utf8, pat}, false) -> RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
-        true -> binary_run(str, pat, opts)
+        true -> :re.run(str, bytes_pattern(entry), opts)
       end
   end
 
+  @doc "`:re.run` with a regexp, on a string that needn't be UTF-8"
+  def run(str, re, opts), do: re_run(str, cached(re), opts)
+
   # Bytes that aren't UTF-8: each is a character, as `\x89` in a pattern means
-  # (marcel looks for PNG's first bytes). Matched as the characters U+0000 to
-  # U+00FF, and the places found counted in bytes again
-  defp binary_run(str, pat, opts) do
-    chars = fn bytes -> :unicode.characters_to_binary(bytes, :latin1, :utf8) end
-    text = chars.(str)
-    opts = Enum.map(opts, fn {:offset, n} -> {:offset, byte_size(chars.(binary_part(str, 0, n)))}; o -> o end)
-    back = fn n -> length(:unicode.characters_to_list(binary_part(text, 0, n), :utf8)) end
+  # (marcel looks for PNG's first bytes). The same pattern, compiled without
+  # `:unicode`, takes them so, and counts in bytes
+  defp bytes_pattern({pat, _, rx, _}) do
+    key = {:rubeam_re_bytes, pat}
 
-    place = fn
-      {-1, 0} -> {-1, 0}
-      {at, len} -> (from = back.(at); {from, back.(at + len) - from})
-    end
+    case :persistent_term.get(key, nil) do
+      nil ->
+        {:ok, bytes} = :re.compile(rx.source, Regex.opts(rx) -- [:unicode])
+        RuBEAM.Once.put(key, bytes)
 
-    case :re.run(text, pat, opts) do
-      {:match, [[_ | _] | _] = all} -> {:match, Enum.map(all, &Enum.map(&1, place))}
-      {:match, one} -> {:match, Enum.map(one, place)}
-      other -> other
+      bytes ->
+        bytes
     end
   end
 
@@ -345,7 +343,7 @@ defmodule RuBEAM.Regexp do
     case cached(re) do
       {_, _, _, {lit, false, false}} -> :binary.match(str, lit) != :nomatch
       {_, _, _, {:prog, _}} = entry -> first(entry, str, 0) != :nomatch
-      {pat, _, _, _} -> re_run(str, pat, [{:capture, :none}]) == :match
+      entry -> re_run(str, entry, [{:capture, :none}]) == :match
     end
   end
 
@@ -356,6 +354,13 @@ defmodule RuBEAM.Regexp do
     case first(cached(re), str, 0) do
       :nomatch -> nil
       [{b, _} | _] -> char_index(str, b)
+    end
+  end
+
+  defp index_from(s, re, start) do
+    case set_last(match(re, s, start)) do
+      nil -> nil
+      {:match, _, [{b, _} | _], _} -> char_index(s, b)
     end
   end
 
@@ -372,19 +377,19 @@ defmodule RuBEAM.Regexp do
 
   @doc "First match at or after character index `pos`, as a MatchData value (or nil)."
   def match(re, str, pos \\ 0) do
-    {pat, names, _, _} = entry = cached(re)
+    {_, names, _, _} = entry = cached(re)
     offset = char_to_byte(str, pos)
 
     case first(entry, str, offset) do
       :nomatch -> nil
-      idxs -> {:match, str, idxs, named(pat, names, str, offset)}
+      idxs -> {:match, str, idxs, named(entry, names, str, offset)}
     end
   end
 
   defp named(_pat, [], _str, _offset), do: []
 
-  defp named(pat, names, str, offset) do
-    case re_run(str, pat, [{:offset, offset}, {:capture, names, :index}]) do
+  defp named(entry, names, str, offset) do
+    case re_run(str, entry, [{:offset, offset}, {:capture, names, :index}]) do
       {:match, idxs} -> Enum.zip(names, idxs)
       :nomatch -> []
     end
@@ -396,13 +401,13 @@ defmodule RuBEAM.Regexp do
     do: Enum.map(:binary.matches(str, lit), &[&1])
 
   # (one match after another; PCRE's rules for an empty match are its own)
-  defp run_all({pat, _, _, {:prog, p}}, str) do
+  defp run_all({_, _, _, {:prog, p}} = entry, str) do
     if RuBEAM.Regexp.Simple.can_be_empty?(p),
-      do: run_all({pat, nil, nil, nil}, str),
-      else: (try do prog_all(p, str, 0) catch :fallback -> run_all({pat, nil, nil, nil}, str) end)
+      do: run_all(put_elem(entry, 3, nil), str),
+      else: (try do prog_all(p, str, 0) catch :fallback -> run_all(put_elem(entry, 3, nil), str) end)
   end
 
-  defp run_all({pat, _, _, _} = entry, str) do
+  defp run_all(entry, str) do
     case first(entry, str, 0) do
       :nomatch ->
         []
@@ -411,16 +416,16 @@ defmodule RuBEAM.Regexp do
       [_] = m when elem(entry, 3) != nil ->
         if :binary.match(str, "\n") == :nomatch,
           do: [m],
-          else: every(pat, str)
+          else: every(entry, str)
 
       _ ->
-        every(pat, str)
+        every(entry, str)
     end
   end
 
-  defp every(pat, str) do
-    {:match, all} = re_run(str, pat, [:global, {:capture, :all, :index}])
-    n = group_count(pat)
+  defp every(entry, str) do
+    {:match, all} = re_run(str, entry, [:global, {:capture, :all, :index}])
+    n = group_count(elem(entry, 0))
     if n == 0, do: all, else: Enum.map(all, &all_groups(&1, n))
   end
 
@@ -473,16 +478,17 @@ defmodule RuBEAM.Regexp do
   def pre_match({:match, str, [{s, _} | _], _}), do: binary_part(str, 0, s)
   def post_match({:match, str, [{s, l} | _], _}), do: binary_part(str, s + l, byte_size(str) - s - l)
 
-  defp char_index(str, byte), do: str |> binary_part(0, byte) |> String.length()
+  # (codepoints: String.length takes "\r\n" and an emoji of several for one. In a
+  # string that isn't UTF-8 each byte is one, also before the first that isn't)
+  defp char_index(_str, 0), do: 0
+  defp char_index(str, byte), do: if(Str.ascii_prefix?(str, byte) or not Str.valid?(str), do: byte, else: Str.length(binary_part(str, 0, byte)))
 
   defp char_to_byte(_str, 0), do: 0
 
-  defp char_to_byte(str, pos) when pos < 0, do: char_to_byte(str, max(String.length(str) + pos, 0))
+  defp char_to_byte(str, pos) when pos < 0, do: char_to_byte(str, max(Str.length(str) + pos, 0))
 
   defp char_to_byte(str, pos) do
-    case String.split_at(str, pos) do
-      {pre, _} -> byte_size(pre)
-    end
+    Str.offset(str, pos)
   end
 
   # ------------------------------------------------------------------
@@ -515,11 +521,13 @@ defmodule RuBEAM.Regexp do
     end
   end
 
-  def str(s, "index", [re | rest], _, _) do
-    case set_last(match(re, s, List.first(rest) || 0)) do
-      nil -> nil
-      {:match, _, [{b, _} | _], _} -> char_index(s, b)
-    end
+  def str(s, "index", [re], _, _), do: index_from(s, re, 0)
+
+  def str(s, "index", [re, start], _, env) do
+    start = RuBEAM.CoreArgs.int(start, env)
+    len = if start != 0, do: Str.length(s), else: 0
+    start = if start < 0, do: len + start, else: start
+    if start < 0 or start > len, do: set_last(nil), else: index_from(s, re, start)
   end
 
   def str(s, "start_with?", [re], _, _) do
@@ -556,7 +564,7 @@ defmodule RuBEAM.Regexp do
     if String.valid?(s) do
       split(s, re, List.first(rest) || 0)
     else
-      # (bytes that aren't UTF-8, as characters: see binary_run)
+      # (bytes that aren't UTF-8, as characters: see bytes_pattern)
       if utf8_only?(src, flags), do: RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
 
       s
@@ -605,7 +613,7 @@ defmodule RuBEAM.Regexp do
   end
 
   defp replace(s, op, re, how, env) do
-    {pat, names, _, _} = entry = cached(re)
+    {_, names, _, _} = entry = cached(re)
 
     matches =
       if op == "gsub" do
@@ -622,7 +630,7 @@ defmodule RuBEAM.Regexp do
     else
       {out, pos} =
         Enum.reduce(matches, {[], 0}, fn [{b, l} | _] = idxs, {acc, pos} ->
-          m = {:match, s, idxs, named(pat, names, s, b)}
+          m = {:match, s, idxs, named(entry, names, s, b)}
           set_last(m)
           r = replacement(how, m, env)
           {[acc, binary_part(s, pos, b - pos), r], b + l}
@@ -740,7 +748,7 @@ defmodule RuBEAM.Regexp do
 
   def md(m, "deconstruct", [], blk, env), do: md(m, "captures", [], blk, env)
   def md(m, "match", [n], _, _), do: group(m, n)
-  def md(m, "match_length", [n], _, _), do: (g = group(m, n); g && String.length(g))
+  def md(m, "match_length", [n], _, _), do: (g = group(m, n); g && Str.length(g))
   def md(m, "string", [], _, _), do: elem(m, 1)
   def md(m, "pre_match", [], _, _), do: pre_match(m)
   def md(m, "offset", [n], blk, env), do: [md(m, "begin", [n], blk, env), md(m, "end", [n], blk, env)]

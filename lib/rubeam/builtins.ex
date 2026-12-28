@@ -14,7 +14,8 @@ defmodule RuBEAM.Builtins do
   @floats [:infinity, :neg_infinity, {:nan}]
 
   # an object merged into a Hash gives its to_hash, as Ruby's implicit conversion
-  defp as_hash(%Obj{} = o, env) do
+  @doc false
+  def as_hash(%Obj{} = o, env) do
     case env != nil and I.user_method(o, "to_hash", env.program, true) != nil and I.call(o, "to_hash", [], nil, nil, env) do
       {:hash, _} = h -> h
       {:dhash, q, _} -> {:hash, q}
@@ -24,7 +25,7 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  defp as_hash(other, _env), do: no_hash(other)
+  def as_hash(other, _env), do: no_hash(other)
   defp no_hash(o), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into Hash")
 
   defp err(c, m), do: RubyError.raise!(c, m)
@@ -216,8 +217,8 @@ defmodule RuBEAM.Builtins do
   defp k("proc", [], blk, _) when blk != nil, do: {:ok, blk}
   defp k("block_given?", [], _, env), do: {:ok, env.block != nil}
   # (until it's killed)
-  defp k("sleep", a, _, _) when a in [[], [nil]], do: Process.sleep(:infinity)
-  defp k("sleep", [n], _, _), do: (Process.sleep(round(n * 1000)); {:ok, round(n)})
+  defp k("sleep", a, _, _) when a in [[], [nil]], do: RuBEAM.Native.Deadline.sleep(:infinity)
+  defp k("sleep", [n], _, _), do: (RuBEAM.Native.Deadline.sleep(round(n * 1000)); {:ok, round(n)})
   defp k("rand", [], _, _), do: {:ok, :rand.uniform()}
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
   defp k("rand", [{:range, a, b, ex}], _, _), do: {:ok, Enum.random(Values.to_list({:range, a, b, ex}))}
@@ -1124,7 +1125,7 @@ defmodule RuBEAM.Builtins do
 
   # Object methods that act on the object itself, not on a value subclass's value
   @value_obj_methods ~w(class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
-                        instance_variable_set instance_variable_defined? send public_send __send__ method methods
+                        instance_variable_set instance_variable_defined? send public_send __send__ method public_method methods
                         respond_to? tap then yield_self itself freeze frozen? nil? with singleton_class extend
                         instance_exec instance_eval define_singleton_method equal? display)
 
@@ -2469,11 +2470,12 @@ defmodule RuBEAM.Builtins do
   # the last position the pattern matches at
   defp string(s, :rindex, _, [pat | rest], _, env) do
     len = RuBEAM.Str.length(s)
-    from = case rest do
-      [] -> len
-      [i] when i < 0 -> i + len
-      [i] -> min(i, len)
-    end
+    from =
+      case Enum.map(rest, &RuBEAM.CoreArgs.int(&1, env)) do
+        [] -> len
+        [i] when i < 0 -> i + len
+        [i] -> min(i, len)
+      end
 
     cond do
       from < 0 -> nil
@@ -4073,6 +4075,11 @@ defmodule RuBEAM.Builtins do
   # obj.method(:name): a Method object. Objects are values, so it holds a copy of
   # obj: calling a mutating method through it doesn't change the original.
   defp generic(r, :method, _, [m], _, _) when is_binary(m) or is_tuple(m), do: {:method, r, if(is_binary(m), do: m, else: elem(m, 1))}
+
+  defp generic(r, :public_method, _, [m], _, env) when is_binary(m) or is_tuple(m) do
+    n = if is_binary(m), do: m, else: elem(m, 1)
+    if Values.truthy(RuBEAM.Runtime.respond_to(env, r, n)), do: {:method, r, n}, else: err("NameError", "undefined method '#{n}' for #{Values.describe(r)}")
+  end
 
   defp generic(r, n__m, n, [m | rest], blk, env) when n__m in [:send, :public_send, :__send__] and is_binary(m),
     do: generic(r, n__m, n, [{:sym, m} | rest], blk, env)

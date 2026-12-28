@@ -1,0 +1,14 @@
+<%= outer_tag(1) do %>
+  <%= inner_tag(2) do %>
+    <%= render "buffers/none" %>
+    <%= render partial: "buffers/item", collection: [] %>
+  <% end %>
+  <%= inner_tag(3) do %>
+  <% end %>
+  <%= tag.p do %>
+    <%= nil %>
+  <% end %>
+<% end %>
+<%= inner_tag(4) do %>
+  <%= render "buffers/none" %>
+<% end %>
