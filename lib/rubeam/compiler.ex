@@ -13,7 +13,7 @@ defmodule RuBEAM.Compiler do
   methods become delegating functions and `super` is a static call.
   Values are exactly the interpreter's, and the slow path reuses its core library.
   """
-  alias RuBEAM.{Env, Klass, Obj, Values}
+  alias RuBEAM.{Env, Klass, Locals, Obj, Values}
   alias RuBEAM.Compiler.Types
   alias RuBEAM.Compiler.Namespaces
   alias RuBEAM.Runtime, as: RT
@@ -541,13 +541,6 @@ defmodule RuBEAM.Compiler do
   defp param_root(%{"type" => "local_variable_read_node", "name" => n}), do: n
   defp param_root(%{"type" => "call_node", "receiver" => r}) when r != nil, do: param_root(r)
   defp param_root(_), do: nil
-
-  # does a constant's initializer read a top-level local (outside blocks)?
-  defp reads_local?(%{"type" => "local_variable_read_node"}), do: true
-  defp reads_local?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node", "class_node", "module_node"], do: false
-  defp reads_local?(%{} = n), do: Enum.any?(Map.values(n), &reads_local?/1)
-  defp reads_local?(l) when is_list(l), do: Enum.any?(l, &reads_local?/1)
-  defp reads_local?(_), do: false
 
   defp body_list(nil), do: []
   defp body_list(%{"type" => "statements_node", "body" => b}), do: b
@@ -1096,8 +1089,12 @@ defmodule RuBEAM.Compiler do
     names =
       for(%{"type" => "constant_write_node", "name" => c} <- stmts, do: c) ++ Map.keys(classes)
 
+    # (without a body's locals, see Namespaces.locals_to_consts)
     const_names =
-      Enum.group_by(names, &parent_name/1, &(&1 |> String.split("::") |> List.last()))
+      names
+      |> Enum.map(&{parent_name(&1), &1 |> String.split("::") |> List.last()})
+      |> Enum.reject(&match?({_, "LOCAL__" <> _}, &1))
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     classes = Map.put(base, "Object", %{object | methods: Map.merge(object.methods, top_methods)})
 
@@ -1750,10 +1747,18 @@ defmodule RuBEAM.Compiler do
     writes = for %{"type" => "constant_write_node", "name" => c} <- run_stmts, do: c
     once = writes |> Enum.frequencies() |> Enum.filter(fn {_, n} -> n == 1 end) |> Enum.map(&elem(&1, 0)) |> MapSet.new()
 
-    lazy =
-      for %{"type" => "constant_write_node", "name" => c, "value" => v} = w <- run_stmts,
-          MapSet.member?(once, c), not reads_local?(v), not Map.has_key?(ctx.const_lits, c),
-          do: w
+    # (not one that uses the file's locals, also from a lambda: the thunk is in another
+    # function, where they'd read as nil)
+    {lazy, _} =
+      Enum.flat_map_reduce(run_stmts, %{}, fn st, written ->
+        f = is_integer(st["line"]) && div(st["line"], 1_000_000)
+
+        lazy? =
+          st["type"] == "constant_write_node" and MapSet.member?(once, st["name"]) and not Map.has_key?(ctx.const_lits, st["name"]) and
+            not Locals.any?(st["value"]) and MapSet.disjoint?(Locals.free(st["value"]), Map.get(written, f, MapSet.new()))
+
+        {if(lazy?, do: [st], else: []), Map.put(written, f, Locals.written(st, Map.get(written, f, MapSet.new())))}
+      end)
 
     n = marked |> weight(0) |> top_modules()
     part = fn st -> if n == 1, do: :main, else: {:top, :erlang.phash2(top_file(st), n)} end
@@ -3907,7 +3912,17 @@ defmodule RuBEAM.Compiler do
   defp node("constant_write_node", %{"name" => name, "value" => val} = n, ctx) do
     if ctx.method, do: unsupported(n, "constant assignment in a method")
 
-    q = const_init(val, n["__lex"], ctx)
+    lex = n["__lex"]
+
+    {q, ctx} =
+      if is_map_key(val, "__shared") or (lex not in [nil, []] and is_map_key(ctx.classes, hd(lex))) do
+        {const_init(val, lex, ctx), ctx}
+      else
+        # (`G = (g = 3; -> { g })`: g is there after it)
+        {q, after_it} = c(val, %{ctx | lex: lex || ctx.lex})
+        {q, %{ctx | vars: after_it.vars}}
+      end
+
     {quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q))), ctx}
   end
 
