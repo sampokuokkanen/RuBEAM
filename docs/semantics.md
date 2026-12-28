@@ -72,6 +72,9 @@ Arguments run before the call takes its receiver, when they change it: in `via(n
 `via` sees the `@name` just set, and `s + s.slice!(0)` adds to what's left of `s` (`test/fixtures/arg_order.rb`).
 Likewise for an argument that a later one changes: `list(io, io.next)` gives `list` the `io` that `next` left, as in
 Ruby (`test/fixtures/argument_changes_earlier.rb`). In an array or a hash, `[a, a.pop]`, it's `a` as it was.
+A receiver that an argument changes in place is read after it too: `@list << @list.pop`,
+`@h[:k].push(@h[:k].shift)`, `@list += [@list.pop]` (`argument_changes_receiver.rb`). One that is only assigned
+anew, `@n + (@n += 1)`, is the old value, as in Ruby.
 
 A block may change the variable its call is made on (`@h.fetch(k) { @h[k] = v }`): what the block wrote stays,
 unless the call itself changed the receiver, whose value then wins.

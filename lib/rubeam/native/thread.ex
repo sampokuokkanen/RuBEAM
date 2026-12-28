@@ -167,11 +167,22 @@ defmodule RuBEAM.Native.Thread do
   @doc "Etc.nprocessors: the CPUs the VM schedules on"
   def nprocessors, do: System.schedulers_online()
 
+  @doc "`Fiber[k]`, `Fiber[k] = v`: the storage is one map, which a new thread starts with a copy of"
+  def fiber_get(k), do: Map.get(PD.get(:rubeam_fiber, %{}), k)
+
+  def fiber_put(k, v) do
+    store = PD.get(:rubeam_fiber, %{})
+    PD.put(:rubeam_fiber, if(v == nil, do: Map.delete(store, k), else: Map.put(store, k, v)))
+    v
+  end
+
   def start(blk, args) do
-    RuBEAM.Native.SharedMap.share({blk, args})
+    storage = PD.get(:rubeam_fiber)
+    RuBEAM.Native.SharedMap.share({blk, args, storage})
     owner = self()
 
     work = fn ->
+      if storage, do: PD.put(:rubeam_fiber, storage)
       ref = Process.monitor(owner)
 
       outcome =

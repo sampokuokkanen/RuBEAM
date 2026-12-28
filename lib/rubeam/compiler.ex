@@ -2794,7 +2794,38 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # (`@l << take`, where `take` pops from @l: what a method of self's changed)
+  defp changes_receiver?(%{"receiver" => %{"type" => "instance_variable_read_node", "name" => i}, "name" => name}, args),
+    do: changes_ivar?(args, i) or (mutator?(name) and MapSet.member?(assigned(args), "__self__"))
+
+  # `@h[:k] << @h[:k].pop`: only a change made through the same path is one to the
+  # receiver (`h[:k] << h.delete(:k)` has the list that was there)
+  defp changes_receiver?(%{"receiver" => %{"type" => "call_node", "name" => "[]"} = r}, args),
+    do: steady_path?(r) and changes_path?(args, unplaced(r))
+
   defp changes_receiver?(_, _), do: false
+
+  # indexes and readers from a variable: what can be read again after the arguments
+  defp steady_path?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node", "self_node"], do: true
+  defp steady_path?(%{"type" => "call_node", "name" => "[]", "block" => nil, "receiver" => %{} = r, "arguments" => %{"arguments" => ks}}),
+    do: Enum.all?(ks, &steady_key?/1) and steady_path?(r)
+  defp steady_path?(%{"type" => "call_node", "arguments" => nil, "block" => nil, "receiver" => %{} = r}), do: steady_path?(r)
+  defp steady_path?(_), do: false
+
+  defp steady_key?(%{"type" => t}), do: t in ~w(symbol_node string_node integer_node local_variable_read_node instance_variable_read_node)
+
+  defp changes_path?(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "[]"} = r} = n, path),
+    do: (mutator?(m) and unplaced(r) == path) or n |> Types.children() |> changes_path?(path)
+  defp changes_path?(%{"type" => t}, _) when t in ~w(def_node class_node module_node lambda_node), do: false
+  defp changes_path?(%{"type" => _} = n, path), do: n |> Types.children() |> changes_path?(path)
+  defp changes_path?(ns, path) when is_list(ns), do: Enum.any?(ns, &changes_path?(&1, path))
+  defp changes_path?(_, _), do: false
+
+  # a steady path without its lines and the compiler's marks
+  defp unplaced(%{"type" => "call_node"} = n),
+    do: {n["name"], unplaced(n["receiver"]), Enum.map((n["arguments"] && n["arguments"]["arguments"]) || [], &unplaced/1)}
+  defp unplaced(%{"type" => t} = n), do: {t, n["name"] || n["unescaped"] || n["value"]}
+  defp unplaced(other), do: other
 
   defp changes_local?(l, args), do: MapSet.member?(assigned(args), l) and not writes_local?(args, l)
 
@@ -3572,6 +3603,23 @@ defmodule RuBEAM.Compiler do
   defp node("local_variable_write_node", %{"name" => name, "value" => val}, ctx) do
     {q, ctx} = c(val, ctx)
     assign(name, q, ctx)
+  end
+
+  # `@l += [@l.pop]`: the value changes what the variable holds (see
+  # changes_receiver?), so it's the call it stands for, `@l = @l + [@l.pop]`
+  defp node(t, %{"value" => %{"type" => vt} = v, "name" => x, "line" => l} = n, ctx)
+       when t in ["local_variable_operator_write_node", "instance_variable_operator_write_node"] and
+              vt not in ["integer_node", "float_node", "string_node", "local_variable_read_node"] and not is_map_key(n, "__steady") do
+    kind = String.replace_suffix(t, "_operator_write_node", "")
+    read = %{"type" => kind <> "_read_node", "name" => x, "line" => l}
+
+    if changes_receiver?(%{"receiver" => read, "name" => n["binary_operator"]}, [v]) do
+      call = %{"type" => "call_node", "name" => n["binary_operator"], "receiver" => read, "block" => nil, "line" => l,
+               "arguments" => %{"type" => "arguments_node", "arguments" => [v], "line" => l}}
+      c(%{"type" => kind <> "_write_node", "name" => x, "value" => call, "line" => l}, ctx)
+    else
+      node(t, Map.put(n, "__steady", true), ctx)
+    end
   end
 
   defp node("local_variable_operator_write_node", n, ctx) do
@@ -4555,6 +4603,20 @@ defmodule RuBEAM.Compiler do
 
       _ ->
         forwarding_super(n, ctx)
+    end
+  end
+
+  # `@h[:a] ||= @h.delete(:b)`: `@h[:a] || (@h[:a] = @h.delete(:b))`, whose branch
+  # carries what the value changed out
+  defp node("index_or_write_node", %{"receiver" => %{"type" => rt} = r, "arguments" => %{"arguments" => ks} = args, "value" => v, "line" => l} = n, ctx)
+       when rt in ["local_variable_read_node", "instance_variable_read_node"] and not is_map_key(n, "__value_kept") do
+    if Enum.all?(ks, &steady_key?/1) and changes_receiver?(%{"receiver" => r, "name" => "[]="}, [v]) do
+      call = %{"type" => "call_node", "receiver" => r, "block" => nil, "line" => l}
+      set = Map.merge(call, %{"name" => "[]=", "arguments" => %{args | "arguments" => ks ++ [v]}})
+      paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [set]}}
+      c(%{"type" => "or_node", "left" => Map.merge(call, %{"name" => "[]", "arguments" => args}), "right" => paren, "line" => l}, ctx)
+    else
+      node("index_or_write_node", Map.put(n, "__value_kept", true), ctx)
     end
   end
 

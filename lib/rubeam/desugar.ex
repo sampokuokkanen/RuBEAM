@@ -116,6 +116,21 @@ defmodule RuBEAM.Desugar do
     end
   end
 
+  # `xs.map!.with_index { |x, i| … }`: what `xs.map.with_index { … }` gives replaces what's in xs
+  def run(%{"type" => "call_node", "name" => wi, "block" => %{}, "line" => l,
+            "receiver" => %{"type" => "call_node", "name" => bang, "receiver" => %{} = r, "arguments" => nil, "block" => nil} = inner} = n)
+      when wi in ["with_index", "each_with_index"] and bang in ["map!", "collect!", "sort_by!", "select!", "filter!", "keep_if", "reject!", "delete_if"] do
+    plain = case bang do "keep_if" -> "select"; "delete_if" -> "reject"; b -> String.trim_trailing(b, "!") end
+
+    new = %{n | "receiver" => %{inner | "name" => plain}}
+
+    # (of a value nothing else holds, that's all there is to it)
+    run(if steady?(r),
+      do: %{"type" => "call_node", "name" => "replace", "receiver" => r, "block" => nil, "line" => l,
+            "arguments" => %{"type" => "arguments_node", "arguments" => [new], "line" => l}},
+      else: new)
+  end
+
   # `order_args.map! { … }.flatten!`: the first call returns its receiver, so the
   # second changes it too: `(order_args.map! { … }; order_args.flatten!)`. A whole
   # chain at once (`a.push(1).push(2).push(3)`), so no call lands on a temporary.
@@ -823,6 +838,12 @@ defmodule RuBEAM.Desugar do
   defp pure?(%{"type" => "call_node", "name" => "[]", "receiver" => r} = c),
     do: pure?(r) and Enum.all?((c["arguments"] && c["arguments"]["arguments"]) || [], &pure?/1)
   defp pure?(_), do: false
+
+  # a variable, or what readers and indexes lead to from one
+  defp steady?(%{"type" => "call_node", "arguments" => nil, "block" => nil, "receiver" => %{} = r}), do: steady?(r)
+  defp steady?(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r} = c),
+    do: steady?(r) and Enum.all?((c["arguments"] && c["arguments"]["arguments"]) || [], &pure?/1)
+  defp steady?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node self_node)
 
   defp has_next?(%{"type" => "next_node"}), do: true
 
