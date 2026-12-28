@@ -925,6 +925,18 @@ what the dispatch did.
   | `/posts`, 32 connections | 500 (487-524) | 490 (479-499) |
   | `/posts/3`, 32 connections | 441 (432-463) | 432 (423-439) |
   | `/posts`, 1 connection | 408 (389-441) | 396 (385-409) |
+- **Calls by a mutating name go straight to the method.** A plain call on self, or on an object of a class
+  among the few that have the method, calls it directly with its arguments one by one (`prb_x`). A call by a name that
+  mutates somewhere went through the object's module (`mod.rb_x`), with the arguments in a list: 641 calls a `/posts`
+  request. They're direct now where plain ones are (`Compiler.self_static`, `obj_direct`): on self 22 → 9 ns, on another
+  object 21 → 12 (plain ones: 5 and 8). Compiling the bench app takes about 5% longer. CPU a request behind the server, nine
+  alternated rounds, load average 8-10, less in every round with 32 connections:
+
+  | µs: mean (range) | Before | After |
+  |---|---:|---:|
+  | `/posts`, 32 connections | 490 (484-493) | 471 (465-480) |
+  | `/posts/3`, 32 connections | 433 (429-439) | 418 (414-421) |
+  | `/posts`, 1 connection | 391 (384-409) | 389 (374-404) |
 - **Storing back only what changed.** A receiver read through a reader (`klass._find_callbacks.empty?`)
   goes back through the writer only when it changed (2.5 µs a time), and a class's writer is
   called only when the value did (`Runtime.unchanged?`). A block writes its captured variables
@@ -1219,6 +1231,15 @@ In that order:
 
 Measured and not worth doing (December 2026, load average 2–4):
 
+- **Fewer names that change an argument.** Of the 1,340 calls by mutating names a `/posts` request makes, 357 are so only
+  because some method of the name may change its argument. A name that changes both costs no more than one that changes
+  either, so only those 357 would gain, about 4 ns each now that they're direct: 1-2 µs. Nor are a few definitions behind
+  them: most of the methods only call something like `key.name` on the argument, a name that mutates in some other class.
+- **Core methods' return types from Ruby's RBS signatures** (`xs.map { … }` is an Array), in place of the few written by
+  hand in `Compiler.IvarTypes`. They agree with those, given whether the call has a block. But a `/posts` request makes 293
+  calls through the runtime, 208 of them on core values (`RUBEAM_PROFILE_SITES`), and knowing a type saves 10-12 ns: at
+  most 2.3 µs with every type known, and many of the values come from ivars, parameters and the Rack env, which these
+  signatures say nothing about.
 - **`Mime[]`**: 0.16 µs a call, three a request. **`current_role` and `current_shard`** without the
   empty stack: 0.03 µs a call.
 - **Fixed object layouts** (ivars as tuple slots, as YJIT's shapes, but decided when compiling). At most

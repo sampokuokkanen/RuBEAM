@@ -1,0 +1,59 @@
+Changer
+2
+3
+nil
+[0, 1, 4, :noted]
+2
+Reader
+[:reader, 1, 5]
+[:reader, 1, 4]
+[:reader, 1]
+[0]
+Child
+102
+103
+nil
+[0, 20, 8, :noted]
+2
+Grandchild
+102
+103
+nil
+[0, 20, 8, :grand, :noted]
+2
+Prepended
+3
+5
+nil
+[0, :loud, 3, :loud, 4, :noted]
+2
+Missing
+[:put, [[0]]]
+[:put, [[0], 4]]
+[:note, [[0]]]
+[0]
+[2, [], 3]
+[1, [], 3]
+[1, [2], 4]
+[[2, [], 3], [1, [], 3], [1, [2], 4]]
+[7, [], 8]
+[1, [], 8]
+[1, [2], 4]
+[]
+[1, 3, [2, [], 1], 3, [1, :noted, 9, [2, [], 1]]]
+[-1, -1, [2, [], 1], 21, [[:child, 0], :noted, [:child, 9], [2, [], 1]]]
+1
+2
+2
+[1, 2]
+2
+given 0, expected 1)
+given 0, expected 1..2)
+[:late, [1], 0]
+[:late, [1], 2]
+undefined method 'put' for nil
+[[:hash, 1], [0]]
+[[:hash, 2], [0, 1]]
+[[:array, 1], [7]]
+[[:hash, 1], [0]]
+[[:own, 1], [:own]]

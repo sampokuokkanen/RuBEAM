@@ -129,14 +129,15 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   the value. Where the receiver's type
   is known (an ivar, an RBS-typed parameter, self, a constant), the call is checked by that type
   instead (`typed_read?`). It costs little: a core receiver of a name that mutates elsewhere takes
-  about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), tuples between compiled methods a
-  few ns.
+  about 12 ns more a call (`/posts` has ~140 such calls, ~2 µs), a call between compiled methods about 4 ns
+  (~1,340 of those).
 - **Holders** (`include RuBEAM::Holder`) keep an object's state in the process dictionary, so
   copies share it: connections, requests, controllers, views, the output buffer. The key is
   an integer (`Holder.new_id`), which the VM doesn't hash: 8-13 ns a lookup, where `{:rubeam_holder, ref}` took
   32-56 (`/posts` reads ~350). Keep nothing else in the process dictionary under an integer.
-- **Dynamic dispatch** (receiver's class unknown at compile time): objects call their class
-  module's function directly. Class receivers and methods defined at run time go through
+- **Dynamic dispatch** (receiver's class unknown at compile time): a method that at most 12 classes have is called
+  directly, by the object's class; other objects call their class module's function (~13 ns more: an export lookup, and
+  the arguments in a list). Class receivers and methods defined at run time go through
   `MethodCache` (shared ETS table, versioned, published as a `persistent_term` snapshot that a
   lookup reads first; a lookup is ~140 ns, nearly all of it the snapshot's map lookup).
 - **Sealed methods** (`lib/rubeam/sealed.ex`): core methods compiled inline, which a program can't
