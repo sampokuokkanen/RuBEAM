@@ -98,8 +98,8 @@ jobs:
         env:
           RAILS: ${{ github.workspace }}/vendor/rails
           SHARD: ${{ matrix.shard }}
-          # (a compile uses every core only part of the time: two at once take 22% less
-          # time with main's classes, 8% less from nothing, and leave 8 of the 16 GB free)
+          # (a compile uses every core only part of the time: two at once take 22% less time
+          # with main's classes, 0-8% less from nothing, and leave 7.7 of the 16 GB free)
           JOBS: 2
           # (freed memory kept for reuse, which `rubeam` turns off for servers'
           # sake: a compile takes and frees a lot of it)
