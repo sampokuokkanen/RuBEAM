@@ -14,7 +14,10 @@
 #   /posts, 2, 8 busy  its latency while 2 or 8 other connections ask for 200 ms of
 #                      computing (by the clock: a server that shares a core between
 #                      requests computes less in it)
-#   memory             of all its processes, before and after the load
+#   memory             of all its processes: at the start, the most during each measurement
+#                      ("max", looked at twice a second) and in the whole run, and after the
+#                      load. It's resident memory added up, so pages that forked processes
+#                      share are counted in each.
 # wrk runs on the same machine and takes its share of the cores.
 cd "${0:A:h}/../.."
 V=${RAILS:-~/rubeam-vendor/rails-master}
@@ -29,15 +32,22 @@ mem() {
   ps -Ao pid=,ppid=,rss= | awk -v root=$1 '{p[$1]=$2; m[$1]=$3} END {
     for (i in p) { j=i; while (j != root && (j in p) && j > 1) j=p[j]; if (j == root) t+=m[i] } printf "%d MB", t/1024 }'
 }
+# its memory twice a second, a line each, as long as it runs
+watch_memory() {
+  trap - EXIT
+  while kill -0 $1 2>/dev/null; do print ${$(mem $1)% MB}; sleep 0.5; done
+}
 load() { # name, path, connections
   [[ $1 == *${ONLY}* ]] || return
   local t=$(( $3 < 4 ? $3 : 4 ))
   # (warm at this many connections: the first load of 256 opens database
   # connections and fills caches, which is the "first" line's to measure)
   [ -n "$4" ] || { wrk -t$t -c$3 -d1s $U$2 >/dev/null; sleep 0.5; }
-  wrk -t$t -c$3 -d$S --latency $U$2 | awk -v n="$1" '
+  local from=$(( $(wc -l < $MEM) + 1 )) out
+  out=$(wrk -t$t -c$3 -d$S --latency $U$2)
+  print -r -- $out | awk -v n="$1" -v m="$(tail -n +$from $MEM | sort -n | tail -1)" '
     /50%/ {a=$2} /99%/ {b=$2} /Requests\/sec/ {r=$2} /Non-2xx|Socket errors/ {e=e " " $0}
-    END {printf "  %-24s %8.0f req/s   p50 %-9s p99 %-9s%s\n", n, r, a, b, e}'
+    END {printf "  %-24s %8.0f req/s   p50 %-9s p99 %-9s max %5d MB%s\n", n, r, a, b, m, e}'
 }
 
 # (a server left on the port would be measured under another's name)
@@ -59,6 +69,7 @@ for s in $@; do
     echo "$s didn't serve the pages:"; tail -5 $LOG $LOG.pages | cut -c1-300; stop; continue
   fi
   sleep 2
+  MEM=$(mktemp); watch_memory $P > $MEM 2>/dev/null &
   echo "$s (pages $(grep -v "^/posts/99" $LOG.pages | cksum | cut -d" " -f1)), at start $(mem $P), load average $(uptime | sed 's/.*averages*: //')"
   for u in posts posts/3; do wrk -t4 -c32 -d2s $U/$u >/dev/null; done   # warm up: YJIT compiles, connections open
   load "/posts, 256, first" /posts 256 cold
@@ -70,7 +81,7 @@ for s in $@; do
     wrk -t1 -c$b -d$(( ${S%s} + 2 ))s $U/busy >/dev/null & B=$!
     sleep 1; load "/posts, 32, $b busy" /posts 32; wait $B
   done
-  echo "  after the load $(mem $P)"
+  echo "  after the load $(mem $P), max $(sort -n $MEM | tail -1) MB"
   stop
   for i in {1..50}; do nc -z 127.0.0.1 9378 2>/dev/null || break; sleep 0.2; done
 done

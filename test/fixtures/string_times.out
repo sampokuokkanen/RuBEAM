@@ -10,4 +10,4 @@ true
 ArgumentError
 "negative argument"
 TypeError
-"no implicit conversion from nil to integer"
+"no implicit conversion of nil into Integer"

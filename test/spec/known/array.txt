@@ -307,11 +307,9 @@ design	array/slice	Array#slice! calls to_int on range arguments
 design	array/slice	Array#slice! calls to_int on start and length arguments
 fails	array/slice	Array#slice! properly handles recursive arrays
 fails	array/slice	Array#slice! raises a FrozenError on a frozen array
-fails	array/sort	Array#sort compares values returned by block with 0
 fails	array/sort	Array#sort does not freezes self during being sorted
 design	array/sort	Array#sort does not return self even if the array would be already sorted
 fails	array/sort	Array#sort properly handles recursive arrays
-fails	array/sort	Array#sort raises an error when a given block returns nil
 fails	array/sort	Array#sort uses #<=> of elements in order to sort
 runner	array/sort	Array#sort uses the sign of Integer block results as the sort result
 fails	array/sort	Array#sort! makes some modification even if finished sorting when it would break in the given block
@@ -339,7 +337,6 @@ fails	array/to_s	Array#to_s is an alias of Array#inspect
 fails	array/transpose	Array#transpose properly handles recursive arrays
 fails	array/transpose	Array#transpose raises a TypeError if the passed Argument does not respond to #to_ary
 fails	array/transpose	Array#transpose tries to convert the passed argument to an Array using #to_ary
-fails	array/try_convert	Array.try_convert sends #to_ary to the argument and raises TypeError if it's not a kind of Array
 fails	array/union	Array#union (:union) does not call #hash for small arrays
 fails	array/union	Array#union (:union) does not call to_ary on array subclasses
 fails	array/union	Array#union (:union) properly handles recursive arrays

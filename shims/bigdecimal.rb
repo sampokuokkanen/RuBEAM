@@ -225,7 +225,7 @@ class BigDecimal < Numeric
 
   def __cmp!(o)
     r = (self <=> o)
-    raise ArgumentError, "comparison of BigDecimal with #{o.inspect} failed" if r.nil?
+    raise ArgumentError, "comparison of BigDecimal with #{o.inspect} failed: comparator returned nil" if r.nil?
     r
   end
 

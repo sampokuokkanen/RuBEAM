@@ -157,6 +157,15 @@ module SQLite3
       __native__(:SQLite, :step, @__db, @__stmt)
     end
 
+    # (sqlite3 2.11 and later have these two in C)
+    def to_a
+      rows = []
+      while (row = step)
+        rows << row
+      end
+      rows
+    end
+
     def done? = __native__(:SQLite, :done, @__stmt)
 
     def reset!
@@ -189,6 +198,16 @@ module SQLite3
     end
 
     private
+
+    # (the columns' names are read after the first step, which prepares the
+    # statement again if the schema has changed)
+    def to_a_hash
+      rows = to_a
+      return rows if rows.empty?
+
+      names = columns
+      rows.map { |row| names.zip(row).to_h }
+    end
 
     def prepare(db, sql)
       @__db = db.__handle

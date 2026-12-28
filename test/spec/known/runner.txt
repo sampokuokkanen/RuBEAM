@@ -28,6 +28,7 @@ array/initialize	Array#initialize with (array) does not call #to_ary on instance
 array/initialize	Array#initialize with (size, object=nil) uses the block value instead of using the default value
 array/initialize	Array#initialize with no arguments does not use the given block
 array/inspect	Array#inspect does not call #to_s on a String returned from #inspect
+array/join	Array#join does not call #to_str on the separator if the array is empty
 array/join	Array#join with default separator when $, is not nil warns
 array/new	Array.new with (array) does not call #to_ary on instances of Array or subclasses of Array
 array/new	Array.new with (size, object=nil) uses the block value instead of using the default value
@@ -47,18 +48,7 @@ hash/element_set	Hash#[]= does not dispatch to hash for Boolean, Integer, Float,
 hash/element_set	Hash#[]= stores unequal keys that hash to the same value
 hash/fetch	Hash#fetch gives precedence to the default block over the default argument when passed both
 hash/inspect	Hash#inspect does not call #to_s on a String returned from #inspect
-integer/bit_count	*
 integer/plus	Integer#+ can be redefined
-string/bit_clear	*
-string/bit_count	*
-string/bit_flip	*
-string/bit_get	*
-string/bit_set	*
-string/bit_set_p	*
-string/bitwise_and	*
-string/bitwise_not	*
-string/bitwise_or	*
-string/bitwise_xor	*
 string/byterindex	String#byterindex with Regexp tries to convert start_offset to an integer
 string/byterindex	String#byterindex with String tries to convert start_offset to an integer via to_int
 string/byterindex	String#byterindex with object tries to convert obj to a string via to_str
@@ -68,11 +58,6 @@ string/chilled_string	chilled String chilled string literals mutation emits a wa
 string/chilled_string	chilled String chilled string literals mutation emits a warning on instance variable assignment
 string/chilled_string	chilled String chilled string literals mutation emits a warning on singleton_class creation
 string/chilled_string	chilled String chilled string literals mutation raises FrozenError after the string was explicitly frozen
-string/chilled_string	chilled String chilled strings returned by Symbol#to_s #clone preserves chilled status
-string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation emits a warning
-string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation emits a warning on instance variable assignment
-string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation emits a warning on singleton_class creation
-string/chilled_string	chilled String chilled strings returned by Symbol#to_s mutation raises FrozenError after the string was explicitly frozen
 string/comparison	String#<=> returns nil if argument also uses an inverse comparison for <=>
 string/encode	String#encode (:encode) given the fallback option given a hash calls to_str on the returned value
 string/encode	String#encode (:encode) given the fallback option given a hash does not call to_s on the returned value
@@ -92,13 +77,12 @@ string/encode	String#encode! (:encode!) given the fallback option given a proc c
 string/encode	String#encode! (:encode!) given the fallback option given a proc does not call to_s on the returned value
 string/equal_value	String#== returns obj == self if obj responds to to_str
 string/match	String#match tries to convert pattern to a string via to_str
-string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) integer formats converts argument into Integer with to_i if to_int isn't available
-string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) integer formats converts argument into Integer with to_int
-string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) reference by name %{name} style converts value to String with to_s
-string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true does not warns if too many keyword arguments are passed
-string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true doesn't warns if keyword arguments are passed and none are used
-string/modulo	String#% (#<Proc:0x000000012237d390 /var/folders/80/9f5lk4hd4qnczppczrwh50g00000gn/T/d20261223-82862-weqnrh/core/string/modulo_spec.rb:8 (lambda)>) when $VERBOSE is true warns if too many arguments are passed
-string/modulo	String#% raises an ArgumentError for unused arguments when $DEBUG is true
+string/modulo	String#% (#<Proc>) integer formats converts argument into Integer with to_i if to_int isn't available
+string/modulo	String#% (#<Proc>) integer formats converts argument into Integer with to_int
+string/modulo	String#% (#<Proc>) reference by name %{name} style converts value to String with to_s
+string/modulo	String#% (#<Proc>) when $VERBOSE is true does not warns if too many keyword arguments are passed
+string/modulo	String#% (#<Proc>) when $VERBOSE is true doesn't warns if keyword arguments are passed and none are used
+string/modulo	String#% (#<Proc>) when $VERBOSE is true warns if too many arguments are passed
 string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
 string/rindex	String#rindex with String tries to convert start_offset to an integer via to_int
 string/rindex	String#rindex with object tries to convert obj to a string via to_str

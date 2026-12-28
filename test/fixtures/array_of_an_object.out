@@ -6,7 +6,7 @@
 []
 [[:a, 1]]
 [1, 2]
-can't convert Bad to Array (Bad#to_a gives String)
+can't convert Bad into Array (Bad#to_a gives String)
 1
 1
 [1, 2]

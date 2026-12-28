@@ -721,6 +721,13 @@ defmodule RuBEAM.Regexp do
     do: (if Bitwise.band(n, 1) != 0, do: "i", else: "") <> (if Bitwise.band(n, 2) != 0, do: "x", else: "") <> (if Bitwise.band(n, 4) != 0, do: "m", else: "")
 
   def md(m, "[]", [n], _, _) when is_integer(n), do: group(m, n)
+
+  # `m.integer_at(:year)`, `m.integer_at(2, 16)`: the group as a number, nil when it isn't there
+  def md(m, "integer_at", [n | base], blk, env) do
+    with s when is_binary(s) <- md(m, "[]", [n], blk, env),
+         do: RuBEAM.Interpreter.call(s, "to_i", base, nil, nil, env)
+  end
+
   def md(m, "[]", [{:sym, n}], _, _), do: group(m, n)
   def md(m, "[]", [n], _, _) when is_binary(n), do: group(m, n)
   def md({:match, _, idxs, _} = m, n, [], _, _) when n in ["to_a"], do: Enum.map(0..(length(idxs) - 1), &group(m, &1))

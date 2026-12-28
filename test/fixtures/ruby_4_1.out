@@ -1,0 +1,67 @@
+[1, 2]
+[1, 2]
+1
+"no block accepted"
+[1, 2]
+"no block accepted"
+3
+ScriptError
+#<AbstractMethodError: x>
+0
+8
+100
+ArgumentError
+"bit_count is undefined for negative integers"
+12
+12
+12
+255
+nil
+3..5
+5..10
+2..4
+1...10
+3
+4
+0
+4
+123
+[2, 4, 6]
+IndexError
+"offset 5 too large for struct(size:1)"
+#<struct S a=4>
+4
+IndexError
+"offset -3 too small for struct(size:1)"
+NameError
+"no member 'zz' in struct"
+IndexError
+"offset 7 too large for struct(size:1)"
+[D2, D3]
+[]
+[D2]
+["1"]
+["1", "NOPENOPE"]
+"key not found: \"NOPE\""
+true
+["[]a]", "]", true]
+["[]a]", "a", true]
+["[]a]", "b", false]
+["[^]a]", "]", false]
+["[^]a]", "b", true]
+["[]", "]", false]
+["[]]", "]", true]
+["[a]", "a", true]
+["[]-a]", "^", false]
+["[]]x", "]x", true]
+["[", "[", false]
+ArgumentError: comparison of Integer with String failed: coercion was not possible
+ArgumentError: comparison of Integer with nil failed: coercion was not possible
+ArgumentError: comparison of Float with :a failed: coercion was not possible
+ArgumentError: comparison of String with 1 failed: comparator returned nil
+ArgumentError: comparison of Integer with nil failed: comparator returned nil
+ArgumentError: comparison of Integer with 1 failed: comparator returned nil
+TypeError: no implicit conversion of nil into Integer
+TypeError: no implicit conversion of nil into Integer
+true
+true

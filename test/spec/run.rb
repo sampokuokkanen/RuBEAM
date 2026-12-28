@@ -76,6 +76,8 @@ Array.new((ENV["JOBS"] || 4).to_i) do
         err += readers[1].value.scrub
       end
       lines = out.lines(chomp: true).filter_map { |l| l.split("\t", 3) if l.match?(/\A(ok|FAIL|ERROR|SKIP)\t/) }
+      # (a title may show a lambda: its address and its path are of this run only)
+      lines.each { |l| l[1] = l[1].gsub(/#<Proc:0x\h+ [^>]*>/, "#<Proc>") if l[1] }
       name = f.sub("#{work}/core/", "").sub("_spec.rb", "")
       err = err.gsub("#{work}/", "").strip
       lock.synchronize { results[name] = [lines, err] }

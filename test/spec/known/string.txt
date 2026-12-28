@@ -30,16 +30,71 @@ fails	string/append_as_bytes	String#append_bytes wraps negative integers
 fails	string/ascii_only	String#ascii_only? returns false for a non-empty String with non-ASCII-compatible encoding
 fails	string/ascii_only	String#ascii_only? returns false for the empty String with a non-ASCII-compatible encoding
 design	string/b	String#b returns new string without modifying self
-runner	string/bit_clear	*
-runner	string/bit_count	*
-runner	string/bit_flip	*
-runner	string/bit_get	*
-runner	string/bit_set	*
-runner	string/bit_set_p	*
-runner	string/bitwise_and	*
-runner	string/bitwise_not	*
-runner	string/bitwise_or	*
-runner	string/bitwise_xor	*
+fails	string/bit_clear	String#bit_clear clears a bit in LSB-first order by default and returns self
+fails	string/bit_clear	String#bit_clear clears a bit in MSB-first order
+fails	string/bit_clear	String#bit_clear clears a region given as a Range
+fails	string/bit_clear	String#bit_clear clears a region given as offset and length and returns self
+fails	string/bit_clear	String#bit_clear preserves byte order when using MSB-first order
+fails	string/bit_clear	String#bit_clear raises a FrozenError if self is frozen
+fails	string/bit_clear	String#bit_clear raises an ArgumentError for a negative length
+fails	string/bit_clear	String#bit_clear raises an IndexError for an out of range bit offset
+fails	string/bit_clear	String#bit_clear raises an IndexError when a region extends past the end
+fails	string/bit_count	String#bit_count accepts lsb_first for a whole-string count but does not use it
+fails	string/bit_count	String#bit_count clamps a region that extends past the end of the string
+fails	string/bit_count	String#bit_count counts the set bits in a region given as a Range
+fails	string/bit_count	String#bit_count counts the set bits in a region given as offset and length
+fails	string/bit_count	String#bit_count interprets a non-byte-aligned region according to lsb_first
+fails	string/bit_count	String#bit_count raises an ArgumentError for a lone offset without a length
+fails	string/bit_count	String#bit_count raises for an invalid region
+fails	string/bit_count	String#bit_count returns the number of set bits in the string
+fails	string/bit_flip	String#bit_flip flips a bit in LSB-first order by default and returns self
+fails	string/bit_flip	String#bit_flip flips a bit in MSB-first order
+fails	string/bit_flip	String#bit_flip flips a region given as a Range
+fails	string/bit_flip	String#bit_flip flips a region given as offset and length and returns self
+fails	string/bit_flip	String#bit_flip preserves byte order when using MSB-first order
+fails	string/bit_flip	String#bit_flip raises a FrozenError if self is frozen
+fails	string/bit_flip	String#bit_flip raises an ArgumentError for a negative length
+fails	string/bit_flip	String#bit_flip raises an IndexError for an out of range bit offset
+fails	string/bit_flip	String#bit_flip raises an IndexError when a region extends past the end
+fails	string/bit_get	String#bit_get preserves byte order when using MSB-first order
+fails	string/bit_get	String#bit_get raises an ArgumentError for an invalid lsb_first value
+fails	string/bit_get	String#bit_get raises an IndexError for a negative bit offset
+fails	string/bit_get	String#bit_get returns 0 or 1 for a bit offset in LSB-first order by default
+fails	string/bit_get	String#bit_get returns 0 or 1 for a bit offset in MSB-first order
+fails	string/bit_get	String#bit_get returns nil for a bit offset beyond the string
+fails	string/bit_set	String#bit_set preserves byte order when using MSB-first order
+fails	string/bit_set	String#bit_set raises a FrozenError if self is frozen
+fails	string/bit_set	String#bit_set raises an ArgumentError for a negative length
+fails	string/bit_set	String#bit_set raises an IndexError for an out of range bit offset
+fails	string/bit_set	String#bit_set raises an IndexError when a region extends past the end
+fails	string/bit_set	String#bit_set sets a bit in LSB-first order by default and returns self
+fails	string/bit_set	String#bit_set sets a bit in MSB-first order
+fails	string/bit_set	String#bit_set sets a region given as a Range
+fails	string/bit_set	String#bit_set sets a region given as offset and length and returns self
+fails	string/bit_set_p	String#bit_set? preserves byte order when using MSB-first order
+fails	string/bit_set_p	String#bit_set? raises an ArgumentError for an invalid lsb_first value
+fails	string/bit_set_p	String#bit_set? raises an IndexError for a negative bit offset
+fails	string/bit_set_p	String#bit_set? returns nil for a bit offset beyond the string
+fails	string/bit_set_p	String#bit_set? returns true or false for a bit offset in LSB-first order by default
+fails	string/bit_set_p	String#bit_set? returns true or false for a bit offset in MSB-first order
+fails	string/bitwise_and	String#bitwise_and converts the argument with to_str
+fails	string/bitwise_and	String#bitwise_and raises an ArgumentError if byte sizes differ
+fails	string/bitwise_and	String#bitwise_and returns a BINARY string
+fails	string/bitwise_and	String#bitwise_and returns a new string containing the byte-wise AND with another string
+fails	string/bitwise_and	String#bitwise_and! replaces self with the byte-wise AND and returns self
+fails	string/bitwise_not	String#bitwise_not returns a BINARY string
+fails	string/bitwise_not	String#bitwise_not returns a new string with every bit inverted
+fails	string/bitwise_not	String#bitwise_not! inverts every bit in self and returns self
+fails	string/bitwise_or	String#bitwise_or converts the argument with to_str
+fails	string/bitwise_or	String#bitwise_or raises an ArgumentError if byte sizes differ
+fails	string/bitwise_or	String#bitwise_or returns a BINARY string
+fails	string/bitwise_or	String#bitwise_or returns a new string containing the byte-wise OR with another string
+fails	string/bitwise_or	String#bitwise_or! replaces self with the byte-wise OR and returns self
+fails	string/bitwise_xor	String#bitwise_xor converts the argument with to_str
+fails	string/bitwise_xor	String#bitwise_xor raises an ArgumentError if byte sizes differ
+fails	string/bitwise_xor	String#bitwise_xor returns a BINARY string
+fails	string/bitwise_xor	String#bitwise_xor returns a new string containing the byte-wise XOR with another string
+fails	string/bitwise_xor	String#bitwise_xor! replaces self with the byte-wise XOR and returns self
 design	string/byteindex	String#byteindex (:byteindex) with global variables doesn't set $~ for non regex search
 fails	string/byteindex	String#byteindex (:byteindex) with multibyte codepoints raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/byteindex	String#byteindex with String raises an Encoding::CompatibilityError if the encodings are incompatible
@@ -568,16 +623,20 @@ fails	string/to_sym	String#to_sym ignores existing symbols with different encodi
 fails	string/to_sym	String#to_sym raises an EncodingError for UTF-8 String containing invalid bytes
 fails	string/to_sym	String#to_sym returns a UTF-16LE Symbol for a UTF-16LE String containing non US-ASCII characters
 fails	string/to_sym	String#to_sym returns a binary Symbol for a binary String containing non US-ASCII characters
+fails	string/tr	String#tr hash form raises Encoding::CompatibilityError when either keys or values have an incompatible encoding
+fails	string/tr	String#tr hash form works with multi-byte encodings
 fails	string/tr	String#tr raises an ArgumentError when the receiver has broken encoding
 fails	string/tr	String#tr raises an ArgumentError when the replacement contains a descending range
 fails	string/tr	String#tr raises an ArgumentError when the source contains a descending range
 fails	string/tr	String#tr raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/tr	String#tr respects backslash for escaping
+fails	string/tr	String#tr! hash form raises Encoding::CompatibilityError when either keys or values have an incompatible encoding
+design	string/tr	String#tr! hash form returns a string in the combined encoding
+fails	string/tr	String#tr! hash form works with multi-byte encodings
 fails	string/tr_s	String#tr_s raises an ArgumentError when the replacement contains a descending range
 fails	string/tr_s	String#tr_s raises an ArgumentError when the source contains a descending range
 fails	string/tr_s	String#tr_s raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/tr_s	String#tr_s respects backslash for escaping
-fails	string/try_convert	String.try_convert sends #to_str to the argument and raises TypeError if it's not a kind of String
 design	string/uminus	String#-@ deduplicates frozen strings
 fails	string/uminus	String#-@ does not deduplicate a frozen string when it has instance variables
 design	string/uminus	String#-@ returns a frozen copy if the String is not frozen
@@ -624,13 +683,15 @@ fails	string/unpack	String#unpack raises an ArgumentError when the offset is lar
 fails	string/unpack	String#unpack returns nil if the offset is at the end of the string
 fails	string/unpack	String#unpack starts unpacking from the given offset
 fails	string/unpack	String#unpack traits offset as a bytes offset
-fails	string/unpack	String#unpack when the offset is negative raises an ArgumentError
+fails	string/unpack	String#unpack when the offset is negative raises an ArgumentError if it is less than -length
+fails	string/unpack	String#unpack when the offset is negative starts unpacking from the end
 fails	string/unpack1	String#unpack1 raises an ArgumentError when the offset is larger than the string bytesize
 fails	string/unpack1	String#unpack1 returns nil if the offset is at the end of the string
 fails	string/unpack1	String#unpack1 returns the first value of #unpack
 fails	string/unpack1	String#unpack1 starts unpacking from the given offset
 fails	string/unpack1	String#unpack1 traits offset as a bytes offset
-fails	string/unpack1	String#unpack1 when the offset is negative raises an ArgumentError
+fails	string/unpack1	String#unpack1 when the offset is negative raises an ArgumentError if it is less than -length
+fails	string/unpack1	String#unpack1 when the offset is negative starts unpacking from the end
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Lithuanian allows Turkic as an extra option (and applies Turkic semantics)
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Lithuanian currently works the same as full Unicode case mapping
 fails	string/upcase	String#upcase full Unicode case mapping adapted for Lithuanian does not allow any other additional option

@@ -1,5 +1,4 @@
 fails	integer/bit_and	Integer#& fixnum coerces the rhs and calls #coerce
-runner	integer/bit_count	*
 fails	integer/bit_or	Integer#| fixnum coerces the rhs and calls #coerce
 fails	integer/bit_xor	Integer#^ fixnum coerces the rhs and calls #coerce
 fails	integer/case_compare	Integer#=== is an alias of Integer#==
@@ -127,8 +126,6 @@ fails	integer/to_s	Integer#to_s fixnum returns a String in US-ASCII encoding whe
 fails	integer/truncate	Integer#truncate (:truncate) returns itself if passed a positive precision
 fails	integer/truncate	Integer#truncate (:truncate) returns self if passed a precision of zero
 fails	integer/truncate	Integer#truncate precision argument specified as part of the truncate method is negative returns an integer with at least precision.abs trailing zeros
-fails	integer/try_convert	Integer.try_convert responds with a different error message when it raises a TypeError, depending on the type of the non-Integer object :to_int returns
-fails	integer/try_convert	Integer.try_convert sends #to_int to the argument and raises TypeError if it's not a kind of Integer
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers raises an ArgumentError for non-numeric endpoints
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers when no block is given returned Enumerator size raises an ArgumentError for non-numeric endpoints
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers yields while increasing self until it is greater than floor of a Float endpoint
