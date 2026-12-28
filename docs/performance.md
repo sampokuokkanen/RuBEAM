@@ -291,6 +291,11 @@ A cold server's first load of 256 has requests that take 1.3-1.5 s, with or with
 A request counts for its first 20 ms only. With places kept until the end, the 64 computing requests left `/posts` 300 requests/s.
 So requests that compute for much longer than that still hold their memory all at once.
 
+**SQL functions in Ruby.** SQLite calls one in the middle of a query and needs the value before it goes on. The thread that
+runs the query sends the arguments to the connection's own process for this, and waits. It looks for the answer for 30 µs before it
+goes to sleep: 13.4 → 4.8 µs a call (CRuby: 0.6; load average 4-6). A short read runs on a normal scheduler, which must not wait, so
+one that meets such a function starts over on a dirty one. Queries that call none do nothing of this, on the same connection too.
+
 **The first load of many connections.** The VM writes persistent terms one process at a time, and
 replacing one makes it scan every process. Going from 32 clients to 256, the slowest 1% waited 546 ms, and
 2-3 cores stayed busy for seconds after the load, which slowed whatever came next. Three causes:

@@ -176,6 +176,8 @@ defmodule RuBEAM.Native.SQLite do
       forget_texts(db)
       :ets.delete(table(), {db, :total_changes})
       ok!(NIF.close(db))
+      if pid = get_state(db, :functions, nil), do: send(pid, :stop)
+      :ets.delete(table(), {db, :functions})
       put_state(db, :closed, true)
       let_go(db)
     end
@@ -185,7 +187,10 @@ defmodule RuBEAM.Native.SQLite do
 
   def closed(db), do: get_state(db, :closed, false)
 
-  def execute(db, sql), do: as_writer(db, sql, fn -> ok!(NIF.execute(db, sql)) end)
+  def execute(db, sql) do
+    not_inside!(db)
+    as_writer(db, sql, fn -> ok!(NIF.execute(db, sql)) end)
+  end
 
   def changes(db), do: value!(NIF.changes(db))
 
@@ -221,6 +226,7 @@ defmodule RuBEAM.Native.SQLite do
   # --- Statement --------------------------------------------------------
 
   def prepare(db, sql) do
+    not_inside!(db)
     if closed(db), do: RubyError.raise!("SQLite3::Exception", "cannot use a closed database")
 
     case NIF.prepare(db, sql) do
@@ -357,6 +363,7 @@ defmodule RuBEAM.Native.SQLite do
   (a SQLite3::Blob, a Hash of named ones) answer nil: Ruby runs them.
   """
   def run(db, stmt, binds, sql) do
+    not_inside!(db)
     if select?(sql), do: run(db, stmt, binds, sql, true), else: as_writer(db, sql, fn -> run(db, stmt, binds, sql, false) end)
   end
 
@@ -568,22 +575,85 @@ defmodule RuBEAM.Native.SQLite do
     {~r/connection_closed|invalid_connection/i, "MisuseException"}
   ]
 
-  @doc "a function the program gave SQLite in Ruby, which it can't call: remembered, to say so"
-  def function_defined(name) do
-    names = :persistent_term.get({__MODULE__, :functions}, [])
-    if name not in names, do: :persistent_term.put({__MODULE__, :functions}, [name | names])
+  # --- functions in Ruby --------------------------------------------------
+
+  @raised "rubeam function raised "
+
+  @doc """
+  `define_function`: SQLite calls the block in the middle of a query, while the
+  process that asked waits in the NIF, so another one runs it: one a connection, which ends
+  when the connection is closed (patches/exqlite.patch, exqlite_call_function). As in
+  a thread, the block has copies of what it uses. The connection is taken until it's done, so
+  a query on it from the block would wait for itself: that raises.
+  """
+  def define_function(db, name, arity, flags, blk) do
+    pid =
+      case get_state(db, :functions, nil) do
+        nil -> tap(spawn(fn -> functions(%{}) end), &put_state(db, :functions, &1))
+        pid -> pid
+      end
+
+    RuBEAM.Native.SharedMap.share(blk)
+    id = :erlang.unique_integer([:positive]) |> rem(2_000_000_000)
+    send(pid, {:define, id, db, blk})
+    ok!(NIF.define_function(db, name, arity, flags, pid, id))
     nil
   end
 
-  defp not_callable("no such function: " <> name = msg) do
-    if name in :persistent_term.get({__MODULE__, :functions}, []),
-      do: msg <> " (it's defined in Ruby, which SQLite can't call on RuBEAM: write it in SQL, or do it in Ruby on what the query returns)",
-      else: msg
+  defp functions(blocks) do
+    receive do
+      {:define, id, db, blk} ->
+        functions(Map.put(blocks, id, {db, blk}))
+
+      {:sqlite_function, call, id, args} ->
+        {db, blk} = Map.fetch!(blocks, id)
+        PD.put({__MODULE__, :inside}, db)
+        NIF.function_answer(call, function_value(blk, args))
+        functions(blocks)
+
+      :stop ->
+        :ok
+    end
   end
 
-  defp not_callable(msg), do: msg
+  defp function_value(blk, args) do
+    case RuBEAM.Interpreter.call_block(blk, args, nil) do
+      v when is_nil(v) or is_float(v) -> {:ok, v}
+      # (the gem gives SQLite what isn't a Fixnum as a float)
+      v when is_integer(v) and v in -0x4000000000000000..0x3FFFFFFFFFFFFFFF -> {:ok, v}
+      v when is_integer(v) -> {:ok, v * 1.0}
+      v when is_binary(v) -> {:ok, if(String.valid?(v), do: v, else: {:blob, v})}
+      %RuBEAM.Obj{ivars: %{__value__: v}} when is_binary(v) -> {:ok, v}
+      v -> RubyError.raise!("RuntimeError", "can't return #{RuBEAM.Values.class_of(v)}")
+    end
+  rescue
+    e in RubyError -> function_raised(e.value)
+    e -> function_raised(%RuBEAM.Obj{class: "StandardError", ivars: %{__message: Exception.message(e)}})
+  catch
+    _, _ -> function_raised(%RuBEAM.Obj{class: "LocalJumpError", ivars: %{__message: "break from proc-closure"}})
+  end
 
-  defp raise_error(reason, default, _sql \\ nil) do
+  # (SQLite passes on a text: which exception it was is kept under it)
+  defp function_raised(e) do
+    n = Integer.to_string(:erlang.unique_integer([:positive]))
+    put_state(:raised, n, e)
+    {:error, @raised <> n}
+  end
+
+  defp not_inside!(db) do
+    if PD.get({__MODULE__, :inside}) == db,
+      do: RubyError.raise!("NotImplementedError", "a query on the connection that is running this SQL function isn't supported by RuBEAM: it would wait for itself. Use another connection, or pass the function what it needs")
+  end
+
+  defp raise_error(reason, default, sql \\ nil)
+
+  defp raise_error(@raised <> n, _, _) do
+    [{key, e}] = :ets.lookup(table(), {:raised, n})
+    :ets.delete(table(), key)
+    raise RubyError, value: e
+  end
+
+  defp raise_error(reason, default, _sql) do
     msg =
       case reason do
         a when is_atom(a) -> Atom.to_string(a)
@@ -593,6 +663,6 @@ defmodule RuBEAM.Native.SQLite do
 
     msg = if msg == "connection_closed", do: "cannot use a closed database", else: msg
     klass = Enum.find_value(@classes, default, fn {re, k} -> if Regex.match?(re, msg), do: k end)
-    RubyError.raise!("SQLite3::" <> klass, not_callable(msg))
+    RubyError.raise!("SQLite3::" <> klass, msg)
   end
 end
