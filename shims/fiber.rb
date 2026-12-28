@@ -1,11 +1,11 @@
-# Fiber storage (`Fiber[:k]`, `Fiber.current.storage`): per process, like
-# thread locals (see thread.rb); a request runs in its own process.
+# Fiber storage (`Fiber[:k]`): per process, like thread locals (see thread.rb);
+# a request runs in its own process. A new thread starts with a copy of it.
 require "thread"
 
 class Fiber
-  def self.[](k) = Thread.__tl_get([:fiber, k])
+  def self.[](k) = __native__(:Thread, :fiber_get, k)
   def self.[]=(k, v)
-    Thread.__tl_set([:fiber, k], v)
+    __native__(:Thread, :fiber_put, k, v)
   end
 
   # (one fiber a process, and its object has no state: any two are equal, so

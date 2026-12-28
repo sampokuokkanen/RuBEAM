@@ -1,0 +1,69 @@
+sort_by: [2, 1, 3]
+sort_by1: [2, 3, 1]
+sort_by e: [2, 1, 3]
+min_by: 2
+max_by: 3
+minmax_by: [2, 3]
+group_by: {0 => [3, 2], 1 => [1]}
+partition: [[1, 2], [3]]
+select: [1, 2]
+filter: [1, 2]
+reject: [3]
+filter_map: [1, 2]
+flat_map: [1, 2, 2]
+collect_concat: [3, 0, 1, 1, 2, 2]
+find: 1
+detect: 1
+find_index: 1
+index: 1
+find_all: [1]
+take_while: [3, 1]
+drop_while: [2]
+uniq: [[1, 0], [2, 2]]
+sum: 5
+each_slice m: [[[3, 1], 0], [[2], 1]]
+chunk_while: [[[3], 0], [[1, 2], 1]]
+each_cons: [[[3, 1], 0], [[1, 2], 1]]
+each_char: ["", "b", "cc"]
+times: [0, 3, 8]
+map: [3, 2, 6]
+each: [3, 1, 2]
+hash map: [[:a, 1, 0], [:b, 2, 1]]
+hash sel: {b: 2}
+hash rej: {a: 1}
+hash sort_by: [[:b, 2], [:a, 1]]
+hash min_by: [:b, 2]
+range: [1, 3]
+range sort_by: [3, 2, 1]
+each_with_object: [6, 2, 4]
+map with_object: [0, 1, 4]
+find none: nil
+sort_by!: [2, 1, 3]
+map!: [0, 1, 4]
+select!: [1, 2]
+reject!: [3]
+each_entry: [[3, 0], [1, 1], [2, 2]]
+sort_by size: 3
+sort_by next: [3, 1, 2]
+sum by: [[3, 0], [1, 1], [2, 2]]
+to_h: {3 => 0, 1 => 1, 2 => 2}
+uniq2: [3, 0]
+reverse_each: [3, 1, 2]
+transform: {a: 0, b: 2}
+transform_k: {"a0" => 1, "b1" => 2}
+any: true
+[3, 2, 6]
+[2, 1, 3]
+[3, 2]
+[3, 2, 4]
+{b: 2, c: 3}
+{b: 2}
+[0, 1, 4]
+[[3, 4], [1, 2]]
+6
+[1, 2]
+6
+[[3, 4]]
+["a0", [0], "b1", [1]]
+[2, 1]
+{4 => [4], 5 => [5]}

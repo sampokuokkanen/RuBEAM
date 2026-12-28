@@ -57,6 +57,22 @@ defmodule RuBEAM.Builtins do
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
 
+  # runs `fun` with a block that calls `blk` with each element and its number
+  defp numbered(start, blk, env, fun) do
+    key = {:rubeam_number, make_ref()}
+    Process.put(key, start)
+
+    try do
+      fun.(fn args ->
+        i = Process.get(key)
+        Process.put(key, i + 1)
+        I.call_block(blk, [(case args do [x] -> x; xs -> xs end), i], env)
+      end)
+    after
+      Process.delete(key)
+    end
+  end
+
   # what flat_map adds for a block's answer: only an array is taken apart
   # (Array() also takes nil, a hash and a range apart)
   defp flat_part(%RuBEAM.Obj{ivars: %{__value__: l}}, _env) when is_list(l), do: l
@@ -1402,24 +1418,16 @@ defmodule RuBEAM.Builtins do
   def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and kind in ["each", "reverse_each", "map"],
     do: {:enum, a |> Enum.with_index(List.first(off) || 0) |> Enum.map(fn {x, i} -> [x, i] end), kind}
 
+  # `xs.sort_by.with_index { |x, i| … }`: the method itself, with a block that
+  # numbers what it's given (a hash's own `select` makes a hash)
   def call({:enum, a, kind}, n__m, n, off, blk, env) when n__m in [:with_index, :each_with_index] and blk != nil do
     start = if n == "with_index", do: List.first(off) || 0, else: 0
-    pairs = Enum.with_index(a, start) |> Enum.map(fn {x, i} -> [x, i] end)
-    pick = fn res -> Enum.map(res, &hd/1) end
 
     case kind do
-      k when k in ["select", "filter"] -> pairs |> Enum.filter(&t?(I.call_block(blk, &1, env))) |> pick.()
-      "reject" -> pairs |> Enum.reject(&t?(I.call_block(blk, &1, env))) |> pick.()
-      "find" -> pairs |> Enum.find(&t?(I.call_block(blk, &1, env))) |> then(&(&1 && hd(&1)))
-      "find_index" -> pairs |> Enum.find(&t?(I.call_block(blk, &1, env))) |> then(&(&1 && List.last(&1)))
-      "filter_map" -> pairs |> Enum.map(&I.call_block(blk, &1, env)) |> Enum.filter(&t?/1)
-      "flat_map" -> pairs |> Enum.flat_map(&flat_part(I.call_block(blk, &1, env), env))
-      "count" -> Enum.count(pairs, &t?(I.call_block(blk, &1, env)))
-      "sum" -> pairs |> Enum.map(&I.call_block(blk, &1, env)) |> Enum.sum()
-      "partition" -> pairs |> Enum.split_with(&t?(I.call_block(blk, &1, env))) |> then(fn {x, y} -> [pick.(x), pick.(y)] end)
-      "each" -> (Enum.each(pairs, &I.call_block(blk, &1, env)); a)
-      "reverse_each" -> (Enum.each(pairs, &I.call_block(blk, &1, env)); Enum.reverse(a))
-      other -> call(Enum.map(pairs, &I.call_block(blk, &1, env)), other, [], nil, env)
+      "each" -> (numbered(start, blk, env, &Enum.each(a, fn x -> &1.([x]) end)); a)
+      "reverse_each" -> (numbered(start, blk, env, &Enum.each(a, fn x -> &1.([x]) end)); Enum.reverse(a))
+      {:of, h, op} -> numbered(start, blk, env, &call(h, op, [], &1, env))
+      op -> numbered(start, blk, env, &call(a, op, [], &1, env))
     end
   end
 
@@ -2817,13 +2825,16 @@ defmodule RuBEAM.Builtins do
   defp arr(a, :each_with_index, _, [], blk, env),
     do: (Enum.each(Enum.with_index(a), fn {x, i} -> I.call_block(blk, [x, i], env) end); a)
 
+  defp arr(a, :with_index, _, off, nil, _), do: Enum.with_index(a, List.first(off) || 0) |> Enum.map(fn {x, i} -> [x, i] end)
+
   defp arr(a, n__m, _n, off, blk, env) when n__m in [:with_index, :map_with_index] and blk != nil,
     do: a |> Enum.with_index(List.first(off) || 0) |> Enum.map(fn {x, i} -> I.call_block(blk, [x, i], env) end)
 
   defp arr(a, n__m, _n, [], nil, _) when n__m in [:map, :collect, :each_entry], do: a
   # select/reject/filter_map/... without a block: an enumerator that remembers
   # the pending operation, so `.with_index { }` / `.each_with_index { }` apply it
-  defp arr(a, n__m, n, [], nil, _) when n__m in [:select, :filter, :reject, :filter_map, :flat_map, :find, :partition, :group_by, :min_by, :max_by, :sort_by],
+  defp arr(a, n__m, n, [], nil, _) when n__m in [:select, :filter, :find_all, :reject, :filter_map, :flat_map, :collect_concat, :find, :detect, :find_index, :index,
+                                                    :partition, :group_by, :min_by, :max_by, :minmax_by, :sort_by, :take_while, :drop_while],
     do: {:enum, a, n}
   defp arr(a, n__m, _n, [], blk, env) when n__m in [:map, :collect], do: lmap(a, &yield1(blk, &1, env))
   defp arr(a, :flat_map, _, [], blk, env), do: lflat_map(a, &flat_part(yield1(blk, &1, env), env))
@@ -3452,8 +3463,16 @@ defmodule RuBEAM.Builtins do
      )}
   end
 
-  defp hsh({:hash, _} = h, n__m, _n, [], nil, _) when n__m in [:select, :filter, :reject, :transform_keys],
-    do: {:enum, if(n__m == :transform_keys, do: hsh(h, :keys, "keys", [], nil, nil), else: Values.to_list(h)), "map"}
+  defp hsh({:hash, _} = h, n__m, n, [], nil, _) when n__m in [:select, :filter, :reject, :transform_keys, :transform_values] do
+    xs =
+      case n__m do
+        :transform_keys -> hsh(h, :keys, "keys", [], nil, nil)
+        :transform_values -> hsh(h, :values, "values", [], nil, nil)
+        _ -> Values.to_list(h)
+      end
+
+    {:enum, xs, {:of, h, n}}
+  end
 
   defp hsh({:hash, p}, :key, _, [v], _, env), do: Enum.find_value(p, fn {k, x} -> if same?(x, v, env), do: k end)
   defp hsh({:hash, p}, :keys, _, [], _, _), do: Enum.map(p, &elem(&1, 0))

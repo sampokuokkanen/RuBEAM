@@ -26,8 +26,6 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - `File.mtime` is to the second. `FileUtils` has only `mkdir_p`, `rm_rf`,
   `remove_entry` and `mv`.
-- `@list << @list.pop` appends to `@list` as it was before the `pop`, and so does `h[:k] << h[:k].pop`. Take the
-  element first. (`list << list.pop` and `a.list << a.list.pop`, on variables, are right.)
 - A method that changes its argument changes a variable, an ivar or an attribute, but not an element: after
   `add!(h[:k], 1)`, `h[:k]` is as it was. Nor does it when called through a Method object (`method(:add!).call(list, 1)`).
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One
@@ -144,9 +142,9 @@ Ruby that doesn't work yet, most of it with an error when compiling or running:
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
   `object.define_singleton_method`) and `refine`.
 - `eval`, `binding`, and globals of your own.
-- Enumerators are arrays: there's no `next` and no `Enumerator.new`, a method that yields for ever doesn't return from
-  `to_enum`, and `sort_by.with_index` (also `max_by`, `group_by`) gives the block's results instead of sorting, without an
-  error. `lazy` works on ranges and arrays.
+- Enumerators are arrays: there's no `next` and no `Enumerator.new`, and a method that yields for ever doesn't return from
+  `to_enum`. `xs.sort_by.with_index { … }` and the like work, but `each_slice(2).with_index { … }` and
+  `3.times.with_index { … }` have the block's results as their value, not the receiver. `lazy` works on ranges and arrays.
 - Fibers (`resume`), `Timeout.timeout`, `ObjectSpace.each_object` and Complex numbers.
 - `ARGV`, `trap`, and starting programs other than with backticks (`system`, `spawn`, `IO.popen`, `Open3`). `$?` isn't there.
 - The interpreter, which runs what the compiler can't, has no modules.
