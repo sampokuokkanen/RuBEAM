@@ -123,6 +123,10 @@ what's changed in it that way is lost, silently. One whose `initialize` makes a 
 instead ([semantics.md](semantics.md), "Objects shared by threads"): give such a class a lock, which it needs in
 Ruby too. An object with a lock that isn't made in a constant (`@instance ||= new`) is still a copy.
 
+`instance_variables` gives the names in no particular order, not the one they were set in.
+Redefining an `attr_writer`'s method at run time (`define_method(:x=)` on the class that has it) has no effect: the
+writer that was compiled stays.
+
 Array's `-` and `|` don't see that an instance of a String subclass (a `SafeBuffer`) equals the plain String.
 `send(name)` with a name known only at run time doesn't find a method defined at the top level of the main file
 (`NoMethodError`). `helper do … end` with methods in the block doesn't compile.

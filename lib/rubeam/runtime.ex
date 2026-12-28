@@ -982,6 +982,12 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  def obj_builtin(_env, %Obj{ivars: %{__value__: {:dhash, p, _}}}, name, [k], nil, _blk) when name in ["key?", "has_key?", "include?", "member?"],
+    do: Values.h_key?(p, k)
+
+  def obj_builtin(_env, %Obj{ivars: %{__value__: {:hash, p}}}, name, [k], nil, _blk) when name in ["key?", "has_key?", "include?", "member?"],
+    do: Values.h_key?(p, k)
+
   def obj_builtin(env, r, name, args, kw, blk), do: builtin_kw(r, name, args, kw, blk, env)
 
   @doc """
@@ -1030,9 +1036,22 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (`params.empty?`: Rails asks several a request, 450 -> 150 ns)
+  def value_super(env, %Obj{ivars: %{__value__: v}} = s, name, [], nil, blk) when name in ["empty?", "size", "length"] do
+    case value_size(v) do
+      nil -> value_super_general(env, s, name, [], nil, blk)
+      n -> {if(name == "empty?", do: n == 0, else: n), s}
+    end
+  end
+
   def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk), do: value_super_general(env, s, name, args, kw, blk)
 
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
+
+  defp value_size({:hash, p}) when is_list(p), do: length(p)
+  defp value_size({:dhash, p, _}) when is_list(p), do: length(p)
+  defp value_size({:mhash, m, _}), do: map_size(m)
+  defp value_size(_), do: nil
 
   @doc """
   `super` from a compiled method of `owner` with no compiled method above it:
@@ -1173,7 +1192,9 @@ defmodule RuBEAM.Runtime do
           # an attr_writer whose name another class's mutating method shares
           {:writer, iv} -> {:writer, iv, inout}
           {:reader, iv} -> {:reader, iv, inout}
-          _ when is_list(inout) -> {:value_super, name, inout}
+          # (a method its value or every object has isn't for method_missing: known once
+          # for the class and the name, not looked into on each call)
+          _ when is_list(inout) -> {if(RuBEAM.MethodTables.object?(name) or value_method?(s, name), do: :value_own, else: :value_super), name, inout}
           _ -> {:builtin, name}
         end
 
@@ -1198,6 +1219,11 @@ defmodule RuBEAM.Runtime do
   defp run_missing({:reader, iv, inout}, _env, _mod, _fun, _args, s, a, _k, _b) do
     v = RuBEAM.Holder.get(s.ivars, iv)
     if is_list(inout), do: {v, s, outs(inout, a)}, else: v
+  end
+
+  defp run_missing({:value_own, name, inout}, env, _mod, _fun, _args, s, a, k, b) do
+    {v, s} = value_super(env, s, name, a, k, b)
+    {v, s, outs(inout, a)}
   end
 
   defp run_missing({:value_super, name, inout}, env, _mod, _fun, _args, s, a, k, b) do

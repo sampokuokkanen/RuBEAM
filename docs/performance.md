@@ -1190,6 +1190,28 @@ and the charset (5.1 → 1.7 µs). `respond_to?` of a class or module is answere
 (0.45-0.77 → 0.09 µs). Both together, best of each of four alternated rounds, load average 4-5: `/posts/3` 328-341 → 312-323 µs, `/posts`
 379-390 → 373-383.
 
+**Making the controller, its request, response and view** took 24 µs a request where CRuby takes 3. Six modules of a
+controller have an `initialize` that calls `super` and sets a variable or two. Each one's arguments were bound to `*` and
+`**` and spread again for the next, and each variable was a write of the object's state. `Compiler.Constructors` writes
+such a chain out where it starts, when it's made of assignments of literals and of the constructor's own parameters: all of
+it is one write. That goes for any program (µs):
+
+| | before | now | CRuby |
+|---|---:|---:|---:|
+| `super` through two constructors, a plain class | 0.22 | 0.03 | 0.04 |
+| `PostsController.new` | 1.56 | 0.24 | 0.15 |
+| `Request.new` | 1.09 | 0.17 | 0.01 |
+| `Response.new` | 2.45 | 1.33 | 0.60 |
+| `path_parameters=` | 3.9 | 1.8 | 0.4 |
+| `LookupContext.new` | 2.3 | 1.6 | 0.6 |
+| all of it, up to the action | 23.9 | 11.4 | 2.6 |
+
+The rest is what Rails works out again for each request, now kept: the default headers as a `Rack::Headers`, the class a
+controller's name gives, the lookup context's details (35 formats, read without copying them: `Memo.get_shared`). A class
+under another name (`Headers = ::Rack::Headers`) is called as directly as by its own. `empty?` and `key?` of a Hash
+subclass, which Rails asks of parameters and headers, went from 0.36 and 0.54 µs to 0.11 and 0.26. Best of each of four
+alternated rounds, load average 3-5: `/posts` 346-353 → 332-341 µs, `/posts/3` 303-322 → 303-307.
+
 ## Next
 
 Measured on `/posts` (December 2026): 3,420 compiled Ruby calls a request, 3,190 into the runtime,

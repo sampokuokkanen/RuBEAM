@@ -71,6 +71,8 @@ defmodule RuBEAM.Compiler do
               lex: [],
               consts: MapSet.new(),
               const_lits: %{},
+              # constants that are another name of a class: name => the class's (const_classes)
+              const_classes: %{},
               # Swift-style mutation (see RuBEAM.Mutation)
               mut: %{},
               # instance variables' classes and what the methods they reach change
@@ -139,7 +141,7 @@ defmodule RuBEAM.Compiler do
 
     ctx = %Ctx{
       main: main,
-      classes: classes,
+      classes: RuBEAM.Compiler.Constructors.run(classes),
       top: top,
       rets: rets,
       user_names: user_names(classes),
@@ -149,7 +151,8 @@ defmodule RuBEAM.Compiler do
       mut: mut,
       ityping: %{ivars: ivars, effects: effects},
       consts: for(%{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c),
-      const_lits: const_lits(stmts)
+      const_lits: const_lits(stmts),
+      const_classes: const_classes(stmts)
     }
 
     main_stmts = Enum.reject(stmts, &(&1["type"] in ["def_node", "class_node"]))
@@ -2499,13 +2502,16 @@ defmodule RuBEAM.Compiler do
         else
           puts = Enum.map(run, &ivar_put_stmt/1)
           binds = for {t, val, _} <- puts, do: quote(do: unquote(t) = unquote(val))
-          kvs = for {t, _, key} <- puts, do: {key, t}
+          # (as a map written out: one of literals alone is made once, not each time)
+          kvs = puts |> Map.new(fn {t, val, key} -> {key, if(literal_q?(val), do: val, else: t)} end) |> Enum.sort()
           {last, _, _} = List.last(puts)
 
-          before ++ binds ++ [quote(do: rb_self = RuBEAM.Holder.put_many(rb_self, unquote(kvs))), last] ++ merge_puts(rest)
+          before ++ binds ++ [quote(do: rb_self = RuBEAM.Holder.put_many(rb_self, unquote({:%{}, [], kvs}))), last] ++ merge_puts(rest)
         end
     end
   end
+
+  defp literal_q?(v), do: is_atom(v) or is_number(v) or is_binary(v) or v == [] or match?({a, b} when is_atom(a) and (b == [] or is_binary(b)), v)
 
   # A sealed read of a Hash read from a constant (directly, or through a
   # temporary: their names are the class's own) goes through RT.const_hash,
@@ -4850,8 +4856,17 @@ defmodule RuBEAM.Compiler do
   defp class_receiver(node, ctx) do
     case const_path(node, ctx) do
       nil -> nil
-      full -> if Map.has_key?(ctx.classes, full), do: full
+      full -> if Map.has_key?(ctx.classes, full), do: full, else: ctx.const_classes[full]
     end
+  end
+
+  # `Headers = ::Rack::Headers`, assigned once: a class by another name, called
+  # as directly as by its own (`Headers.new`)
+  defp const_classes(stmts) do
+    counts = Enum.frequencies(for %{"type" => "constant_write_node", "name" => c} <- stmts, do: c)
+    mutated = for %{"type" => "__const_mutate", "const" => c} <- stmts, into: MapSet.new(), do: c
+
+    for {c, target} <- Process.get({__MODULE__, :class_aliases}, %{}), counts[c] == 1, not MapSet.member?(mutated, c), into: %{}, do: {c, target}
   end
 
   defp tup_vars(names), do: tup(Enum.map(names, &v/1) |> then(&if(length(&1) == 2, do: &1, else: &1)))
