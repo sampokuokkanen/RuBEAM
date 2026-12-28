@@ -173,6 +173,7 @@ defmodule RuBEAM.Native.SQLite do
   def close(db) do
     if not closed(db) do
       if stmt = get_state(db, :total_changes, nil), do: NIF.release(db, stmt)
+      forget_texts(db)
       :ets.delete(table(), {db, :total_changes})
       ok!(NIF.close(db))
       put_state(db, :closed, true)
@@ -391,6 +392,54 @@ defmodule RuBEAM.Native.SQLite do
     else
       nil
     end
+  end
+
+  # (at most so many a connection, then all are dropped: SQL with values written
+  # into it is seldom the same twice, and long SQL is mostly that)
+  @texts 64
+  @text_bytes 4000
+
+  @doc """
+  A SELECT given as text: [columns, rows], or nil for what run/4 doesn't take. Its
+  statement is kept with the connection for the next time: preparing, naming the
+  columns and closing it cost more than a short query itself. SQLite prepares a
+  kept statement again when the schema has changed, so the names are asked for
+  after each run and not kept.
+  """
+  def query(db, sql, binds) do
+    if byte_size(sql) <= @text_bytes and select?(sql) and Enum.all?(binds, &plain_bind?/1) do
+      stmt = text(db, sql)
+      [_, rows, _] = run(db, stmt, binds, sql, true)
+
+      case NIF.columns(db, stmt) do
+        {:ok, cols} -> [cols, rows]
+        {:error, reason} -> raise_error(reason, "SQLException")
+      end
+    end
+  end
+
+  defp text(db, sql) do
+    case get_state(db, {:text, sql}, nil) do
+      nil ->
+        kept = get_state(db, :texts, [])
+        if length(kept) >= @texts, do: forget_texts(db)
+        stmt = prepare(db, sql)
+        put_state(db, {:text, sql}, stmt)
+        put_state(db, :texts, [sql | get_state(db, :texts, [])])
+        stmt
+
+      stmt ->
+        stmt
+    end
+  end
+
+  defp forget_texts(db) do
+    for sql <- get_state(db, :texts, []), stmt = get_state(db, {:text, sql}, nil) do
+      :ets.delete(table(), {db, {:text, sql}})
+      finalize(db, stmt)
+    end
+
+    :ets.delete(table(), {db, :texts})
   end
 
   defp plain_bind?(v),

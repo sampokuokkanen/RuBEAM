@@ -1,5 +1,5 @@
 # The bench app for comparing servers (servers.sh): its pages, one that waits
-# and two that compute.
+# and two that compute, and one with more queries.
 require_relative "app"
 
 class WorkController < ActionController::Base
@@ -26,6 +26,16 @@ class WorkController < ActionController::Base
     render plain: "#{squares.sum} #{counts.size} #{counts.values.max} #{fib(20)}"
   end
 
+  # ten queries of the kinds a page makes
+  def queries
+    posts = (1..6).map { |i| Post.find(i) }
+    count = Post.count
+    last = Post.order(:id).last
+    titles = Post.connection_pool.with_connection { |c| c.select_rows("SELECT id, title FROM posts ORDER BY id LIMIT 5") }
+    named = Post.find_by_sql("SELECT * FROM posts WHERE id > 7")
+    render plain: [posts.map(&:title), count, last.id, titles.size, named.size].inspect
+  end
+
   private
 
   def fib(n) = n < 2 ? n : fib(n - 1) + fib(n - 2)
@@ -36,4 +46,5 @@ ROUTES.draw do
   get "/wait", to: "work#wait"
   get "/busy", to: "work#busy"
   get "/compute", to: "work#compute"
+  get "/queries", to: "work#queries"
 end
