@@ -166,7 +166,7 @@ defmodule RuBEAM.Native.SQLite do
   defp word(sql, n) do
     case sql do
       <<_::binary-size(^n), c, _::binary>> when c in ?a..?z or c in ?A..?Z -> word(sql, n + 1)
-      _ -> sql |> binary_part(0, n) |> String.upcase()
+      _ -> sql |> binary_part(0, n) |> String.upcase(:ascii)
     end
   end
 
@@ -465,8 +465,9 @@ defmodule RuBEAM.Native.SQLite do
 
   # a statement that can't change rows: SQLite has no SELECT with side effects
   # here (Ruby functions can't be defined on a connection)
+  defp select?(<<"SELECT", _::binary>>), do: true
   defp select?(<<c, rest::binary>>) when c in [?\s, ?\t, ?\n, ?\r, ?(], do: select?(rest)
-  defp select?(<<s::binary-size(6), _::binary>>), do: String.upcase(s) == "SELECT"
+  defp select?(<<s::binary-size(6), _::binary>>), do: String.upcase(s, :ascii) == "SELECT"
   defp select?(_), do: false
 
   def columns(db, stmt) do

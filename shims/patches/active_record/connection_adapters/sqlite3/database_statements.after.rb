@@ -83,7 +83,7 @@ module ActiveRecord
 
           payload = {
             sql: sql, name: name, binds: binds, type_casted_binds: casted, async: false, allow_retry: allow_retry,
-            connection: self, transaction: current_transaction.user_transaction.presence, affected_rows: 0, row_count: 0
+            connection: self, transaction: (current_transaction.user_transaction.presence if in_transaction), affected_rows: 0, row_count: 0
           }
           result = nil
           begin

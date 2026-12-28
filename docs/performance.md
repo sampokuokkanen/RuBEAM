@@ -24,14 +24,15 @@ post, from routes through ActionController::Base and ERB to ActiveRecord on SQLi
 `bench/rails/load.sh` serves it and loads it with `wrk` (`BIN=ruby` for CRuby with YJIT under
 Falcon). Both return the same bytes. Apple M1 Max, 2026-12-28:
 
-| | RuBEAM | CRuby 4.0 YJIT |
+| | RuBEAM | CRuby 4.1 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 0.31 ms | 0.20 ms |
-| `/posts/3`, one request | 0.27 ms | 0.16 ms |
-| `/posts`, 32 connections | 18,600 requests/s | 15,200 requests/s (Falcon, 8 processes) |
-| `/posts/3`, 32 connections | 20,000 requests/s | 17,500 requests/s |
+| `/posts`, one request | 0.28 ms | 0.16 ms |
+| `/posts/3`, one request | 0.24 ms | 0.11 ms |
+| `/posts`, 32 connections | 20,000 requests/s | 17,200 requests/s (Falcon, 8 processes) |
+| `/posts/3`, 32 connections | 21,900 requests/s | 19,800 requests/s |
 
-A request takes 1.5-1.7× as long here as on YJIT (load average 4-8, best of 12 rounds of 1,000 requests: YJIT
+A request takes 1.8-2.1× as long here as on YJIT (load average 6-9, medians of three runs, each the best of 12 rounds of
+1,000 requests; on CRuby 4.0 it was 1.5-1.7×, with 0.20 and 0.16 ms: YJIT
 is still a third slower after 1,500), but a loaded server answers more of them: one process shares its work
 between the cores, and a request on CRuby costs more CPU with every process added
 ([below](#by-the-number-of-cores)). Little of that is one place: when first counted, a request made about
@@ -43,50 +44,58 @@ been done so far is below, by subject. Each entry gives the times of its own day
 
 ## Against Puma and Falcon
 
-`zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 6.6 and Falcon 0.57
-(CRuby 4.0.7 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
+`zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 8.2.1 and Falcon 0.58
+(CRuby 4.1.0 with YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`.
 Requests/s, with the 99th percentile of the latency in brackets; medians of three rounds of 3 s a cell, the
 servers in another order each time, each warmed up with as many connections but the "first" one. Apple M1 Max
-(8 fast cores and 2 slow), OTP 29, 2026-12-28, load average 8-15, the bench's own included,
-`kern.ipc.somaxconn` at 1024:
+(8 fast cores and 2 slow), OTP 29, 2026-12-28, load average 5-9, the bench's own
+included, `kern.ipc.somaxconn` at 1024:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 2,236 | 3,063 | 2,956 |
-| `/posts`, 32 connections | 18,648 (4 ms) | 14,712 (20 ms) | 15,180 (4 ms) |
-| `/posts`, 256 connections, first load | 17,559 (34 ms) | 15,450 (284 ms) | 16,149 (100 ms)\* |
-| `/posts`, 256 connections | 16,737 (32 ms) | 13,829 (284 ms) | 13,160 (123 ms)\* |
-| `/posts/3`, 1 connection | 2,429 | 4,037 | 3,569 |
-| `/posts/3`, 32 connections | 19,959 (3 ms) | 17,905 (20 ms) | 17,538 (3 ms) |
-| `/posts/3`, 256 connections | 18,607 (31 ms) | 16,637 (251 ms) | 18,120 (34 ms)\* |
-| 1.3 ms of computing, 1 connection | 813 | 707 | 687 |
-| 1.3 ms of computing, 32 connections | 6,435 (10 ms) | 5,262 (34 ms) | 5,326 (9 ms) |
-| 1.3 ms of computing, 256 connections | 5,546 (72 ms) | 5,273 (490 ms) | 4,944 (504 ms)\* |
-| 50 ms of waiting, 32 connections | 551 (71 ms) | 410 (556 ms) | 581 (59 ms) |
-| 50 ms of waiting, 256 connections | 4,771 (63 ms) | 404 (1.9 s)\*\* | 4,789 (76 ms)\* |
-| `/posts`, 32, while 2 others compute | 15,999 (4 ms) | 11,774 (86 ms) | 12,465 (5 ms) |
-| `/posts`, 32, while 8 others compute | 10,036 (17 ms) | 3,363 (667 ms) | 2,609 (471 ms) |
-| memory after the load | 290 MB | 970 MB | 1,194 MB |
+| `/posts`, 1 connection | 2,521 | 3,062 | 3,335 |
+| `/posts`, 32 connections | 20,038 (3 ms) | 16,511 (4 ms) | 17,160 (3 ms) |
+| `/posts`, 256 connections, first load | 20,298 (22 ms) | 17,364 (42 ms) | 17,541 (89 ms)\* |
+| `/posts`, 256 connections | 20,085 (24 ms) | 17,443 (28 ms) | 17,903 (74 ms)\* |
+| `/posts/3`, 1 connection | 2,796 | 3,879 | 4,373 |
+| `/posts/3`, 32 connections | 21,882 (3 ms) | 19,221 (4 ms) | 19,845 (3 ms) |
+| `/posts/3`, 256 connections | 22,600 (18 ms) | 20,203 (22 ms) | 20,961 (18 ms)\* |
+| ten queries, 1 connection | 1,338 | 2,580 | 2,769 |
+| ten queries, 32 connections | 9,464 (6 ms) | 14,904 (6 ms) | 16,076 (3 ms) |
+| ten queries, 256 connections | 6,429 (66 ms) | 16,291 (30 ms) | 17,228 (31 ms)\* |
+| about 1.2 ms of computing, 1 connection | 780 | 813 | 826 |
+| about 1.2 ms of computing, 32 connections | 5,510 (13 ms) | 6,105 (10 ms) | 6,496 (7 ms) |
+| about 1.2 ms of computing, 256 connections | 5,157 (96 ms) | 6,372 (200 ms) | 6,233 (396 ms)\* |
+| 50 ms of waiting, 32 connections | 583 (64 ms) | 407 (120 ms) | 589 (61 ms) |
+| 50 ms of waiting, 256 connections | 4,881 (56 ms) | 400 (661 ms) | 4,788 (60 ms) |
+| `/posts`, 32, while 2 others compute | 17,888 (4 ms) | 13,848 (5 ms) | 14,307 (4 ms) |
+| `/posts`, 32, while 8 others compute | 12,273 (8 ms) | 2,347 (273 ms) | 4,093 (23 ms) |
+| most memory, `/posts`, `/posts/3` and ten queries | 334 MB | 723 MB | 780 MB |
+| most memory in the whole run | 894 MB | 822 MB | 983 MB |
+| memory after the load | 350 MB | 823 MB | 983 MB |
 
-\* Falcon closed connections: wrk counted 50-4,700 read errors a round on the pages and about 11,500
-on computing. \*\* About 40 requests timed out.
+\* Falcon closed connections in some rounds: wrk counted 7-3,500 read errors a round on the pages and
+8,400-11,200 on computing.
 
-The second round was slower for all three (`/posts` with 32 connections: 13,772, 12,888 and 10,041). Comparing the best
-rounds instead, RuBEAM answers 16% more `/posts` than Falcon and 10% more `/posts/3`. The day before, with
-[a heap the VM can reuse](#a-heap-the-vm-can-reuse), [direct calls](#calls-and-method-lookup) and the controller's
-work (#133) not yet in, it answered 14,000 and 15,800, behind both. The README's table is this run.
+The last run on CRuby 4.0 was against 4.0.7, Puma 6.6 and Falcon 0.57: they answered 14,712 and 15,180 `/posts` with 32
+connections, and RuBEAM 18,648. All three changed since, so what the newer Ruby gained alone isn't known from
+this. The README's table is this run.
 
-- **Plain pages:** RuBEAM answers 1.1-1.3 times as many requests as either with 32 connections. With one,
-  Puma answers 1.4-1.7 times as many: a request alone is still slower here.
-- **Computing** (`/compute`: the same Ruby, 1.3 ms in a fresh process on CRuby, its answer the same):
-  RuBEAM does 15% more than Puma alone and about 20% more with 32 connections. With 256 it does 14% less than
-  with 32, and the others hold up better, but they queue: their slowest 1% wait half a second, RuBEAM's
-  72 ms, as the BEAM takes turns between all the requests on a core. Why RuBEAM's throughput falls is
-  still to be found.
+- **Plain pages:** RuBEAM answers 1.1-1.2 times as many requests as either with 32 and 256 connections. With one,
+  they answer 1.2-1.6 times as many: a request alone is still slower here.
+- **Queries:** a page of ten queries is where RuBEAM is furthest behind, 0.59 of Falcon's requests/s with 32 connections
+  and 0.37 with 256.
+- **Computing** (`/compute`: the same Ruby in every server, its answer the same): behind both, by 4-6% alone, 10-15% with
+  32 connections and 17-19% with 256. On CRuby 4.0 RuBEAM was ahead here. With 256 the others' slowest 1% wait
+  200-400 ms, RuBEAM's 96 ms, as the BEAM takes turns between all the requests on a core.
+- **Memory** is all of a server's processes added up, looked at twice a second. It's resident memory, so what forked
+  processes share is counted in each: Puma's and Falcon's true figures are lower. RuBEAM stays under 345 MB on the pages, but
+  256 requests computing at once take 780-900 MB (1,196 in an earlier run), each with a heap of its own, about as much as
+  Puma's whole server; it's given back after.
 - **Waiting:** Puma is held by its threads, 24 at a time. RuBEAM and Falcon wait for all at once.
 - **Computing beside pages:** `/busy` computes for 200 ms by the clock. Falcon runs a request until it
-  waits, so 8 of them can hold all 8 of its processes: its rounds gave 2,299-4,023 requests/s. RuBEAM's pages
-  carry on, 8,828-11,207.
+  waits, so 8 of them can hold all 8 of its processes: its rounds gave 3,797-6,736 requests/s. RuBEAM's pages
+  carry on, 12,008-12,633.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections: `sudo sysctl
   kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
 - **Memory:** a first boot of a new build compiled in the server's own process and held about 750 MB;
@@ -462,7 +471,7 @@ Apple M1 Max, 2026-12-28, load average 7-9:
 - **A hash written out with distinct keys is built as it is** (`{ sql: sql, name: name, … }`), not key by key:
   3 keys 146 → 4 ns, 11 keys 1,408 → 42.
 
-With ten queries a page Puma and Falcon still answer more, medians of three rounds, load average 7-9:
+With ten queries a page Puma and Falcon still answer more, medians of three rounds before the `find` work below, on CRuby 4.0, load average 7-9 (on 4.1: [the table](#against-puma-and-falcon)):
 
 | `/queries`, requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
@@ -470,8 +479,15 @@ With ten queries a page Puma and Falcon still answer more, medians of three roun
 | 32 connections | 8,465 | 12,953 | 13,757 |
 | 256 connections | 6,728 | 12,724 | 14,811 |
 
-What's left of a `find`'s 40 µs is spread: running the statement 3-4, the rest of `select_all` 12, `scope_attributes?`
-and the like 3, the record 5, and two `with_connection`s, two events and the statement cache's calls.
+- **What a `find` asks each time it now asks once, or not at all:** `find` 39-41 → 31 µs (CRuby 4.1: 16; builds alternated
+  in fresh threads, load average 5-45). The statement cache runs its query on the connection it was given, not on one
+  taken from the pool again (2 µs); whether the model has its own `default_scope` is kept until a method is defined (2);
+  with no scope in force the model's name and base class aren't looked up (0.6); `SELECT` isn't upcased to see that it is
+  one, a query outside a transaction doesn't ask for the current one, and whether statements are prepared doesn't make a
+  Set in each thread (3 together); the rows of a `SELECT *` are used as they are without comparing the columns one by one (0.5).
+
+What's left of a `find`'s 31 µs is spread: running the statement 3-4, the rest of `select_all` 11, the record 4, and a
+`with_connection`, two events and the statement cache's calls.
 
 - **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
   switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.

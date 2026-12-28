@@ -105,17 +105,20 @@ it reports what didn't compile); `RUBEAM_VERBOSE=1` says why.
 ## Speed
 
 A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple M1 Max in December
-2026. Puma and Falcon run CRuby 4.0 with YJIT in 8 processes:
+2026. Puma and Falcon run CRuby 4.1 with YJIT in 8 processes:
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 18,600 | 14,700 | 15,200 |
-| one post, 32 connections | 20,000 | 17,900 | 17,500 |
-| the list, while 2 other requests compute | 16,000 | 11,800 | 12,500 |
-| the list, while 8 other requests compute | 10,000 | 3,400 | 2,600 |
-| memory after the load | 290 MB | 970 MB | 1,194 MB |
+| a list of 10 posts, 32 connections | 20,000 | 16,500 | 17,200 |
+| one post, 32 connections | 21,900 | 19,200 | 19,800 |
+| ten queries a page, 32 connections | 9,500 | 14,900 | 16,100 |
+| the list, while 2 other requests compute | 17,900 | 13,800 | 14,300 |
+| the list, while 8 other requests compute | 12,300 | 2,300 | 4,100 |
+| most memory, serving pages | 334 MB | 723 MB | 780 MB |
+| most memory in the whole run, with 256 requests computing at once | 894 MB | 822 MB | 983 MB |
 
-Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes, with Redis between them:
+Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes (here on CRuby 4.0), with
+Redis between them:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
@@ -124,16 +127,16 @@ Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 proce
 | actions called and answered/s, 50 clients | 55,000 | 31,000 | 31,000 |
 | memory with 1,000 clients | 152 MB | 445 MB | 493 MB |
 
-One request alone still takes 1.5-1.7 times as long as on YJIT: 0.31 ms for the list, against 0.20.
+One request alone still takes 1.8-2.1 times as long as on YJIT: 0.28 ms for the list, against 0.16.
 
-In small benchmarks, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
+In small benchmarks against CRuby 4.0, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
 collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and
 what each optimization gained.
 
 ## Rails
 
 RuBEAM uses Rails master at a pinned commit. Where Rails or a gem relies on something RuBEAM does
-differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 89 scripts in
+differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 90 scripts in
 `test/rails/` are checked against the output CRuby gives for them.
 
 | Part | Works | Not yet |

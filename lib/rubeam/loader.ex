@@ -2271,7 +2271,8 @@ defmodule RuBEAM.Loader do
     # (a match, not a split: GEM_PATH=/x/gems gives /x/gems/gems/rack-3.2.4)
     dir = case Regex.run(~r{^.*/gems/([^/]+)/}, path) do [_, d] -> d; nil -> "" end
 
-    case Regex.run(~r/-(\d+(?:\.\d+)*)(?:-[^-]+)?$/, dir) do
+    # (its platform may have a "-" of its own: sqlite3-2.12.0-arm64-darwin)
+    case Regex.run(~r/-(\d+(?:\.\d+)*)(?:-(?:arm|aarch|x86|x64|universal|java|jruby|mingw|mswin)[^\/]*|-[^-]+)?$/, dir) do
       [_, v] -> v |> String.split(".") |> Enum.map(&String.to_integer/1)
       nil -> []
     end
