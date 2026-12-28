@@ -20,6 +20,11 @@ route. It boots through railties' initializers. What railties needs that a scrip
   returned it (`Runtime.write_through`: the `x=` that `method_missing` answers, or a hidden
   `__back_x=` writer that `delegate :config, to: :instance` gets in a `class << self`). A class's
   own `method_missing` (`Rails::Railtie.method_missing` → `instance`) is called for class methods.
+- **Locales** (`shims/patches/active_support/i18n_railtie.after.rb`): the application's
+  `config/locales` files are added to the load path before Rails goes through `config.i18n` (it adds
+  them inside that loop, to an array the loop reads later). With `config.i18n.fallbacks` on, the
+  backend becomes an `I18n::Backend::SimpleWithFallbacks`, as a class can't include a module at boot.
+  With a backend of your own, include `I18n::Backend::Fallbacks` in its class.
 - **Railties are compared by class** (`shims/patches/rails/railtie.after.rb`): Rails asks
   `r == self` to find the application among the railties, and the application there is a copy.
   Each railtie is its class's one instance, so the class says which it is.
