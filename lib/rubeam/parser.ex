@@ -1879,7 +1879,8 @@ defmodule RuBEAM.Parser do
       outer = st.scopes
       {body, st} = body_with_rescue(push_scope(st, :class), l, false)
 
-      {node("class_node", l, %{"constant_path" => cpath, "name" => name, "superclass" => sup, "body" => body}),
+      # (__keyword: its body sees no locals from outside, as `X = Class.new do … end`'s does)
+      {node("class_node", l, %{"constant_path" => cpath, "name" => name, "superclass" => sup, "body" => body, "__keyword" => true}),
        %{st | scopes: outer}}
     end
   end
@@ -1889,7 +1890,7 @@ defmodule RuBEAM.Parser do
     {cpath, name, st} = const_path(skip1(st))
     outer = st.scopes
     {body, st} = body_with_rescue(push_scope(st, :class), l, false)
-    {node("module_node", l, %{"constant_path" => cpath, "name" => name, "body" => body}), %{st | scopes: outer}}
+    {node("module_node", l, %{"constant_path" => cpath, "name" => name, "body" => body, "__keyword" => true}), %{st | scopes: outer}}
   end
 
   # `module ::Kernel`, `class ::A::B` inside another module: top-level (the

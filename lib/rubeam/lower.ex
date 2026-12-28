@@ -663,18 +663,8 @@ defmodule RuBEAM.Lower do
     do: n in ~w(include extend prepend attr_reader attr_writer attr_accessor class_attribute delegate define_method alias_method cattr_accessor mattr_accessor)
   defp declares?(_), do: false
 
-  # locals a block reads from its enclosing scope (its own parameters, nested
-  # blocks' parameters and locals it assigns excluded)
-  defp free_locals(b) do
-    reads = collect(b, fn %{"type" => "local_variable_read_node", "name" => n} -> n; _ -> nil end)
-    bound = collect(b, fn
-      %{"type" => t, "name" => n} when is_binary(n) ->
-        if String.ends_with?(t, "_parameter_node") or t in ~w(local_variable_write_node local_variable_target_node local_variable_or_write_node local_variable_operator_write_node local_variable_and_write_node),
-          do: n
-      _ -> nil
-    end)
-    reads |> Enum.uniq() |> Enum.reject(&(&1 in bound))
-  end
+  # locals a block reads from its enclosing scope
+  defp free_locals(b), do: b |> RuBEAM.Locals.free() |> Enum.sort()
 
   defp collect(%{} = n, f) do
     own = case f.(n) do nil -> []; x -> [x] end
@@ -2125,7 +2115,9 @@ defmodule RuBEAM.Lower do
         case literal_name(name_node) do
           {:ok, name} ->
             [walk(%{"type" => "def_node", "name" => name, "line" => c["line"], "receiver" => recv,
-                    "parameters" => b["parameters"] && b["parameters"]["parameters"], "body" => b["body"]}, owner)]
+                    "parameters" => b["parameters"] && b["parameters"]["parameters"], "body" => b["body"],
+                    # (locals of the class body, see Namespaces.locals_to_consts)
+                    "__captures" => free_locals(b)}, owner)]
 
           _ ->
             [walk(c, owner)]

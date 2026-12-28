@@ -15,6 +15,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   """
 
   alias RuBEAM.Compiler.Unsupported
+  alias RuBEAM.Locals
 
   # receiver-less calls in a class body that declare (compiled statically);
   # anything else is a DSL call run at load time
@@ -24,7 +25,7 @@ defmodule RuBEAM.Compiler.Namespaces do
                          define_method attr require require_relative)
 
   def flatten(stmts) do
-    stmts = stmts |> RuBEAM.Compiler.Structs.run() |> Enum.map(&builtin_module/1)
+    stmts = stmts |> RuBEAM.Compiler.Structs.run() |> outer_locals() |> Enum.map(&builtin_module/1)
     # every constant the program defines, for compile-time `defined?(X)`
     Process.put({__MODULE__, :known}, known_constants(stmts, [], MapSet.new()))
     # modules with `extend self` (or a bare module_function) in any reopening:
@@ -32,6 +33,34 @@ defmodule RuBEAM.Compiler.Namespaces do
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
     stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
   end
+
+  # `X = Class.new do … end` at the top level: its body sees the file's locals. Those
+  # it uses are given to the body as locals of its own (`x = x`), which
+  # locals_to_consts makes constants of the class.
+  defp outer_locals(stmts) do
+    {stmts, _} =
+      Enum.map_reduce(stmts, %{}, fn st, written ->
+        f = is_integer(st["line"]) && div(st["line"], 1_000_000)
+        seen = Map.get(written, f, MapSet.new())
+        {give_locals(st, seen), Map.put(written, f, Locals.written(st, seen))}
+      end)
+
+    stmts
+  end
+
+  defp give_locals(%{"type" => t, "body" => %{"body" => body} = b} = c, seen) when t in ["class_node", "module_node"] and not is_map_key(c, "__keyword") and is_list(body) do
+    case c |> Locals.free() |> MapSet.intersection(seen) |> Enum.sort() do
+      [] ->
+        c
+
+      names ->
+        l = c["line"]
+        given = for x <- names, do: %{"type" => "local_variable_write_node", "name" => x, "line" => l, "value" => %{"type" => "local_variable_read_node", "name" => x, "line" => l}}
+        %{c | "body" => %{b | "body" => given ++ body}}
+    end
+  end
+
+  defp give_locals(st, _), do: st
 
   # `module Enumerable` / `module Comparable` add methods to every class that
   # includes them (Array, Hash, String…): compiled like a reopened builtin class.
@@ -1475,22 +1504,23 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   # A local variable in a class/module body (`ipv6 = Regexp.union(...)` used to
   # build constants below it) becomes a hidden constant of the namespace: it's
-  # evaluated once, in order, at load time, and later reads in the body (not in
-  # method bodies, which have their own scope) read the constant.
+  # evaluated once, in order, at load time, and later reads in the body read the
+  # constant (not in a `def`, which has its own scope; in a define_method's block, too).
   def locals_to_consts(stmts) do
     stmts = stmts |> Enum.flat_map(&expand_mlhs/1) |> fold_const_builds()
 
     {out, _} =
       Enum.map_reduce(stmts, %{}, fn
         %{"type" => "local_variable_write_node", "name" => n, "value" => v} = w, env ->
-          c = "LOCAL__" <> n
-          {%{"type" => "constant_write_node", "name" => c, "value" => subst_locals(v, env), "line" => w["line"]}, Map.put(env, n, c)}
+          # (its own in each body of a class opened twice)
+          c = env[n] || "LOCAL__#{n}__#{RuBEAM.Fresh.id(w["line"])}"
+          {%{"type" => "constant_write_node", "name" => c, "value" => Locals.to_consts(v, env), "line" => w["line"]}, Map.put(env, n, c)}
 
         st, env when env == %{} ->
           {st, env}
 
         st, env ->
-          {subst_locals(st, env), env}
+          {Locals.to_consts(st, env), env}
       end)
 
     out
@@ -1600,15 +1630,6 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp subst_const(%{"type" => _} = node, env), do: Map.new(node, fn {k, v} -> {k, subst_const(v, env)} end)
   defp subst_const(list, env) when is_list(list), do: Enum.map(list, &subst_const(&1, env))
   defp subst_const(other, _env), do: other
-
-  defp subst_locals(%{"type" => "def_node"} = d, _env), do: d
-
-  defp subst_locals(%{"type" => "local_variable_read_node", "name" => n} = r, env) when is_map_key(env, n),
-    do: %{"type" => "constant_read_node", "name" => env[n], "line" => r["line"]}
-
-  defp subst_locals(%{"type" => _} = node, env), do: Map.new(node, fn {k, v} -> {k, subst_locals(v, env)} end)
-  defp subst_locals(list, env) when is_list(list), do: Enum.map(list, &subst_locals(&1, env))
-  defp subst_locals(other, _env), do: other
 
   # constants in `class << X` go to X's namespace (close enough: the singleton
   # class's methods find them the same way)

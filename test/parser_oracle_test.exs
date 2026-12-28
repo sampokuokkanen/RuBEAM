@@ -141,8 +141,9 @@ defmodule RuBEAM.ParserOracleTest do
     Map.put(Map.new(n, fn {k, v} -> {k, norm(v)} end), "parts", merged)
   end
 
-  # (what our parser notes besides: a block's own variables, `begin … end while`)
-  defp norm(m) when is_map(m), do: Map.new(Map.drop(m, ["own", "begin_modifier"]), fn {k, v} -> {k, norm(v)} end)
+  # (what our parser notes besides: a block's own variables, `begin … end while`,
+  # a class by the keyword and not `Class.new do`)
+  defp norm(m) when is_map(m), do: Map.new(Map.drop(m, ["own", "begin_modifier", "__keyword"]), fn {k, v} -> {k, norm(v)} end)
   defp norm(l) when is_list(l), do: Enum.map(l, &norm/1)
   defp norm(v), do: v
 
