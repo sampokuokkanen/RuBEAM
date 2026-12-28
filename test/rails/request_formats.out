@@ -1,0 +1,207 @@
+/show nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, Content-Type, X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => ""}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, Content-Type, X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => " "}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => " ", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, Content-Type, X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "*/*"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["*/*"] "*/*" nil [["_mine", "kept"], ["seen", ["*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "*/*", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["*/*"] "*/*" nil [["_mine", "kept"], ["seen", ["*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html", "application/xml", "*/*"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html", "application/xml", "*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json, text/html;q=0.5"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json", "text/html"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json", "text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json, text/html;q=0.5", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json", "text/html"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json", "text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "nonsense/type"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  [] "" nil [["_mine", "kept"], ["seen", []], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "nonsense/type", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  [] "" nil [["_mine", "kept"], ["seen", []], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "a"}
+  ActionDispatch::Http::MimeNegotiation::InvalidType: "a" is not a valid MIME type
+/show nil {"HTTP_ACCEPT" => "a", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  ActionDispatch::Http::MimeNegotiation::InvalidType: "a" is not a valid MIME type
+/show.json nil {}
+  200 "text/plain; charset=utf-8" vary=nil
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/show.json nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary=nil
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/show.html nil {}
+  200 "text/plain; charset=utf-8" vary=nil
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show.html nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary=nil
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show.nope nil {}
+  200 "text/plain; charset=utf-8" vary=nil
+  [] "" nil [["_mine", "kept"], ["seen", []], ["title", "t"]]
+/show.nope nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary=nil
+  [] "" nil [["_mine", "kept"], ["seen", []], ["title", "t"]]
+/show "format=xml" {}
+  200 "text/plain; charset=utf-8" vary=nil
+  ["application/xml"] "application/xml" :xml [["_mine", "kept"], ["seen", ["application/xml"]], ["title", "t"]]
+/show "format=xml" {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary=nil
+  ["application/xml"] "application/xml" :xml [["_mine", "kept"], ["seen", ["application/xml"]], ["title", "t"]]
+/show "format=" {}
+  200 "text/plain; charset=utf-8" vary=nil
+  [] "" nil [["_mine", "kept"], ["seen", []], ["title", "t"]]
+/show "format=" {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary=nil
+  [] "" nil [["_mine", "kept"], ["seen", []], ["title", "t"]]
+/file/a.json nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/file/a.json nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/file/a.b/c nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/file/a.b/c nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/file/a nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/file/a nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_X_REQUESTED_WITH" => "other"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"CONTENT_TYPE" => "application/json"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"action_dispatch.original_path" => "/show.json"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/vary nil {}
+  200 "text/plain; charset=utf-8" vary="Cookie, Accept, X-Requested-With"
+  ok
+/vary.json nil {}
+  200 "text/plain; charset=utf-8" vary="Cookie"
+  ok
+/blank nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ok
+/switched nil {}
+  200 "text/plain; charset=utf-8" vary=nil
+  [["application/json"], :json, "json", "json"]
+/several nil {}
+  200 "text/plain; charset=utf-8" vary=nil
+  [["application/xml", "text/html"], "xml"]
+/own nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  [["b", nil]]
+== strict
+/show nil {}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, Content-Type, X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => ""}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, Content-Type, X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => " "}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => " ", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, Content-Type, X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "*/*"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["*/*"] "*/*" nil [["_mine", "kept"], ["seen", ["*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "*/*", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["*/*"] "*/*" nil [["_mine", "kept"], ["seen", ["*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html", "application/xml", "*/*"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html", "application/xml", "*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["text/html", "application/xml", "*/*"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html", "application/xml", "*/*"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="Accept, X-Requested-With"
+  ["application/json"] "application/json" :json [["_mine", "kept"], ["seen", ["application/json"]], ["title", "t"]]
+== ignored
+/show nil {}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => ""}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => " "}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => " ", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "*/*"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "*/*", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/html"] "text/html" :html [["_mine", "kept"], ["seen", ["text/html"]], ["title", "t"]]
+/show nil {"HTTP_ACCEPT" => "application/json", "HTTP_X_REQUESTED_WITH" => "XMLHttpRequest"}
+  200 "text/plain; charset=utf-8" vary="X-Requested-With"
+  ["text/javascript"] "text/javascript" :js [["_mine", "kept"], ["seen", ["text/javascript"]], ["title", "t"]]

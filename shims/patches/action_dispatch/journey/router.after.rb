@@ -1,6 +1,8 @@
 
 # RuBEAM: routes come from the compiled clauses (see Journey::Routes#find), one
-# after the other in order of precedence.
+# after the other in order of precedence. The first is nearly always the one, with
+# nothing left to check: it's served without the blocks and the request's other
+# writes that going on to the next would need.
 module ActionDispatch
   module Journey
     class Router
@@ -10,7 +12,26 @@ module ActionDispatch
       end
 
       def serve(req)
-        recognize(req) do |route, parameters|
+        from = 0
+        verb = req.request_method
+        unless verb == "HEAD"
+          route, params = routes.find(verb, req.path_info, 0)
+          return [404, { Constants::X_CASCADE => "pass" }, ["Not Found"]] unless route
+
+          if params && route.__plain?
+            before = req.path_parameters
+            req.__matched(route, __parameters(before, route, params))
+            response = route.app.serve(req)
+            return response unless response[1][Constants::X_CASCADE] == "pass"
+
+            body = response[2]
+            body.close if body.respond_to?(:close)
+            req.path_parameters = before
+            from = route.precedence + 1
+          end
+        end
+
+        recognize(req, from) do |route, parameters|
           req.path_parameters = parameters
           req.route = route
 
@@ -24,7 +45,7 @@ module ActionDispatch
         [404, { Constants::X_CASCADE => "pass" }, ["Not Found"]]
       end
 
-      def recognize(req)
+      def recognize(req, from = 0)
         path_info   = req.path_info
         req_params  = req.path_parameters
         script_name = req.script_name
@@ -34,11 +55,8 @@ module ActionDispatch
           verb = routes.names_head? && each_match(req, "HEAD!", path_info) { |*| break true } ? "HEAD!" : "GET"
         end
 
-        each_match(req, verb, path_info) do |route, params, match_data|
-          path_parameters = req_params.merge(route.defaults)
-          params.each do |name, val|
-            path_parameters[name.to_sym] = val.include?("%") ? CGI.unescapeURIComponent(val) : val
-          end
+        each_match(req, verb, path_info, from) do |route, params, match_data|
+          path_parameters = __parameters(req_params, route, params)
 
           if route.path.anchored
             yield(route, path_parameters)
@@ -58,9 +76,16 @@ module ActionDispatch
       end
 
       private
+        def __parameters(before, route, params)
+          found = before.empty? ? route.defaults : before.merge(route.defaults)
+          params.each do |name, val|
+            found[name.to_sym] = val.include?("%") ? CGI.unescapeURIComponent(val) : val
+          end
+          found
+        end
+
         # route, [[name, value]], the regexp's match (when it was needed)
-        def each_match(req, verb, path_info)
-          from = 0
+        def each_match(req, verb, path_info, from = 0)
           while (route, params = routes.find(verb, path_info, from))
             break unless route
             from = route.precedence + 1

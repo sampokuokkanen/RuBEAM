@@ -1367,6 +1367,24 @@ under another name (`Headers = ::Rack::Headers`) is called as directly as by its
 subclass, which Rails asks of parameters and headers, went from 0.36 and 0.54 µs to 0.11 and 0.26. Best of each of four
 alternated rounds, load average 3-5: `/posts` 346-353 → 332-341 µs, `/posts/3` 303-322 → 303-307.
 
+**What nearly every request asks the same way** is asked once. Four alternated rounds, load average 6-8, best of 6 rounds
+of 1,000 requests each: `/posts/3` 227-237 → 201-216 µs, `/posts` 260-264 → 246-250, a route and `render plain:` 111-116 → 102-104.
+The steps alone, on a request whose parameters are read (µs):
+
+| | before | now | CRuby 4.1 |
+|---|---:|---:|---:|
+| the request's `formats` | 6.1 | 3.5 | 0.5 |
+| the `Vary` header | 5.3 | 2.3 | 0.5 |
+| `view_assigns` | 3.4 | 0.8 | 0.5 |
+
+A request with no format in its parameters or path, not from XMLHttpRequest, and with no `Accept` or a browser's asks for HTML:
+that's seen from `env`, read once, and any other goes Rails' way (`test/rails/request_formats.rb`). The first route found, when it's
+anchored and has no constraints, is served without going through the blocks that would try the next one, and the request's route and path
+parameters are one write. A view's variables are gathered natively.
+
+What's left of the controller against CRuby 4.1, on the build before this: finding the route and the controller (8.8 µs against 1.3), the filtered
+parameters (4.6, 0.3), making the response (4.3, 0.6), the view context (5.6, 0.9), sending the response (6.6, 1.2).
+
 ## Next
 
 Measured on `/posts` (December 2026): 3,420 compiled Ruby calls a request, 3,190 into the runtime,
