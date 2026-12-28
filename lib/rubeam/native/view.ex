@@ -188,6 +188,32 @@ defmodule RuBEAM.Native.View do
 
   defp names_map(protected), do: Map.new(protected, fn {:sym, s} -> {String.to_atom(s), true} end)
 
+  # --- ActionView::Base#assign --------------------------------------------------
+  @doc "sets the view's ivars of those names, in one write; false when a name isn't one the program has"
+  def assign(%Obj{} = view, {:hash, pairs}) do
+    case ivars(pairs, []) do
+      false -> false
+      kvs -> (RuBEAM.Holder.put_many(view, Map.new(kvs)); true)
+    end
+  end
+
+  def assign(_, _), do: false
+
+  defp ivars([], acc), do: acc
+
+  defp ivars([{name, v} | rest], acc) when is_binary(name) do
+    if word?(name), do: ivars(rest, [{String.to_existing_atom("@" <> name), v} | acc]), else: false
+  rescue
+    ArgumentError -> false
+  end
+
+  defp ivars(_, _), do: false
+
+  defp word?(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z or c == ?_, do: word_rest?(rest)
+  defp word?(_), do: false
+  defp word_rest?(<<c, rest::binary>>) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c == ?_, do: word_rest?(rest)
+  defp word_rest?(rest), do: rest == ""
+
   # --- a partial collection ------------------------------------------------
   @doc """
   Renders `items` with the view's compiled template method `method` into the

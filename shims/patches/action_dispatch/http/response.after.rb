@@ -54,14 +54,15 @@ end
 # copied one by one (each name looked up in Rack's list of them), and a
 # Cache-Control taken apart that nearly always isn't there. The headers made of the
 # default ones are kept with them, on the class: they're a value, so a response that
-# changes its own changes no other's.
+# changes its own changes no other's. So is the rest of an empty response's state, and
+# a new one starts with a copy of it (3.3 us -> 0.75).
 module ActionDispatch
   class Response
     class << self
       alias_method :__rails_create, :create
 
       def create(status = 200, headers = {}, body = [], default_headers: self.default_headers)
-        return __rails_create(status, headers, body, default_headers: default_headers) unless headers.empty? && Hash === default_headers
+        return __rails_create(status, headers, body, default_headers: default_headers) unless headers.empty? && (Hash === default_headers || default_headers.nil?)
 
         kept = @__default_headers
         unless kept && kept[0] == default_headers
@@ -69,8 +70,16 @@ module ActionDispatch
           return __rails_create(status, headers, body, default_headers: default_headers) unless default_headers == self.default_headers
 
           made = __rails_create(200, {}, [], default_headers: default_headers)
-          kept = [default_headers, made.headers, !made._cache_control.nil?]
+          # (a class with an initialize of its own runs it each time)
+          blank = __native__(:Response, :blank, made) if instance_method(:initialize).owner == ActionDispatch::Response
+          kept = [default_headers, made.headers, !made._cache_control.nil?, blank]
           @__default_headers = kept
+        end
+        if kept[3]
+          response = __native__(:Response, :like, kept[3])
+          response.status = status unless status == 200
+          response.body = body
+          return response
         end
         response = new(status, nil, body)
         response.__start_with(kept[1], kept[2])
@@ -98,6 +107,82 @@ module ActionDispatch
         @stream = build_buffer(self, body)
       else
         self.__rails_body = body
+      end
+    end
+  end
+end
+
+# RuBEAM: sending a response takes its lock, for a streaming action's thread, and asks its
+# headers one by one for what a page rarely has (a Cache-Control, an ETag, a Last-Modified).
+# Here an action runs in one thread (action_controller/metal/live.after.rb), so there's
+# nothing to lock, and the headers are gone through once.
+module ActionDispatch
+  class Response
+    def commit!
+      before_committed
+      @committed = true
+    end
+
+    def sending!
+      before_sending
+      @sending = true
+    end
+
+    def sent!
+      @sent = true
+    end
+
+    def sending? = @sending
+    def committed? = @committed
+    def sent? = @sent
+
+    # (Hash#to_hash is the hash itself, here a Rack::Headers)
+    def to_a
+      commit!
+      rack_response @status, @headers
+    end
+    alias prepare! to_a
+
+    alias_method :__rails_before_committed, :before_committed
+
+    def before_committed
+      return if @committed || (@cache_control.empty? && __native__(:Response, :settled, @headers, @status))
+
+      __rails_before_committed
+    end
+    private :before_committed, :__rails_before_committed
+  end
+end
+
+# RuBEAM: a finished body is asked whether it is an array by the server and by each
+# middleware that would read it, which asked the response, its stream and the array in
+# turn (2 us). (A body with a list of its own is all a page has: `build_buffer`'s.)
+module ActionDispatch
+  class Response
+    class Buffer
+      alias_method :__rails_respond_to?, :respond_to?
+
+      def respond_to?(method, include_private = false)
+        method == :to_ary && Array === @buf || __rails_respond_to?(method, include_private)
+      end
+
+      def __page? = Array === @buf # :nodoc:
+    end
+
+    class RackBody
+      alias_method :__rails_respond_to?, :respond_to?
+
+      def respond_to?(method, include_private = false)
+        if method == :to_ary || method == :to_path
+          stream = @response.stream
+          return method == :to_ary if stream.instance_of?(Buffer) && stream.__page?
+        end
+        __rails_respond_to?(method, include_private)
+      end
+
+      # (closing a page's stream does nothing: Buffer#abort)
+      def close
+        @response.abort unless @response.stream.instance_of?(Buffer)
       end
     end
   end

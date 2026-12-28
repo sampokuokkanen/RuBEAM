@@ -1277,7 +1277,7 @@ defmodule RuBEAM.Builtins do
   # a method returning its receiver (each, merge!, ...) returns the object. The
   # others return a plain Array, Hash or String, also when it's equal to what
   # the object holds (`MyArray[1, 2].sort`)
-  @returns_self ~w(each each_entry each_with_index each_with_object each_index each_pair each_key each_value each_slice each_cons
+  @returns_self ~w(to_hash each each_entry each_with_index each_with_object each_index each_pair each_key each_value each_slice each_cons
                    each_char each_byte each_line each_codepoint each_grapheme_cluster reverse_each permutation combination
                    repeated_combination repeated_permutation freeze itself +@ -@ dedup compare_by_identity force_encoding
                    << push append unshift prepend concat replace clear insert fill store update delete_if keep_if setbyte bytesplice

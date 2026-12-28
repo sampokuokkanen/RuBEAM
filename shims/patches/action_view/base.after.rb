@@ -70,3 +70,36 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: each page makes a view, which asks its controller whether it has a request and
+# a form builder, and rendering sets two variables back in an `ensure` that change only
+# for a page rendered with `formats:` of its own (3 us of both). The form builder is asked
+# for by the forms that want it (helpers/form_helper.after.rb).
+module ActionView
+  class Base
+    def assign_controller(controller)
+      return super unless controller
+
+      @_controller = controller
+      @_request = controller.request if controller.respond_to?(:request)
+      @_config = nil
+    end
+
+    # (the variables in one write; Rails' way for names given from outside)
+    alias_method :__rails_assign, :assign
+
+    def assign(new_assigns) # :nodoc:
+      return __rails_assign(new_assigns) unless __native__(:View, :assign, self, new_assigns)
+
+      @_assigns = new_assigns
+    end
+
+    alias_method :__rails_in_rendering_context, :in_rendering_context
+
+    def in_rendering_context(options, &block)
+      return __rails_in_rendering_context(options, &block) if options[:formats]
+
+      yield @view_renderer
+    end
+  end
+end

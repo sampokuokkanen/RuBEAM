@@ -1,0 +1,160 @@
+no default headers
+/page: 200 ["<p>hi</p>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+/text: 200 ["hi"] true
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+/json: 200 ["{\"a\":1}"] true
+  content-type: application/json; charset=utf-8
+  vary: Accept, X-Requested-With
+/made: 201 ["made"] true
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+/nothing: 204 [] true
+/unchanged: 304 [] true
+/gone: 302 [""] true
+  content-type: text/html; charset=utf-8
+  location: http://localhost/elsewhere
+/etag: 200 ["tagged"] true
+  cache-control: max-age=0, private, must-revalidate
+  content-type: text/plain; charset=utf-8
+  etag: W/"6654c734ccab8f440ff0825eb443dc7f"
+  vary: Accept, X-Requested-With
+/modified: 200 ["dated"] true
+  cache-control: max-age=0, private, must-revalidate
+  content-type: text/plain; charset=utf-8
+  last-modified: Fri, 02 Jan 2026 00:00:00 GMT
+  vary: Accept, X-Requested-With
+/expires: 200 ["cached"] true
+  cache-control: max-age=60, public, must-revalidate
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+/no_store: 200 ["never"] true
+  cache-control: no-store
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+/extras: 200 ["extras"] true
+  cache-control: private, s-maxage=5
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+/typed: 200 ["a,b"] true
+  content-type: text/csv; charset=iso-8859-1
+  vary: Accept, X-Requested-With
+/untyped: 200 ["bare"] true
+  content-type: text/html; charset=utf-8
+/odd_type: 200 ["odd"] true
+  content-type: text/html; charset=x
+/parts: 200 ["a", "b", "c"] true
+  content-type: text/html; charset=utf-8
+/own_header: 200 ["own"] true
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-own: 1
+/bytes: 200 ["bytes"] true
+  content-disposition: attachment; filename="a.bin"; filename*=UTF-8''a.bin
+  content-transfer-encoding: binary
+  content-type: application/octet-stream
+  vary: Accept, X-Requested-With
+/committed: 200 ["c"] true
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-seen: false,false,false,true
+/view: 200 ["[1, [2], [&quot;a&quot;, &quot;b&quot;], ThingsController, &quot;/view&quot;, &quot;view&quot;]"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+/assigns_given: 200 ["[1, 2]"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+/formats: 200 ["[:json]"] true
+  content-type: application/json; charset=utf-8
+  vary: Accept, X-Requested-With
+/form: 200 ["<form action=\"/x\" accept-charset=\"UTF-8\" data-remote=\"true\" method=\"post\"><input type=\"hidden\" name=\"utf8\" value=\"&#x2713;\" autocomplete=\"off\" />ActionView::Helpers::FormBuilder</form>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+/page?before=1: 200 ["<p>hi</p>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-before: yes
+/page: 200 ["<p>hi</p>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+/forms/form: 200 ["<form action=\"/x\" accept-charset=\"UTF-8\" data-remote=\"true\" method=\"post\"><input type=\"hidden\" name=\"utf8\" value=\"&#x2713;\" autocomplete=\"off\" />A!</form>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+conditional
+/etag: 304 [] true
+  cache-control: max-age=0, private, must-revalidate
+  etag: W/"6654c734ccab8f440ff0825eb443dc7f"
+/etag: 304 [] true
+  cache-control: max-age=0, private, must-revalidate
+  etag: W/"6654c734ccab8f440ff0825eb443dc7f"
+/etag: 200 ["tagged"] true
+  cache-control: max-age=0, private, must-revalidate
+  content-type: text/plain; charset=utf-8
+  etag: W/"6654c734ccab8f440ff0825eb443dc7f"
+  vary: Accept, X-Requested-With
+/modified: 304 [] true
+  cache-control: max-age=0, private, must-revalidate
+  last-modified: Fri, 02 Jan 2026 00:00:00 GMT
+default headers
+/page: 200 ["<p>hi</p>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-frame-options: SAMEORIGIN
+  x-two: 2
+/own_header: 200 ["own"] true
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-frame-options: SAMEORIGIN
+  x-own: 1
+  x-two: 2
+/page: 200 ["<p>hi</p>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-frame-options: SAMEORIGIN
+  x-two: 2
+/nothing: 204 [] true
+  x-frame-options: SAMEORIGIN
+  x-two: 2
+/page: 200 ["<p>hi</p>"] true
+  cache-control: no-cache
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-two: changed
+/expires: 200 ["cached"] true
+  cache-control: public, no-cache
+  content-type: text/plain; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-two: changed
+/page: 200 ["<p>hi</p>"] true
+  cache-control: no-cache
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+  x-two: changed
+/page: 200 ["<p>hi</p>"] true
+  content-type: text/html; charset=utf-8
+  vary: Accept, X-Requested-With
+Rack::Headers
+1
+text/plain; charset=utf-8
+2
+true
+true
+false
+true
+false
+true
+false
+["<p>hi</p>"]
+404
+[["x-a", "1"]]
+"no"
+false
+404
+true
+"Not Found"
+[]
+""
+{}
+"one"

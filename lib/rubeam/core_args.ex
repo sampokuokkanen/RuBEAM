@@ -163,7 +163,12 @@ defmodule RuBEAM.CoreArgs do
     m = %{"Integer" => "to_int", "String" => "to_str", "Array" => "to_ary", "Hash" => "to_hash"}[want]
 
     if I.call(o, "respond_to?", [{:sym, m}, true], nil, nil, env) == true do
-      v = I.call(o, m, [], nil, nil, env)
+      # (a Hash subclass's to_hash is the object itself: the core method gets its hash)
+      v =
+        case I.call(o, m, [], nil, nil, env) do
+          %Obj{ivars: %{__value__: h}} when want == "Hash" -> h
+          v -> v
+        end
 
       if is?(v, want) or (nil_too and v == nil),
         do: v,
