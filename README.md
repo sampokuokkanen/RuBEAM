@@ -109,13 +109,13 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 20,000 | 16,500 | 17,200 |
-| one post, 32 connections | 21,900 | 19,200 | 19,800 |
-| ten queries a page, 32 connections | 9,500 | 14,900 | 16,100 |
-| the list, while 2 other requests compute | 17,900 | 13,800 | 14,300 |
-| the list, while 8 other requests compute | 12,300 | 2,300 | 4,100 |
-| most memory, serving pages | 334 MB | 723 MB | 780 MB |
-| most memory in the whole run, with 256 requests computing at once | 894 MB | 822 MB | 983 MB |
+| a list of 10 posts, 32 connections | 20,600 | 16,500 | 17,300 |
+| one post, 32 connections | 22,600 | 19,300 | 19,700 |
+| ten queries a page, 32 connections | 12,600 | 15,000 | 16,000 |
+| the list, while 2 other requests compute | 17,800 | 14,000 | 14,400 |
+| the list, while 8 other requests compute | 12,200 | 3,400 | 4,100 |
+| most memory, serving pages | 315 MB | 723 MB | 787 MB |
+| most memory in the whole run, with 256 requests computing at once | 483 MB | 822 MB | 1,003 MB |
 
 Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes (here on CRuby 4.0), with
 Redis between them:
@@ -127,7 +127,7 @@ Redis between them:
 | actions called and answered/s, 50 clients | 55,000 | 31,000 | 31,000 |
 | memory with 1,000 clients | 152 MB | 445 MB | 493 MB |
 
-One request alone still takes 1.8-2.1 times as long as on YJIT: 0.28 ms for the list, against 0.16.
+One request alone still takes 1.7-2.0 times as long as on YJIT: 0.26 ms for the list, against 0.16.
 
 In small benchmarks against CRuby 4.0, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
 collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and
