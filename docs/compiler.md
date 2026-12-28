@@ -222,6 +222,17 @@ going through all the classes. It's worked out once a name now, in a table the p
 (`once_a_program`). And Elixir asks the class it's compiling for its macros at each call of the class's own functions, for
 which the VM searched the code path: `RuBEAM.Compiler.NoMacros` answers. Together 232 -> 206 s of CPU time.
 
+**Strings of its own.** The lexer's strings are slices of the source file, and so were those of all the code made from them.
+The garbage collector goes through each such reference, at every collection and in every process that has a copy: `ActiveRecord::Base`,
+which the rest of a Rails compile waits for, took 21 s, and 8 with copies. `Parser.own_strings` makes them, when a file is parsed
+and again before a class is compiled. The mutation analysis scans the program's methods on every core (`Mutation.scanners`): 4.5 -> 1.3 s
+for Active Record's 12,800. `test/rails/ar_basics.rb` (1,424 modules) from scratch, alternated, load average 3-6 on an M1 Pro:
+
+| | before | after |
+|---|---:|---:|
+| as programs ship, two rounds | 87.9-89.0 s | 54.5-54.6 s |
+| `RUBEAM_QUICK_COMPILE=1`, three rounds | 45.7-46.8 s | 35.4-36.0 s |
+
 `RUBEAM_SHIMS=shims` reads the shims and patches from that directory, not from the build, so an edit
 to one needs no `mix escript.build`.
 

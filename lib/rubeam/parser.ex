@@ -37,12 +37,19 @@ defmodule RuBEAM.Parser do
       stmts = RuBEAM.Frozen.mark(stmts, src)
       first = with([h | _] <- stmts, do: h["line"], else: (_ -> 1 + off))
       program = node("program_node", first, %{"statements" => statements_node(stmts, first)})
-      if String.contains?(src, "RUBY_ENGINE"), do: engine(program), else: program
+      own_strings(if String.contains?(src, "RUBY_ENGINE"), do: engine(program), else: program)
     rescue
       e in [Lexer.Error, PError] ->
         reraise SyntaxError, [message: "#{label}:#{e.line - off}: syntax error: #{e.message}"], __STACKTRACE__
     end
   end
+
+  @doc """
+  The same term, with strings of its own. The lexer's are slices of the source: each is a reference
+  that the garbage collector goes through and counts as the whole file, wherever the term is copied.
+  Compiling ActiveRecord::Base took 21 s with them, and 8 without.
+  """
+  def own_strings(term), do: term |> :erlang.term_to_binary() |> :erlang.binary_to_term()
 
   # `if RUBY_ENGINE == "rubeam"` around statements: the branch that counts, in
   # its place. What's said for one engine is often what an `if` can't hold here (a

@@ -366,11 +366,12 @@ defmodule RuBEAM.Compiler do
   # code: most of an edited program is as it was, and most of any program when
   # it's RuBEAM that changed. See RuBEAM.Cache.unit for what else a module
   # depends on. -> {its code's hash, beams}
-  defp compile_unit(m, file, nil), do: {nil, compile_one(m, file)}
+  defp compile_unit(m, file, nil), do: {nil, compile_one(RuBEAM.Parser.own_strings(m), file)}
 
   defp compile_unit(m, file, last) do
     unit = RuBEAM.Cache.unit(m, file, @compiler_options)
-    {unit, RuBEAM.Cache.unit_beams(last, unit) || compile_one(m, file)}
+    # (generating the code cut strings up again)
+    {unit, RuBEAM.Cache.unit_beams(last, unit) || compile_one(RuBEAM.Parser.own_strings(m), file)}
   end
 
   @doc false
