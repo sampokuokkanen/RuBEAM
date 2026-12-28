@@ -38,6 +38,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - After a `transaction do … end` around a save rolls back, `changed` on the record is still empty (Rails: what the
   save had written), and a new record keeps the `id` it was given. `new_record?` and `persisted?` are right, and the
   next save writes it all.
+- `Post.extending(M)` (and `extending { … }`) leaves the relation without `M`'s methods, and says nothing: calling one is a `NoMethodError`.
+  Write a scope or a class method on the model.
 - A record made in one thread can't be read in another (`undefined method 'fetch_value_at!' for nil`):
   its attributes stay in the process that made it. Pass its id.
 - A script whose first mention of an autoloaded class (`ActionView::LookupContext`) is inside a method it then
