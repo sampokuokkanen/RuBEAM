@@ -127,6 +127,8 @@ module ActiveRecord
 
   class Result
     def __rubeam_laid_out(column_map) # :nodoc:
+      # (every `SELECT *`: a RowLayout finds the same, column by column)
+      return [@rows, column_map] if __native__(:Record, :in_order?, @columns, column_map)
       layout = RowLayout.new(@columns, column_map, @column_types)
       [layout.__rubeam_as_is? ? @rows : @rows.map { |row| layout.build(row) }, layout.indexes]
     end

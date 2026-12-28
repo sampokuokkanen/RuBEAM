@@ -1,0 +1,26 @@
+plain: ["shown", "hidden"]
+columns: {"id" => 2, "title" => "hidden", "hidden" => true}
+no such record: Couldn't find Plain with 'id'=3
+not a number: Couldn't find Plain with 'id'="x"
+too large: Couldn't find Plain with 'id'=1180591620717411303424
+single table: [Memo(id: integer, title: string, hidden: boolean, type: string), "b"]
+of another class: Couldn't find Memo with 'id'=1
+scoping: Couldn't find Plain with 'id'=2 [WHERE "plains"."hidden" = ?]
+scoping of another model: "hidden"
+scoping of the superclass: Couldn't find Memo with 'id'=2 [WHERE "notes"."type" = ? AND "notes"."title" = ?]
+after scoping: "hidden"
+declared: Couldn't find Declared with 'id'=2 [WHERE "plains"."hidden" = ?]
+declared, unscoped: "hidden"
+overridden: Couldn't find Overridden with 'id'=2 [WHERE "plains"."hidden" = ?]
+find_by_sql of Counted
+own find_by_sql: "shown"
+unprepared: [false, "shown"]
+prepared again: [true, "shown"]
+["sql.active_record", "Plain Load", 1, nil, NilClass]
+["instantiation.active_record", nil, nil, 1, NilClass]
+["sql.active_record", "TRANSACTION", 0, nil, ActiveRecord::Transaction]
+["start_transaction.active_record", nil, nil, nil, ActiveRecord::Transaction]
+["sql.active_record", "Plain Load", 1, nil, ActiveRecord::Transaction]
+["instantiation.active_record", nil, nil, 1, NilClass]
+["sql.active_record", "TRANSACTION", 0, nil, NilClass]
+["transaction.active_record", nil, nil, nil, ActiveRecord::Transaction]

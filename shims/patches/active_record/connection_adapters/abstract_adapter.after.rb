@@ -36,3 +36,19 @@ module ActiveRecord
     end
   end
 end
+
+module ActiveRecord
+  module ConnectionAdapters
+    class AbstractAdapter
+      # Asked two or three times a query. Rails makes an empty Set for each thread
+      # to look in; `unprepared_statement` above makes one when it's needed.
+      def prepared_statements?
+        return @prepared_statements unless @prepared_statements
+
+        disabled = ActiveSupport::IsolatedExecutionState[:active_record_prepared_statements_disabled_cache]
+        disabled.nil? || !disabled.include?(object_id)
+      end
+      alias_method :prepared_statements, :prepared_statements?
+    end
+  end
+end

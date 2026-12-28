@@ -61,6 +61,14 @@ defmodule RuBEAM.Native.Record do
 
   def build_rows(_, _, _, _), do: nil
 
+  @doc "are `columns` the first of an attribute set's, in its order? Its rows are then used as they are"
+  def in_order?(columns, {:hash, pairs}), do: in_order?(RuBEAM.Values.to_list(RuBEAM.Runtime.unvec(columns)), pairs, 0)
+  def in_order?(_, _), do: false
+
+  defp in_order?([], _, _), do: true
+  defp in_order?([c | cols], [{c, i} | pairs], i), do: in_order?(cols, pairs, i + 1)
+  defp in_order?(_, _, _), do: false
+
   # --- reading an attribute ------------------------------------------------
   # `record.title` reads slot 1 of its LazyIndexedAttributeSet: the value cast
   # earlier, or the row's value cast by the column's type, which Rails then

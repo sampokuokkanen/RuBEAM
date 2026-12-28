@@ -26,6 +26,9 @@ defmodule RuBEAM.Native.Memo do
     end
   end
 
+  @doc "for the key of an answer that follows from which methods there are: moves on when one is defined at run time"
+  def methods_version, do: RuBEAM.MethodCache.version()
+
   @doc "stores `value` for `key` when both are plain values; returns value"
   def put(ns, key, value) do
     t = table()

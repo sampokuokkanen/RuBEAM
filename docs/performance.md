@@ -470,8 +470,15 @@ With ten queries a page Puma and Falcon still answer more, medians of three roun
 | 32 connections | 8,465 | 12,953 | 13,757 |
 | 256 connections | 6,728 | 12,724 | 14,811 |
 
-What's left of a `find`'s 40 µs is spread: running the statement 3-4, the rest of `select_all` 12, `scope_attributes?`
-and the like 3, the record 5, and two `with_connection`s, two events and the statement cache's calls.
+- **What a `find` asks each time it now asks once, or not at all:** `find` 39-41 → 31 µs (CRuby 4.1: 16; builds alternated
+  in fresh threads, load average 5-45). The statement cache runs its query on the connection it was given, not on one
+  taken from the pool again (2 µs); whether the model has its own `default_scope` is kept until a method is defined (2);
+  with no scope in force the model's name and base class aren't looked up (0.6); `SELECT` isn't upcased to see that it is
+  one, a query outside a transaction doesn't ask for the current one, and whether statements are prepared doesn't make a
+  Set in each thread (3 together); the rows of a `SELECT *` are used as they are without comparing the columns one by one (0.5).
+
+What's left of a `find`'s 31 µs is spread: running the statement 3-4, the rest of `select_all` 11, the record 4, and a
+`with_connection`, two events and the statement cache's calls.
 
 - **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
   switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.

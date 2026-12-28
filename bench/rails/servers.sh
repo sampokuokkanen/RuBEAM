@@ -35,7 +35,7 @@ mem() {
 # its memory twice a second, a line each, as long as it runs
 watch_memory() {
   trap - EXIT
-  while kill -0 $1 2>/dev/null; do print ${$(mem $1)% MB}; sleep 0.5; done
+  while kill -0 $1 2>/dev/null; do mem $1 | awk '{print $1}'; sleep 0.5; done
 }
 load() { # name, path, connections
   [[ $1 == *${ONLY}* ]] || return
