@@ -97,13 +97,24 @@ defmodule RuBEAM.CoreArgs do
     end
   end
 
+  @doc "x as a String, for a method that checks its own argument"
+  def str(x, _env) when is_binary(x), do: x
+
+  def str(x, env) do
+    case convert_to(x, "String", env) do
+      s when is_binary(s) -> s
+      nil -> RubyError.raise!("TypeError", "no implicit conversion of nil into String")
+      other -> RubyError.raise!("TypeError", "no implicit conversion of #{shown(other)} into String")
+    end
+  end
+
   @doc "x as an Integer, for a method that checks its own argument"
   def int(x, _env) when is_integer(x), do: x
 
   def int(x, env) do
     case convert_to(x, "Integer", env) do
       i when is_integer(i) -> i
-      nil -> RubyError.raise!("TypeError", "no implicit conversion from nil to integer")
+      nil -> RubyError.raise!("TypeError", "no implicit conversion of nil into Integer")
       other -> RubyError.raise!("TypeError", "no implicit conversion of #{shown(other)} into Integer")
     end
   end
@@ -156,7 +167,7 @@ defmodule RuBEAM.CoreArgs do
 
       if is?(v, want) or (nil_too and v == nil),
         do: v,
-        else: RubyError.raise!("TypeError", "can't convert #{shown(o)} to #{want} (#{shown(o)}##{m} gives #{shown(v)})")
+        else: RubyError.raise!("TypeError", "can't convert #{shown(o)} into #{want} (#{shown(o)}##{m} gives #{shown(v)})")
     else
       o
     end

@@ -272,7 +272,11 @@ defmodule RuBEAM.Native.Files do
   defp file_call("File", "delete", paths), do: (Enum.each(paths, &File.rm!/1); length(paths))
   defp file_call("File", "unlink", paths), do: call("File", "delete", paths)
   defp file_call("File", "rename", [a, b]), do: done(:file.rename(a, b), "rb_file_s_rename - (#{a}, #{b})")
-  defp file_call("Dir", "mkdir", [p | _]), do: done(:file.make_dir(p), "dir_s_mkdir - #{p}")
+  defp file_call("Dir", "mkdir", [p | rest]) do
+    opts = case List.last(rest) do {:hash, o} -> o; _ -> [] end
+    {_, parents} = List.keyfind(opts, {:sym, "parents"}, 0, {nil, nil})
+    if parents in [nil, false], do: mkdir(p), else: (File.mkdir_p!(p); 0)
+  end
   defp file_call("Dir", n, [p]) when n in ["rmdir", "delete", "unlink"], do: done(:file.del_dir(p), "dir_s_rmdir - #{p}")
   defp file_call("Dir", "pwd", []), do: File.cwd!()
   defp file_call("Dir", "getwd", []), do: File.cwd!()
@@ -427,6 +431,7 @@ defmodule RuBEAM.Native.Files do
 
   defp lines(s), do: s |> String.split(~r/(?<=\n)/) |> Enum.reject(&(&1 == ""))
 
+  defp mkdir(p), do: done(:file.make_dir(p), "dir_s_mkdir - #{p}")
   defp done(:ok, _), do: 0
   defp done({:error, reason}, at), do: raise_errno(reason, at)
 

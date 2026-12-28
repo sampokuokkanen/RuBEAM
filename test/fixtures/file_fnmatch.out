@@ -41,7 +41,7 @@
 ["**/foo", "a/.b/c/foo", 6] true true
 ["**/*", "c/.d", 2] false false
 ["t:*", "t:t1"] true true
-["[]a]", "]"] false false
+["[]a]", "]"] true true
 ["[a", "[a"] false false
 ["a**b", "axxb"] true true
 ["é?", "éà"] true true

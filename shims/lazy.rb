@@ -29,6 +29,7 @@ class Enumerator
     def compact = __with(:compact)
     def with_index(offset = 0, &blk) = __with(:with_index, offset || 0, &blk)
     def each_with_index = __with(:with_index, 0)
+    def tap_each(&blk) = __with(:tap_each, &blk)
 
     def lazy = self
     def eager = to_a
@@ -75,6 +76,9 @@ class Enumerator
           values.each do |v|
             case kind
             when :map then kept << blk.call(v)
+            when :tap_each
+              blk.call(v)
+              kept << v
             when :select then kept << v if blk.call(v)
             when :reject then kept << v unless blk.call(v)
             when :filter_map

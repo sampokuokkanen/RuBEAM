@@ -15,6 +15,10 @@ class Monitor
   def new_cond = ConditionVariable.new
 end
 
+class Thread
+  Monitor = ::Monitor
+end
+
 module RuBEAM
   # (as SharedMutex, and a thread may take one it has)
   class SharedMonitor < ::Monitor

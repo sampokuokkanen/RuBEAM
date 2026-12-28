@@ -1,41 +1,57 @@
 String	%	1
-String	*	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	*	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	+	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	+@	0
 String	-@	0
-String	<	1	ArgumentError:comparison of String with %s failed	ArgumentError:comparison of String with nil failed	String
+String	<	1	ArgumentError:comparison of String with %s failed: comparator returned nil	ArgumentError:comparison of String with nil failed: comparator returned nil	String
 String	<<	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	Integer,String
-String	<=	1	ArgumentError:comparison of String with %s failed	ArgumentError:comparison of String with nil failed	String
+String	<=	1	ArgumentError:comparison of String with %s failed: comparator returned nil	ArgumentError:comparison of String with nil failed: comparator returned nil	String
 String	<=>	1
 String	==	1
 String	===	1
 String	=~	1
-String	>	1	ArgumentError:comparison of String with %s failed	ArgumentError:comparison of String with nil failed	String
-String	>=	1	ArgumentError:comparison of String with %s failed	ArgumentError:comparison of String with nil failed	String
-String	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	[]=	2..3	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	Integer,Float,String,Rational	-	TypeError:no implicit conversion of String into Integer	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
+String	>	1	ArgumentError:comparison of String with %s failed: comparator returned nil	ArgumentError:comparison of String with nil failed: comparator returned nil	String
+String	>=	1	ArgumentError:comparison of String with %s failed: comparator returned nil	ArgumentError:comparison of String with nil failed: comparator returned nil	String
+String	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	[]=	2..3	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	Integer,Float,String,Rational	-	TypeError:no implicit conversion of String into Integer	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 String	append_as_bytes	*	TypeError:wrong argument type %s (expected String or Integer)	TypeError:wrong argument type NilClass (expected String or Integer)	Integer,String	TypeError:wrong argument type %s (expected String or Integer)	TypeError:wrong argument type NilClass (expected String or Integer)	Integer,String	TypeError:wrong argument type %s (expected String or Integer)	TypeError:wrong argument type NilClass (expected String or Integer)	Integer,String
 String	ascii_only?	0
 String	b	0
-String	between?	2	ArgumentError:comparison of String with %s failed	ArgumentError:comparison of String with nil failed	String	-	ArgumentError:comparison of String with 1 failed	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
-String	byteindex	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	byterindex	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	between?	2	ArgumentError:comparison of String with %s failed: comparator returned nil	ArgumentError:comparison of String with nil failed: comparator returned nil	String	-	ArgumentError:comparison of String with 1 failed: comparator returned nil	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
+String	bit_clear	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_count	0..2	-	ArgumentError:no bit length given	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_flip	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_get	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_index	1..3	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_put	2..3	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_set	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bit_set?	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bitwise_and	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	bitwise_and!	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	bitwise_not	0
+String	bitwise_not!	0
+String	bitwise_or	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	bitwise_or!	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	bitwise_xor	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	bitwise_xor!	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	byteindex	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	byterindex	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	bytes	0
 String	bytesize	0
-String	byteslice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	bytesplice	2..5	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Range	-	TypeError:wrong argument type Integer (expected Range)	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	byteslice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	bytesplice	2..5	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Range	-	TypeError:wrong argument type Integer (expected Range)	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	capitalize	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 String	capitalize!	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 String	casecmp	1
 String	casecmp?	1
-String	center	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	center	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	chars	0
 String	chomp	0..1	TypeError:no implicit conversion of %s into String	-	String
 String	chomp!	0..1	TypeError:no implicit conversion of %s into String	-	String
 String	chop	0
 String	chop!	0
 String	chr	0
-String	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	String,Range	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of String with 1 failed	Integer,Float,Rational
+String	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	String,Range	ArgumentError:comparison of Integer with %s failed: comparator returned nil	ArgumentError:comparison of String with 1 failed: comparator returned nil	Integer,Float,Rational
 String	clear	0
 String	codepoints	0
 String	concat	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	Integer,String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	Integer,String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	Integer,String
@@ -61,22 +77,22 @@ String	encode!	0..2	TypeError:no implicit conversion of %s into String	TypeError
 String	encoding	0
 String	end_with?	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	force_encoding	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
-String	getbyte	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	getbyte	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	grapheme_clusters	0
 String	gsub	1..2	-	-	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Hash
 String	gsub!	1..2	-	-	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Hash
 String	hex	0
 String	include?	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
-String	index	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	insert	2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	index	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	insert	2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	intern	0
 String	length	0
 String	lines	0..1	TypeError:no implicit conversion of %s into String	-	String
-String	ljust	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	ljust	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	lstrip	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	lstrip!	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
-String	match	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	match?	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	match	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	match?	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	next	0
 String	next!	0
 String	oct	0
@@ -86,19 +102,19 @@ String	prepend	*	TypeError:no implicit conversion of %s into String	TypeError:no
 String	replace	1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	reverse	0
 String	reverse!	0
-String	rindex	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	rjust	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	rindex	1..2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	rjust	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	rpartition	1	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp
 String	rstrip	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	rstrip!	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	scan	1	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp
 String	scrub	0..1
 String	scrub!	0..1
-String	setbyte	2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	setbyte	2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	size	0
-String	slice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	slice!	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-String	split	0..2	TypeError:wrong argument type %s (expected Regexp)	-	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	slice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	slice!	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+String	split	0..2	TypeError:wrong argument type %s (expected Regexp)	-	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	squeeze	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	squeeze!	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	start_with?	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp
@@ -108,17 +124,17 @@ String	sub	2	-	TypeError:no implicit conversion of Integer into String	Integer,F
 String	sub!	2	-	TypeError:no implicit conversion of Integer into String	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Hash
 String	succ	0
 String	succ!	0
-String	sum	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	sum	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	swapcase	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 String	swapcase!	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 String	to_c	0
 String	to_f	0
-String	to_i	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+String	to_i	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 String	to_r	0
 String	to_str	0
 String	to_sym	0
-String	tr	2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
-String	tr!	2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
+String	tr	1..2	TypeError:wrong argument type %s (expected Hash)	TypeError:wrong argument type nil (expected Hash)	String,Hash	-	TypeError:no implicit conversion of Hash into String	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
+String	tr!	1..2	TypeError:wrong argument type %s (expected Hash)	TypeError:wrong argument type nil (expected Hash)	String,Hash	-	TypeError:no implicit conversion of Hash into String	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 String	tr_s	2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	tr_s!	2	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
 String	undump	0
@@ -130,20 +146,20 @@ String	upcase!	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Arra
 String	upto	1..2
 String	valid_encoding?	0
 Array	&	1	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
-Array	*	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Rational,Complex
+Array	*	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Rational,Complex
 Array	+	1	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	-	1	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	<<	1
 Array	<=>	1
 Array	==	1
 Array	===	1
-Array	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Array	[]=	2..3	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex
+Array	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Array	[]=	2..3	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex
 Array	all?	0..1
 Array	any?	0..1
 Array	append	*
 Array	assoc	1
-Array	at	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	at	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	bsearch	0
 Array	bsearch_index	0
 Array	chain	*
@@ -153,7 +169,7 @@ Array	clear	0
 Array	collect	0
 Array	collect!	0
 Array	collect_concat	0
-Array	combination	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	combination	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	compact	0
 Array	compact!	0
 Array	concat	*	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
@@ -161,24 +177,24 @@ Array	count	0..1
 Array	cycle	0..1
 Array	deconstruct	0
 Array	delete	1
-Array	delete_at	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	delete_at	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	delete_if	0
 Array	detect	0..1
 Array	difference	*	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
-Array	dig	1+	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	-	TypeError:Integer does not have #dig method	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	TypeError:Integer does not have #dig method	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
-Array	drop	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	dig	1+	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	-	TypeError:Integer does not have #dig method	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	TypeError:Integer does not have #dig method	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
+Array	drop	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	drop_while	0
 Array	each	0
-Array	each_cons	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	each_cons	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	each_entry	*
 Array	each_index	0
-Array	each_slice	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	each_slice	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	each_with_index	*
 Array	each_with_object	1
 Array	empty?	0
 Array	entries	0
-Array	fetch	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Array	fetch_values	*	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	fetch	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Array	fetch_values	*	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	fill	1..3	-	-	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	TypeError:no implicit conversion of %s into Integer	-	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	-	Integer,Float,Rational,Complex
 Array	filter	0
 Array	filter!	0
@@ -186,7 +202,7 @@ Array	filter_map	0
 Array	find	0..1
 Array	find_all	0
 Array	find_index	0..1
-Array	first	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	first	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	flat_map	0
 Array	flatten	0..1	TypeError:no implicit conversion of %s into Integer	-	Integer,Float,Rational,Complex
 Array	flatten!	0..1	TypeError:no implicit conversion of %s into Integer	-	Integer,Float,Rational,Complex
@@ -196,12 +212,12 @@ Array	group_by	0
 Array	include?	1
 Array	index	0..1
 Array	inject	1..2	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol
-Array	insert	1+	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	insert	1+	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	intersect?	1	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	intersection	*	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	join	0..1	TypeError:no implicit conversion of %s into String	-	String
 Array	keep_if	0
-Array	last	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	last	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	lazy	0
 Array	length	0
 Array	map	0
@@ -217,7 +233,7 @@ Array	none?	0..1
 Array	one?	0..1
 Array	partition	0
 Array	permutation	*
-Array	pop	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	pop	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	prepend	*
 Array	product	*	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	push	*
@@ -225,7 +241,7 @@ Array	rassoc	1
 Array	reduce	1..2	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol
 Array	reject	0
 Array	reject!	0
-Array	repeated_combination	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	repeated_combination	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	repeated_permutation	1
 Array	replace	1	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	reverse	0
@@ -233,17 +249,17 @@ Array	reverse!	0
 Array	reverse_each	0
 Array	rfind	0..1
 Array	rindex	0..1
-Array	rotate	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Array	rotate!	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Array	sample	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	rotate	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Array	rotate!	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Array	sample	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	select	0
 Array	select!	0
-Array	shift	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	shift	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	shuffle	0
 Array	shuffle!	0
 Array	size	0
-Array	slice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Array	slice!	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	slice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Array	slice!	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	slice_after	1
 Array	slice_before	1
 Array	slice_when	0
@@ -252,19 +268,19 @@ Array	sort!	0
 Array	sort_by	0
 Array	sort_by!	0
 Array	sum	0..1
-Array	take	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Array	take	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Array	take_while	0
 Array	tally	0..1	TypeError:no implicit conversion of %s into Hash	TypeError:no implicit conversion of nil into Hash	Hash
 Array	to_a	0
 Array	to_ary	0
 Array	to_h	0
-Array	to_set	*
+Array	to_set	0
 Array	transpose	0
 Array	union	*	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Array	uniq	0
 Array	uniq!	0
 Array	unshift	*
-Array	values_at	*	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Range,Rational,Complex
+Array	values_at	*	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex
 Array	zip	*	TypeError:wrong argument type %s (must respond to :each)	TypeError:wrong argument type NilClass (must respond to :each)	Array,Hash,Range	-	TypeError:wrong argument type Integer (must respond to :each)	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	TypeError:wrong argument type Integer (must respond to :each)	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 Array	|	1	TypeError:no implicit conversion of %s into Array	TypeError:no implicit conversion of nil into Array	Array
 Hash	<	1	TypeError:no implicit conversion of %s into Hash	TypeError:no implicit conversion of nil into Hash	Hash
@@ -300,14 +316,14 @@ Hash	delete	1
 Hash	delete_if	0
 Hash	detect	0..1
 Hash	dig	1+
-Hash	drop	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Hash	drop	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Hash	drop_while	0
 Hash	each	0
-Hash	each_cons	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Hash	each_cons	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Hash	each_entry	*
 Hash	each_key	0
 Hash	each_pair	0
-Hash	each_slice	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Hash	each_slice	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Hash	each_value	0
 Hash	each_with_index	*
 Hash	each_with_object	1
@@ -322,9 +338,9 @@ Hash	filter_map	0
 Hash	find	0..1
 Hash	find_all	0
 Hash	find_index	1
-Hash	first	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Hash	first	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Hash	flat_map	0
-Hash	flatten	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Hash	flatten	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Hash	grep	1
 Hash	grep_v	1
 Hash	group_by	0
@@ -371,14 +387,14 @@ Hash	sort	0
 Hash	sort_by	0
 Hash	store	2
 Hash	sum	0..1
-Hash	take	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Hash	take	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Hash	take_while	0
 Hash	tally	0..1	TypeError:no implicit conversion of %s into Hash	TypeError:no implicit conversion of nil into Hash	Hash
 Hash	to_a	0
 Hash	to_h	0
 Hash	to_hash	0
 Hash	to_proc	0
-Hash	to_set	*
+Hash	to_set	0
 Hash	transform_keys	0..1	TypeError:no implicit conversion of %s into Hash	TypeError:no implicit conversion of nil into Hash	Hash
 Hash	transform_keys!	0..1	TypeError:no implicit conversion of %s into Hash	TypeError:no implicit conversion of nil into Hash	Hash
 Hash	transform_values	0
@@ -398,14 +414,14 @@ Integer	+@	0
 Integer	-	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer,Float,Rational,Complex
 Integer	-@	0
 Integer	/	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer,Float,Rational,Complex
-Integer	<	1	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Integer with nil failed	Integer,Float,Rational,Complex
+Integer	<	1	ArgumentError:comparison of Integer with %s failed: coercion was not possible	ArgumentError:comparison of Integer with nil failed: coercion was not possible	Integer,Float,Rational,Complex
 Integer	<<	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
-Integer	<=	1	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Integer with nil failed	Integer,Float,Rational,Complex
+Integer	<=	1	ArgumentError:comparison of Integer with %s failed: coercion was not possible	ArgumentError:comparison of Integer with nil failed: coercion was not possible	Integer,Float,Rational,Complex
 Integer	<=>	1
 Integer	==	1
 Integer	===	1
-Integer	>	1	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Integer with nil failed	Integer,Float,Rational,Complex
-Integer	>=	1	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Integer with nil failed	Integer,Float,Rational,Complex
+Integer	>	1	ArgumentError:comparison of Integer with %s failed: coercion was not possible	ArgumentError:comparison of Integer with nil failed: coercion was not possible	Integer,Float,Rational,Complex
+Integer	>=	1	ArgumentError:comparison of Integer with %s failed: coercion was not possible	ArgumentError:comparison of Integer with nil failed: coercion was not possible	Integer,Float,Rational,Complex
 Integer	>>	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Range,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	^	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer
@@ -415,12 +431,13 @@ Integer	allbits?	1	TypeError:no implicit conversion of %s into Integer	TypeError
 Integer	angle	0
 Integer	anybits?	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	arg	0
-Integer	between?	2	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Integer with nil failed	Integer,Float,Rational	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Integer with nil failed	Integer,Float,Rational
+Integer	between?	2	ArgumentError:comparison of Integer with %s failed: comparator returned nil	ArgumentError:comparison of Integer with nil failed: comparator returned nil	Integer,Float,Rational	ArgumentError:comparison of Integer with %s failed: comparator returned nil	ArgumentError:comparison of Integer with nil failed: comparator returned nil	Integer,Float,Rational
+Integer	bit_count	0
 Integer	bit_length	0
-Integer	ceil	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Integer	ceil	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	ceildiv	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer,Float,Rational,Complex
 Integer	chr	0..1	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String
-Integer	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Float,Range,Rational	ArgumentError:comparison of Integer with %s failed	-	Integer,Float,Rational
+Integer	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Float,Range,Rational	ArgumentError:comparison of Integer with %s failed: comparator returned nil	-	Integer,Float,Rational
 Integer	coerce	1	TypeError:can't convert %s into Float	TypeError:can't convert nil into Float	Integer,Float,String,Rational,Complex
 Integer	conj	0
 Integer	conjugate	0
@@ -432,7 +449,7 @@ Integer	downto	1
 Integer	even?	0
 Integer	fdiv	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer,Float,Rational,Complex
 Integer	finite?	0
-Integer	floor	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Integer	floor	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	gcd	1	TypeError:not an integer	TypeError:not an integer	Integer
 Integer	gcdlcm	1	TypeError:not an integer	TypeError:not an integer	Integer
 Integer	i	0
@@ -462,7 +479,7 @@ Integer	real?	0
 Integer	rect	0
 Integer	rectangular	0
 Integer	remainder	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer,Float,Rational,Complex
-Integer	round	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Integer	round	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	singleton_method_added	1	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol
 Integer	size	0
 Integer	step	0..2
@@ -473,7 +490,7 @@ Integer	to_f	0
 Integer	to_i	0
 Integer	to_int	0
 Integer	to_r	0
-Integer	truncate	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Integer	truncate	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Integer	upto	1
 Integer	zero?	0
 Integer	|	1	TypeError:%s can't be coerced into Integer	TypeError:nil can't be coerced into Integer	Integer
@@ -486,20 +503,20 @@ Float	+@	0
 Float	-	1	TypeError:%s can't be coerced into Float	TypeError:nil can't be coerced into Float	Integer,Float,Rational,Complex
 Float	-@	0
 Float	/	1	TypeError:%s can't be coerced into Float	TypeError:nil can't be coerced into Float	Integer,Float,Rational,Complex
-Float	<	1	ArgumentError:comparison of Float with %s failed	ArgumentError:comparison of Float with nil failed	Integer,Float,Rational,Complex
-Float	<=	1	ArgumentError:comparison of Float with %s failed	ArgumentError:comparison of Float with nil failed	Integer,Float,Rational,Complex
+Float	<	1	ArgumentError:comparison of Float with %s failed: coercion was not possible	ArgumentError:comparison of Float with nil failed: coercion was not possible	Integer,Float,Rational,Complex
+Float	<=	1	ArgumentError:comparison of Float with %s failed: coercion was not possible	ArgumentError:comparison of Float with nil failed: coercion was not possible	Integer,Float,Rational,Complex
 Float	<=>	1
 Float	==	1
 Float	===	1
-Float	>	1	ArgumentError:comparison of Float with %s failed	ArgumentError:comparison of Float with nil failed	Integer,Float,Rational,Complex
-Float	>=	1	ArgumentError:comparison of Float with %s failed	ArgumentError:comparison of Float with nil failed	Integer,Float,Rational,Complex
+Float	>	1	ArgumentError:comparison of Float with %s failed: coercion was not possible	ArgumentError:comparison of Float with nil failed: coercion was not possible	Integer,Float,Rational,Complex
+Float	>=	1	ArgumentError:comparison of Float with %s failed: coercion was not possible	ArgumentError:comparison of Float with nil failed: coercion was not possible	Integer,Float,Rational,Complex
 Float	abs	0
 Float	abs2	0
 Float	angle	0
 Float	arg	0
-Float	between?	2	ArgumentError:comparison of Float with %s failed	ArgumentError:comparison of Float with nil failed	Integer,Float,Rational	ArgumentError:comparison of Float with %s failed	ArgumentError:comparison of Float with nil failed	Integer,Float,Rational
-Float	ceil	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Float	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Float,Range,Rational	ArgumentError:comparison of Integer with %s failed	-	Integer,Float,Rational
+Float	between?	2	ArgumentError:comparison of Float with %s failed: comparator returned nil	ArgumentError:comparison of Float with nil failed: comparator returned nil	Integer,Float,Rational	ArgumentError:comparison of Float with %s failed: comparator returned nil	ArgumentError:comparison of Float with nil failed: comparator returned nil	Integer,Float,Rational
+Float	ceil	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Float	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Float,Range,Rational	ArgumentError:comparison of Integer with %s failed: comparator returned nil	-	Integer,Float,Rational
 Float	coerce	1	TypeError:can't convert %s into Float	TypeError:can't convert nil into Float	Integer,Float,String,Rational,Complex
 Float	conj	0
 Float	conjugate	0
@@ -508,7 +525,7 @@ Float	div	1	TypeError:%s can't be coerced into Float	TypeError:nil can't be coer
 Float	divmod	1	TypeError:%s can't be coerced into Float	TypeError:nil can't be coerced into Float	Integer,Float,Rational,Complex
 Float	fdiv	1	TypeError:%s can't be coerced into Float	TypeError:nil can't be coerced into Float	Integer,Float,Rational,Complex
 Float	finite?	0
-Float	floor	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Float	floor	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Float	i	0
 Float	imag	0
 Float	imaginary	0
@@ -532,7 +549,7 @@ Float	real?	0
 Float	rect	0
 Float	rectangular	0
 Float	remainder	1	TypeError:%s can't be coerced into Float	TypeError:nil can't be coerced into Float	Integer,Float,Rational,Complex
-Float	round	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Float	round	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Float	singleton_method_added	1	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol
 Float	step	0..2
 Float	to_c	0
@@ -540,22 +557,22 @@ Float	to_f	0
 Float	to_i	0
 Float	to_int	0
 Float	to_r	0
-Float	truncate	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Float	truncate	0..1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Float	zero?	0
-Symbol	<	1	ArgumentError:comparison of Symbol with %s failed	ArgumentError:comparison of Symbol with nil failed	Symbol
-Symbol	<=	1	ArgumentError:comparison of Symbol with %s failed	ArgumentError:comparison of Symbol with nil failed	Symbol
+Symbol	<	1	ArgumentError:comparison of Symbol with %s failed: comparator returned nil	ArgumentError:comparison of Symbol with nil failed: comparator returned nil	Symbol
+Symbol	<=	1	ArgumentError:comparison of Symbol with %s failed: comparator returned nil	ArgumentError:comparison of Symbol with nil failed: comparator returned nil	Symbol
 Symbol	<=>	1
 Symbol	==	1
 Symbol	===	1
 Symbol	=~	1
-Symbol	>	1	ArgumentError:comparison of Symbol with %s failed	ArgumentError:comparison of Symbol with nil failed	Symbol
-Symbol	>=	1	ArgumentError:comparison of Symbol with %s failed	ArgumentError:comparison of Symbol with nil failed	Symbol
-Symbol	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Symbol	between?	2	ArgumentError:comparison of Symbol with %s failed	ArgumentError:comparison of Symbol with nil failed	Symbol	-	ArgumentError:comparison of Symbol with 1 failed	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
+Symbol	>	1	ArgumentError:comparison of Symbol with %s failed: comparator returned nil	ArgumentError:comparison of Symbol with nil failed: comparator returned nil	Symbol
+Symbol	>=	1	ArgumentError:comparison of Symbol with %s failed: comparator returned nil	ArgumentError:comparison of Symbol with nil failed: comparator returned nil	Symbol
+Symbol	[]	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Symbol	between?	2	ArgumentError:comparison of Symbol with %s failed: comparator returned nil	ArgumentError:comparison of Symbol with nil failed: comparator returned nil	Symbol	-	ArgumentError:comparison of Symbol with 1 failed: comparator returned nil	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 Symbol	capitalize	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 Symbol	casecmp	1
 Symbol	casecmp?	1
-Symbol	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Range	ArgumentError:comparison of Integer with %s failed	ArgumentError:comparison of Symbol with 1 failed	Integer,Float,Rational
+Symbol	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Range	ArgumentError:comparison of Integer with %s failed: comparator returned nil	ArgumentError:comparison of Symbol with 1 failed: comparator returned nil	Integer,Float,Rational
 Symbol	downcase	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
 Symbol	empty?	0
 Symbol	encoding	0
@@ -563,12 +580,12 @@ Symbol	end_with?	*	TypeError:no implicit conversion of %s into String	TypeError:
 Symbol	id2name	0
 Symbol	intern	0
 Symbol	length	0
-Symbol	match	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
-Symbol	match?	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Symbol	match	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
+Symbol	match?	1..2	TypeError:wrong argument type %s (expected Regexp)	TypeError:wrong argument type nil (expected Regexp)	String,Regexp	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Symbol	name	0
 Symbol	next	0
 Symbol	size	0
-Symbol	slice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Symbol	slice	1..2	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,String,Range,Regexp,Rational,Complex	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Symbol	start_with?	*	TypeError:no implicit conversion of %s into String	TypeError:no implicit conversion of nil into String	String,Regexp
 Symbol	succ	0
 Symbol	swapcase	*	-	ArgumentError:invalid option	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	ArgumentError:too many options	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass
@@ -586,6 +603,7 @@ Range	bsearch	0
 Range	chain	*
 Range	chunk	0
 Range	chunk_while	0
+Range	clamp	1..2	TypeError:wrong argument type %s (expected Range)	TypeError:wrong argument type nil (expected Range)	Integer,Float,Range,Rational	ArgumentError:comparison of Integer with %s failed: comparator returned nil	-	Integer,Float,Rational
 Range	collect	0
 Range	collect_concat	0
 Range	compact	0
@@ -593,12 +611,12 @@ Range	count	1
 Range	cover?	1
 Range	cycle	0..1
 Range	detect	0..1
-Range	drop	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	drop	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	drop_while	0
 Range	each	0
-Range	each_cons	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	each_cons	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	each_entry	*
-Range	each_slice	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	each_slice	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	each_with_index	*
 Range	each_with_object	1
 Range	end	0
@@ -609,20 +627,20 @@ Range	filter_map	0
 Range	find	0..1
 Range	find_all	0
 Range	find_index	1
-Range	first	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	first	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	flat_map	0
 Range	grep	1
 Range	grep_v	1
 Range	group_by	0
 Range	include?	1
 Range	inject	1..2	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol	TypeError:%s is not a symbol nor a string	TypeError:nil is not a symbol nor a string	String,Symbol
-Range	last	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	last	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	lazy	0
 Range	map	0
-Range	max	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	max	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	max_by	0..1
 Range	member?	1
-Range	min	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	min	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	min_by	0..1
 Range	minmax	0
 Range	minmax_by	0
@@ -641,12 +659,12 @@ Range	slice_when	0
 Range	sort	0
 Range	sort_by	0
 Range	step	0..1
-Range	sum	0..1	TypeError:can't convert %s into Float	TypeError:can't convert nil into Float	Integer,Float,String,Rational,Complex
-Range	take	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion from nil to integer	Integer,Float,Rational,Complex
+Range	sum	0..1
+Range	take	1	TypeError:no implicit conversion of %s into Integer	TypeError:no implicit conversion of nil into Integer	Integer,Float,Rational,Complex
 Range	take_while	0
 Range	tally	0..1	TypeError:no implicit conversion of %s into Hash	TypeError:no implicit conversion of nil into Hash	Hash
 Range	to_a	0
 Range	to_h	0
-Range	to_set	*
+Range	to_set	0
 Range	uniq	0
 Range	zip	*	TypeError:wrong argument type %s (must respond to :each)	TypeError:wrong argument type NilClass (must respond to :each)	Array,Hash,Range	-	TypeError:wrong argument type Integer (must respond to :each)	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass	-	TypeError:wrong argument type Integer (must respond to :each)	Integer,Float,String,Symbol,Array,Hash,Range,Regexp,Proc,Rational,Complex,TrueClass

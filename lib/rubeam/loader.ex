@@ -1566,7 +1566,7 @@ defmodule RuBEAM.Loader do
   defp requires?([h | t]), do: ((is_map(h) or is_list(h)) and requires?(h)) or requires?(t)
   defp requires?(_), do: false
 
-  # `require "x" if RUBY_VERSION < "3.5"`: decided now (RuBEAM is Ruby 4.0)
+  # `require "x" if RUBY_VERSION < "3.5"`: decided now (RuBEAM is Ruby 4.1)
   defp strip_requires(%{"type" => t, "predicate" => pred} = n, acc) when t in ["if_node", "unless_node"] do
     case decided(pred) do
       # a condition decided at run time (`if Loofah.html5_support?`): its

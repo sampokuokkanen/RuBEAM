@@ -1793,7 +1793,7 @@ defmodule RuBEAM.Interpreter do
       _ ->
         RubyError.raise!(
           "ArgumentError",
-          "comparison of #{Values.class_of(a)} with #{Builtins.compared(b, env)} failed"
+          "comparison of #{Values.class_of(a)} with #{Builtins.compared(b, env)} failed: comparator returned nil"
         )
     end
   end

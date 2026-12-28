@@ -1667,8 +1667,15 @@ defmodule RuBEAM.Parser do
         end
 
       {:op, "&", l, _} ->
-        {name, st} = opt_name(skip1(st))
-        {%{acc | block: node("block_parameter_node", l, %{"name" => name})}, st}
+        st = skip1(st)
+
+        # `&nil`: a hidden block, which mustn't be given
+        if is?(st, :kw, "nil") do
+          {%{acc | block: node("block_parameter_node", l, %{"name" => "__noblock"}), destr: [no_block(l) | acc.destr]}, declare(skip1(st), "__noblock")}
+        else
+          {name, st} = opt_name(st)
+          {%{acc | block: node("block_parameter_node", l, %{"name" => name})}, st}
+        end
 
       {:label, n, l, _} ->
         st = declare(skip1(st), n)
@@ -1706,6 +1713,13 @@ defmodule RuBEAM.Parser do
   defp no_keywords(l) do
     %{"statements" => %{"body" => [_, check]}} =
       parse_string!("__nokey = nil\nraise ArgumentError, 'no keywords accepted' unless __nokey.empty?")
+
+    at_line(check, l)
+  end
+
+  defp no_block(l) do
+    %{"statements" => %{"body" => [_, check]}} =
+      parse_string!("__noblock = nil\nraise ArgumentError, 'no block accepted' if __noblock")
 
     at_line(check, l)
   end
