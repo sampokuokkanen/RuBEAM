@@ -13,6 +13,30 @@ defmodule RuBEAM.CLI do
   """
   alias RuBEAM.{Compiler, Interpreter, Parser, RubyError}
 
+  @usage """
+  usage: rubeam [options] FILE.rb [arguments]
+         rubeam [options] -e CODE [arguments]
+         rubeam serve [config.ru] [-p PORT] [-o HOST]
+
+  Compiles and runs a Ruby program on the BEAM, or serves a Rack or Rails app.
+  The compiled program is kept, so the next run starts sooner.
+
+    -e CODE         run the code given
+    -I DIR          add a directory to the load path
+    --compile       only the compiler: say what it can't compile yet
+    --interp        only the interpreter
+    --show-elixir   print the generated Elixir, then run
+    -h, --help      this text
+    -v, --version   the version
+
+  serve:
+    -p, --port PORT   the port to listen on (9292)
+    -o, --host HOST   the address to listen on (0.0.0.0)
+
+  RUBEAM_VERBOSE=1 says why a program runs on the interpreter.
+  RUBEAM_NO_CACHE=1 compiles from scratch.
+  """
+
   def main(argv) do
     Process.put(:rubeam_argv, argv)
     # (the escript starts no application of its own, mix.exs: Elixir's Logger
@@ -27,12 +51,20 @@ defmodule RuBEAM.CLI do
       case rest do
         # (an app isn't interpreted: what doesn't compile is said)
         ["serve" | args] -> serve(args, if(opts.mode == :auto, do: %{opts | mode: :compile}, else: opts))
-        ["-e", code | _] -> run_source(code, "-e", opts)
-        [path | _] -> run_file(path, opts)
-        _ -> (IO.puts(:stderr, "usage: rubeam [--interp|--show-elixir] FILE.rb | -e CODE"); 2)
+        ["-e", code | args] -> (RuBEAM.Runtime.argv_write(args); run_source(code, "-e", opts))
+        [h | _] when h in ["-h", "--help"] -> (IO.write(@usage); 0)
+        [v | _] when v in ["-v", "--version"] -> (IO.puts(version()); 0)
+        ["-" <> _ = option | _] -> (IO.puts(:stderr, "rubeam: no option #{option}\n\n" <> @usage); 2)
+        [path | args] -> (RuBEAM.Runtime.argv_write(args); run_file(path, opts))
+        [] -> (IO.write(:stderr, @usage); 2)
       end
 
     if status != 0, do: System.halt(status)
+  end
+
+  defp version do
+    g = RuBEAM.Values.globals()
+    "rubeam #{g["RUBY_ENGINE_VERSION"]} (Ruby #{g["RUBY_VERSION"]}) on Erlang/OTP #{System.otp_release()}, Elixir #{System.version()}"
   end
 
   defp flags(["--interp" | rest], o), do: flags(rest, %{o | mode: :interp})
@@ -48,6 +80,8 @@ defmodule RuBEAM.CLI do
   Rack::Builder, at compile time (no eval), and the app runs on
   RuBEAM::Server. Line numbers in config.ru are unchanged.
   """
+  def serve([h | _], _opts) when h in ["-h", "--help"], do: (IO.write(@usage); 0)
+
   def serve(args, opts) do
     {port, host, rest} = serve_flags(args, "9292", "0.0.0.0", [])
     path = List.first(rest) || "config.ru"

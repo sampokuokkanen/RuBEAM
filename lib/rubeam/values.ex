@@ -67,6 +67,10 @@ defmodule RuBEAM.RubyError do
 
   defp name_of(_c, _msg, iv), do: iv
 
+  @doc "a KeyError, with the key that wasn't found and what it was asked of"
+  def key_error!(msg, key, receiver),
+    do: raise(__MODULE__, value: %RuBEAM.Obj{class: "KeyError", ivars: %{__message: msg, __key: key, __receiver: receiver}})
+
   # RUBEAM_DEBUG=raise: where each error started, also when it's rescued
   # and raised again elsewhere
   defp trace(class, msg) do
@@ -120,6 +124,7 @@ defmodule RuBEAM.Values do
     {"Encoding", "Object"},
     {"IO", "Object"},
     {"Method", "Object"},
+    {"Process::Status", "Object"},
     {"File", "IO"},
     {"Dir", "Object"},
     {"StandardError", "Exception"},
@@ -129,7 +134,7 @@ defmodule RuBEAM.Values do
     {"NameError", "StandardError"},
     {"NoMethodError", "NameError"},
     {"ZeroDivisionError", "StandardError"},
-    {"KeyError", "StandardError"},
+    {"KeyError", "IndexError"},
     {"IndexError", "StandardError"},
     {"LocalJumpError", "StandardError"},
     {"NotImplementedError", "StandardError"},
@@ -237,7 +242,7 @@ defmodule RuBEAM.Values do
 
   # (these are the compiler's, not classes with a place in the hierarchy)
   @doc "for `defined?(X)`: a constant every program has"
-  def core_const?(name), do: builtin?(name) or Map.has_key?(globals(), name) or name in ~w(ENV Errno Kernel Struct Data)
+  def core_const?(name), do: builtin?(name) or Map.has_key?(globals(), name) or name in ~w(ENV ARGV Errno Kernel Struct Data)
 
   @doc "Read-only globals: the standard streams and separators"
   def special_global("$stdout"), do: {:io, :stdio}
@@ -609,7 +614,7 @@ defmodule RuBEAM.Values do
   def describe(true), do: "true"
   def describe(false), do: "false"
   def describe({:class, c}), do: "class #{c}"
-  def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main:Object"
+  def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main"
   def describe(v), do: "an instance of #{shown_class(class_of(v))}"
 
   @doc """
@@ -619,6 +624,74 @@ defmodule RuBEAM.Values do
   """
   def exc_message(%Obj{ivars: %{__message: m}}), do: m
   def exc_message(%Obj{class: c}), do: shown_class(c)
+
+  @doc """
+  The integer a string is, by Integer()'s rules (`0x1f`, `0b11`, `017`, `1_000`),
+  or :error. A base of nil goes by the prefix.
+  """
+  def parse_integer(s, base \\ nil) do
+    case Regex.run(~r/\A\s*([-+]?)(0[xX]|0[bB]|0[oO]|0[dD]|0(?=_?\d))?(\w+)\s*\z/, s) do
+      [_, sign, prefix, digits] ->
+        named = case String.downcase(prefix) do "" -> nil; "0x" -> 16; "0b" -> 2; "0d" -> 10; _ -> 8 end
+
+        cond do
+          # (`0b1` in base 16 is a number: its prefix is digits)
+          prefix != "" and base not in [nil, 0, named] -> digits(sign, prefix <> digits, base)
+          # (after a leading 0 alone, `0_7`)
+          prefix == "0" -> digits(sign, "0" <> digits, named)
+          true -> digits(sign, digits, named || (base in [nil, 0] && 10) || base)
+        end
+
+      nil ->
+        :error
+    end
+  end
+
+  defp digits(sign, d, base) do
+    if String.starts_with?(d, "_") or String.ends_with?(d, "_") or String.contains?(d, "__") do
+      :error
+    else
+      case Integer.parse(String.replace(d, "_", ""), base) do
+        {n, ""} -> {:ok, if(sign == "-", do: -n, else: n)}
+        _ -> :error
+      end
+    end
+  end
+
+  @doc """
+  The integer a string starts with, 0 when it starts with none (String#to_i
+  with a base, #hex, #oct). A base of 0 goes by the prefix, and so does :oct,
+  which is 8 without one.
+  """
+  def leading_integer(s, base) do
+    [_, sign, prefix, rest] = Regex.run(~r/\A\s*([-+]?)(0[xX]|0[bB]|0[oO]|0[dD])?(.*)/s, s)
+    named = case String.downcase(prefix) do "" -> nil; "0x" -> 16; "0b" -> 2; "0o" -> 8; "0d" -> 10 end
+
+    {base, digits} =
+      cond do
+        base in [0, :oct] and named != nil -> {named, rest}
+        base == :oct -> {8, rest}
+        base == 0 -> {if(String.starts_with?(rest, "0"), do: 8, else: 10), rest}
+        named == base -> {base, rest}
+        true -> {base, prefix <> rest}
+      end
+
+    # (one underscore between two digits)
+    n = leading(digits, base, 0, false)
+    if sign == "-", do: -n, else: n
+  end
+
+  defp leading(<<c, rest::binary>>, base, n, after_digit?) do
+    d = cond do c in ?0..?9 -> c - ?0; c in ?a..?z -> c - ?a + 10; c in ?A..?Z -> c - ?A + 10; true -> 99 end
+
+    cond do
+      d < base -> leading(rest, base, n * base + d, true)
+      c == ?_ and after_digit? -> leading(rest, base, n, false)
+      true -> n
+    end
+  end
+
+  defp leading("", _base, n, _), do: n
 
   @doc "The message for a method r doesn't have, saying what to write instead for the ones RuBEAM can't have"
   def no_method(r, name), do: "undefined method '#{name}' for #{describe(r)}#{instead(to_string(name))}"

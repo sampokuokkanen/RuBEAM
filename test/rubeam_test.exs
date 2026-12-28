@@ -208,6 +208,17 @@ defmodule RuBEAMTest do
       assert run_err("x = 1\nnope(x)") =~ "-e:2: undefined method 'nope'"
     end
 
+    test "ARGV has what comes after the program, and a script may take from it" do
+      code = "p ARGV; x = ARGV.shift; p x, ARGV, $*; ARGV.each { |a| puts a }; ARGV.clear; p ARGV.empty?"
+      out = capture_io(fn -> RuBEAM.CLI.main(["-e", code, "a", "-b", "c d"]) end)
+      assert out == ~s|["a", "-b", "c d"]\n"a"\n["-b", "c d"]\n["-b", "c d"]\n-b\nc d\ntrue\n|
+    end
+
+    test "--help and --version" do
+      assert capture_io(fn -> RuBEAM.CLI.main(["--help"]) end) =~ "usage: rubeam [options] FILE.rb"
+      assert capture_io(fn -> RuBEAM.CLI.main(["--version"]) end) =~ ~r/\Arubeam \d\S+ \(Ruby 4/
+    end
+
     test "eval and binding say what to use instead" do
       for code <- [~s|eval("1")|, ~s|Kernel.eval("1")|, ~s|send(:eval, "1")|] do
         assert run_err(code) =~ "RuBEAM has no eval"

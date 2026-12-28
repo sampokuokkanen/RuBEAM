@@ -1,0 +1,32 @@
+"hi 1 2"
+"hi 1 5"
+6
+"hi 4 2"
+-2
+:hello
+["hi 1 2", "hi 2 2"]
+true
+false
+"hi 7 2"
+:puts
+1
+2
+x
+private method 'hello' called for main
+"mm format [\"a\"]"
+"mm shout [1]"
+"mm shout [2]"
+"4"
+"top 3"
+"1"
+"ghost other"
+"ghost shout"
+"ghost shout"
+["hi 1 2", "hi 2 2", [1, 2]]
+"hi 6 2"
+"hi 7 2"
+false
+true
+3
+3
+"top size"

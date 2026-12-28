@@ -203,6 +203,10 @@ defmodule RuBEAM.Interpreter do
     if Map.has_key?(env.program.consts || %{}, "ENV"), do: {const(env, "ENV"), env}, else: {RuBEAM.Runtime.os_env(), env}
   end
 
+  defp node("constant_read_node", %{"name" => "ARGV"}, env) do
+    if Map.has_key?(env.program.consts || %{}, "ARGV"), do: {const(env, "ARGV"), env}, else: {RuBEAM.Runtime.argv(), env}
+  end
+
   defp node("constant_read_node", %{"name" => name}, env), do: {const(env, name), env}
 
   defp node("constant_write_node", %{"name" => name, "value" => v}, env) do
@@ -1144,7 +1148,10 @@ defmodule RuBEAM.Interpreter do
         v = main && RuBEAM.Runtime.dyn_visibility(main, k.name, name) -> v
         main != nil and is_map_key(RuBEAM.Runtime.dyn_table(main, k.name), name) -> :public
         is_map_key(k.methods, name) or List.keymember?(k.attrs, name, 0) ->
-          (k.privates != nil && k.privates[name]) || :public
+          # (a method at the top of a file is a private one of every object. A core
+          # value may have its own of that name, which isn't in this table)
+          (k.privates != nil && k.privates[name]) ||
+            if(is_struct(recv, Obj) and match?({:compiled, _, _, true}, k.methods[name]), do: :private, else: :public)
         k.privates != nil -> k.privates[name]
         true -> nil
       end
@@ -1326,6 +1333,12 @@ defmodule RuBEAM.Interpreter do
         iv = Map.put(obj.ivars, :__message, msg)
         # NameError.new(message, name)
         iv = if length(args) > 1 and Values.is_a?(obj, "NameError", env.program), do: Map.put(iv, :__name, Enum.at(args, 1)), else: iv
+        # KeyError.new(message, receiver:, key:)
+        iv =
+          if is_list(kw) and Values.is_a?(obj, "KeyError", env.program),
+            do: Enum.reduce(kw, iv, fn {{:sym, "key"}, v}, iv -> Map.put(iv, :__key, v); {{:sym, "receiver"}, v}, iv -> Map.put(iv, :__receiver, v); _, iv -> iv end),
+            else: iv
+
         %{obj | ivars: iv}
 
       args == [] and kw == nil ->
@@ -1392,7 +1405,7 @@ defmodule RuBEAM.Interpreter do
 
   def call_block(nil, _args, _env), do: RubyError.raise!("LocalJumpError", "no block given (yield)")
   def call_block({:symproc, name}, [recv | rest], env), do: call(recv, name, rest, nil, nil, env)
-  def call_block({:method, r, name}, args, env), do: call(r, name, args, nil, nil, env)
+  def call_block({:method, r, name}, args, env), do: RuBEAM.Runtime.send_call(env, r, name, args, nil, nil)
   def call_block({:compose, f, g}, args, env), do: call_block(g, [call_block(f, args, env)], env)
   def call_block(%Proc{body: {:native, f}}, [x | _], env), do: f.(x, env)
   def call_block(%Proc{body: {:compiled, f}}, args, _env), do: f.(args)
