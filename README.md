@@ -109,13 +109,13 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 
 | requests/s | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| a list of 10 posts, 32 connections | 18,700 | 16,100 | 16,700 |
-| one post, 32 connections | 21,900 | 18,900 | 19,100 |
-| ten queries a page, 32 connections | 8,900 | 15,200 | 15,600 |
-| the list, while 2 other requests compute | 17,700 | 13,600 | 14,100 |
-| the list, while 8 other requests compute | 12,100 | 2,300 | 6,500 |
-| most memory, serving pages | 331 MB | 720 MB | 785 MB |
-| most memory, 256 requests computing at once | 925 MB | 807 MB | 976 MB |
+| a list of 10 posts, 32 connections | 20,000 | 16,500 | 17,200 |
+| one post, 32 connections | 21,900 | 19,200 | 19,800 |
+| ten queries a page, 32 connections | 9,500 | 14,900 | 16,100 |
+| the list, while 2 other requests compute | 17,900 | 13,800 | 14,300 |
+| the list, while 8 other requests compute | 12,300 | 2,300 | 4,100 |
+| most memory, serving pages | 334 MB | 723 MB | 780 MB |
+| most memory in the whole run, with 256 requests computing at once | 894 MB | 822 MB | 983 MB |
 
 Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes (here on CRuby 4.0), with
 Redis between them:
