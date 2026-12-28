@@ -257,13 +257,13 @@ defmodule RuBEAM.Native.Thread do
             {^ref, o} -> o
             {:DOWN, ^ref, _, _, _} -> {:ok, nil}
           after
-            timeout_ms || :infinity -> nil
+            RuBEAM.Native.Deadline.clip(timeout_ms || :infinity) -> nil
           end
 
         Process.demonitor(ref, [:flush])
         # (an answer that came after the timeout)
         got = got || receive(do: ({^ref, o} -> o), after: (0 -> nil))
-        if got, do: PD.put({:rubeam_thread_outcome, pid}, got)
+        if got, do: PD.put({:rubeam_thread_outcome, pid}, got), else: RuBEAM.Native.Deadline.check!()
         got
 
       o ->

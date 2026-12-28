@@ -393,7 +393,6 @@ fails	string/include	String#include? with String returns true if both strings ar
 fails	string/include	String#include? with String returns true if the RHS is empty
 fails	string/index	String#index with Regexp behaves the same as String#index(string) for escaped string regexps
 fails	string/index	String#index with Regexp raises an Encoding::CompatibilityError if the encodings are incompatible
-fails	string/index	String#index with Regexp returns nil if the Regexp matches the empty string and the offset is out of range
 fails	string/index	String#index with Regexp starts the search at offset + self.length if offset is negative
 design	string/index	String#index with String doesn't set $~
 fails	string/index	String#index with String raises an Encoding::CompatibilityError if the encodings are incompatible
@@ -487,13 +486,11 @@ fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen 
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance when self-replacing
 fails	string/replace	String#replace (:replace) replaces the content of self with other
 fails	string/replace	String#replace (:replace) returns self
-fails	string/rindex	String#rindex with Regexp raises a TypeError when given offset is nil
 fails	string/rindex	String#rindex with Regexp raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/rindex	String#rindex with Regexp supports \G which matches at the given start offset
 runner	string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
 fails	string/rindex	String#rindex with String behaves the same as String#rindex(?char) for one-character strings
 design	string/rindex	String#rindex with String doesn't set $~
-fails	string/rindex	String#rindex with String raises a TypeError when given offset is nil
 fails	string/rindex	String#rindex with String raises an Encoding::CompatibilityError if the encodings are incompatible
 runner	string/rindex	String#rindex with String tries to convert start_offset to an integer via to_int
 runner	string/rindex	String#rindex with object tries to convert obj to a string via to_str

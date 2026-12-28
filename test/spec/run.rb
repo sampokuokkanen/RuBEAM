@@ -138,7 +138,7 @@ names.map { |n| n.split("/").first }.uniq.each do |cls|
   dead = results.keys.to_h { |f| [f, now.key?([f, "*"])] }
   broken = mine.keys - was.keys
   fixed = (was.keys - mine.keys).reject { |k| was[k] == "chance" || (k[1] != "*" && dead[k[0]]) }
-  broken.each { |file, title| puts "BROKEN #{file}: #{title}#{" (#{results[file][1].lines.first&.strip})" if title == "*"}" }
+  broken.each { |file, title| puts "BROKEN #{file}: #{title}#{" (#{results[file][1].lines.first(4).map(&:strip).join(" ")[0, 600]})" if title == "*"}" }
   fixed.each { |file, title| puts "PASSES NOW #{file}: #{title}" }
   clean &&= broken.empty? && fixed.empty?
 end

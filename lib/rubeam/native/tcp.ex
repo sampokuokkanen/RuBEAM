@@ -14,6 +14,7 @@ defmodule RuBEAM.Native.Tcp do
   A connection Ruby drops without closing stays open until the program ends or
   is told to close it: nothing here notices what Ruby would collect.
   """
+  alias RuBEAM.Native.Deadline
   alias RuBEAM.RubyError
 
   @options [:binary, active: false, packet: :raw, exit_on_close: false, show_econnreset: true]
@@ -30,8 +31,10 @@ defmodule RuBEAM.Native.Tcp do
         Enum.reduce_while(targets, nil, fn {family, address}, _ ->
           local = if(local_host, do: [ip: local_address(local_host, family)], else: []) ++ if(local_port, do: [port: local_port], else: [])
 
-          case own(fn -> :gen_tcp.connect(address, port, [family | local] ++ @options, left(until)) end) do
-            {:sym, "timeout"} = e -> {:halt, e}
+          limit = left(until)
+
+          case own(fn -> :gen_tcp.connect(address, port, [family | local] ++ @options, limit) end) do
+            {:sym, "timeout"} = e -> (Deadline.check!(); {:halt, e})
             {:sym, _} = e -> {:cont, e}
             handle -> {:halt, handle}
           end
@@ -49,8 +52,11 @@ defmodule RuBEAM.Native.Tcp do
   end
 
   def accept({:tcp, _, _, socket} = h, timeout) do
-    case own(fn -> :gen_tcp.accept(socket, ms(timeout)) end) do
-      {:sym, "timeout"} -> nil
+    # (`own` runs it in another process, which has no deadlines)
+    limit = ms(timeout)
+
+    case own(fn -> :gen_tcp.accept(socket, limit) end) do
+      {:sym, "timeout"} -> (Deadline.check!(); nil)
       {:sym, _} = e -> if closed(h), do: closed!(), else: e
       handle -> handle
     end
@@ -64,7 +70,7 @@ defmodule RuBEAM.Native.Tcp do
         case receive_more(h, ms(timeout)) do
           {:ok, data} -> split(h, data, max)
           :eof -> nil
-          :timeout -> {:sym, "wait_readable"}
+          :timeout -> (Deadline.check!(); {:sym, "wait_readable"})
         end
 
       data ->
@@ -107,7 +113,7 @@ defmodule RuBEAM.Native.Tcp do
       case receive_more(h, ms(timeout)) do
         {:ok, data} -> keep(h, data)
         :eof -> true
-        :timeout -> false
+        :timeout -> (Deadline.check!(); false)
       end
   end
 
@@ -235,6 +241,7 @@ defmodule RuBEAM.Native.Tcp do
     with :timeout <- receive_more(h, ms(timeout)) do
       # (what came stays to be read)
       keep(h, data)
+      Deadline.check!()
       RubyError.raise!("IO::TimeoutError", "Blocking operation timed out!")
     end
   end
@@ -250,12 +257,12 @@ defmodule RuBEAM.Native.Tcp do
 
   defp closed!, do: RubyError.raise!("IOError", "closed stream")
 
-  defp ms(nil), do: :infinity
-  defp ms(seconds), do: max(round(seconds * 1000), 0)
+  defp ms(nil), do: Deadline.clip(:infinity)
+  defp ms(seconds), do: Deadline.clip(max(round(seconds * 1000), 0))
 
   defp deadline(nil), do: nil
   defp deadline(seconds), do: System.monotonic_time(:millisecond) + ms(seconds)
 
-  defp left(nil), do: :infinity
-  defp left(until), do: max(until - System.monotonic_time(:millisecond), 0)
+  defp left(nil), do: Deadline.clip(:infinity)
+  defp left(until), do: Deadline.clip(max(until - System.monotonic_time(:millisecond), 0))
 end

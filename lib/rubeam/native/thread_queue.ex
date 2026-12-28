@@ -7,6 +7,7 @@ defmodule RuBEAM.Native.ThreadQueue do
   minute after the last process that used it (its maker counts): long enough for
   a thread it was given to to have used it.
   """
+  alias RuBEAM.Native.Deadline
   alias RuBEAM.RubyError
   @linger 60_000
 
@@ -57,6 +58,7 @@ defmodule RuBEAM.Native.ThreadQueue do
       end
 
     Process.demonitor(ref, [:flush])
+    if answer == :full and not non_block?, do: Deadline.check!()
     answer
   end
 
@@ -65,7 +67,7 @@ defmodule RuBEAM.Native.ThreadQueue do
       {^ref, answer} -> answer
       {:DOWN, ^ref, _, _, _} -> gone!()
     after
-      if(timeout, do: Kernel.max(round(timeout * 1000), 0), else: :infinity) ->
+      Deadline.clip(if(timeout, do: Kernel.max(round(timeout * 1000), 0), else: :infinity)) ->
         # (it may have been answered just now: that came before this does)
         send(q, {:cancel, self(), ref})
 

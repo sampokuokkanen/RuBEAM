@@ -36,7 +36,7 @@ defmodule RuBEAM.Native.StrScan do
     rest = binary_part(str, pos, byte_size(str) - pos)
     opts = if anchored, do: [:anchored, {:capture, :all, :index}], else: [{:capture, :all, :index}]
 
-    case :re.run(rest, Re.compile(re), opts) do
+    case Re.run(rest, re, opts) do
       {:match, [{s, l} | _] = idxs} ->
         groups = Enum.map(idxs, fn {-1, 0} -> nil; {gs, gl} -> [pos + gs, gl] end)
         [pos, pos + s + l, groups]
@@ -57,16 +57,12 @@ defmodule RuBEAM.Native.StrScan do
   def getch(str, pos) when pos >= byte_size(str), do: nil
 
   def getch(str, pos) do
-    rest = binary_part(str, pos, byte_size(str) - pos)
-
-    case String.next_grapheme(rest) do
-      {g, _} -> [g, byte_size(g)]
-      nil -> nil
-    end
+    c = RuBEAM.Str.first(binary_part(str, pos, byte_size(str) - pos))
+    [c, byte_size(c)]
   end
 
   @doc "characters before byte `pos` (`charpos`)"
-  def charpos(str, pos), do: String.length(binary_part(str, 0, pos))
+  def charpos(str, pos), do: RuBEAM.Str.length(binary_part(str, 0, pos))
 
   def bol?(_str, 0), do: true
   def bol?(str, pos), do: :binary.at(str, pos - 1) == ?\n

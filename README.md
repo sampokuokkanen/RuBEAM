@@ -142,7 +142,7 @@ differently, the file is patched in `shims/patches/`, each patch with a comment 
 | Part | Works | Not yet |
 |---|---|---|
 | Active Record | SQLite: queries, associations, preloading, transactions, callbacks, query cache | other databases |
-| Action Pack | routes (compiled to pattern matching), controllers, sessions, cookies, flash | `ActionController::Live` |
+| Action Pack | routes (compiled to pattern matching), controllers, sessions, cookies, flash | sending a body piece by piece (`ActionController::Live` sends it at the end) |
 | Action View | ERB compiled with the program: layouts, partials, helpers | |
 | Active Job | the async (default), inline and test adapters, callbacks, `discard_on`, `rescue_from` | |
 | Active Storage | disk service, attachments | variants, previews |
@@ -203,7 +203,7 @@ other requests compute" row above. Like Falcon, it can keep many requests waitin
 
 The rest of what Campfire needs from Active Job, Active Storage, Action Text and Action Cable. From
 [Not yet](docs/limits.md): `case/in` pattern matching, `def` inside a block, Enumerators with `next`,
-Fibers and `Timeout.timeout`.
+and Fibers.
 
 ## Contributing
 
