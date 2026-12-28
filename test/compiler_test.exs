@@ -1278,6 +1278,29 @@ defmodule CompilerTest do
     assert out == "20\nnil\nfalse\n[5, 1]\n"
   end
 
+  test "redefining a compiled class method at run time raises, on its class and on one that inherits it; a new name is fine" do
+    {out, _} =
+      run_source("""
+      class A
+        def self.x = 1
+        def self.via = x
+      end
+      class B < A; end
+      module M; def m = 1; end
+      class C; extend M; end
+      def redefine(k, name)
+        k.define_singleton_method(name) { 2 }
+        "defined"
+      rescue NotImplementedError => e
+        e.message[0, 26]
+      end
+      puts redefine(A, :x), redefine(B, :x), redefine(C, :m), redefine(B, :fresh)
+      p B.fresh, B.via
+      """)
+
+    assert out == "A.x is defined at run time\nB.x is defined at run time\nC.m is defined at run time\ndefined\n2\n1\n"
+  end
+
   test "respond_to? on core values: core tables, the program's reopenings, private methods, a method defined at run time" do
     {out, _} =
       run_source("""

@@ -169,10 +169,10 @@ defmodule RuBEAM.Compiler do
     # kept for methods compiled while the program boots (RuBEAM.Eval: a
     # class_eval/module_eval of source text)
     :persistent_term.put({:rubeam_ctx, main}, ctx)
-    # each class's module and own methods, which every method defined at run
+    # each class's module, own methods and superclass, which every method defined at run
     # time is checked against (Runtime.check_override!): apart from the context,
     # as a cached program's boot needs these and mostly not that
-    :persistent_term.put({:rubeam_own_methods, main}, Map.new(classes, fn {c, i} -> {c, {i.mod, Map.new(i.methods, fn {m, _} -> {m, true} end)}} end))
+    :persistent_term.put({:rubeam_own_methods, main}, Map.new(classes, fn {c, i} -> {c, {i.mod, Map.new(i.methods, fn {m, _} -> {m, true} end), i.sup}} end))
 
     # memoizing readers (`def errors = @errors ||= Errors.new(self)`), for
     # writing a mutation back through `record.errors.add(...)`

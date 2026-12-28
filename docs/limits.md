@@ -23,6 +23,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `instance_variables` gives the names in no particular order, not the one they were set in.
 - An `attr_writer` can't be redefined at run time: after `Point.define_method(:x=) { … }`, `point.x = 1` still does what
   the `attr_writer` did, without an error.
+- A class method that is compiled can't be redefined at run time, by `define_singleton_method` or
+  `redefine_singleton_method`, on its own class or on one that inherits it: compiled code calls it directly. It raises
+  `NotImplementedError`; new names are fine. Write `def self.name` in the class's source.
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
   (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - Two programs rotating the same log file at the same moment aren't kept apart (CRuby uses `flock`).

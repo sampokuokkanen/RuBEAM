@@ -735,9 +735,37 @@ defmodule RuBEAM.Runtime do
   # method made at run time can't replace one the class inherits compiled (its
   # own are replaced: dispatch looks them up first). Ignoring it would run
   # the inherited one silently.
+  # A class method is called directly by every compiled caller, the class's own
+  # as well as an inherited one: none can be replaced.
   defp check_override!(main, c, name) do
-    case :persistent_term.get({:rubeam_own_methods, main}, nil) do
-      %{^c => {m, own}} when m != nil and not is_map_key(own, name) ->
+    own = :persistent_term.get({:rubeam_own_methods, main}, nil)
+
+    if String.ends_with?(c, ".singleton"),
+      do: check_singleton!(own, String.replace_suffix(c, ".singleton", ""), name),
+      else: check_instance!(own, c, name)
+  end
+
+  defp check_singleton!(own, c, name) do
+    if compiled_singleton?(own, c, String.to_atom("rs_" <> name)) do
+      RubyError.raise!("NotImplementedError",
+        "#{c}.#{name} is defined at run time over the compiled one, which compiled code would still call: " <>
+          "define it in the class's source (`def self.#{name}`, or a patch in shims/patches)")
+    end
+
+    :ok
+  end
+
+  # (a class's module has its own and what it extends, not what it inherits)
+  defp compiled_singleton?(own, c, rs) do
+    case own do
+      %{^c => {m, _, sup}} -> (m != nil and exported?(m, rs)) or compiled_singleton?(own, sup, rs)
+      _ -> false
+    end
+  end
+
+  defp check_instance!(own_methods, c, name) do
+    case own_methods do
+      %{^c => {m, own, _}} when m != nil and not is_map_key(own, name) ->
         if exported?(m, String.to_atom("rb_" <> name)),
           do: RubyError.raise!("NotImplementedError",
                 "#{c}##{name} is defined at run time over the compiled one #{c} inherits, which its objects would still call: " <>
