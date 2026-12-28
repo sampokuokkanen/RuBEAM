@@ -436,6 +436,43 @@ hasn't been looked into; they share one SQLite file.
 
 ## Queries and records
 
+**What a query after a request's first costs.** `/posts` makes one query, so it never showed: each further one took
+62-88 µs where CRuby takes 12-20. A page with ten (`/queries` of `bench/rails/servers_app.rb`), six alternated rounds,
+Apple M1 Max, 2026-12-28, load average 7-9:
+
+| | Before | After |
+|---|---:|---:|
+| ten queries, 32 connections, requests/s | 4,359 | 8,611 |
+| the same, CPU a request, µs: mean (range) | 1,764 (1,740-1,787) | 1,000 (988-1,008) |
+| the same, 1 connection, CPU, µs | 1,038 (971-1,105) | 789 (778-805) |
+| `/posts`, 32 connections, CPU, µs | 454 (448-466) | 444 (442-447) |
+
+- **The connection stays between queries.** Rails gives its connection back after each query, for other threads
+  to use in between. In CRuby that's 2 µs; here the connection's state moved to the pool and back, 14 µs, and under
+  load every query of every request went through the pool. Now a process that lives for one unit of work (a
+  request, a `Thread`) keeps what Rails gave back until its next query or its end (`RuBEAM.Native.Pool.keep/3`; a
+  request gives it back once its response is sent). To Rails it was given back: `active_connection?` is nil and the adapter is
+  expired. It's kept only while at most half of the pool is out, so others always have the rest, and only
+  in a pool of RuBEAM's own size: an app that sets `max_connections` or `pool` (as the `database.yml` Rails
+  generates does) has all of them for others, and doesn't gain this.
+- **SQL given as text keeps its prepared statement** (`Native.SQLite.query`, the last 64 texts a connection):
+  `select_all` 64 → 30 µs, `find_by_sql` 72 → 39 (CRuby: 15 and 17). Preparing it, reading its columns and closing it
+  took longer than running it. SQLite prepares a kept statement again when the schema changes, and the column names are
+  asked for after each run. A prepared statement no longer reads its columns' types again each time: `find` 45 → 40 (19).
+- **A hash written out with distinct keys is built as it is** (`{ sql: sql, name: name, … }`), not key by key:
+  3 keys 146 → 4 ns, 11 keys 1,408 → 42.
+
+With ten queries a page Puma and Falcon still answer more, medians of three rounds, load average 7-9:
+
+| `/queries`, requests/s | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| 1 connection | 1,245 | 2,465 | 2,340 |
+| 32 connections | 8,465 | 12,953 | 13,757 |
+| 256 connections | 6,728 | 12,724 | 14,811 |
+
+What's left of a `find`'s 40 µs is spread: running the statement 3-4, the rest of `select_all` 12, `scope_attributes?`
+and the like 3, the record 5, and two `with_connection`s, two events and the statement cache's calls.
+
 - **SQLite rows a chunk at a time.** Each exqlite call runs on a dirty scheduler (about 1.6 µs to
   switch), and stepping row by row cost more than the rows. A query of 10 rows: 160 → 68 µs.
 

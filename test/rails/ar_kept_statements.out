@@ -1,0 +1,63 @@
+== the table changes between two runs of the same SQL
+[["id", "name"], [[1, "a"], [2, "b"], [3, "c"]]]
+[["id", "name"], [[1, "a"], [2, "b"], [3, "c"]]]
+[["id", "name", "size"], [[1, "a", 7], [2, "b", 7], [3, "c", 7]]]
+[["id", "name", "size"], [[1, "a", 7], [2, "b", 7], [3, "c", 7]]]
+[["id", "name", "weight"], [[1, "a", 7], [2, "b", 7], [3, "c", 7]]]
+[["id", "name", "weight"], [[1, "a", 7], [2, "b", 7], [3, "c", 7]]]
+[["id", "name"], [[1, "a"], [2, "b"], [3, "c"]]]
+[["x"], []]
+[["x"], []]
+no such table: gone
+no such table: gone
+[["y", "z"], [[1, 2]]]
+[["y", "z"], [[1, 2]]]
+== more texts than are kept, and the first ones again
+20100
+[["n"], [[1]]]
+[["n"], [[200]]]
+[["id", "name"], [[1, "a"], [2, "b"], [3, "c"]]]
+[["n"], [[1]]]
+[["n"], [[1]]]
+== errors leave it usable
+no such column: nope
+no such column: nope
+syntax error
+syntax error
+[["n"], [[3]]]
+integer overflow
+integer overflow
+[["id", "name"], [[1, "a"], [2, "b"], [3, "c"]]]
+== the same SQL while its rows are gone through
+[4, 5, 6]
+["ca", "cb", "cc"]
+== rows written in between
+4
+4
+["d"]
+3
+3
+4
+3
+== threads
+[[3, "a", 3, [[0]]], [3, "a", 3, [[1]]], [3, "a", 3, [[2]]], [3, "a", 3, [[3]]]]
+true
+1
+false
+true
+3
+[3, 4, "f"]
+"oops"
+Thread
+4
+4
+4
+4
+4
+== hundreds that queried once and wait for something else
+[4]
+true
+== a pool of the app's own size has all its connections for others
+[4, 4]
+true
+[:idle, :idle]

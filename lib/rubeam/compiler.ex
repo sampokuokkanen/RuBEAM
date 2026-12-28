@@ -3600,7 +3600,7 @@ defmodule RuBEAM.Compiler do
 
   defp node(t, n, ctx) when t in ["hash_node", "keyword_hash_node"] do
     {q, ctx} = c_pairs(n["elements"], ctx)
-    {quote(do: RT.hash(unquote(q))), ctx}
+    {if(distinct_keys?(q), do: {:hash, q}, else: quote(do: RT.hash(unquote(q)))), ctx}
   end
 
   defp node("range_node", n, ctx) do
@@ -5060,13 +5060,22 @@ defmodule RuBEAM.Compiler do
       %{"type" => "assoc_node", "key" => k, "value" => val}, {acc, ctx} ->
         {kq, ctx} = c(k, ctx)
         {vq, ctx} = c(val, ctx)
-        {quote(do: unquote(acc) ++ [{unquote(kq), unquote(vq)}]), ctx}
+        {if(is_list(acc), do: acc ++ [{kq, vq}], else: quote(do: unquote(acc) ++ [{unquote(kq), unquote(vq)}])), ctx}
 
       %{"type" => "assoc_splat_node", "value" => val}, {acc, ctx} ->
         {q, ctx} = c(val, ctx)
         {quote(do: RT.hash_merge(unquote(acc), unquote(q))), ctx}
     end)
   end
+
+  # A hash whose keys are written out and differ (`{ sql: sql, name: name }`) is its
+  # pairs as they are: put in one by one, each key was looked for among those before it.
+  defp distinct_keys?(pairs) when is_list(pairs) do
+    keys = Enum.map(pairs, &elem(&1, 0))
+    Enum.all?(keys, &(is_binary(&1) or is_integer(&1) or match?({:sym, s} when is_binary(s), &1))) and keys == Enum.uniq(keys)
+  end
+
+  defp distinct_keys?(_), do: false
 
   # --- if / case ------------------------------------------------------------
   defp c_if(pred, then_n, else_n, ctx, mode) do

@@ -6,6 +6,7 @@
 # RuBEAM, which are Rails' default and RuBEAM's (POOL=n sets another).
 # For each server:
 #   /posts, /posts/3   with 1, 32 and 256 connections
+#   /queries           ten queries and little else, 1, 32 and 256 connections
 #   /posts, first      the first load of 256 connections, after a warmup with 32
 #                      (the others are warmed up with as many as they measure)
 #   /compute           a fixed amount of Ruby work, 1, 32 and 256 connections
@@ -62,6 +63,7 @@ for s in $@; do
   for u in posts posts/3; do wrk -t4 -c32 -d2s $U/$u >/dev/null; done   # warm up: YJIT compiles, connections open
   load "/posts, 256, first" /posts 256 cold
   for u in posts posts/3; do for c in 1 32 256; do load "/$u, $c conn." /$u $c; done; done
+  for c in 1 32 256; do load "/queries, $c conn." /queries $c; done
   for c in 1 32 256; do load "/compute, $c conn." /compute $c; done
   for c in 32 256; do load "/wait, $c conn." /wait $c; done
   for b in 2 8; do

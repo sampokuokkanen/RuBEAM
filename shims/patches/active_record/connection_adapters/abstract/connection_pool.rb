@@ -104,6 +104,9 @@ module ActiveRecord
         # each connection to :memory: is its own database: one, shared in turn
         # (ecto_sqlite3 does the same)
         @max_connections = @db_config.database.to_s == ":memory:" ? 1 : configured_connections
+        # how many may be out for a process to keep the one it gave back until its
+        # next query (RuBEAM.Native.Pool): none of a pool the app sized
+        @keep_within = @max_connections == 1 || size_set? ? 0 : @max_connections / 2
       end
 
       # Rails' default of 5 is for a process that runs Ruby on one core. This one
@@ -111,9 +114,13 @@ module ActiveRecord
       # connection is a file handle, opened when it's first needed; waiting for
       # one costs a request a fifth more CPU.
       def configured_connections # :nodoc:
-        set = @db_config.configuration_hash
-        return @db_config.max_connections || 5 if set.key?(:max_connections) || set.key?(:pool)
+        return @db_config.max_connections || 5 if size_set?
         16 * __native__(:Server, :schedulers)
+      end
+
+      def size_set? # :nodoc:
+        set = @db_config.configuration_hash
+        set.key?(:max_connections) || set.key?(:pool)
       end
 
       def key = @pool_config.key
@@ -211,7 +218,7 @@ module ActiveRecord
       def checkin(conn)
         ConnectionPool.set_lease(key, nil)
         conn.expire
-        __native__(:Pool, :checkin, key, conn)
+        __native__(:Pool, :checkin, key, conn, @keep_within)
         nil
       end
 
