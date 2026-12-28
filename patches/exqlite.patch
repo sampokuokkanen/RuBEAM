@@ -1,6 +1,14 @@
 --- a/c_src/sqlite3_nif.c
 +++ b/c_src/sqlite3_nif.c
-@@ -89,6 +89,13 @@
+@@ -47,6 +47,7 @@
+ 
+ static ErlNifResourceType* connection_type       = NULL;
+ static ErlNifResourceType* statement_type        = NULL;
++static ErlNifResourceType* function_call_type    = NULL;
+ static sqlite3_mem_methods default_alloc_methods = {0};
+ 
+ ErlNifPid* log_hook_pid     = NULL;
+@@ -89,6 +90,13 @@
      int progress_handler_steps;
      ErlNifEnv* callback_env; // for enif_is_process_alive
      ErlNifPid caller_pid;
@@ -14,15 +22,26 @@
  } connection_t;
  
  struct statement
-@@ -96,6 +103,7 @@
+@@ -96,7 +104,18 @@
      connection_t* conn;
      sqlite3_stmt* statement;
      deferred_finalize_t* slot;
 +    int dirty_runs; // read_step: runs left to start on a dirty scheduler. Guarded by conn->mutex
  };
++
++// one call of an SQL function that an Erlang process runs (exqlite_call_function)
++typedef struct function_call
++{
++    ErlNifMutex* mutex;
++    ErlNifCond* cond;
++    int state; // 0: waiting, 1: answered, 2: the process ended. Guarded by mutex
++    ErlNifEnv* env;
++    ERL_NIF_TERM answer;
++} function_call_t;
  
  static void connection_drain_deferred(connection_t* conn);
-@@ -435,6 +443,12 @@
+ 
+@@ -435,6 +454,12 @@
  exqlite_busy_handler(void* arg, int count)
  {
      connection_t* conn = (connection_t*)arg;
@@ -35,7 +54,7 @@
      int cancelled;
      int timeout_ms;
      ErlNifEnv* callback_env;
-@@ -590,6 +604,8 @@
+@@ -590,6 +615,8 @@
      conn->cancelled              = 0;
      conn->busy_timeout_ms        = 2000; // default matches sqlite3_busy_timeout(db, 2000)
      conn->progress_handler_steps = 1000;
@@ -44,7 +63,7 @@
      conn->callback_env           = NULL;
  
      conn->finalize_mutex = enif_mutex_create("exqlite:finalize");
-@@ -842,6 +858,7 @@
+@@ -842,6 +869,7 @@
      }
      statement->statement = NULL;
      statement->conn      = NULL;
@@ -52,7 +71,7 @@
      statement->slot      = enif_alloc(sizeof(deferred_finalize_t));
      if (!statement->slot) {
          enif_release_resource(statement);
-@@ -1193,6 +1210,112 @@
+@@ -1193,6 +1221,112 @@
      connection_release_lock(conn);
  
      return enif_make_tuple2(env, am_rows, rows);
@@ -165,10 +184,12 @@
  }
  
  ///
-@@ -1330,6 +1453,45 @@
-     return make_ok_tuple(env, result);
- }
+@@ -1328,6 +1462,45 @@
+     enif_free(columns);
  
+     return make_ok_tuple(env, result);
++}
++
 +// ---------------------------------------------------------------------------
 +// The names `columns` gives, on a normal scheduler: SQLite has them in memory.
 +// (a connection in use, or anything wrong: `columns` waits, or says what)
@@ -206,12 +227,282 @@
 +    }
 +
 +    return make_ok_tuple(env, names);
+ }
+ 
+ ///
+@@ -1670,8 +1843,31 @@
+     if (conn) {
+         enif_release_resource(conn);
+     }
 +}
 +
- ///
- /// Get the last inserted row id.
- ///
-@@ -2366,7 +2528,9 @@
++static void
++function_call_destructor(ErlNifEnv* env, void* arg)
++{
++    function_call_t* call = (function_call_t*)arg;
++
++    if (call->env) enif_free_env(call->env);
++    if (call->cond) enif_cond_destroy(call->cond);
++    if (call->mutex) enif_mutex_destroy(call->mutex);
+ }
+ 
++static void
++function_call_down(ErlNifEnv* env, void* arg, ErlNifPid* pid, ErlNifMonitor* monitor)
++{
++    function_call_t* call = (function_call_t*)arg;
++
++    enif_mutex_lock(call->mutex);
++    if (call->state == 0) {
++        __atomic_store_n(&call->state, 2, __ATOMIC_RELEASE);
++        enif_cond_signal(call->cond);
++    }
++    enif_mutex_unlock(call->mutex);
++}
++
+ int
+ on_load(ErlNifEnv* env, void** priv, ERL_NIF_TERM info)
+ {
+@@ -1753,6 +1949,12 @@
+         return -1;
+     }
+ 
++    ErlNifResourceTypeInit function_call_init = {function_call_destructor, NULL, function_call_down};
++    function_call_type                        = enif_open_resource_type_x(env, "function_call_type", &function_call_init, ERL_NIF_RT_CREATE, NULL);
++    if (!function_call_type) {
++        return -1;
++    }
++
+     log_hook_mutex = enif_mutex_create("exqlite:log_hook");
+     if (!log_hook_mutex) {
+         return -1;
+@@ -1854,12 +2056,226 @@
+ 
+     if (!enif_send(NULL, &conn->update_hook_pid, msg_env, msg)) {
+         sqlite3_update_hook(conn->db, NULL, NULL);
++    }
++
++    enif_free_env(msg_env);
++}
++
++// ---------------------------------------------------------------------------
++// SQL functions run by an Erlang process: SQLite calls one in the middle of a
++// step, on the thread that steps, and needs the value before it goes on. The
++// arguments go to the process as {sqlite_function, Call, Id, Args}, and this
++// thread, a dirty one, waits for function_answer(Call, Answer), or for the
++// process to end. The process can't use this connection meanwhile: its lock is
++// held.
++//
++// read_step's first try is on a normal scheduler, which must not wait: there
++// the function fails, and the read starts over on a dirty one.
++// ---------------------------------------------------------------------------
++#define FUNCTION_SPIN_US 30
++
++typedef struct sql_function
++{
++    connection_t* conn;
++    ErlNifPid pid;
++    int id;
++} sql_function_t;
++
++static ERL_NIF_TERM
++make_function_argument(ErlNifEnv* env, sqlite3_value* value)
++{
++    ErlNifSInt64 i;
++    double d;
++    ERL_NIF_TERM term;
++    const void* bytes;
++    int size;
++
++    switch (sqlite3_value_type(value)) {
++        case SQLITE_INTEGER:
++            i = sqlite3_value_int64(value);
++            return enif_make_int64(env, i);
++        case SQLITE_FLOAT:
++            d = sqlite3_value_double(value);
++            return enif_make_double(env, d);
++        case SQLITE_NULL:
++            return am_nil;
++        case SQLITE_BLOB:
++            bytes = sqlite3_value_blob(value);
++            size  = sqlite3_value_bytes(value);
++            return make_binary(env, bytes, size);
++        default:
++            bytes = sqlite3_value_text(value);
++            size  = sqlite3_value_bytes(value);
++            return make_binary(env, bytes, size);
+     }
++}
+ 
++// Answer: {ok, integer | float | nil | binary | {blob, binary}} | {error, binary}
++static void
++set_function_result(sqlite3_context* context, ErlNifEnv* env, ERL_NIF_TERM answer)
++{
++    const ERL_NIF_TERM* parts;
++    const ERL_NIF_TERM* blob;
++    int arity;
++    ErlNifSInt64 i;
++    double d;
++    ErlNifBinary bin;
++
++    if (enif_get_tuple(env, answer, &arity, &parts) && arity == 2) {
++        if (enif_is_identical(parts[0], am_ok)) {
++            if (enif_is_identical(parts[1], am_nil)) {
++                sqlite3_result_null(context);
++                return;
++            }
++            if (enif_get_int64(env, parts[1], &i)) {
++                sqlite3_result_int64(context, i);
++                return;
++            }
++            if (enif_get_double(env, parts[1], &d)) {
++                sqlite3_result_double(context, d);
++                return;
++            }
++            if (enif_inspect_binary(env, parts[1], &bin)) {
++                sqlite3_result_text64(context, (char*)bin.data, bin.size, SQLITE_TRANSIENT, SQLITE_UTF8);
++                return;
++            }
++            if (enif_get_tuple(env, parts[1], &arity, &blob) && arity == 2 && enif_inspect_binary(env, blob[1], &bin)) {
++                sqlite3_result_blob64(context, bin.data, bin.size, SQLITE_TRANSIENT);
++                return;
++            }
++        } else if (enif_inspect_binary(env, parts[1], &bin)) {
++            sqlite3_result_error(context, (char*)bin.data, (int)bin.size);
++            return;
++        }
++    }
++
++    sqlite3_result_error(context, "a function's process gave no usable answer", -1);
++}
++
++static void
++exqlite_call_function(sqlite3_context* context, int argc, sqlite3_value** argv)
++{
++    sql_function_t* function = (sql_function_t*)sqlite3_user_data(context);
++    connection_t* conn       = function->conn;
++
++    if (conn->short_read) {
++        conn->read_stopped = 1;
++        sqlite3_result_error(context, "run again on a dirty scheduler", -1);
++        return;
++    }
++
++    function_call_t* call = enif_alloc_resource(function_call_type, sizeof(function_call_t));
++    if (!call) {
++        sqlite3_result_error_nomem(context);
++        return;
++    }
++    call->state = 0;
++    call->env   = NULL;
++    call->mutex = enif_mutex_create("exqlite:function");
++    call->cond  = enif_cond_create("exqlite:function");
++
++    ErlNifEnv* msg_env = enif_alloc_env();
++    ERL_NIF_TERM args  = enif_make_list(msg_env, 0);
++    ErlNifMonitor monitor;
++    int sent = 0;
++
++    for (int i = argc - 1; i >= 0; i--) {
++        args = enif_make_list_cell(msg_env, make_function_argument(msg_env, argv[i]), args);
++    }
++
++    ERL_NIF_TERM msg = enif_make_tuple4(
++      msg_env, enif_make_atom(msg_env, "sqlite_function"), enif_make_resource(msg_env, call), enif_make_int(msg_env, function->id), args);
++
++    if (call->mutex && call->cond && enif_monitor_process(conn->callback_env, call, &function->pid, &monitor) == 0) {
++        sent = enif_send(conn->callback_env, &function->pid, msg_env, msg);
++
++        // (most answers come sooner than this thread would fall asleep and wake)
++        ErlNifTime until = enif_monotonic_time(ERL_NIF_USEC) + FUNCTION_SPIN_US;
++        while (sent && __atomic_load_n(&call->state, __ATOMIC_ACQUIRE) == 0 && enif_monotonic_time(ERL_NIF_USEC) < until) {
++        }
++
++        enif_mutex_lock(call->mutex);
++        while (sent && call->state == 0) {
++            enif_cond_wait(call->cond, call->mutex);
++        }
++        enif_mutex_unlock(call->mutex);
++        enif_demonitor_process(conn->callback_env, call, &monitor);
++    }
++
++    if (sent && call->state == 1) {
++        set_function_result(context, call->env, call->answer);
++    } else {
++        sqlite3_result_error(context, "the process that runs this function has ended", -1);
++    }
++
+     enif_free_env(msg_env);
++    enif_release_resource(call);
++}
++
++ERL_NIF_TERM
++exqlite_function_answer(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
++{
++    function_call_t* call = NULL;
++
++    if (argc != 2 || !enif_get_resource(env, argv[0], function_call_type, (void**)&call)) {
++        return enif_make_badarg(env);
++    }
++
++    enif_mutex_lock(call->mutex);
++    if (call->state == 0) {
++        call->env    = enif_alloc_env();
++        call->answer = enif_make_copy(call->env, argv[1]);
++        __atomic_store_n(&call->state, 1, __ATOMIC_RELEASE);
++        enif_cond_signal(call->cond);
++    }
++    enif_mutex_unlock(call->mutex);
++
++    return am_ok;
+ }
+ 
++///
++/// define_function(Conn, Name, Arity, Flags, Pid, Id): Pid gets the calls
++///
+ ERL_NIF_TERM
++exqlite_define_function(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
++{
++    connection_t* conn = NULL;
++    ErlNifBinary name;
++    int arity, flags, id;
++    ErlNifPid pid;
++    ERL_NIF_TERM eos = enif_make_int(env, 0);
++
++    if (argc != 6 || !enif_get_resource(env, argv[0], connection_type, (void**)&conn) ||
++        !enif_inspect_iolist_as_binary(env, enif_make_list2(env, argv[1], eos), &name) ||
++        !enif_get_int(env, argv[2], &arity) || !enif_get_int(env, argv[3], &flags) ||
++        !enif_get_local_pid(env, argv[4], &pid) || !enif_get_int(env, argv[5], &id)) {
++        return enif_make_badarg(env);
++    }
++
++    sql_function_t* function = enif_alloc(sizeof(sql_function_t));
++    if (!function) {
++        return make_error_tuple(env, am_out_of_memory);
++    }
++    function->conn = conn;
++    function->pid  = pid;
++    function->id   = id;
++
++    connection_acquire_lock(conn);
++    if (conn->db == NULL) {
++        connection_release_lock(conn);
++        enif_free(function);
++        return make_error_tuple(env, am_connection_closed);
++    }
++
++    // (it frees function too, when it fails)
++    int rc = sqlite3_create_function_v2(conn->db, (char*)name.data, arity, flags, function, exqlite_call_function, NULL, NULL, enif_free);
++    ERL_NIF_TERM result = rc == SQLITE_OK ? am_ok : make_sqlite3_error_tuple(env, rc, conn->db);
++    connection_release_lock(conn);
++
++    return result;
++}
++
++ERL_NIF_TERM
+ exqlite_set_update_hook(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+ {
+     assert(env);
+@@ -2366,7 +2782,9 @@
    {"bind_null", 2, exqlite_bind_null, 0},
    {"step", 2, exqlite_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
    {"multi_step", 3, exqlite_multi_step, ERL_NIF_DIRTY_JOB_IO_BOUND},
@@ -221,9 +512,37 @@
    {"last_insert_rowid", 1, exqlite_last_insert_rowid, ERL_NIF_DIRTY_JOB_IO_BOUND},
    {"transaction_status", 1, exqlite_transaction_status, ERL_NIF_DIRTY_JOB_IO_BOUND},
    {"serialize", 2, exqlite_serialize, ERL_NIF_DIRTY_JOB_IO_BOUND},
+@@ -2377,6 +2795,8 @@
+   {"set_authorizer", 2, exqlite_set_authorizer, ERL_NIF_DIRTY_JOB_IO_BOUND},
+   {"set_log_hook", 1, exqlite_set_log_hook, ERL_NIF_DIRTY_JOB_IO_BOUND},
+   {"interrupt", 1, exqlite_interrupt, ERL_NIF_DIRTY_JOB_IO_BOUND},
++  {"define_function", 6, exqlite_define_function, ERL_NIF_DIRTY_JOB_IO_BOUND},
++  {"function_answer", 2, exqlite_function_answer, 0},
+   {"set_busy_timeout", 2, exqlite_set_busy_timeout, 0},
+   {"set_progress_handler_steps", 2, exqlite_set_progress_handler_steps, 0},
+   {"cancel", 1, exqlite_cancel, 0},
 --- a/lib/exqlite/sqlite3_nif.ex
 +++ b/lib/exqlite/sqlite3_nif.ex
-@@ -65,9 +65,18 @@
+@@ -40,6 +40,18 @@
+   @spec interrupt(db()) :: :ok | {:error, reason()}
+   def interrupt(_conn), do: :erlang.nif_error(:not_loaded)
+ 
++  @doc """
++  An SQL function (`arity` -1: any number of arguments) that `pid` runs: for each call it's
++  sent `{:sqlite_function, call, id, args}`, and gives `function_answer(call, {:ok, value})`,
++  `{:ok, {:blob, bytes}}` or `{:error, message}`. The statement waits for that, and so does its
++  connection, which `pid` can't use meanwhile.
++  """
++  @spec define_function(db(), String.t(), integer(), integer(), pid(), integer()) :: :ok | {:error, reason()}
++  def define_function(_conn, _name, _arity, _flags, _pid, _id), do: :erlang.nif_error(:not_loaded)
++
++  @spec function_answer(reference(), {:ok, term()} | {:error, String.t()}) :: :ok
++  def function_answer(_call, _answer), do: :erlang.nif_error(:not_loaded)
++
+   @spec set_busy_timeout(db(), integer()) :: :ok | {:error, reason()}
+   def set_busy_timeout(_conn, _timeout_ms), do: :erlang.nif_error(:not_loaded)
+ 
+@@ -65,9 +77,18 @@
            :busy | {:rows, [row()]} | {:done, [row()]} | {:error, reason()}
    def multi_step(_conn, _statement, _chunk_size), do: :erlang.nif_error(:not_loaded)
  

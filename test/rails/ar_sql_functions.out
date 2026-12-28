@@ -1,0 +1,22 @@
+["Åsa", "ÅKE"]
+["Straße"]
+[nil, "Bob", "Straße", "ÅKE", "Åsa"]
+[{"plus(1, 2)" => 3, "plus(1.5, 2)" => 3.5, "plus('a', 'b')" => "ab", "count_args()" => 0, "count_args(1, NULL, 'x')" => 3}]
+[{"kind(1)" => "Integer", "kind(1.5)" => "Float", "kind('a')" => "String", "kind(NULL)" => "NilClass", "kind(x'ff00')" => "String"}]
+[{"same(9223372036854775807)" => 9.223372036854776e+18, "same(-1.25)" => -1.25, "same('é')" => "é", "same(NULL)" => nil, "length(same(x'ff00'))" => 2, "typeof(same(x'ff00'))" => "blob"}]
+ArgumentError: no 3
+ActiveRecord::StatementInvalid: ArgumentError: no 20
+SQLite3::SQLException: wrong number of arguments to function plus()
+RuntimeError: can't return Array
+[{"big(1)" => 1.1805916207174113e+21}]
+SQLite3::SQLException: no such function: no_such
+5
+[{"plus(2, 2)" => 4}]
+["Åsa", "ÅKE", "Straße", "bob!?", nil]
+["ZOË"]
+101
+[{"plus(3, 4)" => 12}]
+[{"sum(plus(i, 2))" => 9003000}]
+SQLite3::SQLException: no such function: casefold
+[[42]]
+[[1, 2], [2, 3], [3, 4], [4, 5]]

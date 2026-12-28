@@ -88,13 +88,11 @@ module SQLite3
       raise NotImplementedError, "SQLite3::Database#trace"
     end
 
-    # SQLite can't call Ruby here. An application defines its functions as each
-    # connection opens, and most queries use none, so it's one that does that
-    # raises (RuBEAM.Native.SQLite.raise_error)
-    def define_function(name, &) = define_function_with_flags(name, 0, &)
+    def define_function(name, &) = define_function_with_flags(name, Constants::TextRep::UTF8, &)
 
-    def define_function_with_flags(name, _flags, &)
-      __native__(:SQLite, :function_defined, name.to_s)
+    # (its block runs in a process of its own: RuBEAM.Native.SQLite.define_function)
+    def define_function_with_flags(name, flags, &block)
+      __native__(:SQLite, :define_function, live_handle, name.to_s, block.arity, flags, block)
       self
     end
 

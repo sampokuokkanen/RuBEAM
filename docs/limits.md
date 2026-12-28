@@ -127,8 +127,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the
   lock: Erlang has no `flock`.
 - SQLite is the only database: there's nothing in place of the C extensions `pg` and `mysql2`.
-- SQLite can't call Ruby: `define_function` on a connection is accepted, and a query that uses the function
-  raises, saying so.
+- SQLite calls functions written in Ruby (`define_function`, `define_function_with_flags`, `create_function`), about 5 µs a call
+  against CRuby's 0.6. The block runs in a process of its own, as a thread's does: it has copies of the variables it uses.
+  A query on the same connection from inside it raises, and a connection nobody closes keeps that process.
+  Aggregates in Ruby (`create_aggregate`) and collations raise.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby
   gives the file, line and method (`test/fixtures/exception_full_message.rb`).
