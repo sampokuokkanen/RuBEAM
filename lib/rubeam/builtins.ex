@@ -318,7 +318,7 @@ defmodule RuBEAM.Builtins do
     do: err("NotImplementedError", "#{r} #{inspect(List.first(args))} at run time isn't supported: every file is loaded when the program is compiled; require it at the top of a file")
 
   defp k(r, _, _, _)
-       when r in ["eval", "instance_eval", "class_eval", "define_method", "instance_variable_set", "binding"],
+       when r in ["instance_eval", "class_eval", "define_method", "instance_variable_set"],
        do: err("NotImplementedError", "#{r}: runtime metaprogramming isn't supported (classes are closed)")
 
   defp k(_, _, _, _), do: :none
@@ -4053,14 +4053,14 @@ defmodule RuBEAM.Builtins do
 
   defp generic(%Obj{} = r, n__m, n, args, blk, env) when n__m != :method_missing do
     case I.user_method(r, "method_missing", env.program, false) do
-      nil -> err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
+      nil -> err("NoMethodError", Values.no_method(r, n))
       mm -> I.invoke_value(mm, r, [{:sym, n} | args], nil, blk, env)
     end
   end
 
   # `super` from a class's own method_missing: the method that was missing
   defp generic(r, :method_missing, _, [{:sym, n} | _], _, _),
-    do: err("NoMethodError", "undefined method '#{n}' for #{Values.describe(r)}")
+    do: err("NoMethodError", Values.no_method(r, n))
 
   defp generic(r, _n__m, n, args, blk, env),
     do: RuBEAM.CoreArgs.unmatched(r, n, args, env, &call(r, n, &1, blk, env))

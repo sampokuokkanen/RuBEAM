@@ -1247,7 +1247,7 @@ defmodule RuBEAM.Runtime do
   def kernel(env, name, args, kw, blk) do
     case Builtins.kernel(name, args, kw, blk, env) do
       {:ok, v} -> v
-      :none -> RubyError.raise!("NoMethodError", "undefined method '#{name}' for main:Object")
+      :none -> RubyError.raise!("NoMethodError", RuBEAM.Values.no_method(%Obj{class: "Object", ivars: %{}}, name))
     end
   end
 

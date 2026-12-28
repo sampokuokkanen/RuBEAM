@@ -611,6 +611,17 @@ defmodule RuBEAM.Values do
   def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main:Object"
   def describe(v), do: "an instance of #{shown_class(class_of(v))}"
 
+  @doc "The message for a method r doesn't have, saying what to write instead for the ones RuBEAM can't have"
+  def no_method(r, name), do: "undefined method '#{name}' for #{describe(r)}#{instead(to_string(name))}"
+
+  defp instead("eval"),
+    do: ": RuBEAM has no eval, as local variables can't be reached by name at run time. Use instance_eval(source), which doesn't see them, or send(name) to call a method"
+
+  defp instead("binding"),
+    do: ": RuBEAM has no binding, as local variables can't be reached by name at run time. Pass the values in a Hash instead (for ERB: result_with_hash)"
+
+  defp instead(_), do: ""
+
   @doc "The values of `a, *b, c = v` with those for targets after the splat moved before its own."
   def mlhs_order(v, nlefts, nafter) do
     l = if is_list(v), do: v, else: [v]
