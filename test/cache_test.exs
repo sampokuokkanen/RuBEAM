@@ -431,6 +431,22 @@ defmodule RuBEAM.CacheTest do
     assert again == out <> "2\n"
   end
 
+  # (another program's cleanup, a full disk: the write fails in a task of its own)
+  test "a program whose directory disappears as it's written runs all the same", %{dir: dir} do
+    File.write!(Path.join(dir, "main.rb"), Enum.map_join(1..60, "\n", &"class K#{&1}; def x = #{&1}; end") <> "\nputs K60.new.x")
+    deleter = spawn(fn -> delete_dirs(dir) end)
+    out = fn -> capture_io(fn -> RuBEAM.CLI.run_file(Path.join(dir, "main.rb"), %{mode: :compile, load_path: [dir], cache: true}) end) end
+    assert out.() == "60\n"
+    Process.exit(deleter, :kill)
+    assert out.() == "60\n"
+    assert {"60\n", %{mods: [_ | _]}} = run(dir)
+  end
+
+  defp delete_dirs(dir) do
+    for d <- code_dirs(dir), do: File.rm_rf(d)
+    delete_dirs(dir)
+  end
+
   test "ids: by line, and by class" do
     RuBEAM.Fresh.reset()
     assert [RuBEAM.Fresh.id(7), RuBEAM.Fresh.id(7), RuBEAM.Fresh.id(8)] == ["7x0", "7x1", "8x0"]
