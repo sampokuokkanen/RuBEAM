@@ -145,10 +145,12 @@ defmodule RuBEAM.Mutation do
     base = with_core(dynamic_mutators(stmts), defs)
     uses = block_uses(defs, stmts)
     Process.put(@typing, {typing, %{}})
+    scanners = scanners(defs)
 
     try do
-      typed_fix(defs, base, base, uses, typing, %{})
+      typed_fix(scanners, base, base, uses, typing, %{})
     after
+      stop(scanners)
       Process.delete(@typing)
       Process.delete(@holders)
       Process.delete(@owner)
@@ -163,12 +165,80 @@ defmodule RuBEAM.Mutation do
   # the effects the last one found
   defp typed_fix(defs, info, base, uses, typing, effects) do
     Process.put(@typing, {typing, effects})
-    {new, found} = round(defs, info, base, uses)
+    {new, found} = merge_round(scan_all(defs, info, effects), info, base, uses)
 
     if new == info and found == effects,
       do: {info, effects},
       else: typed_fix(defs, new, base, uses, typing, found)
   end
+
+  # Each round scans every method of the program, and each scan only reads what the
+  # last round found: for a big program (Active Record alone: 12,800 methods, several rounds), a process
+  # a core scans its part of them, and stays for the next round.
+  @scanned_together 2000
+
+  defp scanners(defs) do
+    defs = Enum.reject(defs, &(&1["name"] in @queries))
+    n = System.schedulers_online()
+
+    if length(defs) < @scanned_together or n == 1 do
+      defs
+    else
+      # (a persistent term: read by all of them, copied for none. `resolve` alone holds the program)
+      key = {__MODULE__, make_ref()}
+      :persistent_term.put(key, {List.to_tuple(defs), Process.get()})
+      last = length(defs) - 1
+
+      # (every n-th: neighbours are of one class, and classes differ in size)
+      {:scanners, key, length(defs), for(i <- 0..(n - 1), do: spawn_monitor(fn -> scanner(key, i..last//n) end))}
+    end
+  end
+
+  defp scanner(key, mine) do
+    {defs, dict} = :persistent_term.get(key)
+    for {k, v} <- dict, k not in [:"$ancestors", :"$initial_call", :"$callers"], do: Process.put(k, v)
+    {typing, _} = Process.get(@typing)
+    scan_rounds(defs, typing, mine)
+  end
+
+  defp scan_rounds(defs, typing, mine) do
+    receive do
+      {:scan, from, info, effects} ->
+        Process.put(@typing, {typing, effects})
+        send(from, {:scanned, self(), for(i <- mine, do: (d = elem(defs, i); {i, summary(d, scan(d, info))}))})
+        scan_rounds(defs, typing, mine)
+
+      :stop ->
+        :ok
+    end
+  end
+
+  defp stop({:scanners, key, _, pids}) do
+    for {p, m} <- pids, do: (Process.demonitor(m, [:flush]); send(p, :stop))
+    :persistent_term.erase(key)
+  end
+
+  defp stop(_), do: :ok
+
+  # in the order of the methods, as one process would
+  defp scan_all({:scanners, _, _, pids}, info, effects) do
+    for {p, _} <- pids, do: send(p, {:scan, self(), info, effects})
+
+    pids
+    |> Enum.flat_map(fn {p, m} ->
+      receive do
+        {:scanned, ^p, found} -> found
+        {:DOWN, ^m, _, _, reason} -> exit(reason)
+      end
+    end)
+    |> List.keysort(0)
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp scan_all(defs, info, _), do: Enum.map(defs, &summary(&1, scan(&1, info)))
+
+  # (all that a round needs of a method, not its code)
+  defp summary(d, found), do: {d["name"], d["line"], d["__owner"], found}
 
   # a module's methods are copied into each class including it: each copy is
   # its own def (its ivars may hold other things there)
@@ -366,29 +436,29 @@ defmodule RuBEAM.Mutation do
 
   # the names that mutate, given what `info` says of the calls in them; and what
   # each def does on its own ({self?, inout}, by def_key)
-  defp round(defs, info, base, uses) do
-    {new, found} =
-      Enum.reduce(Enum.reject(defs, &(&1["name"] in @queries)), {base, %{}}, fn d, {acc, found} ->
-        {self?, inout, writes?} = scan(d, info)
+  defp round(defs, info, base, uses),
+    do: defs |> Enum.reject(&(&1["name"] in @queries)) |> scan_all(info, nil) |> merge_round(info, base, uses)
 
-        if (dbg = System.get_env("RUBEAM_DEBUG_MUT")) && d["name"] in String.split(dbg, ",") && (self? or inout != []),
-          do: (r = scan(d, Map.drop(info, String.split(dbg, ","))); IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(RuBEAM.Loader.decode_line(d["line"]))} in #{d["__owner"]} self=#{self?} inout=#{inspect(inout)} root=#{inspect(r)}"))
+  defp merge_round(scanned, info, base, uses) do
+    {new, found} =
+      Enum.reduce(scanned, {base, %{}}, fn {name, line, owner, {self?, inout, writes?}}, {acc, found} ->
+        key = {owner, line, name}
 
         acc =
           if self? or inout != [] do
             # (a setter may always change its receiver, whatever this one does: with
             # only a `list=` that changes its argument known, `a.b.list = x` on
             # another class's object wasn't stored back)
-            self? = self? or setter?(d["name"])
-            Map.update(acc, d["name"], %{self: self?, inout: inout}, fn old ->
+            self? = self? or setter?(name)
+            Map.update(acc, name, %{self: self?, inout: inout}, fn old ->
               Map.merge(old, %{self: old.self or self?, inout: Enum.sort(Enum.uniq(old.inout ++ inout))})
             end)
           else
             acc
           end
 
-        found = if writes? and not self?, do: Map.update(found, :writers, MapSet.new([def_key(d)]), &MapSet.put(&1, def_key(d))), else: found
-        {acc, if(self? or inout != [], do: Map.put(found, def_key(d), {self?, inout}), else: found)}
+        found = if writes? and not self?, do: Map.update(found, :writers, MapSet.new([key]), &MapSet.put(&1, key)), else: found
+        {acc, if(self? or inout != [], do: Map.put(found, key, {self?, inout}), else: found)}
       end)
 
     # (what's shared stays so: each round starts from the base again)
@@ -409,6 +479,20 @@ defmodule RuBEAM.Mutation do
   # {does the caller's self change?, inout positions, does the method write its
   # state?} for one def: the first and the last differ in a holder's
   defp scan(d, info) do
+    found = scan_def(d, info)
+
+    if dbg = System.get_env("RUBEAM_DEBUG_MUT") do
+      {self?, inout, _} = found
+      names = String.split(dbg, ",")
+
+      if d["name"] in names and (self? or inout != []),
+        do: IO.puts(:stderr, "mutating def #{d["name"]} #{inspect(RuBEAM.Loader.decode_line(d["line"]))} in #{d["__owner"]} self=#{self?} inout=#{inspect(inout)} root=#{inspect(scan_def(d, Map.drop(info, names)))}")
+    end
+
+    found
+  end
+
+  defp scan_def(d, info) do
     if Map.has_key?(d, "__owner"), do: (Process.put(@owner, d["__owner"]); Process.put(@def, {d["line"], d["name"]}); Process.put(@inst_owner, d["__inst_owner"]))
     req = req_params(d)
     body = d["body"]
