@@ -1905,7 +1905,7 @@ defmodule RuBEAM.Runtime do
       case I.call(o, "to_ary", [], nil, nil, env) do
         l when is_list(l) -> l
         nil -> [o]
-        x -> RubyError.raise!("TypeError", "can't convert #{Values.shown_class(o.class)} to Array (#{Values.shown_class(o.class)}#to_ary gives #{Values.shown_class(Values.class_of(x))})")
+        x -> RubyError.raise!("TypeError", "can't convert #{Values.shown_class(o.class)} into Array (#{Values.shown_class(o.class)}#to_ary gives #{Values.shown_class(Values.class_of(x))})")
       end
     else
       [o]

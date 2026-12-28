@@ -282,7 +282,7 @@ defmodule RuBEAM.Builtins do
     found =
       Enum.find_value(["to_ary", "to_a"], fn m ->
         with true <- I.call(v, "respond_to?", [{:sym, m}], nil, nil, env) == true, l when l != nil <- I.call(v, m, [], nil, nil, env) do
-          if is_list(l), do: {:ok, l}, else: err("TypeError", "can't convert #{Values.shown_class(v.class)} to Array (#{Values.shown_class(v.class)}##{m} gives #{Values.shown_class(Values.class_of(l))})")
+          if is_list(l), do: {:ok, l}, else: err("TypeError", "can't convert #{Values.shown_class(v.class)} into Array (#{Values.shown_class(v.class)}##{m} gives #{Values.shown_class(Values.class_of(l))})")
         else
           _ -> nil
         end
@@ -1089,9 +1089,10 @@ defmodule RuBEAM.Builtins do
     do: name in @mutators or RuBEAM.MethodTables.core_bang?(name) or RuBEAM.Mutation.undefined_bang?(name) or String.ends_with?(name, "=")
 
   # Entry points for compiled code that already knows the receiver's type.
-  # what a comparison's error shows of the other side: a number, nil, true or
-  # false itself, else its class
+  # what a comparison's error shows of the other side: a number, a symbol, nil, true
+  # or false itself, else its class
   def compared(b, env) when is_number(b) or is_atom(b), do: insp(b, env)
+  def compared({:sym, _} = b, env), do: insp(b, env)
   def compared(b, _), do: Values.shown_class(Values.class_of(b))
 
   # Many clauses take an argument of any class and fail inside, in Elixir's
@@ -1380,6 +1381,8 @@ defmodule RuBEAM.Builtins do
 
   # Kernel#catch / #throw, from any self: an Erlang throw carrying the tag
   # Comparable#clamp: two bounds (nil: none) or a range
+  def call({:range, _, _, _} = r, :clamp, _, [{:range, lo, hi, _}], _, env), do: clamp_range(r, lo, hi, env)
+  def call({:range, _, _, _} = r, :clamp, _, [lo, hi], _, env), do: clamp_range(r, lo, hi, env)
   def call(r, :clamp, _, [{:range, lo, hi, _}], _, env), do: clamp(r, lo, hi, env)
   def call(r, :clamp, _, [lo, hi], _, env), do: clamp(r, lo, hi, env)
   def call(_self, :catch, _, args, blk, env) when blk != nil do
@@ -1822,6 +1825,10 @@ defmodule RuBEAM.Builtins do
   defp klass(_c, :protected_method_defined?, _, [_ | _], _, _env), do: false
   defp klass(c, :private_method_defined?, _, [m | _], _, env), do: {:sym, const_str(m)} in klass(c, :private_instance_methods, "private_instance_methods", [], nil, env)
 
+  # (`method_defined?(:x, true, true)`: private ones too)
+  defp klass(c, :method_defined?, n, [m, inherit, private], _, env),
+    do: klass(c, :method_defined?, n, [m, inherit], nil, env) or (private not in [nil, false] and klass(c, :private_method_defined?, "private_method_defined?", [m], nil, env))
+
   defp klass(c, n__m, _n, [m | _], _, env) when n__m in [:method_defined?, :public_method_defined?, :instance_method_defined?] do
     name = case m do
       {:sym, x} -> x
@@ -2114,7 +2121,7 @@ defmodule RuBEAM.Builtins do
     case coerces? && I.call(b, "coerce", [a], nil, nil, env) do
       [x, y] -> I.call(x, op, [y], nil, nil, env)
       _ when op__m == :"<=>" -> nil
-      _ when op__m in ~w(< > <= >=)a -> err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed")
+      _ when op__m in ~w(< > <= >=)a -> err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed: coercion was not possible")
       _ -> err("TypeError", "#{Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
     end
   end
@@ -2125,7 +2132,7 @@ defmodule RuBEAM.Builtins do
     do: err("TypeError", "#{if b == nil or is_boolean(b), do: inspect(b), else: Values.shown_class(Values.class_of(b))} can't be coerced into #{Values.class_of(a)}")
 
   defp num(a, op__m, _op, [b], _, env) when op__m in ~w(< > <= >=)a,
-    do: err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed")
+    do: err("ArgumentError", "comparison of #{Values.class_of(a)} with #{compared(b, env)} failed: coercion was not possible")
 
   defp num(a, :"-@", _, [], _, _), do: -a
   defp num(a, :"+@", _, [], _, _), do: a
@@ -2175,6 +2182,10 @@ defmodule RuBEAM.Builtins do
   defp num(a, :denominator, _, [], _, _) when is_integer(a), do: 1
   defp num(a, :real, _, [], _, _), do: a
   defp num(a, :size, _, [], _, _) when is_integer(a), do: max(8, length(Integer.digits(abs(a), 256)))
+  defp num(a, :bit_count, _, [], _, _) when is_integer(a) do
+    if a < 0, do: err("ArgumentError", "bit_count is undefined for negative integers"), else: a |> :binary.encode_unsigned() |> popcount(0)
+  end
+
   # bits needed in two's complement, sign excluded: (-1).bit_length == 0
   # Integer#[]: the bit at a position (two's complement, so -1[100] is 1)
   defp num(a, :"[]", _, [i], _, _) when is_integer(a) and is_integer(i), do: if(i < 0, do: 0, else: Bitwise.band(Bitwise.bsr(a, i), 1))
@@ -2290,7 +2301,7 @@ defmodule RuBEAM.Builtins do
   defp string(s, :"*", _, [n], _, _) when is_integer(n) and n >= 0, do: times(s, n)
   defp string(_, :"*", _, [n], _, _) when is_integer(n), do: err("ArgumentError", "negative argument")
   defp string(s, :"*", _, [f], _, env) when is_float(f), do: string(s, :"*", "*", [trunc(f)], nil, env)
-  defp string(_, :"*", _, [nil], _, _), do: err("TypeError", "no implicit conversion from nil to integer")
+  defp string(_, :"*", _, [nil], _, _), do: err("TypeError", "no implicit conversion of nil into Integer")
   defp string(s, :"%", _, [args], _, env), do: format(s, if(is_list(args), do: args, else: [args]), env)
   defp string(s, op__m, op, [o], _, _) when is_binary(o) and op__m in ~w(< > <= >=)a, do: apply(Kernel, String.to_existing_atom(op), [s, o])
   defp string(s, :"<=>", _, [o], _, env) when is_binary(o), do: I.compare(s, o, env)
@@ -2717,10 +2728,22 @@ defmodule RuBEAM.Builtins do
       true -> RuBEAM.Regexp.str(s, op, [{:regex, RuBEAM.Regexp.escape(p), ""} | rest], if(rest == [], do: blk), env)
     end
   end
-  defp string(s, :tr, _, [from, to], _, _), do: tr(s, from, to)
+  defp string(s, :tr, _, [from, to], _, _) when is_binary(from) and is_binary(to), do: tr(s, from, to)
+
+  defp string(s, :tr, _, [from, to], _, env),
+    do: tr(s, RuBEAM.CoreArgs.str(from, env), RuBEAM.CoreArgs.str(to, env))
 
   # Ruby 4.1: `tr(hash)`, each character mapped by the hash (single-character keys)
+  defp string(_, :tr, _, [x], _, _) when not is_struct(x) and not is_tuple(x),
+    do: err("TypeError", "wrong argument type #{if x == nil, do: "nil", else: Values.shown_class(Values.class_of(x))} (expected Hash)")
+
   defp string(s, :tr, _, [{:hash, pairs}], _, _) do
+    for {k, v} <- pairs, x <- [k, v], not is_binary(x),
+        do: err("TypeError", "no implicit conversion of #{if x == nil, do: "nil", else: Values.shown_class(Values.class_of(x))} into String")
+
+    if Enum.any?(pairs, fn {k, _} -> length(RuBEAM.Str.chars(k)) != 1 end), do: err("ArgumentError", "keys must be of size 1")
+    if not String.valid?(s), do: err("ArgumentError", "invalid byte sequence in UTF-8")
+
     map = Map.new(pairs)
     s |> RuBEAM.Str.chars() |> Enum.map_join(&Map.get(map, &1, &1))
   end
@@ -2871,6 +2894,8 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  defp arr(a, n__m, n, [x, {:hash, [{{:sym, "offset"}, o}]}], blk, env) when n__m in [:index, :find_index], do: index_from(a, RuBEAM.CoreArgs.int(o, env), &arr(&1, n__m, n, [x], blk, env))
+  defp arr(a, n__m, n, [{:hash, [{{:sym, "offset"}, o}]}], blk, env) when n__m in [:index, :find_index] and blk != nil, do: index_from(a, RuBEAM.CoreArgs.int(o, env), &arr(&1, n__m, n, [], blk, env))
   defp arr(a, n__m, _n, [x], nil, env) when n__m in [:index, :find_index], do: Enum.find_index(a, &same?(&1, x, env))
   defp arr(a, n__m, _n, [], blk, env) when n__m in [:index, :find_index], do: Enum.find_index(a, &t?(yield1(blk, &1, env)))
 
@@ -2947,7 +2972,7 @@ defmodule RuBEAM.Builtins do
     do: Enum.max_by(a, &yield1(blk, &1, env), fn x, y -> I.compare(x, y, env) >= 0 end, fn -> nil end)
 
   defp arr(a, :sort, _, [], nil, env), do: Enum.sort(a, sorter(env))
-  defp arr(a, :sort, _, [], blk, env), do: Enum.sort(a, &(I.call_block(blk, [&1, &2], env) <= 0))
+  defp arr(a, :sort, _, [], blk, env), do: Enum.sort(a, &(block_order(blk, &1, &2, env) <= 0))
   defp arr(a, :sort_by, _, [], blk, env), do: Enum.sort_by(a, &yield1(blk, &1, env), sorter(env))
 
   defp arr(a, :group_by, _, [], blk, env) do
@@ -3268,6 +3293,8 @@ defmodule RuBEAM.Builtins do
 
   defp arr(a, :assoc, _, [x], _, env), do: Enum.find(a, &(match?([_ | _], plain_row(&1)) and same?(hd(plain_row(&1)), x, env)))
   defp arr(a, :rassoc, _, [x], _, env), do: Enum.find(a, &(match?([_, _ | _], &1) and same?(hd(tl(&1)), x, env)))
+  defp arr(a, :rindex, n, [x, {:hash, [{{:sym, "offset"}, o}]}], blk, env), do: rindex_from(a, RuBEAM.CoreArgs.int(o, env), &arr(&1, :rindex, n, [x], blk, env))
+  defp arr(a, :rindex, n, [{:hash, [{{:sym, "offset"}, o}]}], blk, env) when blk != nil, do: rindex_from(a, RuBEAM.CoreArgs.int(o, env), &arr(&1, :rindex, n, [], blk, env))
   defp arr(a, :rindex, _, [x], nil, env), do: last_index(a, &same?(&1, x, env))
   defp arr(a, :rindex, _, [], blk, env) when blk != nil, do: last_index(a, &t?(yield1(blk, &1, env)))
   defp arr(a, :reverse_each, _, [], nil, _), do: {:enum, Enum.reverse(a), "reverse_each"}
@@ -3344,7 +3371,7 @@ defmodule RuBEAM.Builtins do
   defp block_order(blk, x, y, env) do
     case yield2(blk, x, y, env) do
       c when is_number(c) -> c
-      nil -> err("ArgumentError", "comparison of #{Values.class_of(x)} with #{compared(y, env)} failed")
+      nil -> err("ArgumentError", "comparison of #{Values.class_of(x)} with #{compared(y, env)} failed: comparator returned nil")
       c -> I.compare(c, 0, env)
     end
   end
@@ -3368,6 +3395,22 @@ defmodule RuBEAM.Builtins do
     |> Enum.with_index()
     |> Enum.flat_map(fn {x, i} -> for rest <- permutations(List.delete_at(a, i), n - 1), do: [x | rest] end)
   end
+
+  # `index(x, offset: n)`: from there on (rindex: from there back)
+  defp index_from(a, off, find) do
+    off = if off < 0, do: off + length(a), else: off
+    if off >= 0, do: (with i when i != nil <- find.(Enum.drop(a, off)), do: i + off)
+  end
+
+  defp rindex_from(a, off, find) do
+    off = if off < 0, do: off + length(a), else: off
+    if off >= 0, do: find.(Enum.take(a, off + 1))
+  end
+
+  defp popcount(<<>>, n), do: n
+  defp popcount(<<b, rest::binary>>, n), do: popcount(rest, n + bits(b, 0))
+  defp bits(0, n), do: n
+  defp bits(b, n), do: bits(Bitwise.band(b, b - 1), n + 1)
 
   defp last_index(a, pred) do
     case a |> Enum.reverse() |> Enum.find_index(pred) do
@@ -3775,6 +3818,13 @@ defmodule RuBEAM.Builtins do
       hi != nil and I.compare(r, hi, env) > 0 -> hi
       true -> r
     end
+  end
+
+  # (an end of nil is open: any bound is inside it)
+  defp clamp_range({:range, b, e, excl}, lo, hi, env) do
+    b2 = if b == nil, do: lo, else: clamp(b, lo, hi, env)
+    e2 = if e == nil, do: hi, else: clamp(e, lo, hi, env)
+    {:range, b2, e2, excl and e2 === e}
   end
 
   # --- Objects (user classes & exceptions) --------------------------------

@@ -15,12 +15,12 @@ Versions, the test suites and what each needs. [AGENTS.md](../AGENTS.md) has the
   (`RAILS=…` elsewhere). Rails is used as it is, never edited: what doesn't suit is in
   `shims/patches/`. Tested at `fa4220e52bb9` (2026-12-15). `zsh test/rails/run.sh` runs every
   script in `test/rails/` and compares its output with CRuby's, recorded in the `.out` files.
-- **For comparisons:** Ruby 4.0.10 with the Rails gems' own dependencies (`concurrent-ruby`, `i18n`,
+- **For comparisons:** Ruby 4.1.0 with the Rails gems' own dependencies (`concurrent-ruby`, `i18n`,
   `rack`, `sqlite3`, …), `falcon` for the HTTP benchmark, `wrk`, `hyperfine`.
 - **CI** (`.github/workflows/ci.yml`) runs both suites on Linux, with Elixir and Rails at the commits
   above and the gems in `test/Gemfile`. `SHARD=2/4 zsh test/rails/run.sh` runs a part of the scripts,
   the parts made even by the times in `test/rails/seconds.txt`.
 - **[ruby/spec](https://github.com/ruby/spec)** (`ruby test/spec/run.rb`), for String, Array, Hash and
-  Integer: 2,292 examples pass, of the 4,731 that pass in CRuby with the same runner. Those that don't
+  Integer: 2,587 examples pass, of the 4,814 that pass in CRuby with the same runner. Those that don't
   are listed in `test/spec/known/`, and a run fails when an example stops passing or a listed one passes.
   The runner is `test/spec/mspec.rb`: mspec itself redefines methods of single objects.

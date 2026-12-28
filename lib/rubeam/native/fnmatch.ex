@@ -35,7 +35,10 @@ defmodule RuBEAM.Native.Fnmatch do
         _ -> {false, rest}
       end
 
-    case set(set, c, f, false) do
+    # (a "]" that comes first is one of the set)
+    first = case set do "]" <> after_it -> if(String.contains?(after_it, "]"), do: {c == ?], after_it}, else: {false, set}); _ -> {false, set} end
+
+    case set(elem(first, 1), c, f, elem(first, 0)) do
       {in?, after_set} -> not slash?(c, f) and in? != not? and go(after_set, s, f, false)
       nil -> false
     end

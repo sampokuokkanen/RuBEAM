@@ -309,8 +309,8 @@ defmodule RuBEAM.Compiler.Structs do
           {Enum.map_join(fields, ", ", &"#{local(&1)} = nil"), Enum.map_join(fields, "\n", &"    #{iv(&1)} = #{local(&1)}")}
       end
 
-    index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then #{iv(f)}" end)
-    set_index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, :#{f}, \"#{f}\" then #{iv(f)} = value" end)
+    index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, #{i - length(fields)}, :#{f}, \"#{f}\" then #{iv(f)}" end)
+    set_index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, #{i - length(fields)}, :#{f}, \"#{f}\" then #{iv(f)} = value" end)
     inspect = Enum.map_join(fields, ", ", fn f -> "#{if plain?(f) or f in @keywords, do: f, else: ":" <> f}=\#{#{iv(f)}.inspect}" end)
     to_h = Enum.map_join(fields, ", ", &":#{&1} => #{iv(&1)}")
     short = name |> String.split("::") |> List.last()
@@ -327,8 +327,12 @@ defmodule RuBEAM.Compiler.Structs do
       {"size", "  def size = #{length(fields)}"},
       {"length", "  def length = #{length(fields)}"},
       {"each", "  def each(&block) = __struct_values.each(&block)"},
-      {"[]", "  def [](key)\n    case key\n#{index}\n    else raise NameError, \"no member '\#{key}' in struct\"\n    end\n  end"},
-      {"[]=", "  def []=(key, value)\n    case key\n#{set_index}\n    else raise NameError, \"no member '\#{key}' in struct\"\n    end\n  end"},
+      {"__no_member",
+       "  def __no_member(key)\n" <>
+         "    raise NameError, \"no member '\#{key}' in struct\" unless key.is_a?(Integer)\n" <>
+         "    raise IndexError, \"offset \#{key} too \#{key < 0 ? 'small' : 'large'} for struct(size:#{length(fields)})\"\n  end"},
+      {"[]", "  def [](key)\n    case key\n#{index}\n    else __no_member(key)\n    end\n  end"},
+      {"[]=", "  def []=(key, value)\n    case key\n#{set_index}\n    else __no_member(key)\n    end\n  end"},
       {"==", "  def ==(other) = other.class == self.class && other.__struct_values == __struct_values"},
       {"eql?", "  def eql?(other) = self == other"},
       {"hash", "  def hash = __struct_values.hash"},

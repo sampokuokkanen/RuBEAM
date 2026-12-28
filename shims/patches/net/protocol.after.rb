@@ -7,15 +7,19 @@ module Net
     include RuBEAM::Holder
 
     # with positions in bytes (`index` gives characters: strings here are UTF-8)
-    def readuntil(terminator, ignore_eof = false)
+    # (limit: Ruby 4.1's, the longest header line net/http takes)
+    def readuntil(terminator, ignore_eof = false, limit: nil)
       offset = @rbuf_offset
       begin
         until idx = @rbuf.byteindex(terminator, offset)
+          raise ReadLimitExceeded, "exceeded the #{limit} byte read limit" if limit && @rbuf.bytesize - @rbuf_offset > limit
           offset = [@rbuf.bytesize - terminator.bytesize + 1, @rbuf_offset].max
           rbuf_fill
           offset = @rbuf_offset if offset > @rbuf.bytesize
         end
-        rbuf_consume(idx + terminator.bytesize - @rbuf_offset)
+        size = idx + terminator.bytesize - @rbuf_offset
+        raise ReadLimitExceeded, "exceeded the #{limit} byte read limit" if limit && size > limit
+        rbuf_consume(size)
       rescue EOFError
         raise unless ignore_eof
         rbuf_consume

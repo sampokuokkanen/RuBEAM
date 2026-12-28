@@ -117,6 +117,9 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby
   gives the file, line and method (`test/fixtures/exception_full_message.rb`).
+- Of what Ruby 4.1 added, these are missing: `String#bit_*` and `bitwise_*`, `source_range`, `syntax_tree`,
+  `Proc#refined`, `autoload_relative`, `Dir.scan`, `recursive:` for `File.delete`, and in `pack` and `unpack` `R`, `r`,
+  `^` and a negative `offset:`. `Monitor` is there, by that name only.
 - A block's own locals after `;` (`|a; b|`, `->(a; b)`) are a syntax error.
 - `define_method` with a block isn't compiled in `X = Struct.new(…) do … end` (a `def` is), and raises
   NoMethodError in `X.class_eval { … }` at the top level of a file.
