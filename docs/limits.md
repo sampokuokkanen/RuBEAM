@@ -2,9 +2,9 @@
 
 What differs from CRuby or is missing. Limits of one feature are with that feature.
 
-- A block changes its own copy of what it's given: `posts.each { |p| p.views += 1 }`, `for p in posts` and
+- A block changes its own copy of what it's given: `points.each { |p| p.x += 1 }`, `for p in points` and
   `names.each { |s| s.upcase! }` leave the array as it was, without an error. So does changing what a variable was given
-  (`p = posts.first; p.views = 1`). Use `posts.map! { |p| p.views += 1; p }` or `posts[0].views = 1`. Objects that must
+  (`p = points.first; p.x = 1`). Use `points.map! { |p| p.x += 1; p }` or `points[0].x = 1`. Objects that must
   be shared are holders, as Active Record's models are: `require "rubeam/holder"`, and `include RuBEAM::Holder` in the class.
 - Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add`
   returns `self`) changes the copy the first call returned: `builder` gets only the first
