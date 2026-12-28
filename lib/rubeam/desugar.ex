@@ -601,7 +601,7 @@ defmodule RuBEAM.Desugar do
   # `::Kernel::raise …`, `Kernel.block_given?` (BasicObject classes like
   # Builder's): the plain Kernel call, so block_given? sees the method's block
   def run(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => t, "name" => "Kernel"} = r} = c)
-      when n in ~w(raise fail warn exit abort at_exit srand block_given? loop lambda proc format sprintf puts print p pp catch throw sleep rand Integer Float String Array Hash Rational) and
+      when n in ~w(raise fail warn system exit abort at_exit srand block_given? loop lambda proc format sprintf puts print p pp catch throw sleep rand Integer Float String Array Hash Rational) and
              (t == "constant_read_node" or (t == "constant_path_node" and :erlang.map_get("parent", r) == nil)),
       do: run(%{c | "receiver" => nil})
 

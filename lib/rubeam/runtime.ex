@@ -1234,10 +1234,66 @@ defmodule RuBEAM.Runtime do
   defp run_missing({:builtin, name}, env, _mod, _fun, _args, s, a, k, b), do: obj_builtin(env, s, name, a, k, b)
   defp run_missing(:undef, _env, mod, fun, args, _s, _a, _k, _b), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
 
-  @doc "`` `cmd` ``: what the command printed (its status isn't kept: $? isn't supported)"
-  def backtick(cmd) when is_binary(cmd) do
-    {out, _status} = System.cmd("/bin/sh", ["-c", cmd], stderr_to_stdout: false)
-    out
+  @doc "`` `cmd` ``: what the command printed; its status is `$?`"
+  def backtick(cmd), do: RuBEAM.Command.capture(cmd)
+
+  @doc "ARGV: the program's arguments, as the last change to it left them"
+  def argv, do: :persistent_term.get(:rubeam_program_args, [])
+  def argv_write(args), do: :persistent_term.put(:rubeam_program_args, args)
+
+  @doc """
+  A call by name (`send`, a Method object): a method at the top of a file too,
+  which is a private one of every object
+  """
+  def send_call(env, recv, name, args, kw, blk) do
+    case top_method(env, recv, name) do
+      nil -> if(kernel_function?(env, recv, name), do: kernel(env, name, args, kw, blk), else: I.call(recv, name, args, kw, blk, env))
+      m -> I.invoke_value(m, recv, args, kw, blk, env)
+    end
+  end
+
+  # Kernel's functions, which are private methods of every object too
+  # (`xs.each(&method(:puts))`, `strings.map(&method(:Integer))`)
+  # (a function's clauses, as every send asks: a map this size hashes the name)
+  for n <- ~w(puts p pp print printf warn raise fail format sprintf Integer Float String Array Hash Rational
+              rand srand sleep loop lambda proc catch throw exit abort at_exit gets system spawn),
+      do: defp(kernel_name?(unquote(n)), do: true)
+
+  defp kernel_name?(_), do: false
+
+  defp kernel_function?(env, recv, name),
+    do:
+      kernel_name?(name) and not match?({:io, _}, recv) and not match?({:class, _}, recv) and
+        I.user_method(recv, name, env.program, true) == nil and object?(env, recv)
+
+  # (not a BasicObject's: it goes to its method_missing)
+  defp object?(env, %Obj{} = o), do: Values.is_a?(o, "Object", env.program)
+  defp object?(_env, _value), do: true
+
+  @doc "send_call's answer with the receiver after it, `{value, receiver, kind}`, or nil when it isn't such a method"
+  def top_mutating(env, recv, name, args, kw, blk) do
+    case top_method(env, recv, name) do
+      nil -> if(kernel_function?(env, recv, name), do: {kernel(env, name, args, kw, blk), recv, :called})
+      {:compiled, main, _, _} -> send_apply(main, String.to_atom("rb_" <> name), is_map_key(main.__mut__(), name), recv, args, kw, blk)
+      m -> {I.invoke_value(m, recv, args, kw, blk, env), recv, :called}
+    end
+  end
+
+  defp top_method(%{program: %{top: ms}} = env, recv, name) when is_map_key(ms, name), do: top_method(env, recv, name, ms)
+  defp top_method(%{program: %{top: _}}, _recv, _name), do: nil
+
+  # (the interpreter's program: Object's methods, with those at the top of a file)
+  defp top_method(%{program: %{classes: %{"Object" => %{methods: ms}}}} = env, recv, name) when is_map_key(ms, name) do
+    if match?(%RuBEAM.Method{private: true}, Map.fetch!(ms, name)), do: top_method(env, recv, name, ms)
+  end
+
+  defp top_method(_env, _recv, _name), do: nil
+
+  # the receiver's own come first
+  defp top_method(%{program: program} = env, recv, name, ms) do
+    if I.user_method(recv, name, program, false) == nil and object?(env, recv) and
+         (is_struct(recv, Obj) or I.call(recv, "respond_to?", [{:sym, name}], nil, nil, env) != true),
+       do: Map.fetch!(ms, name)
   end
 
   @doc "a call that changes a variable's frozen literal (RuBEAM.Frozen); nil when it was never assigned"
@@ -1312,7 +1368,7 @@ defmodule RuBEAM.Runtime do
       # (initialize returns the object: its own clause above)
       if name == "initialize",
         do: mutating(env, recv, name, args, kw, blk),
-        else: send_named(env, recv, m, name, args, kw, blk)
+        else: top_mutating(env, recv, name, args, kw, blk) || send_named(env, recv, m, name, args, kw, blk)
     end
   end
 
@@ -1355,8 +1411,7 @@ defmodule RuBEAM.Runtime do
         call(env, recv, "method_missing", [{:sym, name} | args], kw, blk)
 
       true ->
-        whose = case recv do {:class, c} -> "class #{c}"; _ -> "an instance of #{Values.class_of(recv)}" end
-        RuBEAM.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' called for #{whose}")
+        RuBEAM.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' called for #{Values.describe(recv)}")
     end
   end
 

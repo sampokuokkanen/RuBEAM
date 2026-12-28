@@ -1,0 +1,17 @@
+:b
+{a: 1}
+"key not found: :b"
+"z"
+{"a" => 1}
+"NOPE_X"
+"key not found: \"NOPE_X\""
+:x
+{y: 1}
+"key{x} not found"
+:z
+{q: 1}
+"m"
+"no key is available"
+"no receiver is available"
+IndexError
+"an IndexError"

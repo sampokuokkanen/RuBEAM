@@ -75,10 +75,8 @@ fails	hash/except	Hash#except retains compare_by_identity flag
 design	hash/except	Hash#except returns a new duplicate hash without arguments
 runner	hash/fetch	Hash#fetch gives precedence to the default block over the default argument when passed both
 fails	hash/fetch	Hash#fetch raises an ArgumentError when not passed one or two arguments
-fails	hash/fetch	Hash#fetch when the key is not found (#<Proc (lambda)>) sets the Hash as the receiver of KeyError
-fails	hash/fetch	Hash#fetch when the key is not found (#<Proc (lambda)>) sets the unmatched key as the key of KeyError
-fails	hash/fetch_values	Hash#fetch_values with unmatched keys (#<Proc (lambda)>) sets the Hash as the receiver of KeyError
-fails	hash/fetch_values	Hash#fetch_values with unmatched keys (#<Proc (lambda)>) sets the unmatched key as the key of KeyError
+design	hash/fetch	Hash#fetch when the key is not found (#<Proc (lambda)>) sets the Hash as the receiver of KeyError
+design	hash/fetch_values	Hash#fetch_values with unmatched keys (#<Proc (lambda)>) sets the Hash as the receiver of KeyError
 fails	hash/filter	Hash#filter is an alias of Hash#select
 fails	hash/filter	Hash#filter! is an alias of Hash#select!
 fails	hash/flatten	Hash#flatten recursively flattens Array values to the given depth

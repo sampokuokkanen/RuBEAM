@@ -1,0 +1,39 @@
+true
+"to file\nerr\n"
+Process::Status
+true
+3
+true
+"a b $HOME\n"
+true
+"bar\n"
+true
+"/\n"
+true
+true
+0
+true
+"pid N exit 0"
+"#<Process::Status: pid N exit 0>"
+false
+3
+false
+768
+nil
+127
+"out\n"
+0
+""
+2
+true
+true
+7
+0
+Command failed with exit 4: exit 4
+No such file or directory - no_such_cmd_x
+No such file or directory - no_such_cmd_x
+["own a", "own b"]
+false
+true
+true
+true

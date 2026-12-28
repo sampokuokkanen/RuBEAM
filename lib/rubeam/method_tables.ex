@@ -86,7 +86,7 @@ defmodule RuBEAM.MethodTables do
   # as any class's. (test/fixtures/core_class_respond_to.rb calls each)
   @own %{
     "Math" => ~w(sqrt cbrt log log2 log10 hypot sin cos tan atan exp),
-    "Process" => ~w(clock_gettime pid),
+    "Process" => ~w(clock_gettime pid uid euid gid egid last_status),
     "File" => ~w(open new read binread readlines write binwrite exist? file? directory? symlink? readable? writable? size size?
                  zero? empty? basename dirname extname join split expand_path absolute_path absolute_path? realpath fnmatch fnmatch?
                  chmod delete unlink rename),

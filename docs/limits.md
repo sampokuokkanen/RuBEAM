@@ -157,6 +157,8 @@ Ruby that doesn't work yet, most of it with an error when compiling or running:
   (`e = xs.each_slice(2)`), or given a block with a `break`, has the block's results as its value where Ruby gives back `xs`.
   `lazy` works on ranges and arrays.
 - Fibers (`resume`), `Timeout.timeout`, `ObjectSpace.each_object` and Complex numbers.
-- `ARGV`, `trap`, and starting programs other than with backticks (`system`, `spawn`, `IO.popen`, `Open3`). `$?` isn't there.
+- `trap`, and starting programs other than with backticks and `system` (`spawn`, `IO.popen`, `Open3`). A command stopped by
+  a signal has 128 and the signal's number as its `$?.exitstatus`, as in a shell, and no `termsig`. `gets` reads the
+  standard input, also when there are arguments (Ruby reads the files `ARGV` names).
 - The interpreter, which runs what the compiler can't, has no modules.
 - Type signatures are only checked when running, not when compiling.

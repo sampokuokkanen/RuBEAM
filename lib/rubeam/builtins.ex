@@ -137,6 +137,13 @@ defmodule RuBEAM.Builtins do
   defp k("__rubeam_undef", [], _, _), do: {:ok, :__rubeam_undef__}
   defp k("__rubeam_undef?", [x], _, _), do: {:ok, x === :__rubeam_undef__}
   defp k("puts", [], _, _), do: (IO.puts(""); {:ok, nil})
+  defp k("system", args, _, _) do
+    {args, kw} = case List.last(args) do {:hash, kw} when length(args) > 1 -> {Enum.drop(args, -1), kw}; _ -> {args, []} end
+    {:ok, RuBEAM.Command.system(args, kw)}
+  end
+
+  defp k("`", [cmd], _, _), do: {:ok, RuBEAM.Runtime.backtick(cmd)}
+
   defp k("puts", args, _, env), do: (Enum.each(args, &puts_one(&1, env)); {:ok, nil})
   # (`uplevel:` and `category:` are options, not something to print)
   defp k("warn", args, _, env) do
@@ -222,10 +229,7 @@ defmodule RuBEAM.Builtins do
   defp k(f, [%Obj{ivars: %{__value__: s}} | rest], blk, env) when f in ["Integer", "Float", "Rational"] and is_binary(s), do: k(f, [s | rest], blk, env)
 
   defp k("Integer", [s], _, _) when is_binary(s) do
-    case Integer.parse(String.trim(s)) do
-      {n, ""} -> {:ok, n}
-      _ -> err("ArgumentError", "invalid value for Integer(): #{inspect(s)}")
-    end
+    with :error <- Values.parse_integer(s), do: err("ArgumentError", "invalid value for Integer(): #{inspect(s)}")
   end
 
   defp k("Integer", [n], _, _) when is_number(n), do: {:ok, trunc(n)}
@@ -240,6 +244,9 @@ defmodule RuBEAM.Builtins do
   defp k("Float", [n], _, _) when is_number(n), do: {:ok, n * 1.0}
 
   # Integer("x", exception: false) / Float(v, exception: false): nil instead of raising
+  defp k("Integer", [v, base, {:hash, [{{:sym, "exception"}, _}]} = opts], blk, env), do: k("Integer", [{:based, v, base}, opts], blk, env)
+  defp k("Integer", [{:based, v, base}], blk, env), do: k("Integer", [v, base], blk, env)
+
   defp k(f, [v, {:hash, [{{:sym, "exception"}, ex}]}], blk, env) when f in ["Integer", "Float"] do
     if Values.truthy(ex) do
       k(f, [v], blk, env)
@@ -253,14 +260,7 @@ defmodule RuBEAM.Builtins do
   end
 
   defp k("Integer", [s, base], _, _) when is_binary(s) and is_integer(base) do
-    t = s |> String.trim() |> String.replace("_", "")
-    t = if base == 16, do: String.replace_prefix(t, "0x", ""), else: t
-    t = if base == 2, do: String.replace_prefix(t, "0b", ""), else: t
-
-    case Integer.parse(t, base) do
-      {n, ""} -> {:ok, n}
-      _ -> err("ArgumentError", "invalid value for Integer(): #{inspect(s)}")
-    end
+    with :error <- Values.parse_integer(s, base), do: err("ArgumentError", "invalid value for Integer(): #{inspect(s)}")
   end
 
   defp k(f, [nil], _, _) when f in ["Integer", "Float"], do: err("TypeError", "can't convert nil into #{f}")
@@ -669,7 +669,7 @@ defmodule RuBEAM.Builtins do
         _ -> {rest, nil}
       end
 
-    {v, new, _} = RuBEAM.Runtime.mutating(env, o, name, args, kw, blk)
+    {v, new, _} = RuBEAM.Runtime.top_mutating(env, o, name, args, kw, blk) || RuBEAM.Runtime.mutating(env, o, name, args, kw, blk)
     {v, new}
   end
 
@@ -1128,7 +1128,7 @@ defmodule RuBEAM.Builtins do
                         instance_exec instance_eval define_singleton_method equal? display)
 
   # --- Method objects {:method, receiver, name} -------------------------------
-  defp meth({:method, r, n}, c__m, _c, args, blk, env) when c__m in [:call, :"()", :"[]", :"===", :yield], do: I.call(r, n, args, nil, blk, env)
+  defp meth({:method, r, n}, c__m, _c, args, blk, env) when c__m in [:call, :"()", :"[]", :"===", :yield], do: RuBEAM.Runtime.send_call(env, r, n, args, nil, blk)
   defp meth(m, :to_proc, _, [], _, _), do: m
   defp meth({:method, _, n}, :name, _, [], _, _), do: {:sym, n}
   defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
@@ -1908,6 +1908,11 @@ defmodule RuBEAM.Builtins do
   defp klass("Hash", :ruby2_keywords_hash?, _, [_], _, _), do: true
 
   defp klass("Process", :pid, _, [], _, _), do: List.to_integer(:os.getpid())
+  defp klass("Process", :uid, _, [], _, _), do: RuBEAM.Command.id(["-r", "-u"])
+  defp klass("Process", :euid, _, [], _, _), do: RuBEAM.Command.id(["-u"])
+  defp klass("Process", :gid, _, [], _, _), do: RuBEAM.Command.id(["-r", "-g"])
+  defp klass("Process", :egid, _, [], _, _), do: RuBEAM.Command.id(["-g"])
+  defp klass("Process", :last_status, _, [], _, _), do: RuBEAM.Command.last_status()
   # the hierarchy is closed: known from the program. While the program runs
   # its definitions (boot), a class counts once its definition has run, as in
   # Ruby (`reload_schema_from_cache` walks the subclasses defined so far);
@@ -2555,27 +2560,15 @@ defmodule RuBEAM.Builtins do
 
   defp string(s, :to_i, _, [], _, _) do
     case Integer.parse(String.trim_leading(s)) do
+      # (`1_000`, `0d19`)
+      {_, <<c, _::binary>>} when c in ~c"_dD" -> Values.leading_integer(s, 10)
       {n, _} -> n
       :error -> 0
     end
   end
 
-  defp string(s, :to_i, _, [base], _, _) when is_integer(base) and base in 2..36 do
-    t = String.trim_leading(s) |> String.replace("_", "")
-    # an optional 0x/0b/0o prefix matching the base
-    t =
-      case {base, t} do
-        {16, <<"0", x, r::binary>>} when x in [?x, ?X] -> r
-        {2, <<"0", x, r::binary>>} when x in [?b, ?B] -> r
-        {8, <<"0", x, r::binary>>} when x in [?o, ?O] -> r
-        _ -> t
-      end
-
-    case Integer.parse(t, base) do
-      {n, _} -> n
-      :error -> 0
-    end
-  end
+  # (0: the base its prefix says)
+  defp string(s, :to_i, _, [base], _, _) when is_integer(base) and (base in 2..36 or base == 0), do: Values.leading_integer(s, base)
 
   defp string(s, :to_f, _, [], _, _) do
     case Float.parse(String.trim_leading(s)) do
@@ -2636,23 +2629,7 @@ defmodule RuBEAM.Builtins do
 
   defp string(s, :each_codepoint, _, [], nil, _), do: {:enum, String.to_charlist(s), "map"}
 
-  defp string(s, :oct, _, [], _, _) do
-    t = String.trim_leading(s)
-    {sign, t} = if String.starts_with?(t, "-"), do: {-1, String.slice(t, 1..-1//1)}, else: {1, String.trim_leading(t, "+")}
-
-    {base, digits} =
-      case String.downcase(String.slice(t, 0, 2)) do
-        "0x" -> {16, String.slice(t, 2..-1//1)}
-        "0b" -> {2, String.slice(t, 2..-1//1)}
-        "0o" -> {8, String.slice(t, 2..-1//1)}
-        _ -> {8, t}
-      end
-
-    case Integer.parse(String.replace(digits, "_", ""), base) do
-      {v, _} -> sign * v
-      :error -> 0
-    end
-  end
+  defp string(s, :oct, _, [], _, _), do: Values.leading_integer(s, :oct)
 
   defp string(s, n__m, _n, [], _, _) when n__m in [:succ, :next], do: RuBEAM.Str.succ(s)
   defp string(s, :upto, _, [b | ex], nil, _), do: RuBEAM.Str.upto(s, b, ex == [true])
@@ -2744,7 +2721,7 @@ defmodule RuBEAM.Builtins do
   defp string(s, :each_grapheme_cluster, _, [], nil, _), do: {:enum, String.graphemes(s), "each"}
   defp string(s, :each_grapheme_cluster, _, [], blk, env), do: (Enum.each(String.graphemes(s), &yield1(blk, &1, env)); s)
   defp string(s, :each_byte, _, [], blk, env), do: (Enum.each(:binary.bin_to_list(s), &yield1(blk, &1, env)); s)
-  defp string(s, :hex, _, [], _, _), do: s |> Integer.parse(16) |> then(fn {n, _} -> n; :error -> 0 end)
+  defp string(s, :hex, _, [], _, _), do: Values.leading_integer(s, 16)
   defp string(s, n__m, n, args, blk, env), do: generic(s, n__m, n, args, blk, env)
 
   defp drop_trailing_empty(parts),
@@ -3422,7 +3399,7 @@ defmodule RuBEAM.Builtins do
       case hsh(h, :key?, "key?", [k], nil, env) do
         true -> hsh(h, :"[]", "[]", [k], nil, env)
         _ when blk != nil -> yield1(blk, k, env)
-        _ -> err("KeyError", "key not found: #{I.inspect_value(k, env)}")
+        _ -> RubyError.key_error!("key not found: #{I.inspect_value(k, env)}", k, h)
       end
     end)
   end
@@ -3435,12 +3412,12 @@ defmodule RuBEAM.Builtins do
 
   defp hsh({:hash, p}, :"[]", _, [k], _, _), do: (case Values.h_get(p, k) do {:ok, v} -> v; :error -> nil end)
 
-  defp hsh({:hash, p}, :fetch, _, [k | default], blk, env) do
+  defp hsh({:hash, p} = h, :fetch, _, [k | default], blk, env) do
     case {Values.h_get(p, k), default, blk} do
       {{:ok, v}, _, _} -> v
       {:error, [d], _} -> d
       {:error, [], b} when b != nil -> yield1(b, k, env)
-      _ -> err("KeyError", "key not found: #{insp(k, env)}")
+      _ -> RubyError.key_error!("key not found: #{insp(k, env)}", k, h)
     end
   end
 
@@ -3829,6 +3806,34 @@ defmodule RuBEAM.Builtins do
     if Values.is_a?(o, "NameError", env.program), do: o.ivars[:__name], else: generic(o, :name, n, [], nil, env)
   end
 
+  defp obj(%Obj{} = o, m, n, [], _, env) when m in [:key, :receiver] do
+    cond do
+      not Values.is_a?(o, "KeyError", env.program) -> generic(o, m, n, [], nil, env)
+      is_map_key(o.ivars, if(m == :key, do: :__key, else: :__receiver)) -> if(m == :key, do: o.ivars.__key, else: o.ivars.__receiver)
+      true -> err("ArgumentError", "no #{n} is available")
+    end
+  end
+
+  # $?
+  defp obj(%Obj{class: "Process::Status", ivars: %{__status: st, __pid: pid}} = o, m, n, args, blk, env) do
+    code = Bitwise.bsr(st, 8)
+
+    case {m, args} do
+      {:success?, []} -> code == 0
+      {:exitstatus, []} -> code
+      {:exited?, []} -> true
+      {:signaled?, []} -> false
+      {:stopped?, []} -> false
+      {:termsig, []} -> nil
+      {:pid, []} -> pid
+      {:to_i, []} -> st
+      {:to_s, []} -> "pid #{pid} exit #{code}"
+      {:inspect, []} -> "#<Process::Status: pid #{pid} exit #{code}>"
+      {:==, [i]} when is_integer(i) -> st == i
+      _ -> generic(o, m, n, args, blk, env)
+    end
+  end
+
   defp obj(%Obj{} = o, :message, n, [], _, env) do
     if Values.is_a?(o, "Exception", env.program), do: Values.exc_message(o), else: generic(o, :message, n, [], nil, env)
   end
@@ -4028,11 +4033,11 @@ defmodule RuBEAM.Builtins do
     case List.last(rest) do
       {:hash, [_ | _] = pairs} ->
         if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)),
-          do: I.call(r, m, Enum.drop(rest, -1), pairs, blk, env),
-          else: I.call(r, m, rest, nil, blk, env)
+          do: RuBEAM.Runtime.send_call(env, r, m, Enum.drop(rest, -1), pairs, blk),
+          else: RuBEAM.Runtime.send_call(env, r, m, rest, nil, blk)
 
       _ ->
-        I.call(r, m, rest, nil, blk, env)
+        RuBEAM.Runtime.send_call(env, r, m, rest, nil, blk)
     end
   end
 
@@ -4085,7 +4090,7 @@ defmodule RuBEAM.Builtins do
     if String.contains?(fmt, ["<", "{"]) and Regex.match?(~r/%[-+0 #]*\d*[<{]/, fmt) do
       get = fn name, ref ->
         k = {:sym, name}
-        if not I.call(h, "key?", [k], nil, nil, env), do: err("KeyError", "key#{ref} not found")
+        if not I.call(h, "key?", [k], nil, nil, env), do: RubyError.key_error!("key#{ref} not found", k, h)
         I.call(h, "[]", [k], nil, nil, env)
       end
 

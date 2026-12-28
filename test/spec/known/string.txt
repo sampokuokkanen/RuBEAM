@@ -333,9 +333,6 @@ fails	string/gsub	String#gsub! with pattern and block raises an Encoding::Compat
 fails	string/gsub	String#gsub! with pattern and block replaces the incompatible part properly even if the encodings are not compatible
 fails	string/gsub	String#gsub! with pattern and without replacement and block returned Enumerator size should return nil
 fails	string/gsub	String#gsub! with pattern and without replacement and block returns an enumerator
-fails	string/hex	String#hex requires that the sign is in front of the 0x if present
-fails	string/hex	String#hex takes an optional 0x
-fails	string/hex	String#hex treats leading characters of self as a string of hex digits
 fails	string/include	String#include? with String raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/include	String#include? with String returns true if both strings are empty
 fails	string/include	String#include? with String returns true if the RHS is empty
@@ -411,15 +408,9 @@ fails	string/new	String.new returns a binary String
 fails	string/next	String#next is an alias of String#succ
 fails	string/next	String#next! is an alias of String#succ!
 fails	string/oct	String#oct accepts a single underscore separating digits
-fails	string/oct	String#oct accepts numbers formatted as decimal
-fails	string/oct	String#oct does not accept a sequence of underscores as part of a number
 fails	string/oct	String#oct ignores characters that are incorrect for the base-8 digits
-fails	string/oct	String#oct returns 0 for strings with leading underscores
-fails	string/oct	String#oct returns 0 if no characters can be interpreted as a base-8 number
 fails	string/oct	String#oct treats numeric digits as base-8 digits by default
-fails	string/oct	String#oct with a leading minus sign accepts numbers formatted as decimal
 fails	string/oct	String#oct with a leading minus sign treats numeric digits as base-8 digits by default
-fails	string/oct	String#oct with a leading plus sign accepts numbers formatted as decimal
 fails	string/oct	String#oct with a leading plus sign treats numeric digits as base-8 digits by default
 fails	string/ord	String#ord raises ArgumentError if the character is broken
 fails	string/partition	String#partition with String converts its argument using :to_str

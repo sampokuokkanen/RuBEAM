@@ -90,7 +90,7 @@ application boots.
 
 | | |
 |---|---|
-| `rubeam FILE.rb` | compile and run a program |
+| `rubeam FILE.rb [arguments]` | compile and run a program |
 | `rubeam -e CODE` | run code given on the command line |
 | `rubeam serve [config.ru] [-p 9292] [-o 0.0.0.0]` | serve a Rack or Rails app |
 | `-I DIR` | add a directory to the load path |

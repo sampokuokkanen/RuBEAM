@@ -84,14 +84,14 @@ defmodule RuBEAM.Compiler do
               mconv: nil
   end
 
-  @kernel ~w(puts print p pp raise fail spawn loop sleep rand format sprintf gets exit at_exit Integer Float String Array warn
+  @kernel ~w(puts print p pp raise fail spawn system loop sleep rand format sprintf gets exit at_exit Integer Float String Array warn
              require require_relative load gem)
   @mutators ~w(__extend compare_by_identity instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert fill setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
   @kernel_names ~w(gem __rubeam_undef __rubeam_undef? __rubeam_ca puts p pp print warn raise fail require require_relative load lambda proc loop format sprintf printf
                    sleep rand srand Integer Float String Array Hash Rational catch throw block_given? exit abort at_exit
-                   spawn gets freeze frozen? send public_send __send__ respond_to? is_a? kind_of? instance_of? tap then
+                   spawn system gets freeze frozen? send public_send __send__ respond_to? is_a? kind_of? instance_of? tap then
                    itself object_id class dup clone inspect to_s hash nil? __method__ __native__ binding caller
                    instance_variable_get instance_variable_set instance_variables method methods attr_accessor
                    attr_reader attr_writer private public protected include extend define_method instance_eval
@@ -1096,10 +1096,12 @@ defmodule RuBEAM.Compiler do
       |> Enum.reject(&match?({_, "LOCAL__" <> _}, &1))
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
-    classes = Map.put(base, "Object", %{object | methods: Map.merge(object.methods, top_methods)})
+    top_params = Map.new(top, fn {m, d} -> {m, param_list(d)} end)
+    params = if top_params == %{}, do: object.params, else: Values.zterm(Map.merge(Values.unz(object.params), top_params))
+    classes = Map.put(base, "Object", %{object | methods: Map.merge(object.methods, top_methods), params: params})
 
     ext = ext_table(classes)
-    %{classes: classes, consts: %{}, main: main, const_names: const_names, ext: ext, ext_by_name: ext_by_name(ext), def_lines: def_lines}
+    %{classes: classes, consts: %{}, main: main, top: top_methods, const_names: const_names, ext: ext, ext_by_name: ext_by_name(ext), def_lines: def_lines}
   end
 
   # the extension table by name, then class (Runtime.ext): most names called
@@ -3837,6 +3839,8 @@ defmodule RuBEAM.Compiler do
   # doesn't hold still raises LoadError
   # $0: the script being run, as `__FILE__` names it (`if $0 == __FILE__`)
   defp node("global_variable_read_node", %{"name" => "$$"}, ctx), do: {quote(do: List.to_integer(:os.getpid())), ctx}
+  defp node("global_variable_read_node", %{"name" => "$?"}, ctx), do: {quote(do: RuBEAM.Command.last_status()), ctx}
+  defp node("global_variable_read_node", %{"name" => "$*"}, ctx), do: {quote(do: RT.argv()), ctx}
   defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$0", "$PROGRAM_NAME"],
     do: {quote(do: :persistent_term.get(:rubeam_program_name, "-")), ctx}
 
@@ -4909,6 +4913,8 @@ defmodule RuBEAM.Compiler do
       # the process environment, read when used (a Hash snapshot; a change to it
       # goes back with RT.os_env_write)
       full == "ENV" and not MapSet.member?(ctx.consts, full) -> quote(do: RT.os_env())
+      # (read when the program runs: a compiled one is kept, and run with other arguments)
+      full == "ARGV" and not MapSet.member?(ctx.consts, full) -> quote(do: RT.argv())
       Map.has_key?(Values.globals(), full) and not MapSet.member?(ctx.consts, full) -> Macro.escape(Values.globals()[full])
       Map.has_key?(ctx.classes, full) or Values.builtin?(full) or full in ["Comparable", "Kernel"] -> {:class, full}
       true -> quote(do: RT.const_get(unquote(ctx.main), unquote(full)))
@@ -6909,6 +6915,9 @@ defmodule RuBEAM.Compiler do
               {{:., _, [_, :os_env]}, _, []} ->
                 [quote(do: if(unquote(new) !== unquote(o), do: RT.os_env_write(unquote(o), unquote(new))))]
 
+              {{:., _, [_, :argv]}, _, []} ->
+                [quote(do: if(unquote(new) !== unquote(o), do: RT.argv_write(unquote(new))))]
+
               {{:., _, [_, :const_get]}, _, [main, full]} when is_binary(full) ->
                 [quote(do: if(unquote(new) !== unquote(o), do: RT.const_write_back(unquote(main), unquote(full), unquote(new))))]
 
@@ -8519,6 +8528,7 @@ defmodule RuBEAM.Compiler do
           case cq do
             # ENV: the process's environment, changed in place (`ENV["X"] ||= y`)
             {{:., _, [_, :os_env]}, _, []} -> quote(do: RT.os_env_write(unquote(new)))
+            {{:., _, [_, :argv]}, _, []} -> quote(do: RT.argv_write(unquote(new)))
             {{:., _, [_, :const_get]}, _, [main, full]} when is_binary(full) -> quote(do: RT.const_write_back(unquote(main), unquote(full), unquote(new)))
             _ -> quote(do: RT.const_changed_error(unquote(name)))
           end
