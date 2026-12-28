@@ -35,7 +35,7 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 | `LIST << x`, `RENDERERS.target = @all` on a constant | in its module body, part of the constant's value; elsewhere the changed value is written back, and every process sees it (each write makes the VM scan every process: not per request). A constant bound to a literal is inlined where it's read, so a change to it raises |
 | `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](rails.md#activesupport-and-compile-time-lowering)) |
 | `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
-| `Proc#binding`, `eval`                 | don't exist (they would need a reified environment). `instance_variable_set` works |
+| `Proc#binding`, `eval`                 | raise a `NoMethodError` that says what to use instead (they would need a reified environment). `instance_variable_set` works, and so does `instance_eval(source)` in an instance, without the locals |
 | Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock (but see [Objects shared by threads](#objects-shared-by-threads)), so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
 | `attr_reader` + `initialize`           | `attr_reader` alone gives a Data-style constructor             |
 
