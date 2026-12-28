@@ -65,6 +65,18 @@ module ActiveSupport
         end
       end
 
+      # `instrument` for a caller that can't afford its block (a query): what
+      # __rubeam_close needs, or nil when only `instrument` will do
+      def __rubeam_open(name, payload) # :nodoc:
+        notifier = __rubeam_notifier
+        started = notifier.__rubeam_start(name, @id, payload) if notifier.is_a?(Fanout)
+        started && [notifier, started]
+      end
+
+      def __rubeam_close(open, name, payload) # :nodoc:
+        open[0].__rubeam_finish(open[1], name, @id, payload)
+      end
+
       def __rubeam_instrument_handle(name, payload)
         handle = build_handle(name, payload)
         handle.start

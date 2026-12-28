@@ -191,12 +191,16 @@ module ActiveRecord
           ensure
             now = ConnectionPool.leases[key]
             # (lease_connection inside the block keeps it)
-            release_connection if now && (prevent_permanent_checkout || !now[2])
+            checkin(now[1]) if now && (prevent_permanent_checkout || !now[2])
           end
         end
       end
 
       def checkout(checkout_timeout = @checkout_timeout)
+        # (the one this process gave back last, still leased: see checkin)
+        conn = __native__(:Pool, :again, key)
+        return conn if conn
+
         got = __native__(:Pool, :checkout, key, max_connections, (checkout_timeout * 1000).to_i)
         unless got
           raise ConnectionTimeoutError, "could not obtain a connection from the pool within #{checkout_timeout} seconds; all pooled connections were in use"
@@ -217,6 +221,12 @@ module ActiveRecord
 
       def checkin(conn)
         ConnectionPool.set_lease(key, nil)
+        # Expiring a connection and leasing it again is 4 µs, for each query of a
+        # request. When this process keeps it (RuBEAM.Native.Pool) and neither
+        # would change anything, it stays as it is until the process takes it again,
+        # or ends and the native expires it.
+        return if @keep_within > 0 && conn.__as_leased? && __native__(:Pool, :keep_leased, key, conn, @keep_within)
+
         conn.expire
         __native__(:Pool, :checkin, key, conn, @keep_within)
         nil

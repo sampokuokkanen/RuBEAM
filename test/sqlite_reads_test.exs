@@ -37,6 +37,27 @@ defmodule RuBEAM.SQLiteReadsTest do
     end
   end
 
+  test "column names: as `columns` gives them, before and after a schema change, and in a connection in use", %{a: a, b: b} do
+    stmt = prepare(a, "select * from t where id = 1")
+    assert NIF.column_names(a, stmt) == {:ok, ["id", "v"]}
+    assert NIF.column_names(a, prepare(a, "delete from t where id = -1")) == {:ok, []}
+
+    :ok = NIF.execute(b, "alter table t add column \"é w\" text")
+    all(a, stmt)
+    assert NIF.column_names(a, stmt) == {:ok, ["id", "v", "é w"]}
+    assert NIF.column_names(a, stmt) == NIF.columns(a, stmt)
+
+    # (waits its turn on a dirty scheduler)
+    long = prepare(a, @long)
+    running = Task.async(fn -> NIF.multi_step(a, long, 64) end)
+    for _ <- 1..200, do: assert(NIF.column_names(a, stmt) == {:ok, ["id", "v", "é w"]})
+    assert Task.await(running) == {:done, [[100_000]]}
+
+    assert NIF.column_names(b, stmt) |> catch_error()
+    :ok = NIF.release(a, stmt)
+    assert {:error, _} = NIF.column_names(a, stmt)
+  end
+
   test "a read out of time starts over: every row once", %{a: a} do
     long = prepare(a, @long)
     for _ <- 1..2, do: assert(all(a, long) == [[100_000]])

@@ -36,10 +36,25 @@ module ActiveRecord
 
       binds = @bind_map.bind(params)
       sql = @query_builder.sql_for(binds, connection)
-      result = @model._query_by_sql(connection, sql, binds, preparable: true, allow_retry: @query_builder.retryable)
+      result = connection.select_all(sql, "#{@model.name} Load", binds, preparable: true, allow_retry: @query_builder.retryable)
       @model._load_from_sql(result, &block)
     rescue ::RangeError
       []
+    end
+  end
+end
+
+# RuBEAM: a bind is the statement's own attribute with another value. For a plain
+# integer or string column the native makes it (RuBEAM.Native.Record.bind),
+# as QueryAttribute's initialize would.
+module ActiveRecord
+  class StatementCache
+    class BindMap
+      alias_method :__rails_bind, :bind
+
+      def bind(values)
+        __native__(:Record, :bind, @substitutes, @bound_attributes, values) || __rails_bind(values)
+      end
     end
   end
 end

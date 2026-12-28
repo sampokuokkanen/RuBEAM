@@ -112,12 +112,36 @@ defmodule RuBEAM.Native.Pool do
   @doc "Give back what this process kept."
   def give_back do
     case PD.delete(@kept) do
-      kept when is_map(kept) -> for {key, {_pid, adapter}} <- kept, do: checkin(key, adapter)
+      kept when is_map(kept) -> for {key, {_pid, adapter}} <- kept, do: checkin(key, expired(adapter))
       _ -> nil
     end
 
     nil
   end
+
+  @doc """
+  Keep the adapter as it is, leased still: for a connection that expiring and
+  leasing again would leave the same (ConnectionPool#checkin). Whether it's kept.
+  """
+  def keep_leased(key, adapter, most), do: keep(key, {:leased, adapter}, most)
+
+  @doc "what keep_leased kept, when nothing has happened to its pool"
+  def again(key) do
+    with %{^key => {pid, {:leased, adapter}}} = kept <- PD.get(@kept) do
+      if running(key) == pid do
+        PD.put(@kept, Map.delete(kept, key))
+        adapter
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  # as AbstractAdapter#expire leaves it
+  defp expired({:leased, adapter}),
+    do: Holder.put_many(adapter, %{"@owner": nil, "@query_cache": nil, "@idle_since": System.monotonic_time(:nanosecond) / 1.0e9})
+
+  defp expired(adapter), do: adapter
 
   defp keep(key, adapter, most) do
     with true <- most > 0 and adapter != nil,
@@ -136,11 +160,11 @@ defmodule RuBEAM.Native.Pool do
       PD.put(@kept, Map.delete(kept, key))
 
       if was == pid do
-        [adapter]
+        [expired(adapter)]
       else
         # (its pool was stopped: disconnect!, establish_connection)
         Process.delete({:rubeam_pool_ref, key})
-        Holder.drop_held(adapter)
+        Holder.drop_held(expired(adapter))
         nil
       end
     else

@@ -1,0 +1,64 @@
+== find
+"p1"
+"p1"
+"p1"
+[1, 3]
+[2]
+"ActiveRecord::RecordNotFound: Couldn't find Post with 'id'=99"
+"ActiveRecord::RecordNotFound: Couldn't find Post without an ID"
+"ActiveRecord::RecordNotFound: Couldn't find Post with 'id'=1180591620717411303424"
+"ActiveRecord::RecordNotFound: Couldn't find Post with 'id'=-9223372036854775809"
+2
+2
+2
+2
+nil
+nil
+nil
+1
+2
+== events
+sql "Post Load" SELECT "posts".* FROM "posts" WHERE "posts"."id" = ? LIMIT ? [1, 1] [1, 1] rows=1 nil nil
+instantiation {record_count: 1, class_name: "Post"}
+sql "Post Load" SELECT "posts".* FROM "posts" WHERE "posts"."title" = ? LIMIT ? ["p2", 1] ["p2", 1] rows=1 nil nil
+instantiation {record_count: 1, class_name: "Post"}
+sql "Post Load" SELECT * FROM posts WHERE id > 1 [] [] rows=2 nil nil
+instantiation {record_count: 2, class_name: "Post"}
+sql nil SELECT title FROM posts WHERE id = 1 [] [] rows=1 nil nil
+sql "Post Load" SELECT nope FROM posts [] [] rows=0 "ActiveRecord::StatementInvalid" ActiveRecord::StatementInvalid
+"ActiveRecord::StatementInvalid: SQLite3::SQLException: no such column: nope"
+sql "Post Load" SELECT * FROM posts [] [] rows=3 nil nil
+instantiation {record_count: 3, class_name: "Post", exception: ["RuntimeError", "in the block"], exception_object: #<RuntimeError: in the block>}
+"RuntimeError: in the block"
+sql "Post Load" SELECT "posts".* FROM "posts" WHERE "posts"."id" = ? LIMIT ? [3, 1] [3, 1] rows=1 nil nil
+instantiation {record_count: 1, class_name: "Post"}
+"p2"
+== names after a schema change
+["id", "title", "rank"]
+[{"id" => 1, "title" => "p0", "rank" => 0}]
+["id", "title", "rank", "extra"]
+[{"id" => 1, "title" => "p0", "rank" => 0, "extra" => "x"}]
+["id", "title", "rank", "other"]
+[[1, 1], [2, 2]]
+[[3, 3]]
+2
+1
+[{"id" => 1}, {"id" => 2}]
+== given back, taken again
+true
+true
+false
+true
+false
+true
+"p1"
+"back"
+3
+0
+"p2"
+[["p0", true]]
+== callbacks
+checkout
+checkin
+checkout
+checkin
