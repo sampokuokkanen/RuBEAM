@@ -550,13 +550,19 @@ defmodule RuBEAM.Mutation do
 
   @doc """
   a key that's evaluated again to store an element back: a variable, a literal,
-  or argument-free calls on one (`attribute.to_sym`, `Process.pid`)
+  argument-free calls on one (`attribute.to_sym`, `Process.pid`), or a sum of
+  those (`@rows[top + i][x] = true`)
   """
   def plain_key?(%{"type" => t})
       when t in ~w(local_variable_read_node symbol_node string_node integer_node instance_variable_read_node nil_node constant_read_node),
       do: true
 
   def plain_key?(%{"type" => "call_node", "receiver" => r, "arguments" => nil, "block" => nil}) when r != nil, do: plain_key?(r)
+
+  def plain_key?(%{"type" => "call_node", "name" => op, "receiver" => r, "arguments" => %{"arguments" => [x]}, "block" => nil})
+      when op in ~w(+ - * / %) and r != nil,
+      do: plain_key?(r) and plain_key?(x)
+
   def plain_key?(_), do: false
 
   defp args_of(%{"arguments" => %{"arguments" => [_ | args]}}), do: args

@@ -11,6 +11,29 @@ module ActiveModel
 
   class ReindexedAttributeSet
     def __forget_assignments = self.class.new(@shared.__forget_assignments, @own.__forget_assignments)
+
+    # (`set_for(name).write_from_user(…)` writes to a copy of the set: becomes! lost
+    # the new type)
+    def []=(name, attribute)
+      if shared?(name) then @shared[name] = attribute else @own[name] = attribute end
+    end
+
+    def write_from_database(name, value)
+      if shared?(name) then @shared.write_from_database(name, value) else @own.write_from_database(name, value) end
+    end
+
+    def write_from_user(name, value)
+      raise FrozenError, "can't modify frozen attributes" if frozen?
+      if shared?(name) then @shared.write_from_user(name, value) else @own.write_from_user(name, value) end
+    end
+
+    def write_cast_value(name, value)
+      if shared?(name) then @shared.write_cast_value(name, value) else @own.write_cast_value(name, value) end
+    end
+
+    def reset(name)
+      if shared?(name) then @shared.reset(name) else @own.reset(name) end
+    end
   end
 
   class LazyIndexedAttributeSet

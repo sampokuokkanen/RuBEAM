@@ -91,7 +91,7 @@ defmodule RuBEAM.Interpreter do
 
         %{"type" => "assoc_splat_node", "value" => v}, {acc, env} ->
           {h, env} = ev(v, env)
-          {:hash, other} = Values.hn(h)
+          {:hash, other} = RuBEAM.Runtime.hash_merge(env, [], h)
           {Enum.reduce(other, acc, fn {k, v}, a -> Values.h_put(a, k, v) end), env}
       end)
 

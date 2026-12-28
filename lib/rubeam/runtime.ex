@@ -792,7 +792,8 @@ defmodule RuBEAM.Runtime do
     key = {:rubeam_dm, main, c}
     :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
     names = :persistent_term.get({:rubeam_dyn_names, main}, %{})
-    if not is_map_key(names, name), do: :persistent_term.put({:rubeam_dyn_names, main}, Map.put(names, name, true))
+    # (whether its first definition returns the changed object too: see Eval)
+    if not is_map_key(names, name), do: :persistent_term.put({:rubeam_dyn_names, main}, Map.put(names, name, match?({:fn, _, _, true}, entry)))
     put_dyn_visibility(main, c, name, nil)
     RuBEAM.Native.Record.method_defined(main, name)
     RuBEAM.MethodCache.changed()
@@ -1929,6 +1930,8 @@ defmodule RuBEAM.Runtime do
   def value_init(env, %Obj{ivars: iv} = obj, base, args, kw, blk),
     do: %{obj | ivars: Map.put(iv, :__value__, RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env))}
 
+  def kw_uniq(pairs), do: Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)
+
   def kw_or_nil([]), do: nil
   def kw_or_nil(kw), do: kw
 
@@ -1964,6 +1967,11 @@ defmodule RuBEAM.Runtime do
 
   def hash(pairs), do: {:hash, Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)}
 
+  @doc "`**other`: an object gives its to_hash (`User.create!(**params, role: :bot)`)"
+  def hash_merge(env, pairs, %Obj{ivars: ivars} = o) when not is_map_key(ivars, :__value__), do: hash_merge(pairs, RuBEAM.Builtins.as_hash(o, env))
+  def hash_merge(_env, pairs, other), do: hash_merge(pairs, other)
+
+  def hash_merge([], {:hash, other}), do: other
   def hash_merge(pairs, {:hash, other}), do: Enum.reduce(other, pairs, fn {k, v}, acc -> Values.h_put(acc, k, v) end)
   # `**options` of a hash with a default, or of a Hash subclass's instance: its entries
   def hash_merge(pairs, {:dhash, other, _}), do: hash_merge(pairs, {:hash, other})

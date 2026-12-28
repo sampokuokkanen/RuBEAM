@@ -1,0 +1,10 @@
+[true, true, nil, nil]
+[1, true, nil, nil]
+[0, false, true, false]
+[nil, true, true, true]
+"-url"
+{path: {nil => "-path", "new" => "new-path"}, url: {nil => "-url", "new" => "new-url"}}
+{a: [1, 2]}
+{a: 1, "b" => 2, c: 3}
+[5, {z: 1}]
+no implicit conversion of Integer into Hash

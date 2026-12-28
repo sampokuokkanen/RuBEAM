@@ -649,6 +649,7 @@ defmodule RuBEAM.Parser do
               _ -> call(left, op, [right], nil, left["line"])
             end
 
+          {n, st} = if op == "=~", do: named_captures(left, n, st), else: {n, st}
           infix(n, st, min)
         else
           {left, st}
@@ -658,6 +659,25 @@ defmodule RuBEAM.Parser do
         {left, st}
     end
   end
+
+  # `/(?<year>\d+)-(?<month>\d+)/ =~ s` sets the variables year and month (a
+  # regexp literal on the left, without `#{}`): nil when it doesn't match
+  defp named_captures(%{"type" => "regular_expression_node", "unescaped" => src, "line" => l}, match, st) do
+    case Regex.scan(~r/(?<!\\)\(\?<([a-z_]\w*)>/, src, capture: :all_but_first) |> List.flatten() |> Enum.uniq() do
+      [] ->
+        {match, st}
+
+      names ->
+        tmp = "__match_#{RuBEAM.Fresh.id(l)}"
+        write = fn name, value -> node("local_variable_write_node", l, %{"name" => name, "value" => value}) end
+        last = node("global_variable_read_node", l, %{"name" => "$~"})
+        sets = for n <- names, do: write.(n, call(last, "[]", [node("string_node", l, %{"unescaped" => n})], nil, l, true))
+        body = [write.(tmp, match)] ++ sets ++ [lvar(tmp, l)]
+        {node("parentheses_node", l, %{"body" => stmts(body, l)}), Enum.reduce([tmp | names], st, &declare(&2, &1))}
+    end
+  end
+
+  defp named_captures(_, match, st), do: {match, st}
 
   defp prefix(st) do
     case peek(st) do

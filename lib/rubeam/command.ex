@@ -137,6 +137,12 @@ defmodule RuBEAM.Command do
         receive do {:EXIT, ^port, _} -> :ok after 0 -> :ok end
         put_status(pid, code)
         IO.iodata_to_binary(acc)
+    after
+      # (left running, as CRuby leaves it)
+      RuBEAM.Native.Deadline.clip(:infinity) ->
+        Port.close(port)
+        RuBEAM.Native.Deadline.check!()
+        collect(port, pid, acc)
     end
   end
 

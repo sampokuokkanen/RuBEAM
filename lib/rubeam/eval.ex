@@ -94,7 +94,10 @@ defmodule RuBEAM.Eval do
       # mutating, where Relation's where_clause isn't)
       compiled = MapSet.new(Compiler.defined_names(ctx.classes, %{}))
       dyn = :persistent_term.get({:rubeam_dyn_names, main}, %{})
-      known? = &(MapSet.member?(compiled, &1) or is_map_key(dyn, &1))
+      # (one eval'd before as changing self is known as that: the same text for
+      # a second class, define_callbacks' `_run_validate_callbacks!`, lost what
+      # its callbacks changed)
+      known? = &(MapSet.member?(compiled, &1) or Map.get(dyn, &1) == false)
 
       mut =
         for {n, m} <- RuBEAM.Mutation.analyze_more(defs, ctx.mut), not known?.(n) or is_map_key(ctx.mut, n),

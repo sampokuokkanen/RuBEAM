@@ -33,6 +33,24 @@ defmodule RuBEAM.Desugar do
       when rt in ["call_node", "local_variable_read_node", "instance_variable_read_node", "self_node", "constant_read_node", "constant_path_node"],
       do: run(%{n | "receiver" => r})
 
+  # `module_eval { … const_set(:TABLE, table).freeze }`, `const_set :A, 1` in a
+  # class's body: `TABLE = table`, so that the program's code finds the constant
+  def run(%{"type" => t, "body" => %{"type" => "statements_node", "body" => stmts} = b} = c) when t in ["class_node", "module_node"] and not is_map_key(c, "__consts") do
+    run(%{c | "body" => %{b | "body" => Enum.flat_map(stmts, &own_body/1)}} |> Map.put("__consts", true))
+  end
+
+  # `xs.map { |x| x.y = v }`: the block's value is v (see setter_value). Not where
+  # nobody reads it, or where Lower takes the block's statements as they're
+  # written: these, and macros (`included do … end`: no receiver)
+  @unread ~w(each each_with_index each_pair each_with_object times tap configure class_eval module_eval class_exec
+             instance_eval instance_exec new on_load)
+
+  def run(%{"type" => "call_node", "name" => n, "receiver" => r, "block" => %{"type" => "block_node", "body" => %{} = body} = b} = c)
+      when not is_map_key(b, "__tail") do
+    body = if r != nil and n not in @unread, do: body |> chunk_tail() |> setter_tail(), else: chunk_tail(body)
+    run(%{c | "block" => %{b | "body" => body} |> Map.put("__tail", true)})
+  end
+
   # `__method__` and `__callee__`: the method's name (an alias's copy gets its
   # own `__callee__`, see Namespaces.aliases)
   # (nobody reads what a hook returns, and Lower reads a hook's statements as
@@ -870,6 +888,42 @@ defmodule RuBEAM.Desugar do
     do: %{s | "body" => List.update_at(b, -1, &setter_value/1)}
 
   defp setter_tail(other), do: setter_value(other)
+
+  # (in a class's own body the block's statements are the body's)
+  defp own_body(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => nil,
+                  "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"type" => "statements_node", "body" => body}}})
+       when n in ["module_eval", "class_eval"] and (r == nil or :erlang.map_get("type", r) == "self_node"),
+       do: Enum.flat_map(body, &own_body/1)
+
+  defp own_body(n), do: [own_consts(n)]
+
+  defp own_consts(%{"type" => "call_node", "name" => "freeze", "arguments" => nil, "block" => nil, "receiver" => %{"type" => "call_node", "name" => "const_set"} = r} = c) do
+    case own_consts(r) do
+      %{"type" => "constant_write_node", "value" => v} = w -> %{w | "value" => %{c | "receiver" => v}}
+      _ -> c
+    end
+  end
+
+  defp own_consts(%{"type" => "call_node", "name" => "const_set", "receiver" => r, "block" => nil,
+                    "arguments" => %{"arguments" => [%{"type" => k, "unescaped" => name}, v]}} = c)
+       when k in ["symbol_node", "string_node"] and is_binary(name) and (r == nil or :erlang.map_get("type", r) == "self_node") and
+              not (:erlang.map_get("type", v) == "call_node" and :erlang.map_get("name", v) == "new"),
+       do: %{"type" => "constant_write_node", "name" => name, "value" => v, "line" => c["line"]}
+
+  defp own_consts(other), do: other
+
+  # a template's block ends in `@output_buffer.safe_append='\n'`: that text is
+  # what `capture` gives when the block wrote only blanks
+  defp chunk_tail(%{"type" => "statements_node", "body" => [_ | _] = b} = s) do
+    case List.last(b) do
+      %{"type" => "call_node", "name" => "safe_append="} -> setter_tail(s)
+      # (as RuBEAM.Views writes it)
+      %{"type" => "call_node", "name" => "__native__", "arguments" => %{"arguments" => [%{"unescaped" => "View"}, %{"unescaped" => "text"}, _, text]}} -> %{s | "body" => b ++ [text]}
+      _ -> s
+    end
+  end
+
+  defp chunk_tail(other), do: other
 
   # reading it twice is the same as once
   # The call, then the value: what it went over, or the call's own when `times`

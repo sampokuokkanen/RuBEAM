@@ -13,8 +13,10 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - `break` out of a block given to a method whose name may change its receiver ends the call
   with the receiver as it was before the call: changes the method made before the break are
   lost for a plain object (a holder keeps them).
-- `x.y = v` has the value `v`, except as the last line of a block (`map { |o| o.y = v }`), where it's
-  what `y=` returned. So has `x[k] = v` everywhere, when the class defines its own `[]=`.
+- `x[k] = v` has the value `[]=` returned, not `v`, when the class defines its own `[]=`.
+- `record.becomes(OtherClass)` gives a record with its own attributes: a change to one isn't seen in the other.
+  (`becomes!` gives the new one its type, as in Rails.)
+- `Random.new(seed)` raises: the numbers wouldn't be Ruby's.
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
 - `instance_eval` of source text runs with the object as `self`, but doesn't see the caller's local variables, and
   raises when the text defines a method.
@@ -102,8 +104,13 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - A `Queue` that nobody will push to waits for ever: CRuby notices when every thread waits, and raises. One made after
   boot ends a minute after the last thread that used it.
 - `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
-- `ActionController::Live` and `config.active_record.async_query_executor` raise: a thread would write to a copy of the
-  response, or fill in a copy of the result. `load_async` without an executor runs its query when it's called.
+- `config.active_record.async_query_executor` raises: a thread would fill in a copy of the result. `load_async` without
+  an executor runs its query when it's called.
+- `ActionController::Live`: `response.stream` and `send_stream` work, and what they write is sent when the action returns,
+  in one piece. So a file sent this way is in memory whole, and the client never disconnects as far as the action knows.
+  `Live::SSE` raises: events would arrive together at the end, or never. Use Action Cable.
+- `Timeout.timeout` ends what waits (`sleep`, sockets, queues, `Thread#join`, commands) in time. A computation, a query or
+  a wait for a lock isn't interrupted: it raises `Timeout::Error` once it's done.
 - `to_hash` of an instance of a Hash subclass gives a plain Hash, where CRuby gives the object itself. A response's headers are
   made so: a middleware finds them by their lowercase names (`headers["vary"]`), and `headers["Vary"]` is nil.
 - A response is sent once its body is complete: a body that yields piece by piece is collected first, and one that
@@ -140,7 +147,6 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   Write `def self.instance = @instance ||= new`, in a class that includes `RuBEAM::Shared`.
 - A String and an instance of a String subclass (a `SafeBuffer`) with the same text are `==`, but not the same key of a
   Hash, and Array's `-`, `|` and `&` can take them for two.
-- `send(:name)` and `method(:name)` don't find a method defined at the top level of the main file (`NoMethodError`).
 - `author.posts.class` is `ActiveRecord::Associations::CollectionProxy`, and that of `author.posts.where(…)`
   `ActiveRecord::AssociationRelation`, where Rails makes subclasses for each model (`Post::ActiveRecord_AssociationRelation`).
 - Dividing by `0.0` raises ZeroDivisionError where both are known to be floats when compiling (`x = 1.5; y = 0.0; x / y`).
@@ -162,7 +168,7 @@ Ruby that doesn't work yet, most of it with an error when compiling or running:
   `to_enum`. `xs.sort_by.with_index { … }` and `xs.each_slice(2).with_index { … }` work. An enumerator kept in a variable first
   (`e = xs.each_slice(2)`), or given a block with a `break`, has the block's results as its value where Ruby gives back `xs`.
   `lazy` works on ranges and arrays.
-- Fibers (`resume`), `Timeout.timeout`, `ObjectSpace.each_object` and Complex numbers.
+- Fibers (`resume`), `ObjectSpace.each_object` and Complex numbers.
 - `trap`, and starting programs other than with backticks and `system` (`spawn`, `IO.popen`, `Open3`). A command stopped by
   a signal has 128 and the signal's number as its `$?.exitstatus`, as in a shell, and no `termsig`. `gets` reads the
   standard input, also when there are arguments (Ruby reads the files `ARGV` names).

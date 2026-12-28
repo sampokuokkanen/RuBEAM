@@ -1,0 +1,6 @@
+["A", false, ["T can't be blank"]]
+["B", false, ["T can't be blank"]]
+["C", false, ["T can't be blank"]]
+["D", false, ["T can't be blank"]]
+["E0", false, ["T can't be blank"]]
+["F", false, ["T can't be blank", "U bad"]]
