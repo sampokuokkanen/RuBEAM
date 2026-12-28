@@ -1387,8 +1387,26 @@ that's seen from `env`, read once, and any other goes Rails' way (`test/rails/re
 anchored and has no constraints, is served without going through the blocks that would try the next one, and the request's route and path
 parameters are one write. A view's variables are gathered natively.
 
-What's left of the controller against CRuby 4.1, on the build before this: finding the route and the controller (8.8 µs against 1.3), the filtered
-parameters (4.6, 0.3), making the response (4.3, 0.6), the view context (5.6, 0.9), sending the response (6.6, 1.2).
+**The response and the view** start from what's always the same. Three alternated rounds, load average 4-5, best of 6 rounds of
+1,000 requests each: `/posts/3` 200-219 → 190-196 µs, `/posts` 245-259 → 231-235, a route and `render plain:` 101-102 → 93-94.
+The steps alone, ten to a fresh process so that no garbage collection falls in them (µs, load average 12):
+
+| | before | now | CRuby 4.1 |
+|---|---:|---:|---:|
+| sending the response (`to_a`) | 3.9 | 0.6 | 1.5 |
+| making the response | 3.3 | 0.75 | 1.6 |
+| the server's question whether the body is an array | 2.0 | 0.9 | 0.2 |
+| closing the body | 1.2 | 0.45 | 0.2 |
+| the view context | 3.5 | 2.4 | 2.0 |
+| the rendering context | 1.1 | 0.7 | 0.2 |
+
+A new response is a copy of an empty one's state (`Native.Response`), unless the class has an `initialize` of its own. A commit goes
+through the headers once: with a content type, a status that has a body and nothing about caching, there's nothing to do, and any
+other response goes Rails' way (`test/rails/response_sending.rb`). The lock Rails takes for a streaming action's thread isn't there. A view
+gets its variables in one write (0.65 µs each before), and its form builder is asked for by the first form.
+
+What's left of the controller against CRuby 4.1, on the build before these: finding the route and the controller (8.8 µs against 1.3), the
+filtered parameters (4.6, 0.3), and the I18n configuration each action swaps for a proxy and back (about 4, 1).
 
 ## Next
 

@@ -10,3 +10,19 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: the controller's form builder, asked for by the first form and not by every
+# view as it's made (see base.after.rb).
+module ActionView
+  module Helpers
+    module FormHelper
+      def default_form_builder
+        found = @_default_form_builder
+        return found if found
+
+        controller = self.controller
+        @_default_form_builder = controller.default_form_builder if controller.respond_to?(:default_form_builder)
+      end
+    end
+  end
+end

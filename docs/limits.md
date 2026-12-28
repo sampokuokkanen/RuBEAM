@@ -113,8 +113,6 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
   `Live::SSE` raises: events would arrive together at the end, or never. Use Action Cable.
 - `Timeout.timeout` ends what waits (`sleep`, sockets, queues, `Thread#join`, commands) in time. A computation, a query or
   a wait for a lock isn't interrupted: it raises `Timeout::Error` once it's done.
-- `to_hash` of an instance of a Hash subclass gives a plain Hash, where CRuby gives the object itself. A response's headers are
-  made so: a middleware finds them by their lowercase names (`headers["vary"]`), and `headers["Vary"]` is nil.
 - A response is sent once its body is complete: a body that yields piece by piece is collected first, and one that
   takes a stream (`->(stream) { … }`) gives an empty response, without an error.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises. In a

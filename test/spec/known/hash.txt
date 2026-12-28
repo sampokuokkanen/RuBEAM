@@ -170,7 +170,6 @@ fails	hash/to_h	Hash#to_h with block does not retain the default_proc
 fails	hash/to_h	Hash#to_h with block passes to a block each pair's key and value as separate arguments
 fails	hash/to_h	Hash#to_h with block raises ArgumentError if block returns longer or shorter array
 fails	hash/to_h	Hash#to_h with block raises TypeError if block returns something other than Array
-design	hash/to_hash	Hash#to_hash returns self for instances of subclasses of Hash
 fails	hash/to_proc	Hash#to_proc the returned proc has an arity of 1
 fails	hash/to_proc	Hash#to_proc the returned proc is a lambda
 fails	hash/to_proc	Hash#to_proc the returned proc raises ArgumentError if not passed exactly one argument
