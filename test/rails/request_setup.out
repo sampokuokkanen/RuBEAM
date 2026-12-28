@@ -1,0 +1,46 @@
+[200, [["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "[\"é\", #<Encoding:UTF-8>, {controller: \"setup\", action: \"show\", id: \"é\"}, SetupController]"]
+[200, [["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "[[195, 169], 2]"]
+[204, [["referrer-policy", "strict-origin-when-cross-origin"], ["x-frame-options", "DENY"], ["x-new", "1"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], ""]
+[200, [["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "other"]
+[200, [["cache-control", "max-age=60, public"], ["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "c"]
+[200, [["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "[\"é\", #<Encoding:UTF-8>, {controller: \"setup\", action: \"show\", id: \"é\"}, SetupController]"]
+[200, [["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "[[195, 169], 2]"]
+[204, [["referrer-policy", "strict-origin-when-cross-origin"], ["x-frame-options", "DENY"], ["x-new", "1"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], ""]
+[200, [["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "other"]
+[200, [["cache-control", "max-age=60, public"], ["content-type", "text/plain; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["vary", "Accept, X-Requested-With"], ["x-content-type-options", "nosniff"], ["x-frame-options", "SAMEORIGIN"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]], "c"]
+{"controller" => "setup", "action" => "show", "id" => "1"}
+SetupController
+{"controller" => "other", "action" => "show", "id" => "2"}
+OtherController
+{controller: "other", action: "show", id: "2"}
+{"controller" => "missing", "id" => "3"}
+{controller: "missing", id: "3"}
+false
+ActionDispatch::MissingController
+{"id" => "4"}
+"Invalid path parameters: Invalid encoding for parameter: �"
+"Invalid path parameters: Invalid encoding for parameter: set�"
+OtherController
+SetupController
+OtherController
+SetupController
+{"x-frame-options" => "SAMEORIGIN", "x-xss-protection" => "0", "x-content-type-options" => "nosniff", "x-permitted-cross-domain-policies" => "none", "referrer-policy" => "strict-origin-when-cross-origin"}
+Rack::Headers
+[404, [["content-type", "text/html; charset=utf-8"], ["referrer-policy", "strict-origin-when-cross-origin"], ["x-a", "1"], ["x-content-type-options", "nosniff"], ["x-frame-options", "no"], ["x-permitted-cross-domain-policies", "none"], ["x-xss-protection", "0"]]]
+[{"cache-control" => "public, max-age=5, foo=1", "x-z" => "z"}, {public: true, max_age: "5", extras: ["foo=1"]}]
+[5, {}]
+{"x-only" => "this"}
+{}
+5
+"SAMEORIGIN"
+"ab"
+""
+"text"
+nil
+Streamed
+[:html]
+[:phone]
+true
+[]
+:en
+[:json]

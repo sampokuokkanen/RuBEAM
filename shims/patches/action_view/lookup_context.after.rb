@@ -99,12 +99,12 @@ module ActionView
       if details.empty? && target.empty? && LookupContext.registered_details == RUBEAM_DETAILS
         key = [__native__(:Notify, :version), I18n.locale, I18n.default_locale,
                (I18n.fallbacks if I18n.respond_to?(:fallbacks))]
-        found = __native__(:Memo, :get, :lookup_details, key)
+        found = __native__(:Memo, :get_shared, :lookup_details, key)
         return found unless found == :__missing__
 
         found = {}
         RUBEAM_DETAILS.each { |k| found[k] = LookupContext.default_procs[k].call }
-        return __native__(:Memo, :put, :lookup_details, key, found)
+        return __native__(:Memo, :put_shared, :lookup_details, key, found)
       end
 
       LookupContext.registered_details.each do |k|
