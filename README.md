@@ -133,7 +133,7 @@ what each optimization gained.
 ## Rails
 
 RuBEAM uses Rails master at a pinned commit. Where Rails or a gem relies on something RuBEAM does
-differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 88 scripts in
+differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 89 scripts in
 `test/rails/` are checked against the output CRuby gives for them.
 
 | Part | Works | Not yet |

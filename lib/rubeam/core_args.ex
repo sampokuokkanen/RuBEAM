@@ -117,7 +117,10 @@ defmodule RuBEAM.CoreArgs do
     end
   end
 
-  def undefined(r, name), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for #{Values.describe(r)}")
+  def undefined(r, name), do: RubyError.raise!("NoMethodError", Values.no_method(r, name))
+
+  # (not "yet": there won't be one)
+  defp missing(r, "binding", _), do: undefined(r, "binding")
 
   defp missing(r, name, args) do
     given = if args == [], do: "", else: " with (#{Enum.map_join(args, ", ", &Values.class_of/1)})"

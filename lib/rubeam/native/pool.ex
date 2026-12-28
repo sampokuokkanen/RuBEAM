@@ -17,7 +17,8 @@ defmodule RuBEAM.Native.Pool do
   use GenServer
   import Bitwise, only: [<<<: 2]
 
-  alias RuBEAM.Holder
+  alias RuBEAM.{Holder, PD}
+  require PD
   alias DBConnection.{ConnectionError, ConnectionPool}
 
   @table :rubeam_registry
@@ -66,7 +67,7 @@ defmodule RuBEAM.Native.Pool do
     pid = pool(key, size)
     now = now_ms()
 
-    case take(pid, key) do
+    case take_kept(pid, key) || take(pid, key) do
       nil -> wait(pid, key, {:wait, key, System.unique_integer([:monotonic])}, now + timeout_ms, 50)
       got -> got
     end
@@ -83,13 +84,80 @@ defmodule RuBEAM.Native.Pool do
       {:ok, ref, _mod, _at, _nil} ->
         Process.put({:rubeam_pool_ref, key}, ref)
         state = pop_idle(key)
-        if state, do: DBConnection.Holder.put_state(ref, state)
+        out = out(key)
+        :atomics.add(out, 1, 1)
+        DBConnection.Holder.put_state(ref, {:out, out, state})
         [state && Holder.take(state)]
 
       {:error, %ConnectionError{}} ->
         nil
     end
   end
+
+  # --- kept between a request's queries -------------------------------------
+  # Rails gives its connection back after every query, for other threads to use in
+  # between. Here that moves its state to another process and back, 14 us a query
+  # (2 in CRuby). So a process that lives for one unit of work (a request, a
+  # Thread) keeps what Rails gave back until it ends, or until its next query.
+  # Rails' side of it is as without: the adapter is expired, and leased again.
+  #
+  # Only while no more than `keep` connections of the pool are out (half of a pool
+  # of RuBEAM's own size; none of one the app chose): what's left is always
+  # there for others, so nobody waits for a process that isn't using its own.
+  @kept :rubeam_pool_kept
+
+  @doc "This process ends soon and calls give_back/0 when it does: it may keep connections."
+  def keep_here, do: PD.put(@kept, %{})
+
+  @doc "Give back what this process kept."
+  def give_back do
+    case PD.delete(@kept) do
+      kept when is_map(kept) -> for {key, {_pid, adapter}} <- kept, do: checkin(key, adapter)
+      _ -> nil
+    end
+
+    nil
+  end
+
+  defp keep(key, adapter, most) do
+    with true <- most > 0 and adapter != nil,
+         kept when is_map(kept) <- PD.get(@kept),
+         true <- :atomics.get(out(key), 1) <= most,
+         pid when pid != nil <- running(key) do
+      PD.put(@kept, Map.put(kept, key, {pid, adapter}))
+      true
+    else
+      _ -> false
+    end
+  end
+
+  defp take_kept(pid, key) do
+    with %{^key => {was, adapter}} = kept <- PD.get(@kept) do
+      PD.put(@kept, Map.delete(kept, key))
+
+      if was == pid do
+        [adapter]
+      else
+        # (its pool was stopped: disconnect!, establish_connection)
+        Process.delete({:rubeam_pool_ref, key})
+        Holder.drop_held(adapter)
+        nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp kept_here(key) do
+    case PD.get(@kept) do
+      %{^key => _} -> 1
+      _ -> 0
+    end
+  end
+
+  # how many connections of a pool are out: taken off again where one comes back,
+  # or when its process dies (Slot.disconnect)
+  defp out(key), do: :persistent_term.get({__MODULE__, :out, key})
 
   # idle adapters, the one given back last first: {key, -n}. (A table of their
   # own, written on every checkout and checkin: in the registry, which every
@@ -162,13 +230,19 @@ defmodule RuBEAM.Native.Pool do
 
   defp now_ms, do: System.monotonic_time(:millisecond)
 
-  @doc "Give the connection back; its state leaves this process. (nil: only its place in the pool, for a new one)"
-  def checkin(key, adapter) do
-    if ref = Process.delete({:rubeam_pool_ref, key}) do
-      if adapter, do: push_idle(key, Holder.give(adapter))
-      DBConnection.Holder.put_state(ref, nil)
-      DBConnection.Holder.checkin(ref)
-      notify(key)
+  @doc """
+  Give the connection back; its state leaves this process. (nil: only its place in
+  the pool, for a new one.) With `most`, it may stay here for now: see keep/3.
+  """
+  def checkin(key, adapter, most \\ 0) do
+    if not keep(key, adapter, most) do
+      if ref = Process.delete({:rubeam_pool_ref, key}) do
+        if adapter, do: push_idle(key, Holder.give(adapter))
+        :atomics.sub(out(key), 1, 1)
+        DBConnection.Holder.put_state(ref, nil)
+        DBConnection.Holder.checkin(ref)
+        notify(key)
+      end
     end
 
     nil
@@ -196,9 +270,14 @@ defmodule RuBEAM.Native.Pool do
   @doc "Put back what take_idle took"
   def put_idle(key, adapter), do: (push_idle(key, Holder.give(adapter)); nil)
 
-  def stop(key), do: (ensure_started(); GenServer.call(__MODULE__, {:stop, key}, :infinity))
+  def stop(key) do
+    ensure_started()
+    # (one kept here is no longer anyone's)
+    take_kept(nil, key)
+    GenServer.call(__MODULE__, {:stop, key}, :infinity)
+  end
 
-  @doc "[free slots, queued callers, open connections not checked out]"
+  @doc "[free slots, queued callers, open connections not checked out]; one kept by the caller is free, as in Rails"
   def stat(key) do
     case running(key) do
       nil ->
@@ -206,7 +285,8 @@ defmodule RuBEAM.Native.Pool do
 
       pid ->
         [m] = ConnectionPool.get_connection_metrics(pid)
-        [m.ready_conn_count, :ets.select_count(@table, [{{{:wait, key, :_}, :_}, [], [true]}]), :ets.select_count(@idle, [{{{key, :_}, :_}, [], [true]}])]
+        here = kept_here(key)
+        [m.ready_conn_count + here, :ets.select_count(@table, [{{{:wait, key, :_}, :_}, [], [true]}]), :ets.select_count(@idle, [{{{key, :_}, :_}, [], [true]}]) + here]
     end
   end
 
@@ -268,6 +348,7 @@ defmodule RuBEAM.Native.Pool do
 
       [] ->
         opts = [pool_size: size, backoff_min: 1, backoff_max: 100]
+        :persistent_term.put({__MODULE__, :out, key}, :atomics.new(1, []))
         {:ok, pid} = DBConnection.start_link(__MODULE__.Slot, opts)
         opened(pid, 100)
         :ets.insert(@table, {{:pool, key}, pid})
@@ -298,6 +379,8 @@ defmodule RuBEAM.Native.Pool do
     def connect(_opts), do: {:ok, nil}
     def checkout(state), do: {:ok, state}
     def ping(state), do: {:ok, state}
+    # (its process died, or gave it up)
+    def disconnect(err, {:out, out, state}), do: (:atomics.sub(out, 1, 1); disconnect(err, state))
     def disconnect(_err, {adapter, _}), do: (RuBEAM.Holder.erase_base(adapter); :ok)
     def disconnect(_err, _state), do: :ok
   end

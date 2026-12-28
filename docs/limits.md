@@ -2,9 +2,9 @@
 
 What differs from CRuby or is missing. Limits of one feature are with that feature.
 
-- A block changes its own copy of what it's given: `posts.each { |p| p.views += 1 }`, `for p in posts` and
+- A block changes its own copy of what it's given: `points.each { |p| p.x += 1 }`, `for p in points` and
   `names.each { |s| s.upcase! }` leave the array as it was, without an error. So does changing what a variable was given
-  (`p = posts.first; p.views = 1`). Use `posts.map! { |p| p.views += 1; p }` or `posts[0].views = 1`. Objects that must
+  (`p = points.first; p.x = 1`). Use `points.map! { |p| p.x += 1; p }` or `points[0].x = 1`. Objects that must
   be shared are holders, as Active Record's models are: `require "rubeam/holder"`, and `include RuBEAM::Holder` in the class.
 - Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add`
   returns `self`) changes the copy the first call returned: `builder` gets only the first
@@ -120,6 +120,8 @@ What differs from CRuby or is missing. Limits of one feature are with that featu
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby
   gives the file, line and method (`test/fixtures/exception_full_message.rb`).
+- A lambda or block in a constant at the top level of a file doesn't see the file's local variables
+  (`x = [1]; L = -> { x }`): they read as nil in it, with no error.
 - An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy:
   what's changed in it that way is lost, silently. One whose `initialize` makes a `Mutex` or a `Monitor` is shared
   instead ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in

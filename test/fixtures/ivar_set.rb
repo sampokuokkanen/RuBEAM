@@ -14,7 +14,7 @@ a = Pt.new
 p a.instance_variable_set(:@x, 3), a.x
 b = a.dup
 b.instance_variable_set("@y", 4)
-p a.y, b.y, b.instance_variables
+p a.y, b.y, b.instance_variables.sort
 p Pt.new.fill.y, Pt.new.copy(b).y, Pt.new.fill.x
 p b.remove_instance_variable(:@y), b.y
 class Ghostly

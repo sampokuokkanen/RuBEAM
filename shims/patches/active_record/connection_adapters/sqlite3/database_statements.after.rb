@@ -220,15 +220,22 @@ module ActiveRecord
           end
 
           def __run_select(sql, binds, casted, keep)
-            stmt = @statements[sql] if keep
-            unless stmt
-              stmt = @raw_connection.prepare(sql)
-              # (its memo of the types is made before it's stored: what's read
-              # from @statements is a copy, whose memo would be lost)
-              if keep
-                stmt.types
-                @statements[sql] = stmt
+            # SQL as text, run before or not
+            if !keep && (ran = __native__(:SQLite, :query, @raw_connection.__handle, sql, casted))
+              result = __untyped_result(ran[0], ran[1], 0)
+              verified!
+              return result
+            end
+
+            if keep
+              stmt = @statements[sql] || (@statements[sql] = @raw_connection.prepare(sql))
+              if (ran = __native__(:SQLite, :run, @raw_connection.__handle, stmt.__stmt, casted, sql))
+                result = __untyped_result(ran[0], ran[1], ran[2])
+                verified!
+                return result
               end
+            else
+              stmt = @raw_connection.prepare(sql)
             end
             begin
               ran = __native__(:SQLite, :run, @raw_connection.__handle, stmt.__stmt, casted, sql)
@@ -241,10 +248,7 @@ module ActiveRecord
                 cols, rows = stmt.columns, stmt.to_a
                 affected = sql.start_with?("SELECT") ? 0 : @raw_connection.changes
               end
-              map = type_map
-              declared = cols.empty? ? [] : stmt.types
-              types = declared.none? ? Array.new(declared.size, map.lookup(nil)) : declared.map { |t| map.lookup(t) }
-              result = ActiveRecord::Result.new(cols, rows, types, affected_rows: affected)
+              result = __untyped_result(cols, rows, affected)
             ensure
               stmt.close unless keep
             end
@@ -255,6 +259,14 @@ module ActiveRecord
           rescue => error
             raise __failed(error, sql, binds)
           end
+
+          # (the driver doesn't know the columns' declared types: Statement#types
+          # is all nil)
+          def __untyped_result(cols, rows, affected)
+            ActiveRecord::Result.new(cols, rows, Array.new(cols.size, UNKNOWN_TYPE), affected_rows: affected)
+          end
+          # (what a type map answers for a type it doesn't have)
+          UNKNOWN_TYPE = ActiveModel::Type.default_value
 
           def __failed(error, sql, binds)
             translated = translate_exception_class(error, sql, binds)

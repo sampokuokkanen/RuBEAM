@@ -13,7 +13,7 @@ defmodule RuBEAM.Native.Server do
 
   @behaviour Plug
   alias RuBEAM.{Interpreter, RubyError}
-  alias RuBEAM.Native.Cable
+  alias RuBEAM.Native.{Cable, Pool}
 
   @max_body 64 * 1024 * 1024
 
@@ -301,7 +301,16 @@ defmodule RuBEAM.Native.Server do
   defp respond_apart(handler, req, {heap, nil}) do
     me = self()
     tag = make_ref()
-    {pid, mon} = :erlang.spawn_opt(fn -> send(me, {tag, respond(handler, req)}) end, [:monitor, min_heap_size: heap])
+    {pid, mon} =
+      :erlang.spawn_opt(
+        fn ->
+          Pool.keep_here()
+          send(me, {tag, respond(handler, req)})
+          Pool.give_back()
+        end,
+        [:monitor, min_heap_size: heap]
+      )
+
     await(tag, pid, mon)
   end
 
@@ -317,9 +326,12 @@ defmodule RuBEAM.Native.Server do
     {pid, mon} =
       :erlang.spawn_opt(
         fn ->
+          Pool.keep_here()
           resp = respond(handler, req)
           :atomics.put(sizes, slot, min(heap_used(), @heap_cap))
           send(me, {tag, resp})
+          # (the client has its answer by now)
+          Pool.give_back()
         end,
         [:monitor, min_heap_size: start]
       )

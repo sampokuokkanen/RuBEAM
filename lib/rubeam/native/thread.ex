@@ -183,6 +183,7 @@ defmodule RuBEAM.Native.Thread do
 
     work = fn ->
       if storage, do: PD.put(:rubeam_fiber, storage)
+      RuBEAM.Native.Pool.keep_here()
       ref = Process.monitor(owner)
 
       outcome =
@@ -196,6 +197,7 @@ defmodule RuBEAM.Native.Thread do
           :throw, _ -> {:raise, %RuBEAM.Obj{class: "LocalJumpError", ivars: %{__message: "break from proc-closure"}}}
         end
 
+      RuBEAM.Native.Pool.give_back()
       with {:raise, e} <- outcome, do: report(e)
       PD.put(:rubeam_thread_done, true)
       RuBEAM.Timing.count_reductions()

@@ -207,6 +207,17 @@ defmodule RuBEAMTest do
     test "uncaught errors report line and class" do
       assert run_err("x = 1\nnope(x)") =~ "-e:2: undefined method 'nope'"
     end
+
+    test "eval and binding say what to use instead" do
+      for code <- [~s|eval("1")|, ~s|Kernel.eval("1")|, ~s|send(:eval, "1")|] do
+        assert run_err(code) =~ "RuBEAM has no eval"
+        assert run_err(code) =~ "Use instance_eval(source)"
+      end
+
+      for code <- ["binding", "proc { 1 }.binding"], do: assert(run_err(code) =~ "Pass the values in a Hash instead")
+      # (a class's own is called)
+      assert run("class Calc\n  def eval(x) = x * 2\n  def go = eval(4)\nend\np Calc.new.go") == "8\n"
+    end
   end
 
   describe "concurrency" do
