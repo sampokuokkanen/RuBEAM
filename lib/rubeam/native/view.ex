@@ -166,6 +166,28 @@ defmodule RuBEAM.Native.View do
   def all_valid(l) when is_list(l), do: Enum.all?(l, &all_valid/1)
   def all_valid(_), do: false
 
+  # --- AbstractController::Rendering#view_assigns ------------------------------
+  @doc "the object's ivars but the protected ones, by name without the @"
+  def assigns(%Obj{ivars: iv}, protected) when is_list(protected) do
+    names = protected_names(protected)
+
+    {:hash,
+     for {k, v} <- RuBEAM.Holder.state(iv), not is_map_key(names, k), "@" <> name <- [Atom.to_string(k)] do
+       {name, v}
+     end}
+  end
+
+  # (nearly always the same constant)
+  defp protected_names(protected) do
+    case :persistent_term.get({__MODULE__, :protected}, nil) do
+      {^protected, names} -> names
+      nil -> elem(RuBEAM.Once.put({__MODULE__, :protected}, {protected, names_map(protected)}), 1)
+      _ -> names_map(protected)
+    end
+  end
+
+  defp names_map(protected), do: Map.new(protected, fn {:sym, s} -> {String.to_atom(s), true} end)
+
   # --- a partial collection ------------------------------------------------
   @doc """
   Renders `items` with the view's compiled template method `method` into the

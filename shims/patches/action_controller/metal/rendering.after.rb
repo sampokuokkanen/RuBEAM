@@ -7,9 +7,11 @@ module ActionController
       alias_method :__rails_set_vary_header, :_set_vary_header
 
       def _set_vary_header
-        return __rails_set_vary_header if response.headers["Vary"].present?
+        response = self.response
+        return __rails_set_vary_header if response.has_header?("Vary")
 
-        response.headers["Vary"] = request.vary_headers.join(", ") if request.should_apply_vary_header?
+        vary = request.__vary
+        response.set_header("Vary", vary) if vary
       end
   end
 end
