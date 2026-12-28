@@ -83,6 +83,23 @@ Thread.new do
 end.join
 p 5.times.map { Thread.new { [Post.find(1).title, Post.with_connection { |c| !!c.in_use? }] }.value }.uniq
 
+puts "== without notifications"
+class Quiet < ActiveRecord::Base
+  self.abstract_class = true
+  establish_connection(adapter: "sqlite3", database: "#{DIR}/a.sqlite3", sql_notifications: false)
+end
+class QuietPost < Quiet
+  self.table_name = "posts"
+end
+ActiveSupport::Notifications.subscribed(->(*a) { puts a[0] }, /sql\.active_record/) do
+  p QuietPost.find(1).title, QuietPost.count, QuietPost.where(rank: 1).first.title, QuietPost.find_by_sql("SELECT * FROM posts WHERE id = 2").size
+  q = QuietPost.create!(title: "quiet")
+  q.update!(title: "still")
+  p QuietPost.find(q.id).title
+  q.destroy
+  p QuietPost.exists?(q.id)
+end
+
 puts "== callbacks"
 class ActiveRecord::ConnectionAdapters::AbstractAdapter
   set_callback(:checkout, :after) { puts "checkout" }
