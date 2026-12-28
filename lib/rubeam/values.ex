@@ -47,11 +47,11 @@ defmodule RuBEAM.RubyError do
   defexception [:value]
 
   @impl true
-  def message(%{value: %RuBEAM.Obj{class: c, ivars: iv}}), do: "#{iv[:"@message"]} (#{c})"
+  def message(%{value: %RuBEAM.Obj{class: c, ivars: iv}}), do: "#{RuBEAM.Values.exc_message(%RuBEAM.Obj{class: c, ivars: iv})} (#{c})"
 
   def raise!(class, msg) do
     if System.get_env("RUBEAM_DEBUG") == "raise", do: trace(class, msg)
-    raise(__MODULE__, value: %RuBEAM.Obj{class: class, ivars: name_of(class, msg, %{"@message": msg})})
+    raise(__MODULE__, value: %RuBEAM.Obj{class: class, ivars: name_of(class, msg, %{__message: msg})})
   end
 
   # NameError#name: the constant or method the error is about, which rescuers
@@ -59,8 +59,8 @@ defmodule RuBEAM.RubyError do
   # Every raise of these states it in the message, in Ruby's words.
   defp name_of(c, msg, iv) when c in ["NameError", "NoMethodError"] and is_binary(msg) do
     case Regex.run(~r/\A(?:uninitialized constant (?:\S+::)?(\S+)|undefined (?:local variable or )?method '([^']+)')/, msg) do
-      [_, k] -> Map.put(iv, :"@name", {:sym, k})
-      [_, "", m] -> Map.put(iv, :"@name", {:sym, m})
+      [_, k] -> Map.put(iv, :__name, {:sym, k})
+      [_, "", m] -> Map.put(iv, :__name, {:sym, m})
       _ -> iv
     end
   end
@@ -610,6 +610,14 @@ defmodule RuBEAM.Values do
   def describe({:class, c}), do: "class #{c}"
   def describe(%Obj{class: "Object", ivars: iv}) when map_size(iv) == 0, do: "main:Object"
   def describe(v), do: "an instance of #{shown_class(class_of(v))}"
+
+  @doc """
+  An exception's message. Kept apart from the program's variables, as an
+  exception class may have an `@message` of its own; the class's name for one
+  whose initialize never called super.
+  """
+  def exc_message(%Obj{ivars: %{__message: m}}), do: m
+  def exc_message(%Obj{class: c}), do: shown_class(c)
 
   @doc "The values of `a, *b, c = v` with those for targets after the splat moved before its own."
   def mlhs_order(v, nlefts, nafter) do

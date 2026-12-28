@@ -282,7 +282,7 @@ defmodule RuBEAM.Native.Cable do
         rescue
           e ->
             exc = Interpreter.to_exception(e)
-            IO.puts(:stderr, "rubeam/server: WebSocket: #{exc.ivars[:"@message"]} (#{exc.class})")
+            IO.puts(:stderr, "rubeam/server: WebSocket: #{RuBEAM.Values.exc_message(exc)} (#{exc.class})")
         end
 
         st = PD.get(@key)

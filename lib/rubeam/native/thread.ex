@@ -190,10 +190,10 @@ defmodule RuBEAM.Native.Thread do
           {:ok, RuBEAM.Native.SharedMap.share(Interpreter.call_block(blk, args, nil))}
         rescue
           e in RubyError -> {:raise, e.value}
-          e -> {:raise, %RuBEAM.Obj{class: "StandardError", ivars: %{"@message": Exception.message(e)}}}
+          e -> {:raise, %RuBEAM.Obj{class: "StandardError", ivars: %{__message: Exception.message(e)}}}
         catch
           :throw, {:rubeam_thread_exit} -> {:ok, nil}
-          :throw, _ -> {:raise, %RuBEAM.Obj{class: "LocalJumpError", ivars: %{"@message": "break from proc-closure"}}}
+          :throw, _ -> {:raise, %RuBEAM.Obj{class: "LocalJumpError", ivars: %{__message: "break from proc-closure"}}}
         end
 
       with {:raise, e} <- outcome, do: report(e)

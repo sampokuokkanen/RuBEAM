@@ -904,24 +904,15 @@ defmodule RuBEAM.Lower do
     acc =
       Enum.reduce(stmts, acc, fn
         %{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => h, "parameters" => %{"requireds" => [%{"name" => base}]}} = d, acc
-        when h in ["extended", "included"] ->
-          # `base.class_eval do … end` bodies, and `base.delegate …` style calls
+        when h in ["extended", "included", "append_features"] ->
+          h = if h == "append_features", do: "included", else: h
+
+          # `base.class_eval do … end` bodies, and `base.delegate …` style calls;
+          # the rest as calls of the methods body_stmt_plain makes of it
           evals =
-            Enum.flat_map((d["body"] && d["body"]["body"]) || [], fn
-              %{"type" => "call_node", "name" => ce, "receiver" => %{"type" => "local_variable_read_node", "name" => ^base},
-                "block" => %{"type" => "block_node", "body" => %{"body" => body}}}
-              when ce in ["class_eval", "module_eval", "instance_eval"] ->
-                body
-
-              %{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base}, "block" => nil} = c ->
-                if refs_local?(c["arguments"], base), do: [], else: [%{c | "receiver" => nil}]
-
-              # `class << base; attr_accessor :x; end`
-              %{"type" => "singleton_class_node", "expression" => %{"type" => "local_variable_read_node", "name" => ^base} = e} = sc ->
-                [%{sc | "expression" => %{"type" => "self_node", "line" => e["line"]}}]
-
-              _ ->
-                []
+            Enum.flat_map(hook_parts(%{d | "name" => h}, base), fn
+              {:rest, name, _} -> [hook_call(full, name, d["line"])]
+              stmts -> stmts
             end)
 
           if evals == [], do: acc, else: Map.update(acc, full, %{h => evals}, &Map.put(&1, h, evals))
@@ -937,6 +928,84 @@ defmodule RuBEAM.Lower do
   defp hooks(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &hooks(&1, owner, &2))
   defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
   defp hooks(_, _owner, acc), do: acc
+
+  # A hook's statements in order: lists of those that run in the base's body, and
+  # {:rest, name, stmts} for what doesn't fit there (`Registry.add(base)`, an `if`,
+  # a loop): a method of the module's own, called from there with the base. In one
+  # piece when one of them may depend on another (a local, a `return`).
+  defp hook_parts(d, base) do
+    stmts = (d["body"] && d["body"]["body"]) || []
+    locals = locals_set(stmts, [])
+
+    parts =
+      stmts
+      |> Enum.reject(&(&1["type"] in ["super_node", "forwarding_super_node"]))
+      |> Enum.map(fn st ->
+        # (one that uses a local of the hook's has to run in it)
+        in_body = if not Enum.any?(locals, &refs_local?(st, &1)), do: in_base(st, base)
+        in_body || {:rest, st}
+      end)
+
+    rest = for {:rest, st} <- parts, do: st
+    name = &"__#{d["name"]}_rest_#{&1}"
+
+    cond do
+      rest == [] -> parts
+      Enum.any?(rest, &ties?/1) ->
+        # (where the last of them was)
+        {before, [_ | later]} = Enum.split(parts, length(parts) - 1 - Enum.find_index(Enum.reverse(parts), &match?({:rest, _}, &1)))
+        Enum.reject(before, &match?({:rest, _}, &1)) ++ [{:rest, name.(0), rest}] ++ later
+
+      true ->
+        parts
+        |> Enum.chunk_by(&match?({:rest, _}, &1))
+        |> Enum.with_index()
+        |> Enum.flat_map(fn
+          {[{:rest, _} | _] = some, i} -> [{:rest, name.(i), Enum.map(some, &elem(&1, 1))}]
+          {some, _} -> some
+        end)
+    end
+  end
+
+  # (a block's and a def's are their own)
+  defp locals_set(%{"type" => t}, acc) when t in ["block_node", "lambda_node", "def_node"], do: acc
+  defp locals_set(%{"type" => "local_variable_" <> kind, "name" => n} = w, acc) when kind != "read_node", do: locals_set(w["value"], [n | acc])
+  defp locals_set(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &locals_set/2)
+  defp locals_set(l, acc) when is_list(l), do: Enum.reduce(l, acc, &locals_set/2)
+  defp locals_set(_, acc), do: acc
+
+  defp ties?(%{"type" => t}) when t in ["local_variable_write_node", "local_variable_operator_write_node", "local_variable_or_write_node",
+                                        "local_variable_and_write_node", "multi_write_node", "return_node"], do: true
+  defp ties?(%{"type" => "def_node"}), do: false
+  defp ties?(%{} = n), do: Enum.any?(Map.values(n), &ties?/1)
+  defp ties?(l) when is_list(l), do: Enum.any?(l, &ties?/1)
+  defp ties?(_), do: false
+
+  # what a hook's statement is in the body of the class it's given; nil when it isn't one there
+  defp in_base(st, base) do
+    case st do
+      %{"type" => "call_node", "name" => ce, "receiver" => %{"type" => "local_variable_read_node", "name" => ^base},
+        "block" => %{"type" => "block_node", "body" => %{"body" => body}}}
+      when ce in ["class_eval", "module_eval", "instance_eval"] ->
+        body
+
+      %{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base}, "block" => nil} = c ->
+        if refs_local?(c["arguments"], base), do: nil, else: [%{c | "receiver" => nil}]
+
+      # `class << base; attr_accessor :x; end`
+      %{"type" => "singleton_class_node", "expression" => %{"type" => "local_variable_read_node", "name" => ^base} = e} = sc ->
+        [%{sc | "expression" => %{"type" => "self_node", "line" => e["line"]}}]
+
+      _ ->
+        nil
+    end
+  end
+
+  defp hook_call(full, name, l) do
+    mod = full |> String.split("::") |> Enum.reduce(nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
+    %{"type" => "call_node", "receiver" => mod, "name" => name, "block" => nil, "line" => l,
+      "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "self_node", "line" => l}]}}
+  end
 
   defp refs_local?(%{"type" => "local_variable_read_node", "name" => n}, n), do: true
   defp refs_local?(%{} = m, n), do: Enum.any?(Map.values(m), &refs_local?(&1, n))
@@ -1728,7 +1797,18 @@ defmodule RuBEAM.Lower do
        when h in ~w(append_features included extended inherited prepended extend_object) do
     name = if h == "append_features", do: "included", else: h
     stmts = Enum.reject((d["body"] && d["body"]["body"]) || [], &(&1["type"] in ["super_node", "forwarding_super_node"]))
-    [walk(%{d | "name" => name, "body" => %{"type" => "statements_node", "body" => stmts, "line" => d["line"]}}, owner)]
+    def_ = &walk(%{d | "name" => &1, "body" => %{"type" => "statements_node", "body" => &2, "line" => d["line"]}}, owner)
+
+    rest =
+      case d["parameters"] do
+        %{"requireds" => [%{"name" => base}]} when name in ["included", "extended"] ->
+          for {:rest, n, sts} <- hook_parts(%{d | "name" => name}, base), do: def_.(n, sts)
+
+        _ ->
+          []
+      end
+
+    [def_.(name, stmts) | rest]
   end
 
   # `class_attribute :x, default: v`: inheritable class-level state. Each class

@@ -185,7 +185,7 @@ defmodule RuBEAM.CLI do
 
   defp say_raised(e, stack, label) do
     exc = Interpreter.to_exception(e)
-    IO.puts(:stderr, "#{RuBEAM.Loader.location(label, error_line(stack, label))}: #{exc.ivars[:"@message"]} (#{exc.class})")
+    IO.puts(:stderr, "#{RuBEAM.Loader.location(label, error_line(stack, label))}: #{RuBEAM.Values.exc_message(exc)} (#{exc.class})")
 
     if System.get_env("RUBEAM_DEBUG") && (System.get_env("RUBEAM_DEBUG") == "all" or not is_struct(e, RubyError)),
       do: IO.puts(:stderr, Exception.format(:error, e, stack))

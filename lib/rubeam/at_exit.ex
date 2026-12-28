@@ -62,7 +62,7 @@ defmodule RuBEAM.AtExit do
   @impl true
   def handle_event(:sigterm, :running) do
     spawn(fn ->
-      run(0, fn e, _ -> IO.puts(:stderr, "at_exit: #{RuBEAM.Interpreter.to_exception(e).ivars[:"@message"]}") end)
+      run(0, fn e, _ -> IO.puts(:stderr, "at_exit: #{RuBEAM.Values.exc_message(RuBEAM.Interpreter.to_exception(e))}") end)
       stop()
     end)
 
