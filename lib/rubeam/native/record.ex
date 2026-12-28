@@ -69,6 +69,9 @@ defmodule RuBEAM.Native.Record do
   defp in_order?([c | cols], [{c, i} | pairs], i), do: in_order?(cols, pairs, i + 1)
   defp in_order?(_, _, _), do: false
 
+  @doc "`result`, an ActiveRecord::Result without rows, with these"
+  def result(%Obj{ivars: iv} = result, rows, affected), do: %{result | ivars: %{iv | "@rows": rows, "@affected_rows": affected}}
+
   # --- reading an attribute ------------------------------------------------
   # `record.title` reads slot 1 of its LazyIndexedAttributeSet: the value cast
   # earlier, or the row's value cast by the column's type, which Rails then
@@ -281,4 +284,45 @@ defmodule RuBEAM.Native.Record do
   defp cast("ActiveModel::Type::Boolean", 0), do: false
   defp cast("ActiveModel::Type::Boolean", 1), do: true
   defp cast(_, _), do: @fallback
+
+  # --- binds ---------------------------------------------------------------
+  # A kept statement's binds (StatementCache::BindMap) for new values, and what the
+  # database is given for them. Only integers and strings for a column of
+  # Rails' own type for them; nil for anything else, and Rails does it.
+
+  @query_attribute "ActiveRecord::Relation::QueryAttribute"
+
+  @doc "the statement's attributes with `values` in them; nil when one isn't plain"
+  def bind(substitutes, attributes, values) do
+    bind(list(substitutes), list(attributes), list(values), [])
+  end
+
+  defp bind([%Obj{class: "ActiveRecord::StatementCache::Substitute", ivars: %{"@key": k}} | subs], [%Obj{class: @query_attribute, ivars: %{"@name": name, "@type": %Obj{class: tc} = type}} = a | attrs], values, acc) do
+    v = if is_integer(k), do: at(values, k), else: :__none
+
+    if (is_integer(v) and tc in @integers) or (is_binary(v) and tc in @strings) do
+      a = %{a | ivars: %{"@name": name, "@value_before_type_cast": v, "@type": type, "@original_attribute": nil}}
+      bind(subs, attrs, values, [a | acc])
+    end
+  end
+
+  defp bind([nil | subs], [a | attrs], values, acc), do: bind(subs, attrs, values, [a | acc])
+  # (no substitute for the last ones: the list ends before)
+  defp bind([], attrs, _values, acc), do: :lists.reverse(acc, attrs)
+  defp bind(_, _, _, _), do: nil
+
+  @doc "integers in the range of their columns' type, as they are: `type_casted_binds`; nil when there's something else"
+  def casted_binds(binds), do: casted(list(binds), [])
+
+  defp casted([%Obj{class: @query_attribute, ivars: %{"@value_before_type_cast": v, "@type": %Obj{class: tc, ivars: %{"@min": min, "@max": max}}}} | rest], acc)
+       when is_integer(v) and tc in @integers and is_integer(min) and is_integer(max) and v >= min and v < max,
+       do: casted(rest, [v | acc])
+
+  # (a LIMIT's)
+  defp casted([%Obj{class: "ActiveModel::Attribute::WithCastValue", ivars: %{"@value_before_type_cast": v, "@type": %Obj{class: "ActiveModel::Type::Value"}}} | rest], acc)
+       when is_integer(v) and v >= -0x8000000000000000 and v <= 0x7FFFFFFFFFFFFFFF,
+       do: casted(rest, [v | acc])
+
+  defp casted([], acc), do: :lists.reverse(acc)
+  defp casted(_, _), do: nil
 end

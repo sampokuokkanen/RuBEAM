@@ -464,6 +464,21 @@ Apple M1 Max, 2026-12-28, load average 7-9:
   expired. It's kept only while at most half of the pool is out, so others always have the rest, and only
   in a pool of RuBEAM's own size: an app that sets `max_connections` or `pool` (as the `database.yml` Rails
   generates does) has all of them for others, and doesn't gain this.
+- **What each query repeats is done once, or not at all.** Ten queries, 32 connections: 9,268-9,555 → 10,636-10,897 requests/s, and
+  921-938 → 786-797 µs of CPU a request (four alternated rounds, load average 8-10). µs a call, on a connection held:
+
+  | | before | after | CRuby 4.1 |
+  |---|---:|---:|---:|
+  | `select_all`, SQL as text | 23.2 | 13.4 | 11.5 |
+  | `find_by_sql`, one row | 36.1 | 22.4 | 14.2 |
+  | `find` | 31.0 | 26.6 | 12.3 |
+  | taking the connection and giving it back | 6.1 | 3.8 | 0.95 |
+
+  The names of a text query's columns were read on a dirty scheduler, and waking one took longer than the query: SQLite has them in memory,
+  so they're read where the rows are (`column_names`, `patches/exqlite.patch`). A connection the process keeps (above) isn't expired and
+  leased again when neither would change it (`ConnectionPool#checkin`). A `find`'s integer and string binds are made natively,
+  a result keeps all but its rows from the last one with those columns, and a query's event is opened and closed around it without
+  a block.
 - **SQL given as text keeps its prepared statement** (`Native.SQLite.query`, the last 64 texts a connection):
   `select_all` 64 → 30 µs, `find_by_sql` 72 → 39 (CRuby: 15 and 17). Preparing it, reading its columns and closing it
   took longer than running it. SQLite prepares a kept statement again when the schema changes, and the column names are

@@ -371,14 +371,16 @@ defmodule RuBEAM.Native.SQLite do
       # does it), so only one left partway needs the call. It's worth asking:
       # each call here goes to a dirty scheduler, asleep unless a query ran in
       # the last few µs, and waking it takes 5-15 µs.
-      if not done(stmt), do: ok!(NIF.reset(stmt))
+      reset? = done(stmt)
+      if not reset?, do: ok!(NIF.reset(stmt))
       bind_all(stmt, binds, 1)
       # (without RETURNING, these have none)
       cols = if counted and not (sql =~ ~r/returning/i), do: [], else: columns(db, stmt)
       # (a short read runs on this scheduler: no dirty one to wake. What isn't
       # short, or can't be sure to be, moves there by itself: patches/exqlite.patch)
-      rows = if readonly, do: stepped(NIF.read_step(db, stmt, @chunk), db, stmt, []), else: step_all(db, stmt, [])
-      put_state(stmt, :done, true)
+      first = if readonly, do: NIF.read_step(db, stmt, @chunk), else: NIF.multi_step(db, stmt, @chunk)
+      rows = stepped(first, db, stmt, [])
+      if not (reset? and elem(first, 0) == :done), do: put_state(stmt, :done, true)
 
       affected =
         cond do
@@ -411,7 +413,8 @@ defmodule RuBEAM.Native.SQLite do
       stmt = text(db, sql)
       [_, rows, _] = run(db, stmt, binds, sql, true)
 
-      case NIF.columns(db, stmt) do
+      # (in memory: no dirty scheduler to wake for them, patches/exqlite.patch)
+      case NIF.column_names(db, stmt) do
         {:ok, cols} -> [cols, rows]
         {:error, reason} -> raise_error(reason, "SQLException")
       end

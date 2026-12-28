@@ -7,6 +7,16 @@ module ActiveRecord
     class AbstractAdapter
       include RuBEAM::Holder
 
+      # Would expire, lease and clean! leave it as it is? (ConnectionPool#checkin)
+      def __as_leased?
+        return false if !@owner || @raw_connection_dirty || !@unfinalized_intents.empty? || !@transaction_manager.lazy_transactions_enabled? ||
+          !_checkin_callbacks.empty? || !_checkout_callbacks.empty?
+
+        # (as clean! leaves it: what checks a connection before use does so again)
+        @verified = nil
+        true
+      end
+
       # (the pool takes the connection's state with it, so it's removed last)
       def throw_away!
         disconnect!

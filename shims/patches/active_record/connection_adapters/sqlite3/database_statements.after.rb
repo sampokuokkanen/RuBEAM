@@ -77,7 +77,7 @@ module ActiveRecord
             return nil
           end
 
-          casted = binds.empty? ? binds : type_casted_binds(binds)
+          casted = binds.empty? ? binds : __native__(:Record, :casted_binds, binds) || type_casted_binds(binds)
           in_transaction = open_transactions > 0
           materialize_transactions if in_transaction
 
@@ -86,10 +86,25 @@ module ActiveRecord
             connection: self, transaction: (current_transaction.user_transaction.presence if in_transaction), affected_rows: 0, row_count: 0
           }
           result = nil
+          open = instrumenter.__rubeam_open("sql.active_record", payload)
           begin
-            instrumenter.instrument("sql.active_record", payload) do |pl|
-              result = __run_select(sql, binds, casted, preparable)
-              pl[:row_count] = result.length
+            if open
+              # (`instrument` without its block: 2 µs)
+              begin
+                result = __run_select(sql, binds, casted, preparable)
+                payload[:row_count] = result.length
+              rescue Exception => e
+                payload[:exception] = [e.class.name, e.message]
+                payload[:exception_object] = e
+                raise e
+              ensure
+                instrumenter.__rubeam_close(open, "sql.active_record", payload)
+              end
+            else
+              instrumenter.instrument("sql.active_record", payload) do |pl|
+                result = __run_select(sql, binds, casted, preparable)
+                pl[:row_count] = result.length
+              end
             end
           ensure
             dirty_current_transaction if in_transaction
@@ -263,7 +278,13 @@ module ActiveRecord
           # (the driver doesn't know the columns' declared types: Statement#types
           # is all nil)
           def __untyped_result(cols, rows, affected)
-            ActiveRecord::Result.new(cols, rows, Array.new(cols.size, UNKNOWN_TYPE), affected_rows: affected)
+            # (a query's results differ in their rows: the rest is kept by the columns' names)
+            kept = __native__(:Memo, :get, :result, cols)
+            if :__missing__ == kept
+              kept = ActiveRecord::Result.new(cols, [], Array.new(cols.size, UNKNOWN_TYPE), affected_rows: 0)
+              __native__(:Memo, :put, :result, cols, kept)
+            end
+            __native__(:Record, :result, kept, rows, affected)
           end
           # (what a type map answers for a type it doesn't have)
           UNKNOWN_TYPE = ActiveModel::Type.default_value

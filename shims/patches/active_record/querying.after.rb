@@ -107,21 +107,38 @@ module ActiveRecord
 
     def _load_from_sql(result_set, &block) # :nodoc:
       if result_set.empty? || result_set.includes_column?(inheritance_column) ||
-          !_find_callbacks.empty? || !_initialize_callbacks.empty?
+          !(callbacks = __callbacks)[:find].empty? || !callbacks[:initialize].empty?
         return __rails_load_from_sql(result_set, &block)
       end
 
       payload = { record_count: result_set.length, class_name: name }
-      ActiveSupport::Notifications.instrumenter.instrument("instantiation.active_record", payload) do
-        builder = attributes_builder
-        rows, indexes = result_set.__rubeam_laid_out(builder.indexes)
-        key = [primary_key, strict_loading_by_default, strict_loading_mode]
-        records = __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
-          rows.map { |row| instantiate_instance_of(self, row, indexes) }
+      instrumenter = ActiveSupport::Notifications.instrumenter
+      # (a block given may raise, which the event tells)
+      open = instrumenter.__rubeam_open("instantiation.active_record", payload) unless block
+      if open
+        records = nil
+        begin
+          records = __build_records(result_set)
+        ensure
+          instrumenter.__rubeam_close(open, "instantiation.active_record", payload)
+        end
+        return records
+      end
+
+      instrumenter.instrument("instantiation.active_record", payload) do
+        records = __build_records(result_set)
         # (with no callbacks to run after it, the block may as well run last)
         records.each(&block) if block
         records
       end
+    end
+
+    def __build_records(result_set) # :nodoc:
+      builder = attributes_builder
+      rows, indexes = result_set.__rubeam_laid_out(builder.indexes)
+      key = [primary_key, strict_loading_by_default, strict_loading_mode]
+      __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||
+        rows.map { |row| instantiate_instance_of(self, row, indexes) }
     end
   end
 
