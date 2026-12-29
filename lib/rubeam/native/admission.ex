@@ -35,9 +35,11 @@ defmodule RuBEAM.Native.Admission do
   @look_behind 25
   @patience 100
   @long 20
-  # reductions: /posts takes 20,000, a page of ten queries 38,000, and what stands in line
-  # is slowed by less than 3%
-  @quick 30_000
+  # reductions: /posts takes 16,000-19,000, and a page of ten queries 22,000-26,000: with 256
+  # connections that one answers 5% fewer requests/s going ahead, and 10% more standing in
+  # line. What stands in line is slowed by less than 3%. A change that makes such a page
+  # do less may take it under this: measure it with 256 connections
+  @quick 21_000
   @slots 4096
 
   def slots, do: @slots

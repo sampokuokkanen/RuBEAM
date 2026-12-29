@@ -11,7 +11,8 @@ defmodule RuBEAM.KeptQueries do
   statement would depend on more than the values.
 
   Only the application's code, and chains on a constant that end in a bare
-  `to_a`, `first`, `exists?` or `count` and are made of: `where(column: value, …)`,
+  `to_a`, `first`, `last`, `exists?` or `count`, or in `pluck` of literal symbols
+  (its last argument is then their array), and are made of: `where(column: value, …)`,
   `order` by literal symbols, `limit` with a literal number (before `to_a`), and
   the model's scopes that take nothing and are written with literals only
   (`scope :live, -> { where(live: true).order(:id) }`). `Post.first` and the like,
@@ -21,7 +22,7 @@ defmodule RuBEAM.KeptQueries do
 
   @param "__kept_values"
 
-  @ends ~w(to_a first exists? count)
+  @ends ~w(to_a first last exists? count)
 
   def run(stmts) do
     if Enum.any?(stmts, &active_record?/1) do
@@ -79,20 +80,30 @@ defmodule RuBEAM.KeptQueries do
   defp active_record?(%{"type" => "module_node", "name" => "ActiveRecord"}), do: true
   defp active_record?(_), do: false
 
-  defp walk(%{"type" => "call_node", "name" => ending, "receiver" => %{} = chain, "arguments" => nil, "block" => nil, "safe_navigation" => false} = n) when ending in @ends do
-    with false <- Loader.library_line?(n["line"]),
-         {:ok, const, calls} <- chain(chain, []),
-         true <- ending == "to_a" or Enum.all?(calls, &(&1["name"] != "limit")),
-         {:ok, parts, {_, cols, vals}} <- parts(calls) do
-      kept(n, ending, const, parts, Enum.reverse(cols), vals |> Enum.reverse() |> Enum.map(&walk/1))
-    else
-      _ -> descend(n)
-    end
+  defp walk(%{"type" => "call_node", "name" => ending, "receiver" => %{} = chain, "arguments" => nil, "block" => nil, "safe_navigation" => false} = n) when ending in @ends,
+    do: ended(n, chain, ending, ":" <> ending)
+
+  defp walk(%{"type" => "call_node", "name" => "pluck", "receiver" => %{} = chain, "arguments" => %{"arguments" => [_ | _] = names}, "block" => nil, "safe_navigation" => false} = n) do
+    if Enum.all?(names, &match?(%{"type" => "symbol_node", "unescaped" => <<_, _::binary>>}, &1)),
+      do: ended(n, chain, "pluck", inspect(Enum.map(names, & &1["unescaped"]))),
+      else: descend(n)
   end
 
   defp walk(%{} = n), do: descend(n)
   defp walk(l) when is_list(l), do: Enum.map(l, &walk/1)
   defp walk(x), do: x
+
+  # (ending: the method's name; how: what __kept_query is told, as Ruby source)
+  defp ended(n, chain, ending, how) do
+    with false <- Loader.library_line?(n["line"]),
+         {:ok, const, calls} <- chain(chain, []),
+         true <- ending == "to_a" or Enum.all?(calls, &(&1["name"] != "limit")),
+         {:ok, parts, {_, cols, vals}} <- parts(calls) do
+      kept(n, how, const, parts, Enum.reverse(cols), vals |> Enum.reverse() |> Enum.map(&walk/1))
+    else
+      _ -> descend(n)
+    end
+  end
 
   defp descend(n), do: Map.new(n, fn {k, v} -> {k, walk(v)} end)
 
@@ -162,13 +173,13 @@ defmodule RuBEAM.KeptQueries do
       "arguments" => %{"type" => "arguments_node", "line" => line, "arguments" => [%{"type" => "integer_node", "value" => i, "line" => line}]}}
   end
 
-  defp kept(n, ending, const, parts, cols, vals) do
+  defp kept(n, how, const, parts, cols, vals) do
     l = n["line"]
     body = Enum.reduce(parts, const, fn {_, c}, recv -> %{c | "receiver" => recv} end)
 
     # (parsed, so its nodes are the parser's own; then filled in)
     [call] =
-      "X.__kept_query(#{inspect(Enum.map_join(parts, ".", &elem(&1, 0)) <> "." <> ending)}, #{inspect(cols)}, [], :#{ending}) { |#{@param}| nil }"
+      "X.__kept_query(#{inspect(Enum.map_join(parts, ".", &elem(&1, 0)) <> "." <> how)}, #{inspect(cols)}, [], #{how}) { |#{@param}| nil }"
       |> RuBEAM.Parser.parse_string!("(kept query)")
       |> get_in(["statements", "body"])
       |> relined(l)

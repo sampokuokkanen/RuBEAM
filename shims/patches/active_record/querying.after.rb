@@ -1,18 +1,19 @@
 
 # RuBEAM: the compiler turns `Post.where(id: x).order(:id).to_a` into a call
 # of __kept_query with the chain in a block (RuBEAM.KeptQueries), and the same
-# for `first`, `exists?` and `count`. Its statement is kept as find's are, in the
+# for `first`, `last`, `exists?` and `count`, and for `pluck` of literal names
+# (`ending` is then their array). Its statement is kept as find's are, in the
 # statement cache of the model's schema context, and later runs only bind the
 # values.
 module ActiveRecord
   module Querying
     def __kept_query(key, columns, values, ending)
-      return __kept_end(yield(values), ending) unless __keepable?(columns, values)
+      return __kept_end(yield(values), ending) unless __keepable?(columns, values) && (!(Array === ending) || __pluckable?(ending))
 
       with_connection do |connection|
         statement = schema_context.find_by_statement_cache[connection.prepared_statements].compute_if_absent(key) do
           # (a model's own `def self.where` may answer differently each time)
-          if [:where, :order, :limit, :all, :first, :exists?, :count].all? { |m| ActiveRecord::Base.method(m).owner == method(m).owner }
+          if [:where, :order, :limit, :all, :first, :last, :exists?, :count, :pluck].all? { |m| ActiveRecord::Base.method(m).owner == method(m).owner }
             StatementCache.create(connection) do |params|
               found = yield(values.map { params.bind })
               # (`Post.first`: the block gives Post)
@@ -27,7 +28,8 @@ module ActiveRecord
         else
           case ending
           when :to_a then statement.execute(values, connection)
-          when :first then statement.execute(values, connection).first
+          when :first, :last then statement.execute(values, connection).first
+          when Array then __cast_plucked(statement.__rows(values, connection, "#{name} Pluck"), ending)
           when :exists? then !statement.__rows(values, connection, "#{name} Exists?").empty?
           else statement.__rows(values, connection, "#{name} Count").dig(0, 0) || 0
           end
@@ -40,8 +42,24 @@ module ActiveRecord
         case ending
         when :to_a then relation.to_a
         when :first then relation.first
+        when :last then relation.last
+        when Array then relation.pluck(*ending.map(&:to_sym))
         when :exists? then relation.exists?
         else relation.count
+        end
+      end
+
+      # (an attribute's alias, or a name that isn't a column, goes Rails' way)
+      def __pluckable?(names) = names.all? { |n| columns_hash.key?(n) && !attribute_aliases.key?(n) }
+
+      # as type_cast_pluck_values does with the model's own columns
+      def __cast_plucked(rows, names)
+        if names.size == 1
+          type = type_for_attribute(names[0])
+          rows.map { |row| type.deserialize(row[0]) }
+        else
+          types = names.map { |n| type_for_attribute(n) }
+          rows.map { |row| types.each_with_index.map { |type, i| type.deserialize(row[i]) } }
         end
       end
 
@@ -62,6 +80,11 @@ module ActiveRecord
       case ending
       when :to_a then self
       when :first then ordered_relation.limit(1)
+      when :last then ordered_relation.limit(1).reverse_order!
+      when Array
+        plucked = spawn
+        plucked.select_values = plucked.send(:arel_columns, ending.map(&:to_sym))
+        plucked
       when :exists? then construct_relation_for_exists(:none)
       else
         counted = except(:order, :fallback_order).distinct!(false)
@@ -89,6 +112,8 @@ class Object
     case ending
     when :to_a then found.to_a
     when :first then found.first
+    when :last then found.last
+    when Array then found.pluck(*ending.map(&:to_sym))
     when :exists? then found.exists?
     else found.count
     end
