@@ -188,4 +188,45 @@ defmodule RuBEAM.ColdTest do
     assert loaded("Shelf") == :whole
     assert misses(dir) == []
   end
+
+  test "classes whose names differ only by case are each other's neither slim nor whole", %{dir: dir} do
+    # (one file on a Mac; of the last, only the slim version's name fits a file's)
+    more = for i <- 1..12, do: "  def m#{i} = #{i}\n"
+    names = ~w(YAML9 Yaml9 Json2 JSON2 L#{String.duplicate("o", 202)})
+    File.write!(Path.join(dir, "lib.rb"), for(n <- names, do: "class #{n}\n  def who = \"#{n}\"\n#{more}end\n"))
+    File.write!(Path.join(dir, "used.txt"), Enum.map(names, &"C_#{&1} initialize\n"))
+    File.write!(Path.join(dir, "main.rb"), "require \"lib\"\nclass Uri; end\nclass URI; def m = 1; end\nputs [#{Enum.join(names, ", ")}].map { |c| c.new.who }, URI.new.m\n")
+    out = Enum.map_join(names, &(&1 <> "\n")) <> "1\n"
+    # (after a class was loaded whole, its file is the whole one)
+    for eager <- [nil, "1"], _ <- 1..3 do
+      if eager, do: System.put_env("RUBEAM_EAGER_LOAD", eager)
+      assert run(dir) == out
+    end
+  after
+    System.delete_env("RUBEAM_EAGER_LOAD")
+  end
+
+  test "a function that a class has by the time it's asked for a missing one is called", %{dir: dir} do
+    # (as when another process put the whole class in place in between)
+    File.write!(Path.join(dir, "used.txt"), "")
+    File.write!(Path.join(dir, "main.rb"), "class Whole\n  def to_s = \"mine\"\nend\nputs Whole.new.to_s\n")
+    assert run(dir) == "mine\n"
+    [m] = for m <- :erlang.loaded(), String.ends_with?(Atom.to_string(m), ".C_Whole"), do: m
+    f = Enum.find([:rb_to_s__plain, :rb_to_s], &function_exported?(m, &1, 4))
+    self = %RuBEAM.Obj{class: "Whole", mod: m, ivars: %{}}
+    assert m."$handle_undefined_function"(f, [self, [], nil, nil]) == "mine"
+    assert RuBEAM.Runtime.exported?(m, f)
+    refute RuBEAM.Runtime.exported?(m, :rb_nothing)
+  end
+
+  test "another list is another program", %{dir: dir} do
+    File.write!(Path.join(dir, "shelf.rb"), @lib)
+    File.write!(Path.join(dir, "main.rb"), @main)
+    File.write!(Path.join(dir, "used.txt"), "C_Shelf initialize label size first .of\n")
+    for _ <- 1..2, do: run(dir)
+    assert loaded("Shelf") == :slim
+    File.write!(Path.join(dir, "used.txt"), "")
+    for _ <- 1..2, do: run(dir)
+    assert loaded("Shelf") == :whole
+  end
 end

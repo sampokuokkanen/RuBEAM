@@ -797,19 +797,14 @@ C_Arel__Visitors__SQLite accept compile prepare_update_statement visit_ActiveMod
 C_Arel__Visitors__ToSql aggregate bind_block build_subselect check_distinct_on_order check_distinct_on_star_source collect_nodes_for collect_optimizer_hints column_alias compile distinct_on_columns distinct_on_expression distinct_on_projections emulate_distinct_on emulate_distinct_on? has_group_by_and_having? has_join_sources? has_limit_or_offset_or_orders? infix_value initialize inject_join maybe_visit prepare_delete_statement prepare_update_statement prepare_update_statement_with_self_join quote quote_column_name quote_table_name row_number_over same_distinct_on_expression? unboundable? visit_ActiveModel_Attribute visit_Arel_Attributes_Attribute visit_Arel_Nodes_And visit_Arel_Nodes_As visit_Arel_Nodes_Ascending visit_Arel_Nodes_Assignment visit_Arel_Nodes_Between visit_Arel_Nodes_BoundSqlLiteral visit_Arel_Nodes_Casted visit_Arel_Nodes_Count visit_Arel_Nodes_DeleteStatement visit_Arel_Nodes_Descending visit_Arel_Nodes_Equality visit_Arel_Nodes_GreaterThan visit_Arel_Nodes_Grouping visit_Arel_Nodes_HomogeneousIn visit_Arel_Nodes_In visit_Arel_Nodes_InfixOperation visit_Arel_Nodes_InnerJoin visit_Arel_Nodes_InsertStatement visit_Arel_Nodes_JoinSource visit_Arel_Nodes_LessThanOrEqual visit_Arel_Nodes_Limit visit_Arel_Nodes_NamedFunction visit_Arel_Nodes_NotEqual visit_Arel_Nodes_Offset visit_Arel_Nodes_On visit_Arel_Nodes_Or visit_Arel_Nodes_OuterJoin visit_Arel_Nodes_Over visit_Arel_Nodes_SelectCore visit_Arel_Nodes_SelectOptions visit_Arel_Nodes_SelectStatement visit_Arel_Nodes_SqlLiteral visit_Arel_Nodes_UnqualifiedColumn visit_Arel_Nodes_ValuesList visit_Arel_Nodes_Window visit_Arel_Table visit_Array visit_Integer
 C_Arel__Visitors__Visitor .__visit_method accept visit
 C_Array .wrap as_json blank? compact_blank! deep_dup extract! extract_options! lazy present? third to_json to_param to_sentence
-C_Base .color .color= .color? .size .size= color color= size size?
 C_Base64 .strict_decode64 .strict_encode64 .urlsafe_decode64 .urlsafe_encode64
 C_BasicSocket .__open __handle= __timeout close closed? gets read read_nonblock setsockopt timeout to_io wait_readable write write_nonblock
 C_BigDecimal .__from .__make .__parse <=> __coerce_cmp __prepended_to_s finite? initialize nan? scale to_f to_s
-C_Blog .call
 C_Builder__XChar .encode .unicode
 C_Builder__XmlBase .cache_method_calls .cache_method_calls= _escape _indent _nested_structures _newline cache_method_call initialize method_missing tag! text!
 C_Builder__XmlMarkup _end_tag _insert_attributes _start_tag _text initialize tag! target!
-C_C1 formats formats= go go2 lookup
-C_C2 formats formats= go lookup
 C_CGI .escape .escapeHTML .unescape .unescapeHTML .unescapeURIComponent
 C_Cfg .store .store=
-C_Changes .add .seen
 C_Class descendants
 C_Concurrent__AtomicBoolean initialize make_true
 C_Concurrent__AtomicFixnum decrement increment initialize value
@@ -818,46 +813,30 @@ C_Concurrent__ImmediateExecutor initialize post
 C_Concurrent__Map [] []= clear compute_if_absent delete each each_pair fetch fetch_or_store initialize keys put_if_absent size to_h values
 C_Concurrent__ScheduledTask .execute cancel execute initialize
 C_Concurrent__ThreadPoolExecutor initialize post shutdown wait_for_termination
-C_CondS .bc .bc= .bc? .plain bc
-C_Conn initialize use
 C_Connection __prepended_open open
 C_ConnectionPool __close_idle __shut_down available checkin checkout discard_current_connection idle initialize reap shutdown size with
 C_ConnectionPool__Slot initialize
 C_ConnectionPool__Wrapper initialize method_missing with
-C_Counter .add .count .take
 C_Crass .parse_properties
 C_Crass__Parser .parse_properties .stringify consume_component_value consume_declaration consume_declarations create_node initialize parse_declarations parse_properties parse_value
 C_Crass__Scanner consume eos? initialize mark marked peek reconsume reset scan
 C_Crass__TokenScanner consume initialize peek reset
 C_Crass__Tokenizer .tokenize consume consume_comments consume_ident consume_name consume_number consume_numeric consume_url convert_string_to_number create_token initialize preprocess start_identifier? tokenize valid_escape?
-C_D .__callbacks .__callbacks= .__update_callbacks ._merge_attributes ._validators ._validators= .define_callbacks .descendants .get_callbacks .human_attribute_name .i18n_scope .lookup_ancestors .model_name .normalize_callback_params .set_callback .set_callbacks .validate .validates_presence_of .validates_with __callback_conditions? __callback_halts? __callbacks __invoke_filter __run_callback_node assign_attributes context_for_validation errors initialize model_name read_attribute_for_validation run_callbacks run_validations! t valid? validation_context
 C_Date .__month .__parse_ymd ._parse .beginning_of_week_default= .find_beginning_of_week! .iso8601 .jd >> __civil advance as_json day gregorian initialize inspect iso8601 jd month new_start strftime to_fs to_s year
 C_DateTime .now .parse initialize strftime zone
 C_Delegator == initialize inspect method_missing respond_to_missing?
-C_Device write
 C_Digest__Base .hexdigest << hexdigest initialize update
 C_Digest__SHA256 .algo << hexdigest
 C_Dir .__tmpname .mktmpdir
-C_Drawn .ids .ids=
-C_E0 .__callbacks .__callbacks= .__update_callbacks ._merge_attributes ._validators ._validators= .before_validation .define_callbacks .descendants .get_callbacks .human_attribute_name .i18n_scope .lookup_ancestors .model_name .normalize_callback_params .set_callback .set_callbacks .set_options_for_callback .validate .validates_presence_of .validates_with __callback_conditions? __callback_halts? __callbacks __invoke_filter __run_callback_node assign_attributes context_for_validation errors fix initialize model_name read_attribute_for_validation run_callbacks run_validations! t valid? validation_context
 C_ERB__Util .h .html_escape .html_escape_once .unwrapped_html_escape .xml_name_escape
-C_Eight .__super_label_64x0 .label
 C_Enumerable compact_blank exclude? in_order_of index_by index_with many? pluck to_json
 C_Enumerator__Lazy __each_of_source __with each first grep initialize map
 C_Erubi__Engine add_code add_postamble initialize terminate_expression with_buffer
-C_Evented finish initialize start
-C_EveryEvent finish start
 C_Extras__Engine == initializers
-C_F .__callbacks .__callbacks= .__update_callbacks ._merge_attributes ._validators ._validators= .define_callbacks .descendants .get_callbacks .human_attribute_name .i18n_scope .lookup_ancestors .model_name .normalize_callback_params .set_callback .set_callbacks .validate .validates_presence_of .validates_with __callback_conditions? __callback_halts? __callbacks __invoke_filter __run_callback_node assign_attributes context_for_validation errors initialize model_name more read_attribute_for_validation run_callbacks run_validations! t u valid? validation_context
-C_Fails .show
-C_FakeConn quote quote_column_name quote_table_name
 C_Fiber .[] .[]= .current
 C_File .mtime
-C_FileApp call initialize
 C_FileUtils .mkdir_p .mv .remove_entry .rm_rf
-C_Five .helps
 C_Float as_json to_json
-C_Floor .at .at= .votes .votes=
 C_Gem .default_dir .path
 C_GlobalID .app .app= .create .deprecator .find .parse .parse_encoded_gid app find initialize model_class model_id model_name to_s
 C_GlobalID__Locator .default_locator .default_locator= .fetch .fetch_record .find_allowed? .locate .locate_signed .locator_for .normalize_app
@@ -887,9 +866,6 @@ C_IPAddr in6_addr in_addr initialize mask!
 C_IPSocket __named addr
 C_Integer month to_json years
 C_JSON .__tree .dump .generate .load .parse
-C_Job .__callbacks .__callbacks= .__update_callbacks ._define_after_model_callback ._define_around_model_callback ._define_before_model_callback .define_callbacks .define_model_callbacks .descendants .get_callbacks .normalize_callback_params .set_callback .set_callbacks __callback_conditions? __callback_halts? __callbacks __invoke_filter __run_callback_node done go run_callbacks
-C_Leaflet .title
-C_Lines .add .clean .take
 C_Logger add close datetime_format= debug debug? error fatal format_message format_severity formatter info info? initialize level level= reopen warn with_level
 C_Logger__Formatter call datetime_format= format_datetime initialize msg2str
 C_Logger__LogDevice age_file close handle_write_errors initialize log_header mon_initialize path_of reopen set_dev set_file shift_log stream? write
@@ -905,8 +881,6 @@ C_Loofah__HTML5__Scrub .allowed_uri? .cdata_escape .cdata_needs_escaping? .css_p
 C_Loofah__MetaHelpers .add_downcased_set_members_to_all_set_constants
 C_Loofah__ScrubBehavior .resolve_scrubber
 C_Loofah__Scrubber traverse traverse_conditionally_bottom_up
-C_Look formats formats= initialize
-C_Loose .method_missing
 C_LoudFilter apply
 C_Mail .delivery_method .inform_interceptors .inform_observers .new .random_tag .something_random .uniq
 C_MailApp == autoloaders build_middleware build_request call config config= default_middleware_stack env_config executor initialized? initializers paths routes run_load_hooks! secret_key_base
@@ -983,7 +957,6 @@ C_Marcel__Magic .add .by_extension .by_magic .by_path .canonical .canonicalize .
 C_Marcel__Magic__Xml .refine
 C_Marcel__Magic__Zip .refine
 C_Marcel__MimeType .canonicalize .extend .for .for_data .for_declared_type .for_extension .for_name .most_specific_type .parse_media_type .with_io
-C_Marks .load
 C_Marshal .dump .load
 C_Mime .[] .eager_load! .lookup_by_extension .lookup_by_string .symbols .update .valid_symbols?
 C_Mime__AllType .instance hash initialize to_s to_sym
@@ -1003,7 +976,6 @@ C_Module .attr_internal_naming_format= anonymous? deprecate module_parent module
 C_Monitor synchronize
 C_Mutex initialize synchronize
 C_NameError missing_name missing_name? name receiver
-C_Named .name .new
 C_Net__BufferedIO LOG close closed? initialize rbuf_consume rbuf_fill rbuf_flush rbuf_size read readuntil write write0 writing
 C_Net__HTTP .default_configuration .default_port .http_default_port .new .proxy_class? addr_port begin_transport conn_address connect debug do_finish do_start edit_path end_transport initialize keep_alive? max_retries= on_connect proxy? proxy_address= proxy_pass= proxy_port= proxy_use_ssl= proxy_user= read_timeout= request sspi_auth? start started? timeouted_connect transport_request use_ssl?
 C_Net__HTTPGenericRequest [] []= __super_[]= __super_validate_field_name capitalize connection_close? each_capitalized exec initialize initialize_http_header key? request_body_permitted? response_body_permitted? set_body_internal set_field update_uri validate_field_name write_header
@@ -1034,8 +1006,6 @@ C_NoteMailer _conditional_layout? _routes fresh handle_exceptions mail_was_calle
 C_NoticesController _conditional_layout? render_to_string
 C_Numeric as_json blank? bytes hour kilobyte megabytes minutes second seconds
 C_Object BigDecimal URI __dm_62x0 __dm_85x0 __dm_90x0 __kept_query acts_like? blank? deep_dup duplicable? html_safe? in? presence present? silence_warnings to_json to_param to_query try with
-C_One .helps .helps=
-C_OnlyTablets .matches?
 C_OpenSSL .fixed_length_secure_compare
 C_OpenSSL__Cipher auth_data= auth_tag auth_tag= authenticated? decrypt encrypt final initialize iv= iv_len key= key_len random_iv update
 C_OpenSSL__Digest .base64digest .digest .file .hexdigest << base64digest digest digest_length initialize name update
@@ -1048,9 +1018,7 @@ C_Page .full_sanitizer .link_sanitizer .prefix .prefix= .safe_list_sanitizer .sa
 C_Pane__Engine == config config= fixtures_in_root_and_not_in_vendor_or_dot_dir? routes
 C_Pane__Late .word
 C_Pathname + exist? expand_path file? glob hash initialize join symlink? to_path to_s
-C_Pile first initialize last left name
 C_PlainFormatter call
-C_Point as_json initialize
 C_Psych .dump_tags .dump_tags= .load_tags .load_tags= .unsafe_load .unsafe_load_file
 C_Psych__Parser closed_quote? documents flow flow_scalar initialize key_split map_key mapping_line? parse_map parse_node parse_seq peek permit! revive scalar scalar_or_flow skip_ws strip_comment symbol unbalanced? unescape value_of
 C_Psych__Parser__Line indent initialize text
@@ -1127,7 +1095,6 @@ C_Rails__SourceAnnotationExtractor__Annotation .__back_extensions= .extensions .
 C_Rails__StructuredEventSubscriber patterns=
 C_Range === as_json sum
 C_Rational * + - .__convert .__from .__new / <=> == coerce floor initialize round
-C_Recorder call initialize
 C_RedisClient .config .default_driver .driver .new .now .register_driver __super_initialize __super_read_timeout= __super_write_timeout= call close config connect connect_timeout connect_timeout= ensure_connected id initialize pipelined raw_connection read_timeout read_timeout= scan scan_list write_timeout write_timeout=
 C_RedisClient__BasicMiddleware call call_pipelined connect initialize
 C_RedisClient__CannotConnectError _set_config
@@ -1144,9 +1111,7 @@ C_RedisClient__RubyConnection call call_pipelined config connect connected? conn
 C_RedisClient__RubyConnection__BufferedIO closed? ensure_remaining fill_buffer getbyte gets_chomp gets_integer initialize read_chomp read_timeout= write write_timeout=
 C_RedisClient__URLConfig db host initialize password path port ssl? username
 C_Regexp multiline?
-C_Reported .add .take emit
 C_Responses__Application == autoloaders build_middleware build_request call config config= default_middleware_stack eager_load! env_config initializers paths routes run_load_hooks! secret_key_base
-C_Reverse .call
 C_Room__MembershipsAssociationProxy calculate count create! distinct_on_values distinct_value eager_load_values except grant_to group_values includes_values limit_value offset_value records reload reset_scope revise revoke_from select_values size skip_query_cache_value where
 C_Room__NotesAssociationProxy create! latest records reset_scope
 C_RuBEAM__GlobalLock initialize synchronize
@@ -1163,16 +1128,11 @@ C_SQLite3__Statement __stmt bind_params close closed? column_count column_declty
 C_SecureRandom .alphanumeric .base36 .base64 .hex .random_bytes .random_number .urlsafe_base64 .uuid
 C_Seen .add .clear .list
 C_Set + << == === add add? all? compare_by_identity delete dup each empty? exclude? filter_map find freeze include? index_with initialize map max member? merge size sort subtract to_a |
-C_Seven .__super_label_53x0 .kind .label
-C_Shelf .order
 C_Shout __prepended_to_s initialize to_s
 C_SignedGlobalID .expires_in .expires_in= .parse .pick_purpose .pick_verifier .verifier .verifier= .verify .verify_with_legacy_self_validated_metadata .verify_with_verifier_validated_metadata expires_at find initialize pick_expiration to_param to_s
 C_SimpleDelegator __getobj__ __setobj__
-C_Site initialize paths
 C_SizedQueue << initialize push
 C_Socket .__checked .__connect .gethostname .tcp closed?
-C_Some emit
-C_Stamp call initialize
 C_Startup__Application == autoloaders build_middleware build_request call config config= default_middleware_stack eager_load! env_config executor initializers paths routes run_load_hooks! secret_key_base
 C_String as_json blank? camelize classify constantize dasherize demodulize first foreign_key from html_safe humanize last pluralize present? remove remove! safe_constantize shouted singularize to_json underscore
 C_StringIO initialize read rewind seek set_encoding size
@@ -1211,27 +1171,19 @@ C_TZInfo__TimezoneTransition initialize local_end_at offset
 C_TZInfo__TransitionRule at initialize
 C_Tally .where
 C_Tempfile close close! flush initialize path read rewind unlink write
-C_Texty to_text
 C_Thread .__tl_get .__tl_set .current .each_caller_location .handle_interrupt .report_on_exception __at alive? initialize join kill report_on_exception= value
 C_Thread__Backtrace__Location absolute_path initialize label path
-C_Three .helps .helps=
 C_Time + - .=== .__civil_args .__local .__month .__raw .__split_sec .__string_args .__utc .__zone_offset .at .at_without_coercion .current .find_zone! .httpdate .iso8601 .local .mktime .now .use_zone .utc .zone .zone= .zone_default .zone_default= <=> == __civil __rails_change advance as_json change compare_without_coercion day getutc hour httpdate initialize inspect isdst iso8601 localtime mday min minus_without_coercion minus_without_duration month nsec plus_without_duration sec since strftime subsec to_date to_f to_i to_s tv_usec usec utc utc? utc_offset wday xmlschema year zone
 C_Timeout .timeout
-C_TinyRedis bulk connections get initialize list now option port reply run serve
 C_Tracing__Railtie == config initializers
 C_TrueClass blank? to_json
-C_Two .helps .helps=
 C_URI .decode_www_form .decode_www_form_component .encode_www_form .encode_www_form_component .parse .register_scheme .split
 C_URI__GID .build .create .parse .validate_app app check_host check_path check_scheme model_id model_name parse_query_params query= set_model_components set_params set_path to_s validate_component validate_model_id validate_model_id_section
 C_URI__Generic .build .component .default_port __set_parts check_host default_port host host= initialize inspect opaque password path path= port query query= scheme set_host set_path to_s user
 C_URI__HTTP .default_port path to_s
 C_URI__RFC2396_Parser escape make_regexp parse unescape
 C_URI__Util .make_components_hash
-C_Upcase .call
-C_Upload initialize inspect
-C_View .label .label= nav
 C_Voice .__prepended0_speak .speak
-C_Wire close initialize logger raw_transmit transmit
 C_Zeitwerk__Loader .eager_load_all dirs eager_load ignore initialize push_dir setup tag=
 C_Zlib .crc32
 C_Zlib__Deflate .deflate

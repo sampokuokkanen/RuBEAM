@@ -17,8 +17,13 @@ if [ $# -eq 0 ]; then
   for i in {1..1200}; do nc -z 127.0.0.1 9378 2>/dev/null && break; kill -0 $P || exit 1; sleep 0.2; done
   ruby bench/rails/check.rb >/dev/null; sleep 3; kill $P
 fi
-# (a class that a script or the bench app defines isn't the library's)
-own=$(cat test/rails/*.rb bench/rails/*.rb bench/rails/app/**/*.rb(N) | sed -nE 's/^ *class ([A-Z][A-Za-z0-9_:]*) *<.*/\1/p' | sort -u | sed 's/::/__/g; s/^/C_/' | tr '\n' ' ')
+# (a class that a script or the bench app defines isn't the library's: one with a superclass, or
+# without one and not at the start of a line in Rails, a gem, Ruby's library or a shim, which a script may reopen)
+RAILS=${RAILS:-~/rubeam-vendor/rails-master}
+mine=(test/rails/*.rb bench/rails/*.rb bench/rails/app/**/*.rb(N))
+theirs=$(find $RAILS/*/lib $RAILS/*/app $(ruby -e 'puts Gem.path.map { |d| "#{d}/gems" }.select { |d| File.directory?(d) }, RbConfig::CONFIG["rubylibdir"]') shims lib -name '*.rb' -print0 | xargs -0 sed -nE 's/^(class|module) ([A-Z][A-Za-z0-9_:]*).*/\2/p' | sort -u)
+own=$({ cat $mine | sed -nE 's/^ *class ([A-Z][A-Za-z0-9_:]*) *<.*/\1/p'
+  comm -23 <(cat $mine | sed -nE 's/^ *class ([A-Z][A-Za-z0-9_]*) *($|[;#]).*/\1/p' | sort -u) <(echo $theirs) } | sort -u | sed 's/::/__/g; s/^/C_/' | tr '\n' ' ')
 cat $D/*.used | awk -v own="$own" '
   BEGIN { n = split(own, o, " "); for (i = 1; i <= n; i++) mine[o[i]] = 1 }
   $1 in mine { next }

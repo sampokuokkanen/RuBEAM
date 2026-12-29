@@ -388,8 +388,20 @@ defmodule RuBEAM.Runtime do
   def exported?(m, fun) do
     :erlang.function_exported(m, fun, 4) or
       (not :erlang.module_loaded(m) and Code.ensure_loaded?(m) and :erlang.function_exported(m, fun, 4)) or
-      # (a slim class: RuBEAM.Cold)
-      (:erlang.function_exported(m, :__left_out__, 1) and m.__left_out__(fun))
+      left_out?(m, fun) or
+      # (the whole class has taken a slim one's place since the first question)
+      :erlang.function_exported(m, fun, 4)
+  end
+
+  # by a slim class (RuBEAM.Cold)
+  defp left_out?(m, fun) do
+    :erlang.function_exported(m, :__left_out__, 1) and
+      try do
+        m.__left_out__(fun)
+      rescue
+        # (the whole one has none)
+        UndefinedFunctionError -> false
+      end
   end
 
   @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
@@ -1248,10 +1260,20 @@ defmodule RuBEAM.Runtime do
     run_missing(how, env, mod, fun, args, s, a, k, b)
   end
 
-  def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+  def missing_method(_env, mod, fun, args, _mut) do
+    if :erlang.function_exported(mod, fun, length(args)),
+      do: apply(mod, fun, args),
+      else: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+  end
 
   defp missing_how(env, mod, fun, s, mut) do
-    case Atom.to_string(fun) do
+    # (the module has it: the VM asked a slim class for the function, and this of the
+    # whole one, which took its place in between: RuBEAM.Cold)
+    if :erlang.function_exported(mod, fun, 4), do: {:apply, mod, fun}, else: missing_how(env, mod, fun, Atom.to_string(fun), s, mut)
+  end
+
+  defp missing_how(env, mod, _fun, name, s, mut) do
+    case name do
       "rb_" <> rest ->
         {name, plain?} =
           if String.ends_with?(rest, "__plain"),

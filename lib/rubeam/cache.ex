@@ -59,7 +59,7 @@ defmodule RuBEAM.Cache do
 
   @doc "Cache key of a program: its entry (file path or -e source), load path and Gemfile.lock"
   def key(entry, load_path) do
-    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE")} |> then(&if(RuBEAM.Compiler.quick?(), do: {&1, :quick}, else: &1))) <> "-" <> short(build_id())
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE"), RuBEAM.Cold.chosen()} |> then(&if(RuBEAM.Compiler.quick?(), do: {&1, :quick}, else: &1))) <> "-" <> short(build_id())
   end
 
   # (md5, built in: crypto's NIF took 9 ms to load, for a program that may need
@@ -281,16 +281,19 @@ defmodule RuBEAM.Cache do
   # earlier run's in this VM.
   defp now(mods) do
     all? = eager?()
+    # (a class whose slim or whole version has a file of another name is loaded whole:
+    # neither the VM nor whole/2 would find it, but maybe another class's)
+    odd = for {k, file} <- mods, m = with({:slim, m} <- k, do: m), file != file_name(m) and file != whole_name(m), into: MapSet.new(), do: m
     # (the profiler counts the calls of the modules that are loaded: the whole ones)
-    slim = if all? and not profiled?(), do: for({{:slim, m}, _} <- mods, into: MapSet.new(), do: m), else: MapSet.new()
+    slim = if all? and not profiled?(), do: for({{:slim, m}, _} <- mods, m not in odd, into: MapSet.new(), do: m), else: MapSet.new()
 
     Enum.flat_map(mods, fn
       {{:slim, m}, file} -> if m in slim and not :erlang.module_loaded(m), do: [{m, file}], else: []
-      {m, file} = x ->
+      {m, _} = x ->
         cond do
           :erlang.module_loaded(m) -> [x]
           m in slim -> []
-          all? or (file != file_name(m) and file != whole_name(m)) -> [x]
+          all? or m in odd -> [x]
           true -> []
         end
     end)

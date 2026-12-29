@@ -38,11 +38,12 @@ defmodule RuBEAM.Cold do
       private = for d <- defs, elem(d, 0) == :defp, into: MapSet.new(), do: key(d)
       stay = Enum.reject(defs, &(key(&1) in out or key(&1) in private))
       stay = stay ++ needed(stay, Enum.filter(defs, &(key(&1) in private)), all)
-      table = Macro.escape(Map.new(out, fn {f, _} -> {f, []} end))
+      # (whether it's a method's, by the number of arguments: Runtime.exported?)
+      table = Macro.escape(Map.new(Enum.sort_by(out, fn {_, a} -> a == 4 end), fn {f, a} -> {f, a == 4} end))
       main = mod |> Atom.to_string() |> String.split(".C_") |> hd() |> String.to_atom()
 
       asked = [
-        quote(do: def(__left_out__(f), do: is_map_key(unquote(table), f))),
+        quote(do: def(__left_out__(f), do: :erlang.is_map_key(f, unquote(table)) and :erlang.map_get(f, unquote(table)))),
         quote do
           def unquote(@hook)(f, args) when is_map_key(unquote(table), f) do
             RuBEAM.Cold.load(__MODULE__, unquote(main), f)
@@ -206,11 +207,15 @@ defmodule RuBEAM.Cold do
   end
 
   defp shipped do
+    parse(chosen() || RuBEAM.Cold.Used.text())
+  end
+
+  @doc "The list that RUBEAM_USED names, or nil"
+  def chosen do
     case System.get_env("RUBEAM_USED") do
-      f when f in [nil, ""] -> RuBEAM.Cold.Used.text()
+      f when f in [nil, ""] -> nil
       f -> File.read!(f)
     end
-    |> parse()
   end
 
   # `Class name .class_method …` a line
