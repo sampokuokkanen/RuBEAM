@@ -158,13 +158,14 @@ that decide how it uses the machine:
 | `ERL_FLAGS="+MMmcs 0"` | `+MMmcs 5` | how many freed memory segments the VM keeps: with 0, about 25 MB less idle and slower computing |
 
 **A request's heap has a ceiling.** A request's process is killed where it passes 16,000,000 words (128 MB; the
-VM's `max_heap_size`), and its client is answered 500 while the log says which limit it passed. Without one, a request
+VM's `max_heap_size`), and its client is answered 500 while the log names the limit. Without one, a request
 that grows without end — a recursion with no base case, a body nested a million deep — is limited only by the machine,
 and a BEAM without memory is no VM for any request. Measured: 15,000,000 appended items took 4.5 GB of RSS in 1.9 s
 and were answered, and the VM lived because the machine had the memory; with the cap the same request was killed at
 122 MB in 0.11 s. A quick page's latency during a runaway came out as 71-288 µs against baselines of 140-176 in four
 alternating rounds, with the cap at 3.2 GB and at 128 MB: that's the machine's noise, not the runaway (load average
-2.9-3.4). What the cap changes is the ceiling: 128 MB × the 4 a core that run at once, not the machine's last gigabyte.
+2.9-3.4). The limit is each request's own, not all of theirs together: one that takes over 20 ms gives its place to the
+next while it goes on (below), so many large ones at once can still fill the machine.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The escript turns that
 off (`emu_args` in `mix.exs`): spinning took 5,000 quiet WebSockets from 24-26% of a core to 33-47%, before one process

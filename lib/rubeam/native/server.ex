@@ -40,7 +40,7 @@ defmodule RuBEAM.Native.Server do
 
     bandit = [
       # (only a server that counts its requests hears of each one)
-      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, {request_heap(), heap_sizes(), max_heap()}, Admission.new()}},
+      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, request_heaps(), Admission.new()}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -308,15 +308,44 @@ defmodule RuBEAM.Native.Server do
   # RUBEAM_REQUEST_MAX_HEAP chooses, for an app whose pages are larger.
   @request_max_heap 16_000_000
 
+  @doc false
+  # {the words a request starts with, what its route used last, {the most it may start with, the most it may take}}
+  def request_heaps do
+    max = max_heap()
+    fits = largest_heap(max)
+    {min(request_heap(), fits), heap_sizes(), {fits, max}}
+  end
+
+  # The VM gives a process the next of its own heap sizes (46,422 words for 46,000), and
+  # doesn't start one whose first size is over its limit: the largest size within it.
+  defp largest_heap(max) do
+    {pid, mon} =
+      spawn_monitor(fn ->
+        size = fn size, last ->
+          Process.flag(:min_heap_size, last + 1)
+          {:min_heap_size, next} = Process.info(self(), :min_heap_size)
+          if next > max, do: exit({:largest, last}), else: size.(size, next)
+        end
+
+        size.(size, 0)
+      end)
+
+    receive do
+      {:DOWN, ^mon, :process, ^pid, {:largest, n}} -> n
+    end
+  end
+
   defp max_heap do
     case System.get_env("RUBEAM_REQUEST_MAX_HEAP") do
       v when v in [nil, ""] ->
         @request_max_heap
 
       v ->
+        {:min_heap_size, least} = :erlang.system_info(:min_heap_size)
+
         case Integer.parse(v) do
-          {n, ""} when n > 0 -> n
-          _ -> RubyError.raise!("ArgumentError", "RUBEAM_REQUEST_MAX_HEAP must be a positive number of words (8 bytes each), not #{inspect(v)}")
+          {n, ""} when n >= least -> n
+          _ -> RubyError.raise!("ArgumentError", "RUBEAM_REQUEST_MAX_HEAP must be a number of words (8 bytes each), #{least} or more, not #{inspect(v)}")
         end
     end
   end
@@ -337,7 +366,7 @@ defmodule RuBEAM.Native.Server do
   # Each request runs in a process of its own: all it made (Rails makes a lot)
   # goes at once when it ends, most often without a garbage collection, and
   # nothing is left over for the connection's next request.
-  defp respond_apart(handler, req, {heap, nil, max}, admission) do
+  defp respond_apart(handler, req, {heap, nil, {_, max}}, admission) do
     slot = path_slot(req.path)
     ticket = Admission.enter(admission, slot)
     me = self()
@@ -351,13 +380,13 @@ defmodule RuBEAM.Native.Server do
           send(me, {tag, resp})
           Pool.give_back()
         end,
-        [:monitor, min_heap_size: min(heap, max), max_heap_size: %{size: max, kill: true, error_logger: false}]
+        [:monitor, min_heap_size: heap, max_heap_size: %{size: max, kill: true, error_logger: false}]
       )
 
     await(tag, pid, mon, admission, ticket, max)
   end
 
-  defp respond_apart(handler, req, {heap, sizes, max}, admission) do
+  defp respond_apart(handler, req, {heap, sizes, {fits, max}}, admission) do
     slot = path_slot(req.path)
     ticket = Admission.enter(admission, slot)
     me = self()
@@ -366,8 +395,7 @@ defmodule RuBEAM.Native.Server do
     # 2-5% slower starting at the size above: only one that would collect
     # several times starts bigger)
     start = with used when used > 2 * heap <- :atomics.get(sizes, slot), do: used, else: (_ -> heap)
-    # (a limit below the size it would start with would end it at once)
-    start = min(start, max)
+    start = min(start, fits)
 
     {pid, mon} =
       :erlang.spawn_opt(
@@ -404,7 +432,8 @@ defmodule RuBEAM.Native.Server do
         # (killed: it didn't give its place back)
         Admission.leave(admission, ticket)
         Pool.died(pid)
-        error_response("the request used more than the #{Float.round(max * 8 / 1_000_000, 1)} MB of heap RUBEAM_REQUEST_MAX_HEAP allows: raise it for pages that need more")
+        # (the VM says no more than that it was: Thread#kill from another thread does the same)
+        error_response("the request was killed: it used more than the #{Float.round(max * 8 / 1_000_000, 1)} MB of heap RUBEAM_REQUEST_MAX_HEAP allows (raise it for pages that need more), or another thread killed it")
 
       {:DOWN, ^mon, :process, ^pid, why} ->
         Pool.died(pid)

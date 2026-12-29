@@ -31,7 +31,7 @@ requests that write what a WebSocket is given at once in one go.
 - A request body can be 64 MB (then 413). Nothing is compressed unless the app does it (`Rack::Deflater`), as under
   Puma.
 - A request may take 128 MB of heap (`RUBEAM_REQUEST_MAX_HEAP`, in words): one past that is killed where the VM's own
-  limit (`max_heap_size`) is crossed, answered 500, and the server log says which limit it passed. A request that grows
+  limit (`max_heap_size`) is crossed, answered 500, and the server log names the limit. A request that grows
   without end (a recursion with no base case, a JSON body nested a million deep) would otherwise take the machine's
   memory, and the VM with it: what a request holds goes away when its process ends, so it's spent on the machine, and
   the other requests with it.
