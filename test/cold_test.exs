@@ -207,6 +207,31 @@ defmodule RuBEAM.ColdTest do
     assert {loaded("Set"), misses(dir)} == {:slim, []}
   end
 
+  test "so does one whose name another shim's class has", %{dir: dir} do
+    File.write!(Path.join(dir, "main.rb"), """
+    require "set"
+    require "stringio"
+    class Set
+      def getc = "a set of \#{size}"
+    end
+    puts Set.new([1, 2]).getc, StringIO.new("x").getc
+    """)
+
+    File.write!(Path.join(dir, "used.txt"), "C_Set initialize size\n")
+    for _ <- 1..2, do: assert(run(dir) == "a set of 2\nx\n")
+    assert {loaded("Set"), misses(dir)} == {:slim, []}
+  end
+
+  test "what's a shim's is noted for each program that a process compiles" do
+    shims = fn source ->
+      RuBEAM.Loader.expand(RuBEAM.Parser.parse_string!(source, "main.rb"), "main.rb")
+      for k <- [:rubeam_shim_classes, :rubeam_shim_methods], do: Process.get(k, MapSet.new()) |> Enum.count(&(inspect(&1) =~ "StringScanner"))
+    end
+
+    assert Enum.all?(shims.("require \"strscan\""), &(&1 > 0))
+    assert shims.("class StringScanner; end") == [0, 0]
+  end
+
   test "a program that is recorded may delete the variable that says where to", %{dir: dir} do
     System.put_env("RUBEAM_RECORD_USED", dir)
     on_exit(fn -> System.delete_env("RUBEAM_RECORD_USED") end)

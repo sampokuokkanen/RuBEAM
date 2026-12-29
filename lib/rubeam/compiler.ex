@@ -364,13 +364,13 @@ defmodule RuBEAM.Compiler do
   # Rails: a helper, a method added to String
   defp own_methods({:defmodule, _, [mod | _]}, ctx) do
     with {_, c} <- Enum.find(ctx.classes, fn {_, c} -> c.mod == mod end) do
-      # (a shim's line has no file, nor has the main file's: a name that shims have is taken for theirs)
+      # (a shim's line has no file, nor has the main file's: what shims define in the class is taken for theirs)
       shim? = MapSet.member?(Process.get(:rubeam_shim_classes, MapSet.new()), c.name)
       shims = Process.get(:rubeam_shim_methods, MapSet.new())
       lines = Enum.concat([for({n, d} <- c.methods, do: {n, d["line"]}), for({n, d} <- c.smethods, do: {"." <> n, d["line"]}), Map.get(c, :attr_lines, %{})])
 
       for {n, l} <- lines, is_integer(l), not RuBEAM.Loader.library_line?(l),
-          not (shim? and MapSet.member?(shims, n) and match?({nil, _}, RuBEAM.Loader.decode_line(l))),
+          not (shim? and MapSet.member?(shims, {c.name, n}) and match?({nil, _}, RuBEAM.Loader.decode_line(l))),
           into: MapSet.new(),
           do: n
     else
