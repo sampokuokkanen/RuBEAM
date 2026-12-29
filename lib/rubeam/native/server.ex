@@ -309,7 +309,7 @@ defmodule RuBEAM.Native.Server do
     {pid, mon} =
       :erlang.spawn_opt(
         fn ->
-          Pool.keep_here()
+          Pool.keep_here(true)
           resp = admitted(admission, ticket, handler, req)
           Admission.done(admission, slot)
           send(me, {tag, resp})
@@ -334,7 +334,7 @@ defmodule RuBEAM.Native.Server do
     {pid, mon} =
       :erlang.spawn_opt(
         fn ->
-          Pool.keep_here()
+          Pool.keep_here(true)
           resp = admitted(admission, ticket, handler, req)
           :atomics.put(sizes, slot, min(heap_used(), @heap_cap))
           Admission.done(admission, slot)
@@ -365,6 +365,7 @@ defmodule RuBEAM.Native.Server do
       {:DOWN, ^mon, :process, ^pid, why} ->
         # (killed: it didn't give its place back)
         if why == :killed, do: Admission.leave(admission, ticket)
+        Pool.died(pid)
         error_response("request process ended: #{inspect(why)}")
     after
       if(ticket, do: Admission.long(), else: :infinity) ->

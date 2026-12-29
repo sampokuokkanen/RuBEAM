@@ -234,7 +234,7 @@ defmodule RuBEAM.Timing do
   # without the code server, which lists only the modules it loaded)
   defp counted do
     for(m <- :erlang.loaded(), String.starts_with?(Atom.to_string(m), ["Elixir.RuBEAM", "Elixir.Eval"]) and m != __MODULE__, do: m) ++
-      [:persistent_term, :ets, Process, DBConnection.Holder]
+      [:persistent_term, :ets, Process]
   end
 
   defp report_traced(:calls) do

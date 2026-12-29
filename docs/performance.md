@@ -285,6 +285,28 @@ A request keeps the connection Rails gives back after each query, until its next
 `active_connection?` is nil. It's kept only while at most half of the pool is out, and only in a pool of RuBEAM's own
 size: **an app that sets `max_connections` or `pool` doesn't gain this.**
 
+**Taking a connection asks no other process.** Each request took its connection from the process of Ecto's `DBConnection`
+pool, 6 µs with giving it back, and all requests asked the same one. How many are out is an atomic counter now, and who
+has them is in a table (`:rubeam_pool_held`), for when a process dies with one: the server tells of a request's process
+(`Pool.died/1`), and the pool's own process watches any other from its first checkout. Callers who wait look too, every 50
+ms. Any new way to end a request's process early has to call `Pool.died/1`. A place given back while others wait goes
+straight to the first in line: left for anyone to take, a pool of 5 answered 20% fewer requests/s on the page of ten
+queries. Now it answers 4,862-5,955 with 32 connections, and 4,144-4,544 before (256: the same).
+
+With 32 connections and RuBEAM's own pool size, `/posts` and `/posts/3` take 6-8% less CPU a request (347-353 µs, from
+369-373, and 290-297, from 319), and the page of ten queries answers 16,073-16,534 requests/s, from 14,080-15,073.
+
+µs, in a new thread, CRuby 4.1 with YJIT beside it, load average 5-9:
+
+| | before | now | CRuby |
+|---|---:|---:|---:|
+| the first `with_connection { }` | 13.2-14.9 | 6.1-6.4 | 4 |
+| each one after it | 2.5 | 0.7 | 0.75 |
+| the first `Post.find(3)` | 34-36 | 27-28 | 22 |
+
+Each query's `with_connection` asked twice whether the adapter has checkout or checkin callbacks, 0.46 µs each time:
+that's asked once a lease (`AbstractAdapter.__no_lease_callbacks?`).
+
 ### What a query asks of its model
 
 A query reads about twenty class-level settings: the pool, the primary key, the inheritance column, strict loading,
@@ -477,7 +499,7 @@ An empty program takes 0.20-0.21 s, 0.12 of it a bare `erl` that halts, and 96-9
 - **RuBEAM's modules.** The build's id is the escript's zip directory (each file's name, CRC and size). Asking each
   module for its md5 loaded all of them: 142 ms for the cache's key, now 10. `mix test` uses the md5s.
 - **Applications.** `app: nil` in `mix.exs`: the escript used to start 21 before `main`. Logger starts in `main`, and
-  Bandit and db_connection when they're used.
+  Bandit when it's used.
 - **Crypto's NIF** (9 ms to load): the cache's key and the sources' check use the VM's own `md5`.
 
 ## The VM's tables

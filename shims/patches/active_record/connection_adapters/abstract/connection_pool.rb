@@ -56,20 +56,8 @@ module ActiveRecord
           executor.register_hook(ExecutorHooks)
         end
 
-        # { pool key => [pool, connection, sticky] } of this process
-        def leases = ActiveSupport::IsolatedExecutionState[:active_record_leases] || {}
-
-        def set_lease(key, lease)
-          all = leases
-          if lease
-            all[key] = lease
-          else
-            all.delete(key)
-          end
-          ActiveSupport::IsolatedExecutionState[:active_record_leases] = all
-        end
-
-        def leased_pools = leases.values.map { |lease| lease[0] }
+        # the pools this process has a connection of (RuBEAM.Native.Pool)
+        def leased_pools = __native__(:Pool, :leased_pools)
 
         # the pools whose query cache this process has made (Rails: the pools
         # used in this unit of work, which the query cache's executor hooks
@@ -107,6 +95,10 @@ module ActiveRecord
         # how many may be out for a process to keep the one it gave back until its
         # next query (RuBEAM.Native.Pool): none of a pool the app sized
         @keep_within = @max_connections == 1 || size_set? ? 0 : @max_connections / 2
+        # what the configuration says of the query cache, which every request makes
+        said = @db_config.query_cache
+        @query_cache_off = said == false
+        @query_cache_max_size = said == false || said == 0 ? nil : Integer === said ? said : QueryCache::DEFAULT_SIZE
       end
 
       # Rails' default of 5 is for a process that runs Ruby on one core. This one
@@ -145,22 +137,18 @@ module ActiveRecord
       def internal_metadata = InternalMetadata.new(self) # :nodoc:
 
       # --- this process's connection ---------------------------------------
-      def active_connection?
-        lease = ConnectionPool.leases[key]
-        lease && lease[1]
-      end
+      def active_connection? = __native__(:Pool, :leased, key)
       alias_method :active_connection, :active_connection? # :nodoc:
 
       # checked out until release_connection (or the process ends)
       def lease_connection
         conn = active_connection? || checkout
-        ConnectionPool.set_lease(key, [self, conn, true])
+        __native__(:Pool, :lease, key, self, conn, true)
         conn
       end
 
       def permanent_lease? # :nodoc:
-        lease = ConnectionPool.leases[key]
-        lease.nil? || lease[2].nil?
+        __native__(:Pool, :leased, key).nil?
       end
 
       def release_connection(_existing_lease = nil)
@@ -172,26 +160,29 @@ module ActiveRecord
 
       # nested calls get the same connection; the outermost one gives it back
       def with_connection(prevent_permanent_checkout: false)
-        lease = ConnectionPool.leases[key]
+        key = self.key
+        conn = __native__(:Pool, :leased, key)
 
-        if lease
-          sticky_was = lease[2]
-          ConnectionPool.set_lease(key, [self, lease[1], false]) if prevent_permanent_checkout
-          begin
-            yield lease[1]
-          ensure
-            now = ConnectionPool.leases[key]
-            ConnectionPool.set_lease(key, [self, now[1], sticky_was]) if prevent_permanent_checkout && now
-          end
-        else
-          conn = checkout
-          ConnectionPool.set_lease(key, [self, conn, false])
+        if conn
+          return yield(conn) unless prevent_permanent_checkout
+
+          sticky_was = __native__(:Pool, :lease_sticky, key)
+          __native__(:Pool, :lease, key, self, conn, false)
           begin
             yield conn
           ensure
-            now = ConnectionPool.leases[key]
+            now = __native__(:Pool, :leased, key)
+            __native__(:Pool, :lease, key, self, now, sticky_was) if now
+          end
+        else
+          conn = checkout
+          __native__(:Pool, :lease, key, self, conn, false)
+          begin
+            yield conn
+          ensure
             # (lease_connection inside the block keeps it)
-            checkin(now[1]) if now && (prevent_permanent_checkout || !now[2])
+            now = __native__(:Pool, :lease_over, key, prevent_permanent_checkout ? true : false)
+            __give_back(now) if now
           end
         end
       end
@@ -220,7 +211,11 @@ module ActiveRecord
       end
 
       def checkin(conn)
-        ConnectionPool.set_lease(key, nil)
+        __native__(:Pool, :unlease, key)
+        __give_back(conn)
+      end
+
+      def __give_back(conn) # :nodoc:
         # Expiring a connection and leasing it again is 4 µs, for each query of a
         # request. When this process keeps it (RuBEAM.Native.Pool) and neither
         # would change anything, it stays as it is until the process takes it again,
@@ -233,7 +228,7 @@ module ActiveRecord
       end
 
       def remove(conn)
-        ConnectionPool.set_lease(key, nil)
+        __native__(:Pool, :unlease, key)
         __native__(:Pool, :discard, key, conn)
         nil
       end
@@ -326,17 +321,20 @@ module ActiveRecord
 
       # --- query cache: this process's ---------------------------------------
       def query_cache
-        ConnectionPool.local(:active_record_query_caches, key) do
-          ConnectionPool.local(:active_record_used_pools, key) { self }
-          max = db_config.query_cache
-          max = nil if max == 0 || max == false
-          max = QueryCache::DEFAULT_SIZE unless max.is_a?(Integer) || db_config.query_cache == false || db_config.query_cache == 0
-          prepare_query_cache(QueryCache::Store.new(Concurrent::AtomicFixnum.new, max))
-        end
+        all = ActiveSupport::IsolatedExecutionState[:active_record_query_caches]
+        made = all && all[key]
+        return made if made
+
+        ConnectionPool.local(:active_record_used_pools, key) { self }
+        cache = QueryCache::Store.new(Concurrent::AtomicFixnum.new, @query_cache_max_size)
+        cache.enabled = true if !@query_cache_off && QueryCache.enabled_by_default
+        # (a new hash each time: a literal is made in one step)
+        ActiveSupport::IsolatedExecutionState[:active_record_query_caches] = all ? all.merge(key => cache) : { key => cache }
+        cache
       end
 
       def prepare_query_cache(cache) # :nodoc:
-        cache.enabled = QueryCache.enabled_by_default && db_config.query_cache != false
+        cache.enabled = QueryCache.enabled_by_default && !@query_cache_off
         cache.dirties = true
         cache.clear
         cache

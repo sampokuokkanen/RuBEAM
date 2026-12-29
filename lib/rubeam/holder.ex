@@ -326,7 +326,11 @@ defmodule RuBEAM.Holder do
   end
 
   @doc "Remove the base of a connection that's gone."
-  def erase_base(%Obj{ivars: %{__holder__: root}}) do
+  def erase_base(%Obj{} = v), do: erase_base_of(id(v))
+
+  def id(%Obj{ivars: %{__holder__: id}}), do: id
+
+  def erase_base_of(root) do
     with {ids, _} <- :persistent_term.get({:rubeam_base, root}, nil) do
       :persistent_term.erase({:rubeam_base, root})
       for id <- ids, do: :persistent_term.erase({:rubeam_holder, id})

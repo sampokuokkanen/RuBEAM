@@ -41,7 +41,7 @@ defmodule RuBEAM.CLI do
     Process.put(:rubeam_argv, argv)
     # (the escript starts no application of its own, mix.exs: Elixir's Logger
     # formats what libraries log, the rest start where they're used, the server
-    # its own, the pool db_connection)
+    # its own)
     {:ok, _} = Application.ensure_all_started(:logger)
     # the command line uses the compile cache (RuBEAM.Cache); library callers
     # (tests) compile every time unless they ask for it
