@@ -69,7 +69,8 @@ jobs:
   rails:
     name: Rails scripts (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # (compiled from nothing, as main always is, a job has taken 56)
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:

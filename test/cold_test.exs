@@ -219,6 +219,16 @@ defmodule RuBEAM.ColdTest do
     refute RuBEAM.Runtime.exported?(m, :rb_nothing)
   end
 
+  test "an accessor the program adds to a library's class stays", %{dir: dir} do
+    File.write!(Path.join(dir, "shelf.rb"), @lib)
+    File.write!(Path.join(dir, "main.rb"), "require \"shelf\"\nclass Shelf\n  attr_accessor :owner\nend\ns = Shelf.of(\"b\")\ns.owner = \"me\"\nputs s.owner, s.label\n")
+    File.write!(Path.join(dir, "used.txt"), "C_Shelf initialize label size .of\n")
+    for _ <- 1..2, do: assert run(dir) == "me\nshelf of 1\n"
+    assert loaded("Shelf") == :slim
+    [m] = for m <- :erlang.loaded(), String.ends_with?(Atom.to_string(m), ".C_Shelf"), do: m
+    assert for(f <- [:rb_owner, :"rb_owner=", :rb_books], do: m.__left_out__(f)) == [false, false, true]
+  end
+
   test "another list is another program", %{dir: dir} do
     File.write!(Path.join(dir, "shelf.rb"), @lib)
     File.write!(Path.join(dir, "main.rb"), @main)

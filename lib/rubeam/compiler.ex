@@ -364,10 +364,12 @@ defmodule RuBEAM.Compiler do
   # Rails: a helper, a method added to String
   defp own_methods({:defmodule, _, [mod | _]}, ctx) do
     with {_, c} <- Enum.find(ctx.classes, fn {_, c} -> c.mod == mod end) do
-      # (a shim's line has no file, nor has the main program's)
+      # (a shim's line has no file, nor has the main file's: what that adds to a class a shim
+      # defines is taken for the shim's, and at worst costs a load)
       shim? = MapSet.member?(Process.get(:rubeam_shim_classes, MapSet.new()), c.name)
+      lines = Enum.concat([for({n, d} <- c.methods, do: {n, d["line"]}), for({n, d} <- c.smethods, do: {"." <> n, d["line"]}), Map.get(c, :attr_lines, %{})])
 
-      for {n, %{"line" => l}} <- Enum.concat(c.methods, Enum.map(c.smethods, fn {n, d} -> {"." <> n, d} end)), is_integer(l), not RuBEAM.Loader.library_line?(l),
+      for {n, l} <- lines, is_integer(l), not RuBEAM.Loader.library_line?(l),
           not (shim? and match?({nil, _}, RuBEAM.Loader.decode_line(l))),
           into: MapSet.new(),
           do: n
@@ -869,7 +871,7 @@ defmodule RuBEAM.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
@@ -895,7 +897,7 @@ defmodule RuBEAM.Compiler do
     all = if kind == :accessor, do: names ++ Enum.map(names, &(&1 <> "=")), else: names
     vis = if n["__private"], do: Map.merge(info.vis, Map.new(all, &{&1, n["__private"]})), else: Map.drop(info.vis, all)
     # (in place of a method of that name: an included module's, or one written before)
-    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
+    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), attr_lines: Map.merge(info.attr_lines, Map.new(all, &{&1, n["line"]})), vis: vis}
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)

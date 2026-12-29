@@ -255,18 +255,9 @@ the cache, so that the next start loads that class whole, and the next compile k
 - `RUBEAM_USED=<file>` takes another list (an empty file: no slim classes). Quick compiles and programs that aren't cached
   have none.
 
-The bench app from the cache, five alternated rounds, load average 5-15, M1 Max (each build's first server after a compile left
-out: it holds more memory):
-
-| | whole | slim |
-|---|---:|---:|
-| memory when ready, MB | 214-225 | 193-201 |
-| memory with 32 clients on `/posts`, median, MB | 259-268 | 231-238 |
-| `/posts`, requests/s | 25,340-26,600 | 25,968-26,819 |
-| `/compute` with 256 clients, requests/s | 6,301-6,486 | 6,189-7,716 |
-
-Compiling twice takes time: from an empty cache that app's server was up after 87 s instead of 70, and 93 instead of 75 in a
-second pair. A class that hasn't changed since the last compile costs nothing, as before.
+It saves 20-30 MB, idle and under load ([measured](performance.md#slim-classes)). Compiling twice takes time: from an empty
+cache the bench app's server was up after 87 s instead of 70, and 93 instead of 75 in a second pair. A class that hasn't
+changed since the last compile costs nothing, as before.
 
 With a list made without it, the bench app met four methods that weren't there, in four small classes.
 

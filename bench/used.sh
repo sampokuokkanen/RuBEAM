@@ -9,13 +9,15 @@ cd "${0:A:h}/.."
 D=${1:-$(mktemp -d)}
 if [ $# -eq 0 ]; then
   export ERL_FLAGS="+JPcover function" RUBEAM_RECORD_USED=$D
-  zsh test/rails/run.sh
+  stop() { echo "$1: the list is as it was. To make it from what was recorded all the same: zsh bench/used.sh $D"; exit 1; }
+  zsh test/rails/run.sh || stop "not every Rails script was the same"
   # (a quiet server's list is written every second)
   RAILS=${RAILS:-~/rubeam-vendor/rails-master} I=()
   for l in activesupport activemodel activerecord actionview actionpack; do I+=(-I $RAILS/$l/lib); done
   APP_DB=$(mktemp -d)/app.db ./rubeam $I serve bench/rails/servers.ru -p 9378 -o 127.0.0.1 >/dev/null 2>&1 </dev/null & P=$!
   for i in {1..1200}; do nc -z 127.0.0.1 9378 2>/dev/null && break; kill -0 $P || exit 1; sleep 0.2; done
-  ruby bench/rails/check.rb >/dev/null; sleep 3; kill $P
+  ruby bench/rails/check.rb >/dev/null; ok=$?; sleep 3; kill $P
+  (( ok == 0 )) || stop "the bench app's check failed"
 fi
 # (a class that a script or the bench app defines isn't the library's: one with a superclass, or
 # without one and not at the start of a line in Rails, a gem, Ruby's library or a shim, which a script may reopen)

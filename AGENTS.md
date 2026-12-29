@@ -37,7 +37,7 @@ diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` 
 
 What to run, and when (all the Rails scripts take 19 minutes compiled cold on an M1 Pro, under half of that
 after a change to RuBEAM that leaves most generated code as it was, and 46 s from the cache; CI runs them in 8
-parallel jobs, two scripts at a time, split by the times in `test/rails/seconds.txt`: on `main` compiled cold, 18-35 minutes
+parallel jobs, two scripts at a time, split by the times in `test/rails/seconds.txt`: on `main` compiled cold, 32-56 minutes
 a job; on a pull request with the classes that are as they were taken from main's last run. A newer push stops the older run):
 
 - **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
