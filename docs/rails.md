@@ -25,6 +25,9 @@ route. It boots through railties' initializers. What railties needs that a scrip
   them inside that loop, to an array the loop reads later). With `config.i18n.fallbacks` on, the
   backend becomes an `I18n::Backend::SimpleWithFallbacks`, as a class can't include a module at boot.
   With a backend of your own, include `I18n::Backend::Fallbacks` in its class.
+  A locale set in an action or a mailer (`I18n.with_locale(:fi) { … }`, in a callback or a template too) is the one its templates,
+  layout and partials are looked up in: `index.fi.html.erb`. In place of Rails' proxy around `I18n.config`, the running action's
+  lookup context is told of each change (`shims/patches/action_view/lookup_context.after.rb`, `test/rails/action_locale.rb`).
 - **Railties are compared by class** (`shims/patches/rails/railtie.after.rb`): Rails asks
   `r == self` to find the application among the railties, and the application there is a copy.
   Each railtie is its class's one instance, so the class says which it is.

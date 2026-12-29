@@ -11,3 +11,15 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: a locale set during the action goes to its lookup context (lookup_context.after.rb).
+module ActionView
+  module Rendering
+    def process(...) # :nodoc:
+      outer, LookupContext.following = LookupContext.following, lookup_context
+      super
+    ensure
+      LookupContext.following = outer
+    end
+  end
+end
