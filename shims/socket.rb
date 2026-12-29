@@ -65,7 +65,7 @@ class BasicSocket < IO
     0
   end
 
-  def wait_readable(timeout = nil) = __native__(:Tcp, :readable, @tcp, timeout) ? self : nil
+  def wait_readable(timeout = nil) = __native__(:Tcp, :readable, @tcp, timeout && Float(timeout)) ? self : nil
   # (a write waits by itself until the system takes the data)
   def wait_writable(timeout = nil) = closed? ? raise(IOError, "closed stream") : self
 
@@ -93,13 +93,16 @@ class BasicSocket < IO
 
   def recv(max, _flags = 0) = __some(max)
 
+  # (seconds, or what counts them, like ActiveSupport's 5.seconds)
+  def __timeout = @timeout && Float(@timeout)
+
   def __some(max)
-    data = __native__(:Tcp, :read_some, @tcp, max, @timeout)
+    data = __native__(:Tcp, :read_some, @tcp, max, __timeout)
     data == :wait_readable ? raise(IO::TimeoutError, "Blocking operation timed out!") : data
   end
 
   def read(length = nil, buffer = nil)
-    data = __native__(:Tcp, :read, @tcp, length, @timeout)
+    data = __native__(:Tcp, :read, @tcp, length, __timeout)
     buffer.replace(data || "") if buffer
     data
   end
@@ -110,10 +113,10 @@ class BasicSocket < IO
       separator = "\n"
     end
     line = if separator.nil?
-      all = limit ? __native__(:Tcp, :read, @tcp, limit, @timeout) : __native__(:Tcp, :read, @tcp, nil, @timeout)
+      all = limit ? __native__(:Tcp, :read, @tcp, limit, __timeout) : __native__(:Tcp, :read, @tcp, nil, __timeout)
       all == "" ? nil : all
     else
-      __native__(:Tcp, :gets, @tcp, separator == "" ? "\n\n" : separator, limit, @timeout)
+      __native__(:Tcp, :gets, @tcp, separator == "" ? "\n\n" : separator, limit, __timeout)
     end
     chomp && line ? line.chomp(separator || "\n") : line
   end
@@ -281,7 +284,7 @@ class Socket < BasicSocket
   end
 
   def self.__connect(host, port, local_host, local_port, timeout, label)
-    handle = __native__(:Tcp, :connect, host.to_s.empty? ? "127.0.0.1" : host.to_s, port.to_i, local_host, local_port&.to_i, timeout)
+    handle = __native__(:Tcp, :connect, host.to_s.empty? ? "127.0.0.1" : host.to_s, port.to_i, local_host, local_port&.to_i, timeout && Float(timeout))
     raise Errno::ETIMEDOUT, "user specified timeout for #{host}:#{port}" if handle == :timeout && timeout
     __checked(handle, "connect(2)", label)
   end
@@ -298,5 +301,83 @@ class Socket < BasicSocket
     else
       handle
     end
+  end
+end
+
+# An IP address with its port: what name resolution answers. Those of UNIX sockets,
+# and connecting by one, aren't here.
+class Addrinfo
+  attr_reader :ip_address, :ip_port, :afamily, :socktype, :protocol, :canonname
+
+  def self.getaddrinfo(host, port, family = nil, socktype = nil, protocol = nil, flags = nil, timeout: nil)
+    wanted = __constant(family, "AF_")
+    type = __constant(socktype, "SOCK_")
+    raise NotImplementedError, "Addrinfo.getaddrinfo on RuBEAM needs its socket type, :STREAM or :DGRAM" if type == 0
+    raise NotImplementedError, "Addrinfo.getaddrinfo on RuBEAM takes no flags (#{flags})" unless flags.nil? || flags == 0
+    raise Socket::ResolutionError, "getaddrinfo: ai_socktype not supported" unless [nil, 0, { 1 => 6, 2 => 17 }[type]].include?(protocol)
+    port = __port(port, type)
+    look_up = -> { host ? __native__(:Server, :addresses, host) : ["::1", "127.0.0.1"] }
+    found = timeout ? __within(timeout, "#{host}:#{port}", &look_up) : look_up.call
+    found = found.map { |ip| new([ip.include?(":") ? "AF_INET6" : "AF_INET", port, host, ip], nil, type, protocol || 0) }
+    found = found.select { |a| a.afamily == wanted } unless wanted == 0
+    raise Socket::ResolutionError, "getaddrinfo: nodename nor servname provided, or not known" if found.empty?
+    found
+  end
+
+  def self.__within(timeout, label, &look_up)
+    t = Thread.new(&look_up)
+    return t.value if t.join(timeout)
+    t.kill
+    raise Errno::ETIMEDOUT, "user specified timeout for #{label}"
+  end
+
+  # (a number, or a service's name)
+  def self.__port(port, type)
+    return port.to_i unless port.is_a?(String) && !port.match?(/\A\s*([-+]?\d+)?\z/)
+    __native__(:Server, :service_port, port, type == 2 ? "udp" : "tcp") ||
+      raise(Socket::ResolutionError, "getaddrinfo: nodename nor servname provided, or not known")
+  end
+
+  def self.tcp(host, port) = getaddrinfo(host, port, nil, :STREAM).first
+  def self.udp(host, port) = getaddrinfo(host, port, nil, :DGRAM).first
+  def self.ip(host) = new(getaddrinfo(host, 0, nil, :STREAM).first.then { |a| [a.ipv6? ? "AF_INET6" : "AF_INET", 0, host, a.ip_address] })
+
+  def self.__constant(name, prefix)
+    case name
+    when nil then 0
+    when Integer then name
+    else Socket.const_get(name.to_s.delete_prefix("PF_").delete_prefix(prefix).then { |n| prefix + n })
+    end
+  end
+
+  # (["AF_INET", port, host, address], as IPSocket#addr gives it)
+  def initialize(sockaddr, _family = nil, socktype = 0, protocol = 0)
+    raise NotImplementedError, "Addrinfo.new on RuBEAM takes an Array like IPSocket#addr's, not a packed address" unless sockaddr.is_a?(Array)
+    @afamily = Addrinfo.__constant(sockaddr[0], "AF_")
+    @ip_port = sockaddr[1].to_i
+    @ip_address = __native__(:Server, :canonical_address, sockaddr[3] || sockaddr[2])
+    @socktype = Addrinfo.__constant(socktype, "SOCK_")
+    @protocol = protocol == 0 ? { 1 => 6, 2 => 17 }.fetch(@socktype, 0) : protocol
+    @name = sockaddr[2] if sockaddr[2] != @ip_address
+  end
+
+  def pfamily = @afamily
+  def ip? = true
+  def ipv4? = @afamily == Socket::AF_INET
+  def ipv6? = @afamily == Socket::AF_INET6
+  def unix? = false
+  def ip_unpack = [@ip_address, @ip_port]
+  def ipv4_loopback? = ipv4? && @ip_address.start_with?("127.")
+  def ipv6_loopback? = @ip_address == "::1"
+  def ipv4_private? = ipv4? && @ip_address.match?(/\A(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./)
+
+  def inspect_sockaddr
+    return @ip_address if @ip_port == 0
+    ipv6? ? "[#{@ip_address}]:#{@ip_port}" : "#{@ip_address}:#{@ip_port}"
+  end
+
+  def inspect
+    kind = { 1 => " TCP", 2 => " UDP" }[@socktype]
+    "#<Addrinfo: #{inspect_sockaddr}#{kind}#{" (#{@name})" if @name}>"
   end
 end

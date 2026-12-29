@@ -259,9 +259,6 @@ fails	string/downcase	String#downcase! full Unicode case mapping adapted for Tur
 fails	string/dump	String#dump does not take into account if a string is frozen
 fails	string/dump	String#dump includes .force_encoding(name) if the encoding isn't ASCII compatible
 fails	string/dump	String#dump returns a String in the same encoding as self
-fails	string/dump	String#dump returns a string with multi-byte UTF-8 characters less than or equal 0xFFFF replaced by \uXXXX notation with upper-case hex digits
-fails	string/dump	String#dump returns a string with non-printing ASCII characters replaced by \x notation
-fails	string/dump	String#dump returns a string with non-printing single-byte UTF-8 characters replaced by \x notation
 fails	string/dup	*
 fails	string/each_byte	String#each_byte keeps iterating from the old position (to new string end) when self changes
 design	string/each_byte	String#each_byte returns self
@@ -461,11 +458,6 @@ fails	string/new	String.new raises TypeError on inconvertible object
 fails	string/new	String.new returns a binary String
 fails	string/next	String#next is an alias of String#succ
 fails	string/next	String#next! is an alias of String#succ!
-fails	string/oct	String#oct accepts a single underscore separating digits
-fails	string/oct	String#oct ignores characters that are incorrect for the base-8 digits
-fails	string/oct	String#oct treats numeric digits as base-8 digits by default
-fails	string/oct	String#oct with a leading minus sign treats numeric digits as base-8 digits by default
-fails	string/oct	String#oct with a leading plus sign treats numeric digits as base-8 digits by default
 fails	string/ord	String#ord raises ArgumentError if the character is broken
 fails	string/partition	String#partition with String converts its argument using :to_str
 fails	string/plus	String#+ (:+) converts the given argument to a String using to_str
@@ -605,7 +597,7 @@ fails	string/to_f	String#to_f allows for underscores, even in the decimal side
 fails	string/to_f	String#to_f raises Encoding::CompatibilityError if String is in not ASCII-compatible encoding
 fails	string/to_f	String#to_f takes an optional sign
 fails	string/to_f	String#to_f treats leading characters of self as a floating point number
-fails	string/to_i	*
+fails	string/to_i	String#to_i raises an ArgumentError for illegal bases (1, < 0 or > 36)
 fails	string/to_str	String#to_str is an alias of String#to_s
 fails	string/to_sym	String#to_sym ignores existing symbols with different encoding
 fails	string/to_sym	String#to_sym raises an EncodingError for UTF-8 String containing invalid bytes

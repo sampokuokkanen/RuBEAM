@@ -246,11 +246,20 @@ defmodule RuBEAM.Native.Thread do
     end
   end
 
+  defp ask(pid, key) do
+    ref = Process.monitor(pid)
+    send(pid, {:rubeam_thread_join, self(), ref})
+    PD.put(key, ref)
+    ref
+  end
+
   defp outcome(pid, timeout_ms) do
     case PD.get({:rubeam_thread_outcome, pid}) do
       nil ->
-        ref = Process.monitor(pid)
-        send(pid, {:rubeam_thread_join, self(), ref})
+        # (asked once: a thread ends when it has answered the one who started it, so
+        # a join after one that timed out waits for the answer to the first)
+        asked = {:rubeam_thread_asked, pid}
+        ref = PD.get(asked) || ask(pid, asked)
 
         got =
           receive do
@@ -260,10 +269,14 @@ defmodule RuBEAM.Native.Thread do
             RuBEAM.Native.Deadline.clip(timeout_ms || :infinity) -> nil
           end
 
-        Process.demonitor(ref, [:flush])
-        # (an answer that came after the timeout)
-        got = got || receive(do: ({^ref, o} -> o), after: (0 -> nil))
-        if got, do: PD.put({:rubeam_thread_outcome, pid}, got), else: RuBEAM.Native.Deadline.check!()
+        if got do
+          Process.demonitor(ref, [:flush])
+          PD.delete(asked)
+          PD.put({:rubeam_thread_outcome, pid}, got)
+        else
+          RuBEAM.Native.Deadline.check!()
+        end
+
         got
 
       o ->
@@ -284,9 +297,43 @@ defmodule RuBEAM.Native.Thread do
 
   def kill(pid) do
     if pid == self(), do: throw({:rubeam_thread_exit})
-    if alive(pid), do: (Process.exit(pid, :kill); PD.put({:rubeam_thread_outcome, pid}, {:ok, nil}))
+
+    # (a join that timed out left its request)
+    asked = PD.get({:rubeam_thread_asked, pid})
+
+    cond do
+      alive(pid) ->
+        Process.exit(pid, :kill)
+        PD.put({:rubeam_thread_outcome, pid}, {:ok, nil})
+
+        if asked do
+          PD.delete({:rubeam_thread_asked, pid})
+          forget(asked)
+        end
+
+      # it finished after that join gave up: its answer is here, or on its way
+      asked != nil ->
+        outcome(pid, nil)
+
+      true ->
+        :ok
+    end
+
     nil
   end
 
   def current, do: self()
+
+  # (its last message may still come until it's known to be down)
+  defp forget(ref) do
+    receive do
+      {:DOWN, ^ref, _, _, _} -> :ok
+    end
+
+    receive do
+      {^ref, _} -> :ok
+    after
+      0 -> :ok
+    end
+  end
 end

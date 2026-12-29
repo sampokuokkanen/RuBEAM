@@ -24,7 +24,6 @@ fails	hash/constructor	Hash.[] passed a single argument which responds to #to_ha
 fails	hash/constructor	Hash.[] raises an ArgumentError for arrays of more than 2 elements
 fails	hash/constructor	Hash.[] raises an ArgumentError when passed a list of value-invalid-pairs in an array
 fails	hash/constructor	Hash.[] raises for elements that are not arrays
-fails	hash/constructor	Hash.[] returns an instance of the class it's called on
 fails	hash/deconstruct_keys	Hash#deconstruct_keys ignores argument
 fails	hash/deconstruct_keys	Hash#deconstruct_keys returns self
 fails	hash/default	Hash#default= raises a FrozenError if called on a frozen instance
@@ -103,7 +102,6 @@ fails	hash/inspect	Hash#inspect does not call #to_str on the object returned fro
 fails	hash/inspect	Hash#inspect does not raise if inspected result is not default external encoding
 fails	hash/inspect	Hash#inspect handles hashes with recursive values
 fails	hash/invert	Hash#invert compares new keys with eql? semantics
-fails	hash/invert	Hash#invert does not return subclass instances for subclasses
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on a frozen instance
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on a non-empty hash without a block
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on an empty hash without a block
@@ -192,5 +190,5 @@ fails	hash/transform_values	Hash#transform_values! on frozen instance when no bl
 fails	hash/transform_values	Hash#transform_values! partially modifies the contents if we broke from the block
 fails	hash/transform_values	Hash#transform_values! when no block is given returns a sized Enumerator
 design	hash/try_convert	Hash.try_convert returns the argument if it's a kind of Hash
-fails	hash/try_convert	Hash.try_convert sends #to_hash to the argument and returns the result if it's a kind of Hash
+design	hash/try_convert	Hash.try_convert sends #to_hash to the argument and returns the result if it's a kind of Hash
 fails	hash/update	Hash#update is an alias of Hash#merge!

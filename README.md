@@ -144,7 +144,7 @@ differently, the file is patched in `shims/patches/`, each patch with a comment 
 | Active Record | SQLite: queries, associations, preloading, transactions, callbacks, query cache | other databases |
 | Action Pack | routes (compiled to pattern matching), controllers, sessions, cookies, flash | sending a body piece by piece (`ActionController::Live` sends it at the end) |
 | Action View | ERB compiled with the program: layouts, partials, helpers | |
-| Active Job | the async (default), inline and test adapters, callbacks, `discard_on`, `rescue_from` | |
+| Active Job | the async (default), inline and test adapters, callbacks, `discard_on`, `rescue_from`; Solid Queue, in the server's process | Solid Queue's recurring tasks and batches are untested |
 | Active Storage | disk service, attachments | variants, previews |
 | Action Text | fragments | the rich text model is untested |
 | Action Cable | WebSockets, one BEAM process per connection; no Redis needed, on one server | |

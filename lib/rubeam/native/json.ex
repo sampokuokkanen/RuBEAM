@@ -15,21 +15,41 @@ defmodule RuBEAM.Native.JSON do
   # ---------------------------------------------------------------------------
   # parse
 
+  # what would make something else of the document (the gem's other options only let
+  # more of them in, and those raise a ParserError here)
+  @not_here ~w(object_class array_class decimal_class create_additions)
+
   def parse(src, opts \\ {:hash, []}) when is_binary(src) do
     o = opts(opts)
     sym? = o["symbolize_names"] == true
+    for k <- @not_here, o[k] not in [nil, false], do: RubyError.raise!("NotImplementedError", "JSON.parse on RuBEAM doesn't take #{k}: make those objects of what it returns")
+
+    twice? = o["allow_duplicate_key"] == true
+
+    max =
+      case o do
+        %{"max_nesting" => n} -> if(is_integer(n) and n > 0, do: n, else: :infinity)
+        _ -> 100
+      end
+
+    # What's being read is {how deep it is, its elements so far}.
+    # (counted when something is in it, as the gem does: an empty array may be one deeper)
+    deep = &RubyError.raise!("JSON::NestingError", "nesting of #{&1} is too deep")
+    start = fn {d, _} -> if d > max, do: deep.(d), else: {d + 1, []} end
 
     decoders = %{
-      object_start: fn _acc -> [] end,
-      object_push: fn k, v, acc -> [{if(sym?, do: {:sym, k}, else: k), v} | acc] end,
-      object_finish: fn acc, old -> {{:hash, dedup(Enum.reverse(acc))}, old} end,
-      array_finish: fn acc, old -> {Enum.reverse(acc), old} end,
+      object_start: start,
+      object_push: fn k, v, {d, acc} -> if d > max, do: deep.(d), else: {d, [{if(sym?, do: {:sym, k}, else: k), v} | acc]} end,
+      object_finish: fn {_, acc}, old -> {hash(acc, twice?), old} end,
+      array_start: start,
+      array_push: fn v, {d, acc} -> if d > max, do: deep.(d), else: {d, [v | acc]} end,
+      array_finish: fn {_, acc}, old -> {Enum.reverse(acc), old} end,
       null: nil
     }
 
     try do
-      case :json.decode(src, :ok, decoders) do
-        {v, :ok, rest} ->
+      case :json.decode(src, {0, nil}, decoders) do
+        {v, _, rest} ->
           if String.trim(rest) == "",
             do: floats(v),
             else: parse_error("unexpected token at '#{String.slice(String.trim(rest), 0, 20)}'")
@@ -43,15 +63,26 @@ defmodule RuBEAM.Native.JSON do
   # :json gives integers for "1" and floats for "1.0", like Ruby
   defp floats(v), do: v
 
-  defp dedup(pairs) do
-    {out, _} =
-      Enum.reduce(pairs, {[], %{}}, fn {k, v}, {acc, seen} ->
-        if Map.has_key?(seen, k),
-          do: {List.keyreplace(acc, k, 0, {k, v}), seen},
-          else: {acc ++ [{k, v}], Map.put(seen, k, true)}
-      end)
+  # the pairs, the last first. (A key given twice, where it may be, has its first place and
+  # its last value)
+  defp hash([], _), do: {:hash, []}
+  defp hash([_] = pairs, _), do: {:hash, pairs}
 
-    out
+  defp hash(rev, twice?) do
+    last = List.foldl(rev, %{}, fn {k, v}, m -> if is_map_key(m, k), do: m, else: Map.put(m, k, v) end)
+    pairs = Enum.reverse(rev)
+
+    cond do
+      map_size(last) == length(rev) ->
+        Values.mh({:hash, pairs})
+
+      twice? ->
+        Values.mh({:hash, for({k, _} <- Enum.uniq_by(pairs, &elem(&1, 0)), do: {k, Map.fetch!(last, k)})})
+
+      true ->
+        [k | _] = Enum.map(pairs, &elem(&1, 0)) -- Map.keys(last)
+        parse_error("duplicate key #{with({:sym, s} <- k, do: s) |> inspect()}")
+    end
   end
 
   defp describe({:unexpected_end, _}, _), do: "unexpected end of input"

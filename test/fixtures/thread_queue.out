@@ -30,3 +30,15 @@ queue closed
 1
 2
 nil
+true
+true
+no implicit conversion to float from string
+no implicit conversion to float from string
+can't convert String into time interval
+can't convert NoTime into time interval
+can't convert NoTime to Float (NoTime#to_f gives NilClass)
+can't convert NoTime to Float (NoTime#to_f gives NilClass)
+nil
+true
+true
+false

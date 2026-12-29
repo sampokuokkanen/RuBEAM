@@ -143,21 +143,29 @@ defmodule RuBEAM.Regexp do
   defp all_groups(idxs, 0), do: idxs
   defp all_groups(idxs, n), do: if(length(idxs) > n, do: idxs, else: idxs ++ List.duplicate({-1, 0}, n + 1 - length(idxs)))
 
+  # (PCRE gives up after so many tries: 0.4 s of `/^(a|aa)+b/` on a long row of a's. Without
+  # `report_errors` that's a :nomatch, also for a string that does match)
   defp re_run(str, {pat, _, _, _} = entry, opts) do
-    :re.run(str, pat, opts)
+    opts = [:report_errors | opts]
+    str |> :re.run(pat, opts) |> found!(entry)
   rescue
     e in ArgumentError ->
       cond do
         match?({:foreign, _}, pat) ->
           if String.valid?(str) and String.match?(str, ~r/[^\x00-\x7f]/),
             do: RubyError.raise!("Encoding::CompatibilityError", "incompatible encoding regexp match (BINARY (ASCII-8BIT) regexp with UTF-8 string)"),
-            else: :re.run(str, elem(pat, 1), opts)
+            else: str |> :re.run(elem(pat, 1), opts) |> found!(entry)
 
         String.valid?(str) -> reraise(e, __STACKTRACE__)
         :persistent_term.get({:rubeam_re_utf8, pat}, false) -> RubyError.raise!("ArgumentError", "invalid byte sequence in UTF-8")
-        true -> :re.run(str, bytes_pattern(entry), opts)
+        true -> str |> :re.run(bytes_pattern(entry), opts) |> found!(entry)
       end
   end
+
+  defp found!({:error, _}, {_, _, rx, _}),
+    do: RubyError.raise!("Regexp::TimeoutError", "regexp match timeout: /#{rx.source}/ has too many ways to match this string, and was given up")
+
+  defp found!(got, _), do: got
 
   @doc "`:re.run` with a regexp, on a string that needn't be UTF-8"
   def run(str, re, opts), do: re_run(str, cached(re), opts)
@@ -577,27 +585,26 @@ defmodule RuBEAM.Regexp do
   def str(s, op, [re, rep], nil, env) when op in ["sub", "gsub"], do: replace(s, op, re, {:rep, rep}, env)
   def str(s, op, [re], blk, env) when op in ["sub", "gsub"] and blk != nil, do: replace(s, op, re, {:blk, blk}, env)
 
+  defp split("", _re, _limit), do: []
+
   defp split(s, re, limit) do
-    {_, _, rx, _} = entry = cached(re)
+    entry = cached(re)
 
     parts =
       cond do
         has_groups?(re) -> split_groups(run_all(entry, s), s, 0, limit)
-        limit > 0 -> Regex.split(rx, s, parts: limit)
-        true -> Regex.split(rx, s)
+        true -> (case re_run(s, entry, [:global, {:capture, :first, :index}]) do {:match, ms} -> split_at(ms, s, 0, limit); :nomatch -> [s] end)
       end
 
-    parts = if not has_groups?(re) and parts != [] and hd(parts) == "" and s != "", do: drop_leading_empty(parts, rx, s), else: parts
     if limit == 0, do: parts |> Enum.reverse() |> Enum.drop_while(&(&1 == "")) |> Enum.reverse(), else: parts
   end
 
-  # Ruby keeps a leading "" only when the match at 0 is non-empty
-  defp drop_leading_empty(parts, rx, s) do
-    case Regex.run(rx, s, return: :index) do
-      [{0, 0} | _] -> tl(parts)
-      _ -> parts
-    end
-  end
+  # (Regex.split doesn't tell a match given up from none.) An empty match where the last
+  # piece ended doesn't split
+  defp split_at([], s, from, _), do: [binary_part(s, from, byte_size(s) - from)]
+  defp split_at(_, s, from, 1), do: [binary_part(s, from, byte_size(s) - from)]
+  defp split_at([[{b, l}] | ms], s, from, limit) when b < from or (b == from and l == 0), do: split_at(ms, s, from, limit)
+  defp split_at([[{b, l}] | ms], s, from, limit), do: [binary_part(s, from, b - from) | split_at(ms, s, b + l, limit - 1)]
 
   defp has_groups?({:regex, src, _}), do: String.contains?(src, "(") and Regex.match?(~r/\((?!\?)|\(\?<[a-zA-Z_]/, src)
 
@@ -605,7 +612,7 @@ defmodule RuBEAM.Regexp do
   # the whole match); an empty match at either end doesn't split
   defp split_groups(_, s, from, 1), do: [binary_part(s, from, byte_size(s) - from)]
   defp split_groups([], s, from, _), do: [binary_part(s, from, byte_size(s) - from)]
-  defp split_groups([[{b, 0} | _] | ms], s, from, limit) when b == 0 or b == byte_size(s), do: split_groups(ms, s, from, limit)
+  defp split_groups([[{b, 0} | _] | ms], s, from, limit) when b == from or b == byte_size(s), do: split_groups(ms, s, from, limit)
 
   defp split_groups([[{b, l} | groups] | ms], s, from, limit) do
     captured = for {gb, gl} <- groups, gb >= 0, do: binary_part(s, gb, gl)
