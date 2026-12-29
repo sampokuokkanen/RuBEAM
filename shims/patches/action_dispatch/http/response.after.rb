@@ -23,7 +23,7 @@ module ActionDispatch
 end
 
 # RuBEAM: a page's content type is set once, from the same few types: the header
-# made of one, and its two parts, are kept by the type and the charset (5 us -> 1).
+# made of one, and its two parts, are kept by the type and the charset (5 us -> 0.4).
 # Not for a type given with parameters, or one that isn't registered: those can be
 # any number.
 module ActionDispatch
@@ -31,22 +31,21 @@ module ActionDispatch
     alias_method :__rails_content_type=, :content_type=
 
     def content_type=(content_type)
-      return self.__rails_content_type = content_type unless String === content_type && get_header(CONTENT_TYPE).nil?
+      return self.__rails_content_type = content_type unless String === content_type
 
-      key = [content_type, self.class.default_charset]
-      found = __native__(:Memo, :get, :content_type, key)
-      if found == :__missing__
-        self.__rails_content_type = content_type
-        header = get_header(CONTENT_TYPE)
-        if header == @parsed_content_type_raw && Mime.lookup_by_string.key?(content_type)
-          __native__(:Memo, :put, :content_type, key, [header, @parsed_content_type])
-        end
-      else
-        set_header(CONTENT_TYPE, found[0])
-        @parsed_content_type_raw = found[0]
-        @parsed_content_type = found[1]
+      charset = self.class.default_charset
+      return if __native__(:Response, :type, self, content_type, charset)
+
+      first = get_header(CONTENT_TYPE).nil?
+      self.__rails_content_type = content_type
+      header = get_header(CONTENT_TYPE)
+      if first && header == @parsed_content_type_raw && Mime.lookup_by_string.key?(content_type)
+        __native__(:Response, :keep_type, content_type, charset, header, @parsed_content_type)
       end
     end
+
+    # (RuBEAM::Native::Response.add: `name` in lower case)
+    def __add_header(name, value) = __native__(:Response, :add, self, name, value) # :nodoc:
   end
 end
 

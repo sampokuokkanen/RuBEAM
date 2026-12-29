@@ -30,61 +30,66 @@ with YJIT under Falcon). Both return the same bytes. Apple M1 Max, 2026-12-29:
 
 | | RuBEAM | CRuby 4.1 YJIT |
 |---|---:|---:|
-| `/posts`, one request | 0.23 ms | 0.16 ms |
-| `/posts/3`, one request | 0.19 ms | 0.11 ms |
-| `/posts`, 32 connections | 22,400 requests/s | 17,100 requests/s (Falcon, 8 processes) |
-| `/posts/3`, 32 connections | 25,300 requests/s | 19,900 requests/s |
+| `/posts`, one request | 0.17 ms | 0.16 ms |
+| `/posts/3`, one request | 0.14 ms | 0.11 ms |
+| `/posts`, 32 connections | 27,400 requests/s | 17,300 requests/s (Falcon, 8 processes) |
+| `/posts/3`, 32 connections | 29,700 requests/s | 20,300 requests/s |
 
-A request takes 1.5-1.7× as long here as on YJIT (load average 4-6, medians of three runs, each the best of 12 rounds of
-1,000 requests). A loaded server still answers more of them: RuBEAM is one process that shares its work between the
-cores, and a request on CRuby costs more CPU with every process added ([below](#by-the-number-of-cores)).
+A request takes 1.1-1.2× as long here as on YJIT (load average 6-9, medians of three runs, each the best of 12 rounds of
+1,000 requests; RuBEAM's rounds vary more, 0.17-0.20 ms for `/posts` once warm). A loaded server answers more of them:
+RuBEAM is one process that shares its work between the cores, and a request on CRuby costs more CPU with every process
+added ([below](#by-the-number-of-cores)).
 
 ## Against Puma and Falcon
 
 `zsh bench/rails/servers.sh` serves the same app from RuBEAM's server, Puma 8.2.1 and Falcon 0.58 (CRuby 4.1.0 with
 YJIT, 8 processes each, Puma with 3 threads a process) and loads each with `wrk`. Requests/s, with the 99th percentile
 of the latency in brackets; medians of three rounds of 3 s a cell, the servers in another order each time, each warmed
-up with as many connections but the "first" one. Apple M1 Max (8 fast cores and 2 slow), OTP 29, 2026-12-29 (main at
-5e057a0), load average 4-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
+up with as many connections but the "first" one. Apple M1 Max (8 fast cores and 2 slow), OTP 29, 2026-12-29 (0a0bdac),
+load average 6-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
 
 | | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
-| `/posts`, 1 connection | 2,937 | 3,165 | 3,251 |
-| `/posts`, 32 connections | 22,354 (3 ms) | 16,454 (5 ms) | 17,099 (3 ms) |
-| `/posts`, 256 connections, first load | 21,858 (26 ms) | 17,336 (37 ms) | 17,744 (87 ms)\* |
-| `/posts`, 256 connections | 22,740 (21 ms) | 17,273 (36 ms) | 17,773 (26 ms)\* |
-| `/posts/3`, 1 connection | 3,295 | 3,602 | 4,444 |
-| `/posts/3`, 32 connections | 25,322 (3 ms) | 18,832 (4 ms) | 19,949 (3 ms) |
-| `/posts/3`, 256 connections | 25,110 (19 ms) | 20,148 (27 ms) | 20,508 (20 ms)\* |
-| ten queries, 1 connection | 1,914 | 2,577 | 2,791 |
-| ten queries, 32 connections | 12,954 (7 ms) | 14,029 (6 ms) | 15,745 (4 ms) |
-| ten queries, 256 connections | 12,658 (43 ms) | 16,046 (38 ms) | 17,103 (29 ms)\* |
-| about 1.2 ms of computing, 1 connection | 794 | 821 | 822 |
-| about 1.2 ms of computing, 32 connections | 5,485 (13 ms) | 6,005 (11 ms) | 6,266 (8 ms) |
-| about 1.2 ms of computing, 256 connections | 5,375 (83 ms) | 6,200 (208 ms) | 6,272 (396 ms)\* |
-| 50 ms of waiting, 32 connections | 575 (61 ms) | 409 (121 ms) | 587 (59 ms) |
-| 50 ms of waiting, 256 connections | 4,883 (58 ms) | 400 (663 ms) | 4,792 (60 ms) |
-| `/posts`, 32, while 2 others compute | 19,230 (3 ms) | 13,702 (5 ms) | 14,333 (4 ms) |
-| `/posts`, 32, while 8 others compute | 13,499 (9 ms) | 2,296 (260 ms) | 4,093 (16 ms) |
-| most memory, `/posts`, `/posts/3` and ten queries | 309 MB | 720 MB | 782 MB |
-| most memory in the whole run | 508 MB | 821 MB | 971 MB |
-| memory after the load | 312 MB | 821 MB | 971 MB |
+| `/posts`, 1 connection | 3,204 | 3,027 | 3,139 |
+| `/posts`, 32 connections | 27,437 (3 ms) | 16,679 (4 ms) | 17,260 (3 ms) |
+| `/posts`, 256 connections, first load | 25,676 (25 ms) | 17,474 (37 ms) | 17,893 (84 ms)\* |
+| `/posts`, 256 connections | 27,410 (14 ms) | 17,295 (26 ms) | 18,071 (21 ms) |
+| `/posts/3`, 1 connection | 4,227 | 3,550 | 4,250 |
+| `/posts/3`, 32 connections | 29,687 (2 ms) | 19,192 (4 ms) | 20,262 (3 ms) |
+| `/posts/3`, 256 connections | 29,473 (14 ms) | 20,445 (22 ms) | 21,024 (19 ms)\* |
+| ten queries, 1 connection | 2,562 | 2,574 | 2,741 |
+| ten queries, 32 connections | 17,551 (4 ms) | 15,317 (4 ms) | 16,030 (3 ms) |
+| ten queries, 256 connections | 17,239 (32 ms) | 16,197 (31 ms) | 17,482 (35 ms)\* |
+| about 1.2 ms of computing, 1 connection | 934 | 814 | 825 |
+| about 1.2 ms of computing, 32 connections | 6,918 (10 ms) | 6,491 (9 ms) | 6,793 (6 ms) |
+| about 1.2 ms of computing, 256 connections | 6,611 (64 ms) | 6,461 (189 ms) | 6,293 (382 ms)\* |
+| 50 ms of waiting, 32 connections | 586 (58 ms) | 407 (123 ms) | 587 (59 ms) |
+| 50 ms of waiting, 256 connections | 4,874 (59 ms) | 406 (695 ms) | 4,795 (60 ms) |
+| `/posts`, 32, while 2 others compute | 23,057 (3 ms) | 14,043 (5 ms) | 14,543 (3 ms) |
+| `/posts`, 32, while 8 others compute | 19,721 (5 ms) | 3,729 (22 ms)† | 4,095 (23 ms) |
+| most memory, `/posts`, `/posts/3` and ten queries | 337 MB | 722 MB | 782 MB |
+| most memory in the whole run | 630 MB | 824 MB | 979 MB |
+| memory after the load | 321 MB | 824 MB | 979 MB |
 
-\* Falcon closed connections in some rounds: wrk counted 5-3,100 read errors a measurement on the pages and
-8,100-10,700 on computing.
+\* Falcon closed connections in some rounds: wrk counted 1-3,400 read errors a measurement on the pages and
+9,000-13,100 on computing. † 2,324, 3,729 and 6,592 in the three rounds.
 
-- **Plain pages:** RuBEAM answers 1.2-1.4 times as many requests as either with 32 and 256 connections. With one, they
-  answer 1.1-1.35 times as many: a request alone is still slower here.
-- **Queries:** a page of ten queries is where RuBEAM is furthest behind, 0.82 of Falcon's requests/s with 32 connections
-  and 0.74 with 256.
-- **Computing** (`/compute`, the same Ruby in every server): behind both, by 3% alone, 9-12% with 32 connections and 13-14%
-  with 256. With 256 the others' slowest 1% wait 200-400 ms, RuBEAM's 83 ms, as the BEAM takes turns between all the
-  requests on a core.
+- **Plain pages:** RuBEAM answers 1.4-1.65 times as many requests as either with 32 and 256 connections. With one, it's
+  level with Falcon and 1.05-1.2 times Puma.
+- **Queries:** a page of ten queries, where RuBEAM was behind both before, is 1.1-1.15 times theirs with 32 connections and
+  level with Falcon with 256. With one connection it's 0.93 of Falcon's.
+- **Computing** (`/compute`, the same Ruby in every server): ahead by 13-15% alone and 2-7% with 32 or 256 connections.
+  With 256 the others' slowest 1% wait 190-380 ms, RuBEAM's 64 ms, as the BEAM takes turns between all the requests on
+  a core.
+- **Against 5e057a0**, measured the same day: the two builds alternated, 32 connections, three times each. `/posts` takes
+  328-334 µs of the server's CPU instead of 382-390, ten queries 461-465 instead of 625-634, computing 1,339-1,368
+  instead of 1,571-1,573 (load average 4-13).
 - **Waiting:** Puma is held by its threads, 24 at a time. RuBEAM and Falcon wait for all at once.
 - **Computing beside pages:** `/busy` computes for 200 ms by the clock. Falcon runs a request until it waits, so 8 of
   them can hold all 8 of its processes. RuBEAM's pages carry on.
 - **Memory** is the resident memory of all a server's processes added up, looked at twice a second. What forked
   processes share is counted in each, so Puma's and Falcon's true figures are lower.
+  RuBEAM's round that compiled the app first, in the same process, held more: 503 MB on the pages, 943 in the whole run.
 - **Database connections:** 16 a core for RuBEAM ([why](#database-connections)), 5 a process for the others.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections:
   `sudo sysctl kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
@@ -403,7 +408,21 @@ reflection works out about its class and keys.
   with procs, dotted keys or keys matched whole, and keys that aren't ASCII, are Rails' (`test/rails/param_filters.rb`).
   A request for `render plain:` with that list takes 58-59 µs instead of 70-72 (CRuby 30; load average 8-12).
 - **HTML formats:** a request with no format in its parameters or path, not from XMLHttpRequest, and with no `Accept` or
-  a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`).
+  a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`). `env` is gone through natively:
+  2.5 → 1.5 µs, and 2.2 → 0.95 for the `Vary` header.
+- **`render plain:` and `body:`** with a String and nothing a view or a layout would need make no view, renderer or
+  template: the text is the body, with the event of its rendering and the format it leaves in the controller. A
+  controller that has `view_context`, `_render_template` or another of the methods left out from anywhere but Rails
+  renders as Rails does (`test/rails/render_text.rb`). What any render asks first (a variant, a renderer named in the
+  options, options to normalize, the content type) is answered in one pass each. The `render` takes 8.6 µs instead of
+  20-21 (CRuby 10.4), the request with its route 44-48 instead of 59-60 (CRuby 29), and `/posts` 333-337 µs of the
+  server's CPU instead of 343-351 (load average 5-20).
+- **Around an action:** its events are opened and closed with no block, and the controller's name and logger are kept by
+  its class. An action that renders nothing takes 12.1-12.3 µs instead of 13.6-14.1 (CRuby 7.0), and Active Record's
+  part of each render 0.6 instead of 2.9-3.1 (CRuby 0.2; load average 5-10). In whole pages it can't be told from noise.
+  Most of what's left is the event's payload (1.6), its two events (3.0), the formats (1.3) and making the calls.
+- **What a controller's class says** (its renderers, view paths and prefixes) is kept by `Native.Facts` until a setting
+  changes. Which methods are Rails' own takes longest to find out (7 µs each), so it's kept apart, until a method is defined.
 - **A response** starts as a copy of an empty one's state (`Native.Response`), unless its class has an `initialize` of
   its own. A commit with a content type, a status that has a body and nothing about caching has nothing to do
   (`test/rails/response_sending.rb`).
@@ -532,17 +551,18 @@ name only until 5,000 are kept, 1 MB (`test/fixtures/names_from_outside.rb`).
 
 ## Where a request's time goes
 
-`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 77 µs, `/posts/3` 196
-and `/posts` 204 (2026-12-29, the best of 3 runs, load average 5-17). When last taken apart, on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
+`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 56 µs, `/posts/3` 165
+and `/posts` 175 (2026-12-29, the best of 3 runs, load average 4-14; 71, 171 and 191 before `render` got its shortcuts). When last taken apart, on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
 alone on 2026-12-29 (the first two measured another way, after the parameters got their native pass):
 
 | | RuBEAM | CRuby 4.1 |
 |---|---:|---:|
 | finding the route and the controller | 7.4-7.9 (before: 10.3-11.2) | 1.6 |
 | the filtered parameters, with Rails' list | 2.2 (before: 8.2) | 2.3 |
-| the request's `formats` | 3.5 | 0.5 |
+| the request's `formats` | 1.5 (before: 2.5) | 0.5 |
+| `render plain:` in the action | 8.6 (before: 20-21) | 10.4 |
 | the view context | 2.4 | 2.0 |
-| the `Vary` header | 2.3 | 0.5 |
+| the `Vary` header | 0.95 (before: 2.2) | 0.5 |
 | the server's question whether the body is an array | 0.9 | 0.2 |
 | `view_assigns` | 0.8 | 0.5 |
 | making the response | 0.75 | 1.6 |

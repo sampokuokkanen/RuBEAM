@@ -23,7 +23,12 @@ module ActiveSupport
       end
 
       def []=(key, value)
-        merge_store({ key.to_sym => value })
+        rec = record
+        store = rec.store
+        store[key.to_sym] = value
+        rec.store = store
+        save(rec)
+        @after_change_callbacks.each(&:call) unless @after_change_callbacks.empty?
       end
 
       def to_h = record.store

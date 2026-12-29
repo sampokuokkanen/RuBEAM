@@ -123,3 +123,35 @@ module ActiveSupport
     end
   end
 end
+
+# RuBEAM: `instrument` in two halves, for a caller whose changes to the payload must last when
+# what's between them raises: nil when nobody listens, else what __rubeam_event_done needs.
+module ActiveSupport
+  module Notifications
+    class << self
+      def __rubeam_event(name, payload) # :nodoc:
+        return unless notifier.listening?(name)
+
+        instrumenter = self.instrumenter
+        open = instrumenter.__rubeam_open(name, payload)
+        return [instrumenter, open, nil] if open
+
+        handle = instrumenter.build_handle(name, payload)
+        handle.start
+        [instrumenter, nil, handle]
+      end
+
+      def __rubeam_event_done(event, name, payload) # :nodoc:
+        return unless event
+
+        instrumenter, open, handle = event
+        if open
+          instrumenter.__rubeam_close(open, name, payload)
+        else
+          handle.payload = payload
+          handle.finish
+        end
+      end
+    end
+  end
+end

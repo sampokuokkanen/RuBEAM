@@ -53,6 +53,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
+- `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block that also has a
   default (`|a = 1, *b, last|`), and raises.
 - A block's own locals after `;` (`|a; b|`, `->(a; b)`) are a syntax error.
@@ -69,7 +70,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A constant assigned in `X = Class.new do … end` is X's. In Ruby it's the enclosing class's, or a top-level one.
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`: `include?`,
-  `is_a?` and `===` say false.
+  `is_a?` and `===` say false, and `instance_method(:x).owner` names the class.
+- In a module, a method with a `super` that is replaced and kept under another name (`alias_method :old_x, :x`, then a new
+  `x`) raises NoMethodError when the old one gets to its `super`. Write the old body out in the new method.
 - A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and
   `base.class_eval` are part of the class's body, compiled with it, and the rest is a method called from there. So
   `base.attr_accessor :x` under an `if` raises, as at any other time the program runs, and a `return` ends only the part

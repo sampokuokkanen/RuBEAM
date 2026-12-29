@@ -75,8 +75,13 @@ module ActionView
         end
       end
 
-      @html_fallback_for_js = found == JS_ONLY
-      super(@html_fallback_for_js ? JS_HTML : found)
+      js = found == JS_ONLY
+      @html_fallback_for_js = js unless js == @html_fallback_for_js
+      return super(found) if found.empty?
+
+      # (what `super` does with a list that's there: Accessors#formats=)
+      found = JS_HTML if js
+      _set_detail(:formats, found) if found != @details[:formats]
     end
   end
 end
@@ -208,6 +213,20 @@ module ActionView
         find(name, prefixes, partial, keys, options) || __rails_find!(name, prefixes, partial, keys, options)
       end
       alias :find_template :find!
+    end
+  end
+end
+
+# RuBEAM: AbstractRenderer#prepend_formats for a text (ActionView::Rendering#render_to_body)
+module ActionView
+  class LookupContext
+    TEXT = [:text].freeze # :nodoc:
+
+    def __text_first # :nodoc:
+      return if html_fallback_for_js
+
+      current = formats
+      self.formats = __native__(:View, :formats_union, TEXT, current) unless :text.equal?(current.first)
     end
   end
 end

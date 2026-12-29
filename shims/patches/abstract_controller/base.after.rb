@@ -29,3 +29,25 @@ module AbstractController
     end
   end
 end
+
+# RuBEAM: asked before every action. `include?` is a method of some of Rails' classes too,
+# so on a name of unknown class it's looked up at each call (0.6 us -> 0.35 for the action
+# with its method).
+module AbstractController
+  class Base
+    class << self
+      # (the class's name, for the events of each action: only a method can change it)
+      def __kept_name # :nodoc:
+        kept = __native__(:Facts, :get, :class_name, self, :methods)
+        return kept unless :__missing__ == kept
+
+        __native__(:Facts, :keep, :class_name, self, name, :methods)
+      end
+    end
+
+    private
+      def _valid_action_name?(action_name)
+        __native__(:View, :no_slash, action_name.to_s)
+      end
+  end
+end

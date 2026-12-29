@@ -77,19 +77,34 @@ defmodule RuBEAM.Native.View do
   end
 
   @doc "formats= on `values`: its deduplicated list once validated (formats_keep), or nil"
-  def formats_known(values) when is_list(values) do
+  # (one format: there are only so many of those)
+  def formats_known([{:sym, _} = format] = values) do
+    case :persistent_term.get({__MODULE__, :format, format}, nil) do
+      nil -> formats_kept(values)
+      _ -> values
+    end
+  end
+
+  def formats_known(values), do: formats_kept(values)
+
+  defp formats_kept(values) when is_list(values) do
     case RuBEAM.Native.Memo.get(:formats, values) do
       {:sym, "__missing__"} -> nil
       found -> found
     end
   end
 
-  def formats_known(_), do: nil
+  defp formats_kept(_), do: nil
 
   @doc "Array#uniq (LookupContext#formats=)"
   def uniq(xs) when is_list(xs), do: RuBEAM.Builtins.uniq_list(xs)
 
   @doc "keeps formats= on `values` (validated): `found`"
+  def formats_keep([{:sym, _} = format] = values, values) do
+    RuBEAM.Once.put({__MODULE__, :format, format}, true)
+    values
+  end
+
   def formats_keep(values, found) when is_list(values) and is_list(found), do: RuBEAM.Native.Memo.put(:formats, values, found)
 
   # --- Mime::Mimes#valid_symbols? --------------------------------------------
@@ -108,6 +123,35 @@ defmodule RuBEAM.Native.View do
         Enum.all?(xs, fn x -> h = :erlang.phash2(x); match?(%{^h => _}, seen) and :lists.member(x, seen[h]) end)
     end
   end
+
+  # --- render's options --------------------------------------------------------
+  # (what may go with a text and has nothing to do with how it's rendered)
+  @with_text for k <- ~w(status content_type location), do: {:sym, k}
+
+  @doc "the text of `render plain:` or `body:` with nothing else that a view or a layout would need, or nil"
+  def text_only({:hash, pairs}), do: text_only(pairs, nil, nil)
+  def text_only(_), do: nil
+
+  defp text_only([{{:sym, "plain"}, s} | rest], _, body) when is_binary(s), do: text_only(rest, s, body)
+  defp text_only([{{:sym, "body"}, s} | rest], plain, _) when is_binary(s), do: text_only(rest, plain, s)
+  defp text_only([{k, _} | rest], plain, body) when k in @with_text, do: text_only(rest, plain, body)
+  defp text_only([], plain, body), do: body || plain
+  defp text_only(_, _, _), do: nil
+
+  @doc "whether render's options are normalized already: no HTML to escape, no status to look up, no text but Strings"
+  def normalized({:hash, pairs}), do: normalized(pairs)
+  def normalized([{{:sym, k}, _} | _]) when k in ["html", "status"], do: false
+  def normalized([{{:sym, k}, v} | _]) when k in ["plain", "body"] and not is_binary(v), do: false
+  def normalized([_ | rest]), do: normalized(rest)
+  def normalized([]), do: true
+  def normalized(_), do: false
+
+  @doc "whether the options have any of the keys"
+  def any_key({:hash, pairs}, keys) when is_list(keys), do: Enum.any?(pairs, fn {k, _} -> :lists.member(k, keys) end)
+  def any_key(_, _), do: true
+
+  @doc "whether it can be an action's name: it has no slash"
+  def no_slash(name) when is_binary(name), do: :binary.match(name, "/") == :nomatch
 
   # --- LookupContext#find -----------------------------------------------------
   # What a template search found, for every process: persistent terms, as a
