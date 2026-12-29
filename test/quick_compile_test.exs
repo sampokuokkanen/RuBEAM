@@ -49,4 +49,37 @@ defmodule RuBEAM.QuickCompileTest do
     run.()
     assert Enum.sort(named.()) == ["Book", "Lamp", "Trunk"]
   end
+
+  test "a second program takes the library's classes that the first compiled", %{dir: dir} do
+    other = Path.join(dir, "other.rb")
+    File.mkdir_p!(dir)
+    File.write!(other, String.replace(File.read!(@main), "require_relative \"library_calls/shelf\"", "require \"shelf\"") <> "\nputs \"and more\"\n")
+    units = fn -> dir |> Path.join("units") |> File.ls!() |> Enum.sort() end
+
+    run = fn file ->
+      System.put_env("RUBEAM_TIME", "1")
+      err = capture_io(:stderr, fn -> send(self(), {:out, capture_io(fn -> RuBEAM.CLI.run_file(file, %{mode: :compile, load_path: [@library], cache: true}) end)}) end)
+      System.delete_env("RUBEAM_TIME")
+      [n] = Regex.run(~r/(\d+) library classes compiled before/, err, capture: :all_but_first)
+      assert_received {:out, out}
+      {String.to_integer(n), out}
+    end
+
+    expected = File.read!("test/fixtures/library_calls.out")
+    assert {0, ^expected} = run.(@main)
+    made = units.()
+    assert made != []
+
+    {taken, out} = run.(other)
+    assert taken == length(made)
+    assert out == expected <> "and more\n"
+    assert units.() == made
+
+    # the least recently used go first
+    [first | _] = made
+    path = &Path.join([dir, "units", &1])
+    File.touch!(path.(first), System.os_time(:second) + 60)
+    RuBEAM.Cache.prune_units(File.stat!(path.(first)).size)
+    assert units.() == [first]
+  end
 end
