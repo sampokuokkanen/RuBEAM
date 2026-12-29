@@ -146,6 +146,7 @@ module OpenSSL
       def initialize(version = nil)
         @id = __native__(:Tls, :id)
         @options = OP_ALL
+        @verify_mode = VERIFY_NONE
         self.ssl_version = version if version
       end
 

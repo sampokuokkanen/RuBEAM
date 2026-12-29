@@ -14,8 +14,8 @@ defmodule RuBEAM.TlsTest do
   end
   tcp = TCPServer.new("127.0.0.1", 0)
   port = tcp.addr[1]
-  server = OpenSSL::SSL::SSLServer.new(tcp, Certs.context(:cn_only))
-  Thread.new { loop { begin; server.accept; rescue OpenSSL::SSL::SSLError; next; end } }
+  # (a thread for each: some are never shaken hands with)
+  Thread.new { loop { Thread.new(tcp.accept) { |io| begin; OpenSSL::SSL::SSLSocket.new(io, Certs.context(:cn_only)).accept; rescue OpenSSL::SSL::SSLError; nil; end } } }
   connect = lambda do |**options|
     c = OpenSSL::SSL::SSLContext.new
     c.set_params(cert_store: Certs.trusting(:ca), **options)
