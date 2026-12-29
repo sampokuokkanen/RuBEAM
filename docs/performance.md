@@ -455,6 +455,10 @@ The usual costs of a call, with YJIT's in brackets: a compiled method returning 
   compiled methods, 12 on a core value the compiler can't type. A holder's methods don't count, as their writes are
   outside the value.
 - **Reads of a Hash or Array** (`[]`, `size`, `key?`, `empty?`) are inline even where some class's `[]` mutates.
+- **Two Strings' `+`** is a concatenation wherever the compiler doesn't know the operands' types (`String#+` is sealed,
+  and a String subclass is an object): the two tests cost less than the dispatch through `RT.op`, which allocated the
+  argument list too. A million `s = S + ONE` in a loop: 0.224 → 0.003 s, 2.9 ns each (CRuby and YJIT 55; load average
+  6.4-6.8). An Integer test comes first where the types could be numbers, and `RT.op` still runs when one isn't a String.
 - **Core methods** are found by the name's atom, and the busiest come before the look for a method the program added. A
   name added to a core class (`class String; def squish`) costs one lookup, a name nobody added none.
 - **Constant hashes** of 16 pairs or more keep a map beside them, which `CONST[k]`, `fetch` and `key?` read
@@ -597,6 +601,9 @@ Each was measured in December 2026.
 - **Short lists kept as lists** in vector locals (8 or fewer elements): no gain.
 - **`:erlang.get` in place of Elixir's `Process.get`** (`RuBEAM.PD`): 10% fewer reductions, no change in time.
 - **`Mime[]`** (0.16 µs a call, three a request) and **`current_role`** and **`current_shard`** (0.03).
+- **A hand-written `String#downcase`**: 188,000 calls in a loop are 197 ns of their own time, of which Elixir's
+  C-backed `String.downcase` is 184 (`:ascii` mode and a hand-written loop are 270). No site of `/posts` dispatches
+  it (0 of 436).
 
 ## Small benchmarks against YJIT
 
