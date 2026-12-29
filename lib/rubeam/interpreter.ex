@@ -1094,11 +1094,62 @@ defmodule RuBEAM.Interpreter do
     find_in_chain(c, program, fn k ->
       Map.get(k.smethods, name) || (is_map_key(program, :main) && RuBEAM.Runtime.dyn_method(program, RuBEAM.Runtime.singleton_key(k.name), name))
     end) ||
-      # a class is a Class and a Module: their reopenings (`class Module; def module_parent`)
-      Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && public_method(Map.get(program.classes[k].methods, name), allow_private) end) ||
-      (allow_private and name not in @module_builtins && find_in_chain("Object", program, fn k -> Map.get(k.methods, name) end)) ||
-      nil
+      class_object_method(c, name, program, allow_private)
   end
+
+  @doc "a class is a Class and a Module: their reopenings (`class Module; def module_parent`), and an Object"
+  def class_object_method(c, name, program, allow_private) do
+    Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && seen_method(program.classes[k], name, allow_private) end) ||
+      objects_method(c, name, program, allow_private)
+  end
+
+  # `Foo.present?`. What core classes and modules have
+  # themselves comes before it (`Time.now`, `Foo.name`)
+  defp objects_method(c, name, program, allow_private) do
+    cores =
+      if allow_private,
+        do: name in @module_builtins,
+        else:
+          RuBEAM.MethodTables.class?(name) or
+            RuBEAM.MethodTables.own?(name, &(&1 == c or Values.subclass?(c, &1, program)))
+
+    if not cores, do: find_in_chain("Object", program, &seen_method(&1, name, allow_private))
+  end
+
+  @doc "{:private or :protected, the method} of Object's own that `Foo.send(name)` runs, or nil"
+  def private_object_method(c, name, program) do
+    if not (RuBEAM.MethodTables.class?(name) or RuBEAM.MethodTables.own?(name, &(&1 == c or Values.subclass?(c, &1, program)))) do
+      # (the first that has it, which class_object_method finds)
+      has = fn k -> if m = Map.get(k.methods, name), do: {(k.privates && k.privates[name]) || :public, m} end
+
+      case Enum.find_value(["Class", "Module"], &(program.classes[&1] && has.(program.classes[&1]))) || find_in_chain("Object", program, has) do
+        {:public, _} -> nil
+        found -> found
+      end
+    end
+  end
+
+  # (one below `private` is in `privates`; one at the top of the file says so itself)
+  defp seen_method(k, name, allow_private) do
+    if allow_private or k.privates == nil or k.privates[name] in [nil, :public],
+      do: public_method(Map.get(k.methods, name) || compiled_attr(k, name), allow_private)
+  end
+
+  # `class Object; attr_accessor :note`: the functions compiled for it
+  defp compiled_attr(%{mod: mod, attrs: attrs}, name) when mod != nil do
+    if List.keymember?(attrs, String.trim_trailing(name, "="), 0) and Code.ensure_loaded?(mod) do
+      plain = String.to_atom("rb_" <> name <> "__plain")
+      fun = String.to_atom("rb_" <> name)
+
+      cond do
+        function_exported?(mod, plain, 4) -> {:compiled, mod, plain, false}
+        function_exported?(mod, fun, 4) -> {:compiled, mod, fun, false}
+        true -> nil
+      end
+    end
+  end
+
+  defp compiled_attr(_, _), do: nil
 
   defp find_instance_method(c, name, program, allow_private) do
     found =
@@ -1137,7 +1188,7 @@ defmodule RuBEAM.Interpreter do
   def visibility({:class, c}, name, program) do
     find_in_chain(c, program, fn k ->
       (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public)
-    end) || :public
+    end) || with({v, _} <- private_object_method(c, name, program), do: v) || :public
   end
 
   def visibility(recv, name, program) do
@@ -1219,6 +1270,12 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
+  @doc "`Class.new(base)`, but for those the compiler makes hidden classes of (Lower.nameless_classes)"
+  def class_at_run_time!(base) do
+    RubyError.raise!("NotImplementedError", "RuBEAM can't make a class while the program runs (Class.new(#{base})): " <>
+      "write `class Name < #{base}`, or assign it to a constant")
+  end
+
   @doc "The module whose __new__ makes c's objects, or nil (a reopened Hash/Array/String is still built by the core)"
   def compiled_class(c, _env) when c in ["Array", "Hash", "String", "Object", "Regexp", "Range", "Module"], do: nil
 
@@ -1228,6 +1285,8 @@ defmodule RuBEAM.Interpreter do
       _ -> nil
     end
   end
+
+  def construct("Class", [{:class, base} | _], _, _, _), do: class_at_run_time!(base)
 
   def construct(c, args, kw, blk, env) do
     compiled = compiled_class(c, env)
@@ -1712,7 +1771,11 @@ defmodule RuBEAM.Interpreter do
   end
 
   def to_exception(%RubyError{value: v}), do: v
-  def to_exception(%ArithmeticError{}), do: exc("ZeroDivisionError", "divided by 0")
+  def to_exception(%ArithmeticError{}) do
+    if System.get_env("RUBEAM_DEBUG") == "raise", do: IO.puts(:stderr, "[raise] arithmetic\n" <> dbg_stack())
+    exc("ZeroDivisionError", "divided by 0")
+  end
+
   def to_exception(e) do
     msg = Exception.message(Exception.normalize(:error, e))
     if System.get_env("RUBEAM_DEBUG") == "raise", do: IO.puts(:stderr, "[raise] internal: #{msg}\n" <> dbg_stack())

@@ -1,0 +1,28 @@
+== kept until there is a worker
+1
+true
+{"Job" => 2, "ReadyExecution" => 1, "ScheduledExecution" => 1, "ClaimedExecution" => 0, "BlockedExecution" => 0, "FailedExecution" => 0}
+[["NoteJob", "default", :ready, ["first"]], ["NoteJob", "default", :scheduled, ["much later"]]]
+== a worker
+["first"]
+{"Job" => 2, "ReadyExecution" => 0, "ScheduledExecution" => 1, "ClaimedExecution" => 0, "BlockedExecution" => 0, "FailedExecution" => 0}
+["Dispatcher", "Supervisor(async)", "Worker"]
+== many, after a while, in a transaction
+"n0 n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 n11 n12 n13 n14 n15 n16 n17 n18 n19"
+["sooner", "later"]
+["committed"]
+["all 1", "all 2"]
+== a failed one, and one tried again
+"ArgumentError"
+"no luck"
+:failed
+0
+["run 3"]
+== one at a time
+true
+== stopped, and started again
+0
+0
+1
+["while stopped"]
+{"ReadyExecution" => 0, "ScheduledExecution" => 1, "ClaimedExecution" => 0, "BlockedExecution" => 0, "FailedExecution" => 0}

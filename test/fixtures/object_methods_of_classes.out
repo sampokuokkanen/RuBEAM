@@ -1,0 +1,52 @@
+"Foo!"
+"Mod!"
+"String!"
+"Foo 2"
+"Mod 1"
+[[false, true], [false, true], [true, false], [true, false], [true, false], [true, false]]
+["Foo!", "Mod!"]
+true
+"Foo!"
+false
+"Mod!"
+"own Loud!"
+"own Louder!"
+["own Louder!", "own Loud!", "Foo!"]
+"Foo"
+Time
+"Foo"
+"an object's now"
+"an object's now"
+"an object's name"
+NoMethodError
+false
+true
+"hidden"
+undefined method 'unknown' for class Foo
+:ok
+[1, :base]
+[:base, :own]
+[[:base], [:base]]
+NoMethodError
+NoMethodError
+:private
+false
+[:private, :private]
+:foo
+nil
+true
+false
+3
+"memo of true"
+"memo of true"
+"memo of false"
+"kept"
+nil
+1
+2
+3
+"kept"
+:module
+:module
+:module
+NoMethodError
