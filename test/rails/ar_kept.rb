@@ -21,6 +21,7 @@ end
 class Author < ActiveRecord::Base; end
 
 class Post < ActiveRecord::Base
+  alias_attribute :heading, :title
   belongs_to :author, optional: true
   scope :lively, -> { where(live: true).order(votes: :desc) }
   scope :odd, -> { where.not(title: ["t0", "t2"]).where("votes < 9") }
@@ -121,11 +122,66 @@ end
   one("default scope ends") { [Popular.count, Popular.first.id, Popular.where(votes: 1).exists?] }
   one("own where") { [Tenant.where(live: true).count, Tenant.where(live: true).exists?] }
 end
+
+# last and pluck
+module Marks
+  def self.dump(s) = s
+  def self.load(s) = s && "<#{s}>"
+end
+
+class Grade < ActiveRecord::Base
+  self.table_name = "posts"
+  self.inheritance_column = nil
+  self.implicit_order_column = "votes"
+  enum :votes, { none: 0, one: 1, two: 2, three: 3, four: 4, five: 5 }, prefix: true
+  attribute :title, :string
+  serialize :title, coder: Marks
+  scope :by_text, -> { order("votes, id desc") }
+  scope :by_function, -> { order(Arel.sql("coalesce(votes, id)")) }
+end
+
+2.times do |i|
+  one("last") { [Post.last.id, Post.last.title] }
+  one("order last") { Post.order(:votes).last }
+  one("order desc last") { Post.order(live: :desc, votes: :asc).last }
+  one("where last") { Post.where(title: "t#{i}").last }
+  one("no last") { Post.where(title: "none").last }
+  one("nil last") { Post.where(title: nil).last }
+  one("too big last") { Post.where(votes: 2**70).last }
+  one("no column last") { Post.where(nope: 1).last }
+  one("scope last") { [Post.lively.last.id, Post.odd.last.id, Post.over.last&.id, Post.dead.last.id] }
+  one("scope with a limit last") { Post.order(:id).two.last }
+  one("subclass last") { [Special.last.id, Special.where(live: true).last.id] }
+  one("default scope last") { Popular.last }
+  one("own where last") { Tenant.where(live: true).last&.id }
+  one("implicit order last") { [Grade.last.id, Grade.where(live: true).last.id] }
+  one("text order last") { Grade.by_text.last.id }
+  one("text order that can't be reversed") { Grade.by_function.last }
+
+  one("pluck") { Post.pluck(:title) }
+  one("order pluck") { Post.order(:id).pluck(:id, :title, :live) }
+  one("where pluck") { Post.where(title: "t#{i}").order(votes: :desc).pluck(:votes) }
+  one("limit pluck") { Post.order(:id).limit(2).pluck(:id) }
+  one("the same column twice") { Post.order(:id).limit(1).pluck(:id, :id) }
+  one("no rows") { [Post.where(title: "none").pluck(:id), Post.where(title: "none").pluck(:id, :title)] }
+  one("nil pluck") { Post.where(title: nil).pluck(:id) }
+  one("too big pluck") { Post.where(votes: 2**70).pluck(:id) }
+  one("alias") { Post.where(id: 1).pluck(:heading) }
+  one("alias in where") { Post.where(heading: "t1").order(:id).pluck(:id) }
+  one("scope pluck") { [Post.lively.pluck(:id), Post.two.pluck(:id)] }
+  one("subclass pluck") { Special.order(:id).pluck(:type) }
+  one("default scope pluck") { Popular.order(:id).pluck(:votes) }
+  one("own where pluck") { Tenant.where(live: true).pluck(:id) }
+  one("cast by the model") { [Grade.order(:id).pluck(:votes), Grade.where(id: 1).pluck(:title, :votes, :live)] }
+end
+Post.where(live: false).scoping { one("scoping, last and pluck") { [Post.last.id, Post.order(:id).pluck(:id)] } }
+ActiveRecord::Base.cache { 2.times { one("query cache") { [Post.order(:id).last.id, Post.where(id: 2).pluck(:title)] } } }
+one("a plucked array is its own") { a = Post.where(id: 1).pluck(:title); a << 1; [a, Post.where(id: 1).pluck(:title)] }
 p [3, 4].first, [[5, 6]].count
 module Tally
   def self.where(x) = [x, x]
 end
-p Tally.where(a: 1).first, Tally.where(a: 1).count
+p Tally.where(a: 1).first, Tally.where(a: 1).count, Tally.where(a: 1).last, Tally.where(a: 1).pluck(:a)
 
 # scopes in force
 2.times { show("default scope") { Popular.order(:id).to_a } }

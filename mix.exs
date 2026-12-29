@@ -12,9 +12,11 @@ defmodule RuBEAM.MixProject do
       # (no busy waiting: a scheduler with nothing to do sleeps at once, where it
       # would spin first in case work comes. A server with idle connections
       # spent half its CPU on that: docs/performance.md. ERL_FLAGS can turn it back on.
-      # +MMmcs 0: no freed memory segments kept for reuse; boot's large ones kept
-      # an idle server at 790 MB instead of 210, for no measurable speed)
-      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 0"],
+      # +MMmcs 5: at most 5 freed memory segments kept for reuse. A request that
+      # computes has a heap in a segment of its own: with none kept, a third of a
+      # millisecond of each went to the system, and with the VM's 10, boot's large
+      # ones have kept an idle server at 790 MB instead of 220)
+      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 5"],
       deps: deps()
     ]
   end
