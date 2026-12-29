@@ -16,8 +16,8 @@ class TimesController < ActionController::Base
   def spend(ms) = (R.record("In view", ms, cached: true); "")
   def none = head(:ok)
   def before = (R.record("Post Load", 1000.0); R.record("SCHEMA", 8.0); render(plain: "x"))
-  def both = (R.record("Post Load", 1000.0); render(inline: "<% spend(500.0) %>a"))
-  def twice = (R.record("A", 1000.0); render_to_string(inline: "<% spend(500.0) %>"); R.record("B", 100.0, async: true, lock_wait: 40.0); render(inline: "<% spend(50.0) %>a"))
+  def both = (R.record("Post Load", 1000.0); render(inline: "<% spend(500_000.0) %>a"))
+  def twice = (R.record("A", 1000.0); render_to_string(inline: "<% spend(500_000.0) %>"); R.record("B", 100.0, async: true, lock_wait: 40.0); render(inline: "<% spend(50_000.0) %>a"))
   def after = (render(plain: "x"); R.record("Late", 200.0))
 end
 ROUTES = ActionDispatch::Routing::RouteSet.new
@@ -25,7 +25,8 @@ ROUTES.draw { %w[none before both twice after].each { |a| get "/#{a}", to: "time
 ActiveSupport::Notifications.subscribe("process_action.action_controller") do |event|
   q = event.payload
   v = q[:view_runtime]
-  p [q[:action], q[:db_runtime], q[:queries_count], q[:cached_queries_count], v && (v < -400 ? :less : v < 0 ? :a_bit_less : :plain)]
+  # (the time taken less what the view "spent": far more than any machine takes)
+  p [q[:action], q[:db_runtime], q[:queries_count], q[:cached_queries_count], v && (v < -400_000 ? :less : v < 0 ? :a_bit_less : :plain)]
 end
 def visit(path)
   ROUTES.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => path, "QUERY_STRING" => "", "SCRIPT_NAME" => "", "HTTP_HOST" => "x.test",
