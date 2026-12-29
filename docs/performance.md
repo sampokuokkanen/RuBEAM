@@ -191,8 +191,9 @@ Pages fit in a smaller heap and answer as many requests/s either way, with about
 
 **The first server after a compile.** Rails defines a model's attribute methods when one is first used, so that server's first
 request compiles some (the next server finds them in the cache). It reads the compile context for that: 150 MB, which used to
-stay for as long as the server ran. It now goes 10 seconds after the last method was compiled, and is read back (0.3 s) if another is
-needed. The bench app's first server settles at 243-245 MB, where it had 384-388; the first page takes 1.73 s and `/posts` does
+stay for as long as the server ran. It now goes 10 seconds after the last method was compiled, and is read back (0.3 s) each time
+another is needed. A request that has compiled keeps it until it ends, so one that stays open (a stream) holds on to it: the VM makes
+room for all of a term that goes in any process that refers to a part of it, which is more than a request may take. The bench app's first server settles at 243-245 MB, where it had 384-388; the first page takes 1.73 s and `/posts` does
 26,800-27,100 requests/s, both as before, and later servers are as they were (M1 Max, three alternated rounds, load average 4-6).
 Letting go wasn't enough: the VM puts small literals made later in what's left of a large one's carrier, which kept all of it. So
 the escript has `+MIsbct 1024`. Keeping the context on the heap of a process that exits was tried instead: every method defined

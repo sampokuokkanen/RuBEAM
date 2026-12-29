@@ -429,7 +429,7 @@ defmodule RuBEAM.Cache do
   The program's compile context, or nil. Only code compiled at run time needs
   it, and a boot whose module_evals are all in the entry compiles none: over a
   hundred megabytes, so it's read when it's asked for, and a server lets go of it
-  again (forget_ctx/5).
+  again (forget_ctx/4).
   """
   def ctx(main) do
     with nil <- :persistent_term.get({:rubeam_ctx, main}, nil),
@@ -439,6 +439,34 @@ defmodule RuBEAM.Cache do
       Task.await(Task.async(fn -> :persistent_term.put({:rubeam_ctx, main}, packed |> File.read!() |> :erlang.binary_to_term()) end), :infinity)
       :persistent_term.get({:rubeam_ctx, main})
     end
+  end
+
+  @doc """
+  `fun` with the compile context, which stays while it runs, and in a request
+  until that ends. (When a persistent term goes, a process that refers to any part
+  of it, a name even, gets room for all of it on its heap. 150 MB is more than
+  a request may have, so it would be killed.)
+  """
+  def with_ctx(main, fun) do
+    ctx =
+      RuBEAM.Native.Lock.with_lock(:rubeam_ctx, fn ->
+        :ets.insert(table(:rubeam_ctx_users), {self()})
+        ctx(main)
+      end)
+
+    try do
+      fun.(ctx)
+    after
+      if not heap_limit?(), do: :ets.delete(table(:rubeam_ctx_users), self())
+    end
+  end
+
+  defp heap_limit?, do: match?({_, %{size: n}} when n > 0, Process.info(self(), :max_heap_size))
+
+  defp ctx_used? do
+    users = table(:rubeam_ctx_users)
+    for {pid} <- :ets.tab2list(users), not Process.alive?(pid), do: :ets.delete(users, pid)
+    :ets.info(users, :size) > 0
   end
 
   # Preparing a module (the costly part of loading) runs in parallel, then a
@@ -545,7 +573,7 @@ defmodule RuBEAM.Cache do
   def store_served(main, every \\ 2000) do
     if key = Process.get({__MODULE__, :entry}) do
       spawn(fn ->
-        spawn_link(fn -> forget_ctx(main, every, 0, nil, 0) end)
+        spawn_link(fn -> forget_ctx(main, every, 0, nil) end)
         store_served(main, key, every, 0, 0)
       end)
     end
@@ -564,22 +592,21 @@ defmodule RuBEAM.Cache do
 
   # The context those were compiled with (ctx/1) is 150 MB for a Rails app, and most
   # servers never need it again: it goes once nothing has been compiled for five
-  # rounds. A later compile reads it back from the entry; an app that goes on
-  # compiling keeps it from the third time on. (The VM can give the memory back
-  # because +MIsbct, in mix.exs, has it in a carrier of its own.)
+  # rounds, and no request that compiled is still running. A later compile reads it back from the
+  # entry. (The VM can give the memory back because +MIsbct, in mix.exs, has it in
+  # a carrier of its own.)
   @quiet_rounds 5
-  @most_forgotten 3
 
-  defp forget_ctx(_main, _every, _quiet, _last, @most_forgotten), do: :ok
-
-  defp forget_ctx(main, every, quiet, last, times) do
+  defp forget_ctx(main, every, quiet, last) do
     Process.sleep(every)
     ran = :ets.info(run_table(), :size)
 
     cond do
-      ran != last or not ctx?(main) -> forget_ctx(main, every, 0, ran, times)
-      quiet + 1 < @quiet_rounds -> forget_ctx(main, every, quiet + 1, ran, times)
-      true -> (:persistent_term.erase({:rubeam_ctx, main}); forget_ctx(main, every, 0, ran, times + 1))
+      ran != last or not ctx?(main) or ctx_used?() -> forget_ctx(main, every, 0, ran)
+      quiet + 1 < @quiet_rounds -> forget_ctx(main, every, quiet + 1, ran)
+      true ->
+        RuBEAM.Native.Lock.with_lock(:rubeam_ctx, fn -> if not ctx_used?(), do: :persistent_term.erase({:rubeam_ctx, main}) end)
+        forget_ctx(main, every, 0, ran)
     end
   end
 
@@ -606,23 +633,25 @@ defmodule RuBEAM.Cache do
 
   # (a table, not a persistent_term: Rails boots by eval'ing thousands of
   # strings, and each put of a persistent_term makes the VM scan every process)
-  defp run_table do
-    case :persistent_term.get(:rubeam_eval_run, nil) do
-      nil -> :global.trans({:rubeam_eval_run, self()}, fn -> :persistent_term.get(:rubeam_eval_run, nil) || start_run_table() end)
+  defp run_table, do: table(:rubeam_eval_run)
+
+  defp table(name) do
+    case :persistent_term.get(name, nil) do
+      nil -> :global.trans({name, self()}, fn -> :persistent_term.get(name, nil) || start_table(name) end)
       t -> t
     end
   end
 
-  defp start_run_table do
+  defp start_table(name) do
     me = self()
 
     spawn(fn ->
-      send(me, {:rubeam_eval_run, :ets.new(:rubeam_eval_run, [:set, :public, read_concurrency: true])})
+      send(me, {name, :ets.new(name, [:set, :public, read_concurrency: true])})
       receive do: (:never -> :ok)
     end)
 
-    t = receive do: ({:rubeam_eval_run, t} -> t)
-    :persistent_term.put(:rubeam_eval_run, t)
+    t = receive do: ({^name, t} -> t)
+    :persistent_term.put(name, t)
     t
   end
 

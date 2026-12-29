@@ -62,14 +62,13 @@ defmodule RuBEAM.Eval do
     if System.get_env("RUBEAM_DEBUG_EVAL"),
       do: IO.puts(:stderr, "[eval] #{inspect(owner)} #{file}:#{line} in #{inspect(self())} #{inspect(binary_part(src, 0, min(byte_size(src), 160)))}")
 
-    main = env.program.main
+    RuBEAM.Cache.with_ctx(env.program.main, fn
+      nil -> RubyError.raise!("NotImplementedError", "module_eval of source text: no compile context")
+      ctx -> compile_with(ctx, env.program.main, owner, src, file, line, ekey)
+    end)
+  end
 
-    ctx =
-      case RuBEAM.Cache.ctx(main) do
-        nil -> RubyError.raise!("NotImplementedError", "module_eval of source text: no compile context")
-        ctx -> ctx
-      end
-
+  defp compile_with(ctx, main, owner, src, file, line, ekey) do
     ast =
       src
       |> RuBEAM.Parser.parse_string!(file)
