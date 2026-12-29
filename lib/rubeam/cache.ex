@@ -182,7 +182,8 @@ defmodule RuBEAM.Cache do
          dir when is_binary(dir) <- zip_directory(name) do
       {:escript, :erlang.md5(entries(dir, []))}
     else
-      _ -> Enum.map(Enum.sort(modules()), & &1.module_info(:md5))
+      # (not the one made again when a program changes a core class: it's the same build)
+      _ -> Enum.map(Enum.sort(modules()) -- [RuBEAM.CoreChanged.Mains], & &1.module_info(:md5))
     end
   end
 

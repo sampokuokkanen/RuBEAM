@@ -190,6 +190,17 @@ defmodule RuBEAM.CacheTest do
     end
   end
 
+  # (which makes one of RuBEAM's modules again: CoreChanged)
+  test "a program that changes a core class leaves the build what it was" do
+    forget = fn -> :persistent_term.erase(:rubeam_build_id) end
+    on_exit(forget)
+    forget.()
+    before = RuBEAM.Cache.key("", [])
+    RuBEAM.CoreChanged.mark(:"a program of CacheTest")
+    forget.()
+    assert RuBEAM.Cache.key("", []) == before
+  end
+
   test "an edit is run, not the old class", %{dir: dir} do
     write(dir, %{"main.rb" => @main, "a.rb" => @a, "b.rb" => @b})
     run(dir)
