@@ -175,8 +175,10 @@ done, and after 100 ms in any case. With 256 connections that takes 495 MB and n
 page of ten queries answers a third more requests/s.
 
 - Quick pages don't stand in line, which cost them 4-8%. What a page's requests did last is kept in reductions (the VM's
-  count of work, the same on a busy machine), and one under 30,000 goes ahead: `/posts` takes 20,000, the page of ten
-  queries 38,000, `/compute` 276,000. A page not seen yet counts as slow.
+  count of work, the same on a busy machine), and one under 21,000 goes ahead: `/posts` takes 16,000-19,000, the page of
+  ten queries 22,000-26,000, `/compute` 276,000. A page not seen yet counts as slow. The limit was 30,000 until the ten
+  queries came to less: going ahead, they answered 12,700-12,800 requests/s with 256 connections, and 13,900-14,700
+  standing in line.
 - A request counts for its first 20 ms only. With places kept until the end, 64 requests computing for 200 ms each left
   `/posts` 300 requests/s. So requests that compute for much longer than that still hold their memory all at once.
 - A cold server's first load of 256 connections has requests that take 1.3-1.5 s, with or without a limit.
@@ -227,7 +229,8 @@ what a shortcut doesn't take goes through Rails' code. µs a call against CRuby,
 | `find_by_sql`, one row | 17.6 | 14.2 | |
 | `find` | 16.7 | 12.3 | |
 | making one record of its row | 1.9 | 0.7 | |
-| `Post.order(:id).last` | 58 | 23 | on its own |
+| `Post.order(:id).last` | 21 | 20 | YJIT, in a new process, load average 5-9 |
+| `Post.pluck(:title)`, 10 rows | 23-24 | 17-18 | the same |
 | `author.notes` | 1.6 | 0.5 | YJIT 0.2; load average 4-7 |
 | `author.notes.where(live: true).to_a`, 10 records | 168 | 124 | YJIT 43 |
 | `Author.find(1).notes.to_a`, 20 records | 240 | 215 | YJIT 73 |
@@ -285,9 +288,10 @@ Four shortcuts, tried in this order:
 1. **Queries kept by how they're written** (`RuBEAM.KeptQueries`, `test/rails/ar_kept.rb`). In
    `Post.where(id: x).order(:id).to_a` only `x` changes, so the compiler passes the values and the chain to
    `__kept_query`, which keeps the statement as `Post.find` does. It takes the application's chains on a constant that
-   end in `to_a`, `first`, `exists?` or `count`, of `where(column: value)`, `order` by literal symbols, `limit` with a
-   literal number (before `to_a`), and scopes that take nothing and hold only literals. The chain runs as written under
-   a default scope or `scoping`, for a value that isn't a number, string, symbol or boolean, a key that isn't a column,
+   end in `to_a`, `first`, `last`, `exists?`, `count` or `pluck` of literal column names, of `where(column: value)`,
+   `order` by literal symbols, `limit` with a literal number (before `to_a`), and scopes that take nothing and hold only
+   literals. (`last` took 50 µs before, and `pluck` 46: the page of ten queries, with one `last`, answers 6-10% more
+   requests/s.) The chain runs as written under a default scope or `scoping`, for a value that isn't a number, string, symbol or boolean, a key that isn't a column,
    an encrypted attribute, or a model with its own `where`, `order`, `limit` or `all`. A gem that changes those on
    `ActiveRecord::Relation` isn't seen. Not yet: a relation loaded later (`@posts = Post.order(:id)`).
 2. **A relation's SQL kept by its shape** (`RuBEAM::Native::Shape`). The values sent as binds are taken out of the

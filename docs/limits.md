@@ -165,6 +165,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   variables it uses. A query on the same connection from inside it raises, and a connection nobody closes keeps that
   process. Aggregates in Ruby (`create_aggregate`) and collations raise.
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
+- A name in double quotes that isn't a column is an error, as exqlite builds SQLite: `Post.pluck(:nope)` raises
+  `ActiveRecord::StatementInvalid`, where the `sqlite3` gem's SQLite takes it for a string and gives `"nope"` for each row.
 
 ## Controllers, views and Action Cable
 
