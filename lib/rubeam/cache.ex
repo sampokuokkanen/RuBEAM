@@ -38,6 +38,9 @@ defmodule RuBEAM.Cache do
   Entries live in $RUBEAM_CACHE_DIR, else ~/.cache/rubeam; the @keep most
   recently used are kept, of @builds builds for a program.
   RUBEAM_NO_CACHE=1 turns the cache off.
+
+  Quick compiles also keep a library's classes for every program (`units/`,
+  see `shared/1`).
   """
 
   @version 6
@@ -68,7 +71,61 @@ defmodule RuBEAM.Cache do
   The main module name for a cached program: every build's, or no class's code
   (which names its modules) would be the same in two
   """
-  def main_module(key), do: Module.concat([RuBEAM.Prog, "C" <> program(key)])
+  def main_module(key), do: Module.concat([RuBEAM.Prog, if(RuBEAM.Compiler.quick?(), do: "Quick", else: "C" <> program(key))])
+
+  # --- classes that programs share --------------------------------------------
+  # A quick compile's classes, by the hash of their code (unit/3), for every program:
+  # those of ActiveRecord are the same in each that loads it (Compiler.listed), and
+  # were compiled again for each. One file a class: `units/<hash>`.
+  @doc "The modules any program's compile made of a unit, or nil"
+  def shared(unit) do
+    p = shared_path(unit)
+
+    with {:ok, bin} <- File.read(p) do
+      _ = File.touch(p)
+      for {m, b} <- :erlang.binary_to_term(bin), do: {m, :zlib.gunzip(b)}
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc "Keeps what a unit compiled to for the other programs"
+  def share(unit, beams) do
+    p = shared_path(unit)
+    File.mkdir_p!(Path.dirname(p))
+    put_file(p, :erlang.term_to_binary(for {m, b} <- beams, do: {m, :zlib.gzip(strip(b))}))
+  rescue
+    _ -> :ok
+  end
+
+  # The most recently used are kept, up to this many bytes (all the Rails scripts' are
+  # 322 MB). A program has copies of its own, so none that runs needs them. Looking at each
+  # file's size takes a moment: once an hour, and after a compile, which takes longer.
+  @units_kept 1_000_000_000
+  @doc false
+  def prune_units(kept \\ @units_kept) do
+    d = Path.join(dir(), "units")
+    stamp = Path.join(dir(), "units-pruned")
+
+    if kept != @units_kept or System.os_time(:second) - mtime(stamp) > 3600 do
+      _ = File.touch(stamp)
+
+      sized = for f <- ls(d), p = Path.join(d, f), {:ok, st} <- [File.stat(p, time: :posix)], do: {st.mtime, st.size, p}
+
+      sized
+      |> Enum.sort(:desc)
+      |> Enum.reduce(0, fn {_, size, p}, sum ->
+        if sum + size > kept, do: File.rm(p)
+        sum + size
+      end)
+    end
+
+    :ok
+  end
+
+  defp shared_path(unit), do: Path.join([dir(), "units", Base.encode16(unit, case: :lower)])
 
   @doc """
   The hash of a module's code and of all that what it compiles to depends on
@@ -582,6 +639,8 @@ defmodule RuBEAM.Cache do
         full = Path.join(dir(), d),
         running(full) == [],
         do: File.rm_rf(full)
+
+    prune_units()
   end
 
   # the most recently used first
