@@ -298,11 +298,25 @@ defmodule RuBEAM.Native.Thread do
   def kill(pid) do
     if pid == self(), do: throw({:rubeam_thread_exit})
 
-    if alive(pid) do
-      Process.exit(pid, :kill)
-      PD.put({:rubeam_thread_outcome, pid}, {:ok, nil})
-      # (a join that timed out left its request)
-      if ref = PD.delete({:rubeam_thread_asked, pid}), do: forget(ref)
+    # (a join that timed out left its request)
+    asked = PD.get({:rubeam_thread_asked, pid})
+
+    cond do
+      alive(pid) ->
+        Process.exit(pid, :kill)
+        PD.put({:rubeam_thread_outcome, pid}, {:ok, nil})
+
+        if asked do
+          PD.delete({:rubeam_thread_asked, pid})
+          forget(asked)
+        end
+
+      # it finished after that join gave up: its answer is here, or on its way
+      asked != nil ->
+        outcome(pid, nil)
+
+      true ->
+        :ok
     end
 
     nil
@@ -310,8 +324,11 @@ defmodule RuBEAM.Native.Thread do
 
   def current, do: self()
 
+  # (its last message may still come until it's known to be down)
   defp forget(ref) do
-    Process.demonitor(ref, [:flush])
+    receive do
+      {:DOWN, ^ref, _, _, _} -> :ok
+    end
 
     receive do
       {^ref, _} -> :ok

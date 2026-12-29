@@ -217,8 +217,9 @@ Most of it gives an error when compiling or running:
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant
   (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
   `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`. Those are one class however often they
-  run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar or
-  `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too.
+  run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar, its own or a
+  module's, or `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too. In
+  `@x ||= Class.new(Base).name` in a class method, `Base`'s `inherited` hook runs as the program starts.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
   `object.define_singleton_method`) and `refine`.
 - `eval`, `binding`, and globals of your own.

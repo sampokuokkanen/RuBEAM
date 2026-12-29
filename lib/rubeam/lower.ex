@@ -111,7 +111,7 @@ defmodule RuBEAM.Lower do
     {supers, stateful} =
       with nil <- Process.get({__MODULE__, :stateful}) do
         all = Process.get({__MODULE__, :all}, [])
-        found = {written_supers(all, "Object", %{}), stateful(all, "Object", MapSet.new())}
+        found = {written_supers(all, "Object", %{}), stateful(all)}
         Process.put({__MODULE__, :stateful}, found)
         found
       end
@@ -122,29 +122,119 @@ defmodule RuBEAM.Lower do
     Enum.any?(line, &(&1 in stateful))
   end
 
-  # the classes whose body has a class method that writes an ivar, `inherited`, or a class_attribute
-  defp stateful(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
-    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
-    stmts = (n["body"] && n["body"]["body"]) || []
-
-    # (`inherited` runs once for the hidden class, as the program starts)
-    hook? = fn s -> Enum.any?((s["body"] && s["body"]["body"]) || [], &match?(%{"type" => "def_node", "name" => "inherited"}, &1)) end
-
-    state? =
-      Enum.any?(stmts, fn
-        %{"type" => "singleton_class_node"} = s -> writes_ivar?(s) or calls?(s, ~w(attr_accessor attr_writer)) or hook?.(s)
-        %{"type" => "def_node", "name" => "inherited", "receiver" => %{"type" => "self_node"}} -> true
-        %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d -> writes_ivar?(d)
-        %{"type" => "call_node", "name" => "class_attribute", "receiver" => nil} -> true
-        _ -> false
-      end)
-
-    stateful(stmts, full, if(state?, do: MapSet.put(acc, full), else: acc))
+  # the classes whose body, or a module they extend or include, has a class method that
+  # writes an ivar, `inherited`, or a class_attribute
+  defp stateful(all) do
+    table = kept_facts(all, "Object", %{})
+    for {name, _} <- table, class_state?(name, table, []), into: MapSet.new(), do: name
   end
 
-  defp stateful(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &stateful(&1, owner, &2))
-  defp stateful(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &stateful(&1, owner, &2))
-  defp stateful(_, _owner, acc), do: acc
+  # for each class and module: does its own class (own) or its objects (objects) keep
+  # something, and the modules it extends and includes, each with where that's written
+  defp kept_facts(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = (n["body"] && n["body"]["body"]) || []
+    kept_facts(stmts, full, Enum.reduce(stmts, note(acc, full, []), &kept_fact(&1, full, &2)))
+  end
+
+  # (`Base.extend(Settings)`, outside the class)
+  defp kept_facts(%{"type" => "call_node", "name" => t, "receiver" => %{"type" => r} = c} = n, owner, acc)
+       when t in ["extend", "include"] and r in ["constant_read_node", "constant_path_node"] do
+    name = RuBEAM.Compiler.Namespaces.path_name(c)
+    note(acc, name, for(m <- module_args(n), do: {if(t == "extend", do: :extends, else: :includes), {owner, m}}))
+  end
+
+  defp kept_facts(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &kept_facts(&1, owner, &2))
+  defp kept_facts(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &kept_facts(&1, owner, &2))
+  defp kept_facts(_, _owner, acc), do: acc
+
+  defp kept_fact(st, full, acc) do
+    case st do
+      %{"type" => "singleton_class_node"} ->
+        inner = (st["body"] && st["body"]["body"]) || []
+
+        # (`inherited` runs once for the hidden class, as the program starts)
+        own = writes_ivar?(st) or calls?(st, ~w(attr_accessor attr_writer)) or Enum.any?(inner, &match?(%{"type" => "def_node", "name" => "inherited"}, &1))
+        note(acc, full, [own: own] ++ for(%{"name" => "include", "receiver" => nil} = c <- inner, m <- module_args(c), do: {:extends, {full, m}}))
+
+      %{"type" => "def_node", "name" => hook, "receiver" => %{"type" => "self_node"}} when hook in ["included", "extended"] ->
+        note(acc, full, hook_facts(st, full, if(hook == "included", do: :own, else: :objects)))
+
+      %{"type" => "def_node", "name" => name, "receiver" => %{"type" => "self_node"}} ->
+        note(acc, full, own: name == "inherited" or writes_ivar?(st))
+
+      %{"type" => "def_node", "receiver" => nil} ->
+        note(acc, full, objects: st["name"] == "inherited" or writes_ivar?(st))
+
+      %{"type" => "call_node", "name" => "class_attribute", "receiver" => nil} ->
+        note(acc, full, own: true)
+
+      %{"type" => "call_node", "name" => a, "receiver" => nil} when a in ["attr_accessor", "attr_writer"] ->
+        note(acc, full, objects: true)
+
+      %{"type" => "call_node", "name" => t, "receiver" => nil} when t in ["extend", "include"] ->
+        note(acc, full, for(m <- module_args(st), do: {if(t == "extend", do: :extends, else: :includes), {full, m}}))
+
+      # a concern's
+      %{"type" => "call_node", "name" => "included", "receiver" => nil, "block" => %{}} ->
+        note(acc, full, hook_facts(st["block"], full, :own))
+
+      %{"type" => "call_node", "name" => "class_methods", "receiver" => nil, "block" => %{}} ->
+        note(acc, full, own: writes_ivar?(st["block"]) or calls?(st["block"], ~w(attr_accessor attr_writer)))
+
+      %{"type" => "module_node", "name" => "ClassMethods"} ->
+        note(acc, full, extends: {full, "ClassMethods"})
+
+      _ ->
+        acc
+    end
+  end
+
+  # what an `included` or `extended` hook does to the class
+  defp hook_facts(body, full, kind) do
+    keeps = calls?(body, ~w(class_attribute instance_variable_set)) or singleton_state?(body)
+    [{kind, keeps} | for(c <- calls_of(body, "extend"), m <- module_args(c), do: {:extends, {full, m}})]
+  end
+
+  defp singleton_state?(%{"type" => "singleton_class_node"} = n), do: writes_ivar?(n) or calls?(n, ~w(attr_accessor attr_writer))
+  defp singleton_state?(%{} = n), do: Enum.any?(Map.values(n), &singleton_state?/1)
+  defp singleton_state?(l) when is_list(l), do: Enum.any?(l, &singleton_state?/1)
+  defp singleton_state?(_), do: false
+
+  defp calls_of(%{"type" => "call_node", "name" => name} = n, name), do: [n | calls_of(Map.delete(n, "type"), name)]
+  defp calls_of(%{} = n, name), do: Enum.flat_map(Map.values(n), &calls_of(&1, name))
+  defp calls_of(l, name) when is_list(l), do: Enum.flat_map(l, &calls_of(&1, name))
+  defp calls_of(_, _), do: []
+
+  defp module_args(%{"arguments" => %{"arguments" => args}}), do: for(a <- args, name = RuBEAM.Compiler.Namespaces.path_name(a), do: name)
+  defp module_args(_), do: []
+
+  defp note(acc, full, facts) do
+    was = Map.get(acc, full, %{own: false, objects: false, extends: [], includes: []})
+
+    Map.put(acc, full, Enum.reduce(facts, was, fn
+      {k, v}, f when k in [:own, :objects] -> Map.update!(f, k, &(&1 or v))
+      {k, v}, f -> Map.update!(f, k, &[v | &1])
+    end))
+  end
+
+  defp class_state?(name, table, seen) do
+    f = table[name]
+
+    f != nil and name not in seen and
+      (f.own or Enum.any?(f.extends, &object_state?(written_module(&1, table), table, [])) or
+         Enum.any?(f.includes, &class_state?(written_module(&1, table), table, [name | seen])))
+  end
+
+  defp object_state?(name, table, seen) do
+    f = table[name]
+    f != nil and name not in seen and (f.objects or Enum.any?(f.includes, &object_state?(written_module(&1, table), table, [name | seen])))
+  end
+
+  defp written_module({owner, name}, table) do
+    scopes = if owner == "Object", do: [], else: owner |> String.split("::") |> Enum.scan(&(&2 <> "::" <> &1)) |> Enum.reverse()
+    Enum.find(Enum.map(scopes, &(&1 <> "::" <> name)) ++ [String.trim_leading(name, "::")], &is_map_key(table, &1))
+  end
 
   defp writes_ivar?(%{"type" => "instance_variable_" <> rest} = n), do: String.ends_with?(rest, "write_node") or writes_ivar?(Map.delete(n, "type"))
   defp writes_ivar?(%{} = n), do: Enum.any?(Map.values(n), &writes_ivar?/1)

@@ -1352,6 +1352,48 @@ defmodule CompilerTest do
     assert {"true\ntrue\ntrue\n#{message}\n#{message}\n#{String.replace(message, "Under", "Told")}\n", ""} == out
   end
 
+  test "Class.new(Base).new raises when a module gives Base's class something to keep" do
+    out =
+      run_source("""
+      module Settings
+        def setting=(value)
+          @setting = value
+        end
+        def setting = @setting
+      end
+      module Quiet
+        def hello = "hello"
+      end
+      class Extended
+        extend Settings
+      end
+      class Later; end
+      Later.extend(Settings)
+      module Hooked
+        def self.included(base) = base.extend(ClassMethods)
+        module ClassMethods
+          include Settings
+        end
+      end
+      class Including
+        include Hooked
+      end
+      class Under < Including; end
+      class Greets
+        extend Quiet
+        include Comparable
+      end
+      def raises
+        yield.class.superclass
+      rescue NotImplementedError
+        :raises
+      end
+      p raises { Class.new(Extended).new }, raises { Class.new(Later).new }, raises { Class.new(Under).new }, raises { Class.new(Greets).new }
+      """)
+
+    assert {":raises\n:raises\n:raises\nGreets\n", ""} == out
+  end
+
   test "respond_to? on core values: core tables, the program's reopenings, private methods, a method defined at run time" do
     {out, _} =
       run_source("""
