@@ -21,3 +21,14 @@ module ActionDispatch
     end
   end
 end
+
+# (for action_controller/metal/params_wrapper.after.rb)
+module ActionDispatch
+  module Http
+    module FilterParameters
+      def __filtered_parameters=(parameters)
+        @filtered_parameters = parameters
+      end
+    end
+  end
+end

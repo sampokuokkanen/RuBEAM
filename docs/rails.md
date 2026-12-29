@@ -81,7 +81,8 @@ then the rescue is taken.
 - `isolate_namespace` gives an engine's module its `table_name_prefix` and the rest, and `main_app` or a mounted
   engine's name answers in controllers and views (`railtie_responses`).
 
-**The application's route helpers** (`posts_path`) are in every controller and view (`shims/rubeam/app_routes.rb`).
+**The application's route helpers** (`posts_path`) are in every controller and view (`shims/rubeam/app_routes.rb`), also
+those of an API-only app (`ActionController::API`, `config.api_only`: `railtie_api_only`).
 Rails' own controllers that its routes name (`rails/health`, `rails/pwa`, `rails/welcome`) are loaded; development's
 `/rails/info` pages aren't.
 

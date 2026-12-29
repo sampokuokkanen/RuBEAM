@@ -1,0 +1,16 @@
+ItemsController 200 [{"a":1,"password":"s","b":{"c":[2]},"q":"1","item":{"a":1,"password":"s","b":{"c":[2]}}},{"a":1,"password":"s","b":{"c":[2]},"item":{"a":1,"password":"s","b":{"c":[2]}}},{"a":1,"password":"[FILTERED]","b":{"c":[2]},"q":"1","item":{"a":1,"password":"[FILTERED]","b":{"c":[2]}}}]
+ItemsController 200 [{"a":"1","b":"2","q":"1"},{"a":"1","b":"2"},{"a":"1","b":"2","q":"1"}]
+ItemsController 200 [{"item":{"x":1},"thing":3,"q":"1"},{"item":{"x":1},"thing":3},{"item":{"x":1},"thing":3,"q":"1"}]
+ItemsController 200 [{"_json":[1,2],"q":"1","item":{"_json":[1,2]}},{"_json":[1,2],"item":{"_json":[1,2]}},{"_json":[1,2],"q":"1","item":{"_json":[1,2]}}]
+NamedController 200 {"a":1,"password":"s","b":{"c":[2]},"q":"1","thing":{"a":1}}
+NamedController 200 {"a":"1","b":"2","q":"1","thing":{"a":"1"}}
+NamedController 200 {"item":{"x":1},"thing":3,"q":"1"}
+NamedController 200 {"_json":[1,2],"q":"1","thing":{}}
+OffController 200 {"a":1,"password":"s","b":{"c":[2]},"q":"1"}
+OffController 200 {"a":"1","b":"2","q":"1"}
+OffController 200 {"item":{"x":1},"thing":3,"q":"1"}
+OffController 200 {"_json":[1,2],"q":"1"}
+SubController 200 {"a":1,"password":"s","b":{"c":[2]},"q":"1","thing":{"a":1}}
+SubController 200 {"a":"1","b":"2","q":"1","thing":{"a":"1"}}
+SubController 200 {"item":{"x":1},"thing":3,"q":"1"}
+SubController 200 {"_json":[1,2],"q":"1","thing":{}}
