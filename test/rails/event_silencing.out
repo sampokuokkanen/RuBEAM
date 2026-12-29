@@ -24,3 +24,8 @@ level 2: [200, "a"] "no"
 ["action_controller.request_completed", [:controller, :action, :status, :view_runtime, :duration_ms, :gc_time_ms]]
 [:some, "action_controller.request_completed"]
 ["process_action.action_controller", 200, "show"]
+query: Post Load
+template: 
+action: show
+[200, "a"]
+template: inline

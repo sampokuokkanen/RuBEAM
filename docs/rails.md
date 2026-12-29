@@ -378,5 +378,7 @@ threads (`RuBEAM::Shared`). Client middleware gets the job as an object with a H
 its changes: `job["x"] = 1` works, `job.is_a?(Hash)` is false. With `transactional_push!`, `client_class` is never
 stored in Redis.
 
+What enqueueing costs, against CRuby: [performance.md](performance.md#enqueueing-with-sidekiq).
+
 Not supported: `Sidekiq.testing!` (it loads code that changes the client, and raises here), and the `sidekiq` command.
 Untested: the web page.

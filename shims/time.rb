@@ -1,6 +1,6 @@
 # Time (core) and `require "time"` (httpdate, rfc2822, iso8601, parse), for
 # RuBEAM. A Time is epoch nanoseconds, a UTC offset in seconds and whether it
-# is UTC; the calendar math is native (RuBEAM::Native::Time, OTP :calendar).
+# is UTC (a Rational of nanoseconds, when Time.at got a finer one); the calendar math is native (RuBEAM::Native::Time, OTP :calendar).
 # Like everything in RuBEAM it's a value: `t.utc` rebinds t.
 class Time
   include Comparable
@@ -82,7 +82,9 @@ class Time
     elsif sec.is_a?(Float)
       __native__(:Time, :float_ns, sec)
     else
-      sec * 1_000_000_000
+      ns = sec * 1_000_000_000
+      ns = ns.to_r unless ns.is_a?(Integer)
+      ns.is_a?(Integer) || ns.denominator != 1 ? ns : ns.numerator
     end
     if sub
       ns += case unit
@@ -188,7 +190,7 @@ class Time
 
   # --- fields ---
 
-  def __civil = __native__(:Time, :civil, @__ns, @__off)
+  def __civil = __native__(:Time, :civil, @__ns.floor, @__off)
   def year = __civil[0]
   def month = __civil[1]
   def mon = month
@@ -199,9 +201,14 @@ class Time
   def sec = __civil[5]
   def wday = __civil[6]
   def yday = __civil[7]
-  def usec = (@__ns % 1_000_000_000) / 1000
-  def nsec = @__ns % 1_000_000_000
-  def subsec = nsec == 0 ? 0 : Rational(nsec, 1_000_000_000)
+  def usec = nsec / 1000
+  def nsec = @__ns.floor % 1_000_000_000
+
+  def subsec
+    ns = @__ns % 1_000_000_000
+    ns == 0 ? 0 : Rational(ns, 1_000_000_000)
+  end
+
   def to_r = Rational(@__ns, 1_000_000_000)
   def to_i = @__ns.div(1_000_000_000)
   def tv_sec = to_i
@@ -271,7 +278,9 @@ class Time
 
   def round(digits = 0)
     unit = 10**(9 - digits)
-    Time.__raw(((@__ns + unit / 2) / unit) * unit, @__utc ? nil : @__off)
+    # (Integers' own way first; a Rational is a half of a nanosecond exactly)
+    half = @__ns.is_a?(Integer) ? unit / 2 : Rational(unit, 2)
+    Time.__raw((@__ns + half).div(unit) * unit, @__utc ? nil : @__off)
   end
 
   def floor(digits = 0)
@@ -286,14 +295,16 @@ class Time
 
   # --- formatting ---
 
-  def strftime(fmt) = __native__(:Time, :strftime, @__ns, @__off, @__utc, zone, fmt.to_s)
+  def strftime(fmt) = __native__(:Time, :strftime, @__ns.floor, @__off, @__utc, zone, fmt.to_s)
 
   def to_s = @__utc ? strftime("%Y-%m-%d %H:%M:%S UTC") : strftime("%Y-%m-%d %H:%M:%S %z")
 
   def inspect
     frac = nsec
     base = strftime("%Y-%m-%d %H:%M:%S")
-    unless frac == 0
+    if !@__ns.is_a?(Integer)
+      base = "#{base} #{subsec}"
+    elsif frac != 0
       digits = format("%09d", frac).sub(/0+\z/, "")
       base = "#{base}.#{digits}"
     end
@@ -305,6 +316,8 @@ class Time
   def rfc822 = rfc2822
 
   def iso8601(digits = 0)
+    return __native__(:Time, :iso8601, @__ns.floor, @__off, @__utc, digits) if @__ns > 0 && digits.is_a?(Integer) && digits.between?(0, 9)
+
     frac = digits > 0 ? "." + format("%09d", nsec)[0, digits] : ""
     strftime("%Y-%m-%dT%H:%M:%S") + frac + (@__utc ? "Z" : strftime("%:z"))
   end

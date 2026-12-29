@@ -114,6 +114,20 @@ defmodule RuBEAM.Native.Time do
     end
   end
 
+  @doc "Time#iso8601 with 0 to 9 digits of the second's fraction, of a time after 1970"
+  def iso8601(ns, off, utc, digits) do
+    plain = strftime(ns, off, utc, nil, "%Y-%m-%d %H:%M:%S")
+    n = byte_size(plain) - 9
+    <<date::binary-size(^n), ?\s, time::binary>> = plain
+
+    frac =
+      if digits == 0,
+        do: "",
+        else: "." <> (rem(ns, 1_000_000_000) |> Integer.to_string() |> String.pad_leading(9, "0") |> binary_part(0, digits))
+
+    <<date::binary, ?T, time::binary, frac::binary, if(utc, do: "Z", else: offset(off, 1))::binary>>
+  end
+
   defp two(n), do: (?0 + div(n, 10)) * 256 + ?0 + rem(n, 10)
   defp pad4(y) when y > 999, do: Integer.to_string(y)
   defp pad4(y), do: y |> Integer.to_string() |> String.pad_leading(4, "0")
