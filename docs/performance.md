@@ -149,6 +149,7 @@ that decide how it uses the machine:
 | | unless set | |
 |---|---|---|
 | `RUBEAM_REQUEST_HEAP=<words>` | 46,000, or what the route used last | the heap a request starts with |
+| `RUBEAM_REQUEST_MAX_HEAP=<words>` | 16,000,000 (128 MB) | the most heap one request may take: past it the request is killed, and answered 500 |
 | `RUBEAM_REQUESTS_AT_ONCE=<n>` | 4 a core | how many requests start at once; 0 for no limit |
 | `RAILS_MAX_THREADS=<n>` | 5, in the `database.yml` Rails generates | database connections: set it to 16 times the cores |
 | `RUBEAM_EAGER_LOAD=1` | off | loads every module before the program starts ([what it costs](compiler.md#the-compile-cache)) |
@@ -156,6 +157,16 @@ that decide how it uses the machine:
 | `ERL_FLAGS="+sbwt medium"` | `+sbwt none` | idle schedulers spin before they sleep |
 | `ERL_FLAGS="+MMmcs 0"` | `+MMmcs 5` | how many freed memory segments the VM keeps: with 0, about 25 MB less idle and slower computing |
 | `ERL_FLAGS="+P 262144 +Q 65536"` | a million processes; as many ports as files may be open, 65,536 at least | about 30 MB less, for a small server: the VM writes both tables in full at start, 16 MB for a million entries. A connection takes a port and a process or two, and past a limit new ones fail, so leave them alone where there may be many connections. 214 MB idle became 181-196 (M1 Max, load average 2-10), with as many requests/s |
+
+**A request's heap has a ceiling.** A request's process is killed where it passes 16,000,000 words (128 MB; the
+VM's `max_heap_size`), and its client is answered 500 while the log names the limit. Without one, a request
+that grows without end — a recursion with no base case, a body nested a million deep — is limited only by the machine,
+and a BEAM without memory is no VM for any request. Measured: 15,000,000 appended items took 4.5 GB of RSS in 1.9 s
+and were answered, and the VM lived because the machine had the memory; with the cap the same request was killed at
+122 MB in 0.11 s. A quick page's latency during a runaway came out as 71-288 µs against baselines of 140-176 in four
+alternating rounds, with the cap at 3.2 GB and at 128 MB: that's the machine's noise, not the runaway (load average
+2.9-3.4). The limit is each request's own, not all of theirs together: one that takes over 20 ms gives its place to the
+next while it goes on (below), so many large ones at once can still fill the machine.
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The escript turns that
 off (`emu_args` in `mix.exs`): spinning took 5,000 quiet WebSockets from 24-26% of a core to 33-47%, before one process
