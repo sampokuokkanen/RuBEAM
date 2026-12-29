@@ -1,0 +1,44 @@
+get: "GET / 0 "
+post: ["POST /p 300000 ", "GET /2 0 ", "/O=RuBEAM tests/CN=localhost", "/O=RuBEAM tests/CN=Test CA", 2, 2120-01-01 00:00:00 UTC]
+wildcard: "GET / 0 "
+other name: OpenSSL::SSL::SSLError certificate verify failed (hostname mismatch)
+other name, verify_hostname: false: "GET / 0 "
+address: "GET / 0 "
+the system's certificates: OpenSSL::SSL::SSLError certificate verify failed (unable to get local issuer certificate)
+VERIFY_NONE: "GET / 0 "
+ended: OpenSSL::SSL::SSLError certificate verify failed (certificate has expired)
+ended, any name: OpenSSL::SSL::SSLError certificate verify failed (certificate has expired)
+RSA: "GET / 0 "
+a chain: "GET / 0 "
+without its middle: OpenSSL::SSL::SSLError certificate verify failed (unable to get local issuer certificate)
+a server's certificate as the CA: OpenSSL::SSL::SSLError certificate verify failed (unable to get local issuer certificate)
+signed by one that is no CA: true
+by another CA of the same name: true
+bare localhost: "GET /bare 0 "
+self signed localhost: "GET /bare 0 "
+bare other.test: OpenSSL::SSL::SSLError certificate verify failed (hostname mismatch)
+self signed other.test: OpenSSL::SSL::SSLError certificate verify failed (hostname mismatch)
+bare 127.0.0.1: "GET /bare 0 "
+self signed 127.0.0.1: OpenSSL::SSL::SSLError certificate verify failed (hostname mismatch)
+bare 127.0.0.2: OpenSSL::SSL::SSLError certificate verify failed (hostname mismatch)
+self signed 127.0.0.2: OpenSSL::SSL::SSLError certificate verify failed (hostname mismatch)
+self signed, not trusted: OpenSSL::SSL::SSLError certificate verify failed (self-signed certificate)
+a client's certificate: "GET / 0 /O=RuBEAM tests/CN=a client"
+none: OpenSSL::SSL::SSLError alert handshake failure
+versions: OpenSSL::SSL::SSLError alert protocol version
+cipher: [["ECDHE-ECDSA-AES128-GCM-SHA256", "TLSv1.2", 128, 128], "TLSv1.2"]
+not TLS: OpenSSL::SSL::SSLError wrong version
+open_timeout: [Net::OpenTimeout, true]
+closed: :refused
+nonblock: [true, "HTTP/1.1 200 OK\r\n", "Content-Length: 9\r\n", "\r\n", "GET /n 0 ", :wait_readable]
+true
+[["O", "RuBEAM tests"], ["CN", "localhost"]]
+2
+2020-01-01 00:00:00 UTC
+true
+false
+true
+["/O=RuBEAM tests/CN=localhost", "/O=RuBEAM tests/CN=Middle"]
+OpenSSL::PKey::PKeyError
+OpenSSL::X509::CertificateError
+ArgumentError

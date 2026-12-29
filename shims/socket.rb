@@ -32,6 +32,7 @@ class BasicSocket < IO
     @sync = true
   end
 
+  def __tcp = @tcp
   def to_io = self
   def fileno = object_id
   def closed? = __native__(:Tcp, :closed, @tcp)

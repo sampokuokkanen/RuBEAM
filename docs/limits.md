@@ -124,8 +124,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   libyaml's event API is not there: `Psych::Handler`, `TreeBuilder`, `Nodes`, `Visitors`, `Psych.parse` and
   `parse_stream` raise NotImplementedError, which names the loader to use instead.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises.
-- `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
-  raise.
+- OpenSSL's keys (`PKey::EC`, `PKey::RSA`) can be read, for a TLS connection. Signing, encrypting and making one raise,
+  and so does making a certificate.
+- `Zlib::Inflate` and `Zlib::Deflate` objects have no dictionaries, and no `finished?`.
 - Of what Ruby 4.1 added, these are missing: `String#bit_*` and `bitwise_*`, `source_range`, `syntax_tree`,
   `Proc#refined`, `autoload_relative`, `Dir.scan`, `recursive:` for `File.delete`, and in `pack` and `unpack` `R`, `r`,
   `^` and a negative `offset:`. `Monitor` is there, by that name only.
@@ -140,8 +141,11 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the lock, as
   Erlang has no `flock`. So two programs rotating the same log file at the same moment aren't kept apart either.
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting), `TCPServer` and `Addrinfo` (IP addresses only, no flags) work ([how](rails.md#sockets-and-redis)). UDP,
-  `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`, so also `https:` with `net/http`) don't yet. A
+  `Socket.new` with its raw calls, `IO.select` and `open-uri` (use `Net::HTTP`) don't yet. A
   socket the program drops without closing stays open until it ends: no garbage collector closes it.
+- TLS ([how](rails.md#tls)): a connection that is cut looks like one that was closed, where OpenSSL raises "unexpected
+  eof". `net/http` sees it when the response said its length or came in chunks; a body that runs until the end may be
+  short. A host's name must be in the certificate's subjectAltName, not in its CN alone. Sessions aren't resumed.
 
 ## Active Record and SQLite
 

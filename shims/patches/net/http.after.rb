@@ -5,14 +5,35 @@ require "rubeam/holder"
 module Net
   class HTTP
     include RuBEAM::Holder
-
-    def use_ssl=(flag)
-      raise NotImplementedError, "RuBEAM has no TLS for Ruby's sockets yet, so no https: put a proxy that speaks it in between" if flag
-    end
   end
 
   class HTTPResponse
     include RuBEAM::Holder
+
+    # Ruby's gives the socket an adapter whose block writes into the body, which here would be the
+    # block's own copy of it. This one reads what's compressed, and writes the body itself.
+    class Inflater
+      include RuBEAM::Holder
+
+      def read(clen, dest, ignore_eof = false)
+        left = clen
+        while left > 0
+          data = @socket.__some([left, 16384].min)
+          left -= data.bytesize
+          @inflate.inflate(data) { |chunk| dest << chunk }
+        end
+        dest
+      rescue EOFError
+        raise unless ignore_eof
+        dest
+      end
+
+      def read_all(dest)
+        loop { @inflate.inflate(@socket.__some(16384)) { |chunk| dest << chunk } }
+      rescue EOFError
+        dest
+      end
+    end
   end
 end
 

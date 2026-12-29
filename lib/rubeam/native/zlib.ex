@@ -44,11 +44,40 @@ defmodule RuBEAM.Native.Zlib do
     end
   end
 
-  @doc "a stream of raw deflate (GzipWriter writes the header and the end itself)"
-  def open_deflate(level) do
+  @doc "a stream (raw deflate with negative bits: GzipWriter writes the header and the end itself)"
+  def open_deflate(level, bits, memory) do
     z = :zlib.open()
-    :ok = :zlib.deflateInit(z, level(level), :deflated, -15, 8, :default)
+    :ok = :zlib.deflateInit(z, level(level), :deflated, bits, memory, :default)
     z
+  end
+
+  def reset_deflate(z), do: (:zlib.deflateReset(z); nil)
+
+  def open_inflate(bits) do
+    z = :zlib.open()
+    :ok = :zlib.inflateInit(z, bits)
+    z
+  end
+
+  def reset_inflate(z), do: (:zlib.inflateReset(z); nil)
+
+  # [what came out, whether there's more without more data]
+  def inflate_part(z, data) do
+    case :zlib.safeInflate(z, bytes(data)) do
+      {:continue, out} -> [IO.iodata_to_binary(out), true]
+      {:finished, out} -> [IO.iodata_to_binary(out), false]
+      {:need_dictionary, _, _} -> RuBEAM.RubyError.raise!("Zlib::NeedDict", "need dictionary")
+    end
+  rescue
+    e in ErlangError -> RuBEAM.RubyError.raise!("Zlib::DataError", if(e.original == :data_error, do: "incorrect header check", else: inspect(e.original)))
+  end
+
+  # Whether the data ended where it says it does
+  def inflated(z) do
+    :zlib.inflateEnd(z)
+    true
+  rescue
+    ErlangError -> false
   end
 
   def deflate_part(z, data, flush),
