@@ -22,7 +22,7 @@ defmodule RuBEAM.Loader do
   # core classes that are shims: loaded when a program uses them without a require
   # (a patch's appended code is a file of its own, named for the gem file)
   @patch_suffix " (rubeam patch)"
-  @autoload %{"Gem" => "rubygems", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
+  @autoload %{"Gem" => "rubygems", "Pathname" => "pathname", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "copy_stream" => "io/copy_stream", "lazy" => "lazy", "to_set" => "set",
               "ObjectSpace" => "rubeam/object_space", "Random" => "rubeam/random", "Warning" => "rubeam/warning", "Marshal" => "rubeam/marshal",
@@ -95,14 +95,32 @@ defmodule RuBEAM.Loader do
 
   defp do_expand_stmts(stmts, file, load_path, seen) do
     Enum.flat_map_reduce(stmts, seen, fn st, seen ->
+      st = if module_of_begins?(st), do: update_in(st["body"]["body"], &Enum.flat_map(&1, fn s -> definitions_if_loaded(s, file, load_path) || [s] end)), else: st
       note_constants(st)
 
-      case glob_requires(st, file) do
+      case glob_requires(st, file) || definitions_if_loaded(st, file, load_path) do
         nil -> expand_one(st, file, load_path, seen)
-        reqs -> expand_stmts(reqs, file, load_path, seen)
+        stmts -> expand_stmts(stmts, file, load_path, seen)
       end
     end)
   end
+
+  # (in a module as well: `module Sidekiq; begin; require "rails"; class Rails < ::Rails::Engine … end`)
+  defp module_of_begins?(%{"type" => "module_node", "body" => %{"body" => b}}) when is_list(b), do: Enum.any?(b, &(&1["type"] == "begin_node"))
+  defp module_of_begins?(_), do: false
+
+  # `begin; gem "activejob"; require "active_job"; class X … end; rescue LoadError; end` at the
+  # top of a file: whether what it needs is here is known now, and the classes are the
+  # program's, as they're outside a `begin`
+  defp definitions_if_loaded(%{"type" => "begin_node", "statements" => %{"body" => stmts}, "rescue_clause" => %{"subsequent" => nil, "exceptions" => [_ | _] = errors} = r} = b,
+         file, load_path) do
+    if b["else_clause"] == nil and b["ensure_clause"] == nil and Enum.any?(stmts, &(&1["type"] in ["class_node", "module_node"])) and
+         Enum.all?(errors, &(RuBEAM.Compiler.Namespaces.path_name(&1) in ["LoadError", "Gem::LoadError", "Gem::MissingSpecError"])) do
+      if Enum.any?(stmts, &statement_error(&1, file, load_path)), do: (r["statements"] || %{})["body"] || [], else: stmts
+    end
+  end
+
+  defp definitions_if_loaded(_, _, _), do: nil
 
   # `Dir.glob(File.expand_path("core_ext/*.rb", __dir__)).sort.each { |path| require path }`
   # (also `Dir[...]`): one `require "<file>"` per match, in sorted order
@@ -1668,6 +1686,9 @@ defmodule RuBEAM.Loader do
   defp requires?([h | t]), do: ((is_map(h) or is_list(h)) and requires?(h)) or requires?(t)
   defp requires?(_), do: false
 
+  # what a method loads for tests (`Sidekiq.testing!`): every app would have it from the start
+  @for_tests ~w(sidekiq/test_api)
+
   # `require "x" if RUBY_VERSION < "3.5"`: decided now (RuBEAM is Ruby 4.1)
   defp strip_requires(%{"type" => t, "predicate" => pred} = n, acc) when t in ["if_node", "unless_node"] do
     case decided(pred) do
@@ -1725,10 +1746,15 @@ defmodule RuBEAM.Loader do
       # and compiling it would add rake, Thor, the generators and minitest to
       # every app. Run there, it raises, saying so.
       {"require", name} = req when req != nil ->
-        if Process.get(:rubeam_in_def) && tooling?(name) do
+        if Process.get(:rubeam_in_def) && (tooling?(name) or name in @for_tests) do
           l = n["line"]
-          msg = "#{name} is Rails' command-line tooling (rake tasks, generators, the console), which doesn't run under RuBEAM: " <>
-                  "run it with CRuby (bin/rails, bin/rake)"
+
+          msg =
+            if tooling?(name),
+              do: "#{name} is Rails' command-line tooling (rake tasks, generators, the console), which doesn't run under RuBEAM: " <>
+                    "run it with CRuby (bin/rails, bin/rake)",
+              else: "#{name} is for tests, and changes the library when it's loaded: RuBEAM loads it when a file requires it, not a method"
+
           {%{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => l,
              "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
                %{"type" => "constant_read_node", "name" => "LoadError", "line" => l},

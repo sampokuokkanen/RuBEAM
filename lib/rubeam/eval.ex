@@ -13,6 +13,7 @@ defmodule RuBEAM.Eval do
   alias RuBEAM.{Compiler, Runtime, RubyError}
 
   @compiler_options [infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true]
+  @accessors ~w(attr_reader attr_writer attr_accessor)
   @visibilities ~w(private protected public)
   @hints ~w(silence_redefinition_of_method private public protected ruby2_keywords module_function)
 
@@ -110,7 +111,7 @@ defmodule RuBEAM.Eval do
       owner_class = if Map.has_key?(ctx.classes, owner), do: owner
 
       try do
-        quoted = Compiler.pd_inline(Compiler.compile_fragment(%{ctx | mut: mut}, owner_class, mod, defs))
+        quoted = Compiler.pd_inline(Compiler.compile_fragment(Map.put(%{ctx | mut: mut}, :late, MapSet.new(Map.keys(mut) -- Map.keys(ctx.mut))), owner_class, mod, defs))
         unit = RuBEAM.Cache.unit(quoted, file, @compiler_options)
         Process.put({__MODULE__, :unit}, unit)
         opts = Code.compiler_options()
@@ -214,6 +215,14 @@ defmodule RuBEAM.Eval do
             _ -> {defs, vis, other ++ [st], now}
           end
 
+        %{"type" => "call_node", "receiver" => nil, "name" => a, "arguments" => %{"arguments" => names}} = st, {defs, vis, other, now} when a in @accessors ->
+          if Enum.all?(names, &(&1["type"] in ["symbol_node", "string_node"])) do
+            ds = Enum.flat_map(names, &accessors(a, &1["unescaped"], st["line"]))
+            {defs ++ ds, vis ++ for(d <- ds, do: {:visibility, d["name"], now}), other, now}
+          else
+            {defs, vis, other ++ [st], now}
+          end
+
         %{"type" => "def_node", "receiver" => nil} = d, {defs, vis, other, now} ->
           {defs ++ [d], vis ++ [{:visibility, d["name"], now}], other, now}
 
@@ -226,6 +235,17 @@ defmodule RuBEAM.Eval do
 
     {defs, vis, other}
   end
+
+  # `attr_accessor :x` as the methods it makes
+  defp accessors(a, x, line) do
+    reader = if a != "attr_writer", do: "def #{x}\n@#{x}\nend\n", else: ""
+    writer = if a != "attr_reader", do: "def #{x}=(value)\n@#{x} = value\nend\n", else: ""
+    (reader <> writer) |> RuBEAM.Parser.parse_string!("(attr)") |> at_line(line) |> then(&body_list(&1["statements"]))
+  end
+
+  defp at_line(%{} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, at_line(v, l)} end)
+  defp at_line(list, l) when is_list(list), do: Enum.map(list, &at_line(&1, l))
+  defp at_line(x, _), do: x
 
   defp visibility("public"), do: :public
   defp visibility(_), do: :private
