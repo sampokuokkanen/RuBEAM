@@ -176,6 +176,8 @@ connections, where it's 190 with 5. With 256 connections computing, four alterna
 | memory while computing, median, MB | 311-344 | 378-411 |
 | most memory, MB | 482-652 | 518-599 |
 
+Pages fit in a smaller heap and answer as many requests/s either way, with about 70 MB more under load.
+
 **The first server after a compile.** Rails defines a model's attribute methods when one is first used, so that server's first
 request compiles some (the next server finds them in the cache). It reads the compile context for that: 150 MB, which used to
 stay for as long as the server ran. It now goes 10 seconds after the last method was compiled, and is read back (0.3 s) if another is
@@ -184,8 +186,6 @@ needed. The bench app's first server settles at 243-245 MB, where it had 384-388
 Letting go wasn't enough: the VM puts small literals made later in what's left of a large one's carrier, which kept all of it. So
 the escript has `+MIsbct 1024`. Keeping the context on the heap of a process that exits was tried instead: every method defined
 makes the VM collect that process in full, and the first page took 13 s.
-
-Pages fit in a smaller heap and answer as many requests/s either way, with about 70 MB more under load.
 
 <a id="a-heap-the-vm-can-reuse"></a>**A heap the VM can reuse.** 46,000 words become 46,422, 371 KB: the VM rounds a
 heap up to one of its own sizes. `/posts` allocates about 350 KB, so it finishes without a garbage collection, only
