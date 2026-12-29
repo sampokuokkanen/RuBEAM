@@ -412,6 +412,10 @@ reflection works out about its class and keys.
   options, options to normalize, the content type) is answered in one pass each. The `render` takes 8.6 µs instead of
   20-21 (CRuby 10.4), the request with its route 44-48 instead of 59-60 (CRuby 29), and `/posts` 333-337 µs of the
   server's CPU instead of 343-351 (load average 5-20).
+- **Around an action:** its events are opened and closed with no block, and the controller's name and logger are kept by
+  its class. An action that renders nothing takes 12.1-12.3 µs instead of 13.6-14.1 (CRuby 7.0), and Active Record's
+  part of each render 0.6 instead of 2.9-3.1 (CRuby 0.2; load average 5-10). In whole pages it can't be told from noise.
+  Most of what's left is the event's payload (1.6), its two events (3.0), the formats (1.3) and making the calls.
 - **What a controller's class says** (its renderers, view paths and prefixes) is kept by `Native.Facts` until a setting
   changes. Which methods are Rails' own takes longest to find out (7 µs each), so it's kept apart, until a method is defined.
 - **A response** starts as a copy of an empty one's state (`Native.Response`), unless its class has an `initialize` of
