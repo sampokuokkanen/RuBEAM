@@ -28,10 +28,13 @@ defmodule RuBEAM.Desugar do
   @holds_setter ~w(call_node or_node and_node parentheses_node if_node unless_node)
 
   # `Ractor.current == Ractor.main` (is this the main one?): there's no Ractor here but the
-  # one that all code runs in, and `defined?(Ractor)` is nil
-  def run(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => nil, "block" => nil, "line" => l})
-      when n in ["current", "main"],
-      do: %{"type" => "symbol_node", "unescaped" => "main", "line" => l}
+  # one that all code runs in, and `defined?(Ractor)` is nil. (Only the two compared: a
+  # program may have a Ractor of its own)
+  def run(%{"type" => "call_node", "name" => op, "line" => l,
+            "receiver" => %{"type" => "call_node", "name" => a, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => nil, "block" => nil},
+            "arguments" => %{"arguments" => [%{"type" => "call_node", "name" => b, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => nil, "block" => nil}]}})
+      when op in ["==", "!=", "equal?"] and {a, b} in [{"current", "main"}, {"main", "current"}],
+      do: %{"type" => if(op == "!=", do: "false_node", else: "true_node"), "line" => l}
 
   # `(lookup_context).formats = v` (what `delegate :formats=` is written as): the
   # receiver without its parentheses, so that the change goes back to it

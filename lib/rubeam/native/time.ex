@@ -97,10 +97,16 @@ defmodule RuBEAM.Native.Time do
     <<pad4(y)::binary, ?-, two(mo)::16, ?-, two(d)::16, ?\s, two(h)::16, ?:, two(mi)::16, ?:, two(s)::16>>
   end
 
-  def strftime(ns, off, utc, zone, fmt) do
+  def strftime(ns, off, utc, zone, fmt), do: strftime(ns, off, utc, zone, fmt, {0, 1})
+
+  @doc "of a Rational of nanoseconds: `%12N` shows what is finer than one"
+  def strftime_exact(num, den, off, utc, zone, fmt),
+    do: strftime(Integer.floor_div(num, den), off, utc, zone, fmt, {Integer.mod(num, den), den})
+
+  defp strftime(ns, off, utc, zone, fmt, finer) do
     [y, mo, d, h, mi, s, wday, yday] = civil(ns, off)
     nsec = Integer.mod(ns, 1_000_000_000)
-    t = %{y: y, mo: mo, d: d, h: h, mi: mi, s: s, wday: wday, yday: yday, nsec: nsec, off: off, utc: utc, zone: zone, ns: ns}
+    t = %{y: y, mo: mo, d: d, h: h, mi: mi, s: s, wday: wday, yday: yday, nsec: nsec, finer: finer, off: off, utc: utc, zone: zone, ns: ns}
     render(fmt, t, [])
   end
 
@@ -112,6 +118,20 @@ defmodule RuBEAM.Native.Time do
       0 -> s
       us -> <<s::binary, ?., two(div(us, 10_000))::16, two(rem(div(us, 100), 100))::16, two(rem(us, 100))::16>>
     end
+  end
+
+  @doc "Time#iso8601 with 0 to 9 digits of the second's fraction, of a time after 1970"
+  def iso8601(ns, off, utc, digits) do
+    plain = strftime(ns, off, utc, nil, "%Y-%m-%d %H:%M:%S")
+    n = byte_size(plain) - 9
+    <<date::binary-size(^n), ?\s, time::binary>> = plain
+
+    frac =
+      if digits == 0,
+        do: "",
+        else: "." <> (rem(ns, 1_000_000_000) |> Integer.to_string() |> String.pad_leading(9, "0") |> binary_part(0, digits))
+
+    <<date::binary, ?T, time::binary, frac::binary, if(utc, do: "Z", else: offset(off, 1))::binary>>
   end
 
   defp two(n), do: (?0 + div(n, 10)) * 256 + ?0 + rem(n, 10)
@@ -217,8 +237,8 @@ defmodule RuBEAM.Native.Time do
       "l" -> num(hour12(t.h), w.(2), flags, " ")
       "M" -> num(t.mi, w.(2), flags)
       "S" -> num(t.s, w.(2), flags)
-      "L" -> frac(t.nsec, width || 3)
-      "N" -> frac(t.nsec, width || 9)
+      "L" -> frac(t, width || 3)
+      "N" -> frac(t, width || 9)
       "p" -> if(String.contains?(flags, "#"), do: ampm(t.h) |> String.downcase(), else: ampm(t.h))
       "P" -> ampm(t.h) |> String.downcase()
       "A" -> text(Enum.at(@days, t.wday), flags)
@@ -246,9 +266,11 @@ defmodule RuBEAM.Native.Time do
   defp hour12(h), do: (case rem(h, 12), do: (0 -> 12; x -> x))
   defp ampm(h), do: if(h < 12, do: "AM", else: "PM")
 
-  defp frac(nsec, digits) do
-    s = String.pad_leading(Integer.to_string(nsec), 9, "0")
-    if digits <= 9, do: binary_part(s, 0, digits), else: s <> String.duplicate("0", digits - 9)
+  defp frac(%{nsec: nsec}, digits) when digits <= 9, do: nsec |> Integer.to_string() |> String.pad_leading(9, "0") |> binary_part(0, digits)
+
+  defp frac(%{nsec: nsec, finer: {n, d}}, digits) do
+    unit = Integer.pow(10, digits - 9)
+    Integer.to_string(nsec * unit + div(n * unit, d)) |> String.pad_leading(digits, "0")
   end
 
   @doc "+0900 / +09:00 / +09:00:00"

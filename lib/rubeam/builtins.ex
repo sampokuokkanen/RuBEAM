@@ -1935,10 +1935,7 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  # Whether a Hash was passed as keywords isn't known: a value carries no flag.
-  # Yes, for ActiveJob, which writes it into a job's payload: a CRuby worker then
-  # passes keywords, or, to a method that takes none, a Hash. (Here the job's
-  # signature decides: shims/patches/active_job/execution.after.rb)
+  # Whether a Hash was passed as keywords isn't known: a value carries no flag (docs/limits.md)
   defp klass("Hash", :ruby2_keywords_hash, _, [h], _, _), do: h
   # (no Hash has the mark: see patches/active_job/base.after.rb)
   defp klass("Hash", :ruby2_keywords_hash?, _, [_], _, _), do: false

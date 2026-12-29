@@ -84,6 +84,9 @@ class BasicSocket < IO
     data
   end
 
+  # what comes within the time: :wait_readable when nothing did, nil at the end
+  def __read_within(max, timeout) = __native__(:Tcp, :read_some, @tcp, max, timeout && Float(timeout))
+
   def readpartial(max, buffer = nil)
     data = __some(max)
     raise EOFError, "end of file reached" if data.nil?

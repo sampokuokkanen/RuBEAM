@@ -31,7 +31,7 @@ nested: ArgumentError: Job arguments to Plain must be native JSON types, but 197
 nan: ArgumentError: Job arguments to Plain must be native JSON types, but Infinity is a Float.
 no class: ArgumentError: Job must be a Hash with 'class' and 'args' keys: `{"args" => [1]}`
 args: ArgumentError: Job args must be an Array: `{"class" => Plain, "args" => 1}`
-not a job: ArgumentError: refused
+not a job: Message must include a Sidekiq::Job class, not class name: [TinyRedis
 bulk args: ArgumentError: Bulk arguments must be an Array of Arrays: [[1], [2]]
 bulk at: ArgumentError: Job 'at' Array must have same size as 'args' Array
 retry_for: ArgumentError: comparison of String with 1000000000 failed: comparator returned nil
@@ -42,6 +42,87 @@ nil
 [24, nil]
 {"retry" => true, "queue" => "mw", "class" => "Plain", "args" => ["go"], "jid" => 24, "created_at" => "Integer", "mark" => ["m", "Plain", "mw", "ConnectionPool", "PONG"], "locale" => "en", "second" => 5, "list" => [1, 2], "more" => true, "gone" => "1?", "enqueued_at" => "Integer"}
 {"retry" => true, "queue" => "mw", "args" => ["go"], "class" => "Plain", "jid" => 24, "created_at" => "Integer", "mark" => ["m", "Plain", "mw", "ConnectionPool", "PONG"], "locale" => "en", "second" => 5, "list" => [1, 2], "more" => true, "gone" => "1?", "enqueued_at" => "Integer"}
+true
+{"args" => [:sym, 1], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+bulk changed: ArgumentError: Job arguments to Plain must be native JSON types, but :sym is a Symbol.
+{"args" => [:sym, 1], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+inline changed: ArgumentError: Job arguments to Under must be native JSON types, but :sym is a Symbol.
+{"args" => [:sym, 1], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+push changed: ArgumentError: Job arguments to Plain must be native JSON types, but :sym is a Symbol.
+{"args" => ["first", 2], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+ran first 2 24
+{"args" => ["first", 1], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+true
+1
+[["first", 1]]
+{"args" => ["first", 3], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+ran first 3 24
+true
+{"args" => ["server", 4], "a" => 1}
+Hash
+false
+false
+true
+"no none"
+nil
+nil
+false
+true
+ran server 4 24
 true
 1
 "OK"

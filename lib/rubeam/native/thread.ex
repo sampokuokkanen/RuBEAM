@@ -94,9 +94,35 @@ defmodule RuBEAM.Native.Thread do
   end
 
   # a class module's frame: the line its method is defined on (the program's
-  # env records them, compressed: Compiler.program; decompressed for each frame,
-  # as caller_locations is rare and keeping them would grow the process)
+  # env records them, compressed: Compiler.program. Each frame's is kept for every
+  # process once it's been looked up: EventReporter asks where each event came from,
+  # and unpacking them for three frames took 19 µs of it)
+  @lines __MODULE__.Lines
+
   defp def_line(m, f) do
+    case kept_line({m, f}) do
+      [{_, line}] ->
+        line
+
+      [] ->
+        line = find_def_line(m, f)
+        :ets.insert(@lines, {{m, f}, line})
+        line
+    end
+  end
+
+  @doc "a program is loaded: another may have had its modules' names, with its methods on other lines"
+  def forget_lines do
+    if :ets.whereis(@lines) != :undefined, do: :ets.delete_all_objects(@lines)
+  end
+
+  defp kept_line(key) do
+    :ets.lookup(@lines, key)
+  rescue
+    ArgumentError -> (RuBEAM.Native.SharedMap.start_table(@lines); [])
+  end
+
+  defp find_def_line(m, f) do
     with [main | _] <- String.split(Atom.to_string(m), ".C_"),
          env = Module.concat([main, "Env__"]),
          true <- function_exported?(env, :__env__, 0),

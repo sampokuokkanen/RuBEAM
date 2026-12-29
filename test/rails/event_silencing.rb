@@ -91,3 +91,24 @@ ActiveSupport.event_reporter.unsubscribe(Some)
 ActiveSupport::Notifications.subscribe("process_action.action_controller") { |event| Reported.add([event.name, event.payload[:status], event.payload[:action]]) }
 visit("/show")
 Reported.take.each { |e| p e }
+
+# a subscriber that inherits Rails' own and has its own handler gets each event, whether or
+# not anyone takes the one Rails' handler would make
+class Declines
+  def emit(event) = nil
+end
+ActiveSupport.event_reporter.subscribe(Declines.new) { |event| event[:name] == "none" }
+class Queries < ActiveRecord::StructuredEventSubscriber
+  def sql(event) = puts("query: #{event.payload[:name]}")
+  attach_to :active_record
+end
+class Requests < ActionController::StructuredEventSubscriber
+  def process_action(event) = puts("action: #{event.payload[:action]}")
+  attach_to :action_controller
+end
+class Templates < ActionView::StructuredEventSubscriber
+  def render_template(event) = puts("template: #{event.payload[:identifier].to_s[/inline/]}")
+  attach_to :action_view
+end
+p visit("/show")
+ActionView::Base.with_empty_template_cache.with_view_paths([]).render(inline: "x")
