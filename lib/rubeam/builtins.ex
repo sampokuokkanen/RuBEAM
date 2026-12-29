@@ -1940,7 +1940,8 @@ defmodule RuBEAM.Builtins do
   # passes keywords, or, to a method that takes none, a Hash. (Here the job's
   # signature decides: shims/patches/active_job/execution.after.rb)
   defp klass("Hash", :ruby2_keywords_hash, _, [h], _, _), do: h
-  defp klass("Hash", :ruby2_keywords_hash?, _, [_], _, _), do: true
+  # (no Hash has the mark: see patches/active_job/base.after.rb)
+  defp klass("Hash", :ruby2_keywords_hash?, _, [_], _, _), do: false
 
   defp klass("Process", :pid, _, [], _, _), do: List.to_integer(:os.getpid())
   defp klass("Process", :uid, _, [], _, _), do: RuBEAM.Command.id(["-r", "-u"])

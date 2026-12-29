@@ -1,0 +1,14 @@
+[{"a" => 1, "_aj_symbol_keys" => ["a"]}]
+[{"a" => 1, "_aj_ruby2_keywords" => ["a"]}]
+[{"a" => 1, "_aj_symbol_keys" => ["a"]}, {"b" => 2, "_aj_ruby2_keywords" => ["b"]}]
+[{"x" => {"y" => 1, "_aj_symbol_keys" => ["y"]}, "_aj_symbol_keys" => []}, 2]
+[[{"a" => 1, "_aj_symbol_keys" => ["a"]}], [{"a" => 1, "_aj_symbol_keys" => ["a"]}, 3]]
+S nil 1
+S {"k" => 1} 0
+S {k: 1} 2
+S {k: 5} 0
+{k: 1}
+{k: 1}
+[1, {"k" => 2, "_aj_ruby2_keywords" => ["k"]}]
+S 1 2
+[1, {"k" => 2, "_aj_ruby2_keywords" => ["k"]}]

@@ -1,0 +1,69 @@
+{"retry" => true, "queue" => "default"}
+{"retry" => 3, "queue" => "low", "tags" => ["a", "b"]}
+{"retry" => false, "queue" => "low", "tags" => ["a", "b"]}
+30
+nil
+24
+24
+{"retry" => true, "queue" => "default", "args" => [1, "two", nil, 2.5, [1, {"a" => true}]], "class" => "Plain", "jid" => 24, "created_at" => "Integer", "locale" => "en", "enqueued_at" => "Integer"}
+{"retry" => false, "queue" => "low", "tags" => ["a", "b"], "args" => ["x"], "class" => "Under", "jid" => 24, "created_at" => "Integer", "locale" => "en", "enqueued_at" => "Integer"}
+["default", "low"]
+{"retry" => true, "queue" => "critical", "backtrace" => true, "args" => [8], "class" => "Plain", "jid" => 24, "created_at" => "Integer", "locale" => "en", "enqueued_at" => "Integer"}
+{"retry" => 5, "queue" => "critical", "args" => [7], "class" => "Plain", "jid" => 24, "created_at" => "Integer", "locale" => "en", "enqueued_at" => "Integer"}
+ran now 1 24
+true
+ran sync 2 24
+direct: NoMethodError: undefined method 'size' for nil
+[[[1], 1, false], [[2], 2, false], [[3], 3, false]]
+2
+[24, 24, 24]
+5
+[[5], [4], [3], [2], [1]]
+2
+24
+{"retry" => true, "queue" => "other", "class" => "Elsewhere", "args" => [1], "jid" => 24, "created_at" => "Integer", "locale" => "en", "enqueued_at" => "Integer"}
+1
+6
+symbol: ArgumentError: Job arguments to Plain must be native JSON types, but :sym is a Symbol.
+object: ArgumentError: Job arguments to Plain must be native JSON types, but Object is a Class.
+symbol key: ArgumentError: Job arguments to Plain must be native JSON types, but :a is a Symbol.
+nested: ArgumentError: Job arguments to Plain must be native JSON types, but 1970-01-01 00:00:00 UTC is a Time.
+nan: ArgumentError: Job arguments to Plain must be native JSON types, but Infinity is a Float.
+no class: ArgumentError: Job must be a Hash with 'class' and 'args' keys: `{"args" => [1]}`
+args: ArgumentError: Job args must be an Array: `{"class" => Plain, "args" => 1}`
+not a job: ArgumentError: refused
+bulk args: ArgumentError: Bulk arguments must be an Array of Arrays: [[1], [2]]
+bulk at: ArgumentError: Job 'at' Array must have same size as 'args' Array
+retry_for: ArgumentError: comparison of String with 1000000000 failed: comparator returned nil
+[Marks, Sidekiq::Middleware::I18n::Client, Second]
+true
+24
+nil
+[24, nil]
+{"retry" => true, "queue" => "mw", "class" => "Plain", "args" => ["go"], "jid" => 24, "created_at" => "Integer", "mark" => ["m", "Plain", "mw", "ConnectionPool", "PONG"], "locale" => "en", "second" => 5, "list" => [1, 2], "more" => true, "gone" => "1?", "enqueued_at" => "Integer"}
+{"retry" => true, "queue" => "mw", "args" => ["go"], "class" => "Plain", "jid" => 24, "created_at" => "Integer", "mark" => ["m", "Plain", "mw", "ConnectionPool", "PONG"], "locale" => "en", "second" => 5, "list" => [1, 2], "more" => true, "gone" => "1?", "enqueued_at" => "Integer"}
+true
+1
+"OK"
+[0, 1, 2, 3]
+{"retry" => 2, "queue" => "default", "backtrace" => true}
+{"retry" => true, "queue" => "loose", "args" => ["sym", {"a" => 1}], "class" => "Plain", "jid" => 24, "created_at" => "Integer", "enqueued_at" => "Integer"}
+ActiveJob::QueueAdapters::SidekiqAdapter
+"sidekiq"
+24
+true
+{"retry" => 4, "queue" => "mail", "backtrace" => 5, "wrapped" => "MailJob", "args" => [{"job_class" => "MailJob", "job_id" => 36, "provider_job_id" => nil, "queue_name" => "mail", "priority" => nil, "arguments" => [{"a" => 1, "b" => {"_aj_serialized" => "ActiveJob::Serializers::SymbolSerializer", "value" => "two"}, "_aj_symbol_keys" => ["a"]}, {"k" => {"_aj_serialized" => "ActiveJob::Serializers::DateSerializer", "value" => "2026-01-02"}, "_aj_ruby2_keywords" => ["k"]}], "executions" => 0, "exception_executions" => {}, "locale" => "en", "timezone" => nil, "enqueued_at" => "String", "scheduled_at" => "NilClass"}], "class" => "Sidekiq::ActiveJob::Wrapper", "jid" => 24, "created_at" => "Integer", "enqueued_at" => "Integer"}
+[{"retry" => true, "queue" => "x", "backtrace" => false, "wrapped" => "PlainJob", "args" => [{"job_class" => "PlainJob", "job_id" => 36, "provider_job_id" => nil, "queue_name" => "x", "priority" => 3, "arguments" => [2], "executions" => 0, "exception_executions" => {}, "locale" => "en", "timezone" => nil, "enqueued_at" => "String", "scheduled_at" => "String"}], "class" => "Sidekiq::ActiveJob::Wrapper", "jid" => 24, "created_at" => "Integer"}, {"retry" => 4, "queue" => "mail", "backtrace" => 5, "wrapped" => "MailJob", "args" => [{"job_class" => "MailJob", "job_id" => 36, "provider_job_id" => nil, "queue_name" => "mail", "priority" => nil, "arguments" => [1], "executions" => 0, "exception_executions" => {}, "locale" => "en", "timezone" => nil, "enqueued_at" => "String", "scheduled_at" => "String"}], "class" => "Sidekiq::ActiveJob::Wrapper", "jid" => 24, "created_at" => "Integer"}]
+nil
+2
+2
+3
+Unsupported argument type: Object
+false
+{"locale" => "en", "wrapped" => "PlainJob"}
+{"cattr" => [[{"_aj_serialized" => "ActiveJob::Serializers::SymbolSerializer", "value" => "user"}, "ann"]], "locale" => "fi", "wrapped" => "PlainJob"}
+24
+[]
+["in"]
+["in"]
+["in", "outside", 1]
