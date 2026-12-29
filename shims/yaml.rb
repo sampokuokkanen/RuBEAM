@@ -666,6 +666,57 @@ module Psych
   def self.safe_load_file(path, **kw) = safe_load(File.read(path), filename: path, **kw)
   def self.unsafe_load_file(path, **kw) = unsafe_load(File.read(path), filename: path, **kw)
 
+  # --- libyaml's events and node trees -----------------------------------------
+
+  # In CRuby, libyaml streams events into a Psych::Handler, and handlers build
+  # node trees out of them (TreeBuilder, Visitors::ToRuby, ScalarScanner). There
+  # are no events here: the parser above is plain Ruby and its result is the
+  # loaded objects. A class that would carry an event or a node raises, naming
+  # what to use instead, rather than being missing (a NameError says nothing)
+  # or making a stand-in that holds none of what it should.
+  class NoEvents
+    def self.new(*)
+      unavailable(name)
+    end
+
+    def self.unavailable(name)
+      raise NotImplementedError, "#{name} is CRuby's Psych, which streams libyaml's events into a handler and builds node trees from them; RuBEAM's YAML is a loader in plain Ruby: YAML.load (any class), YAML.safe_load (the permitted ones) or YAML.load_stream gives the loaded objects"
+    end
+  end
+
+  class Handler < NoEvents; end
+  class TreeBuilder < Handler; end
+  class Streaming < Handler; end
+  class Stream < NoEvents; end
+  class ScalarScanner < NoEvents; end
+  class ClassLoader < NoEvents; end
+  class Coder < NoEvents; end
+
+  module Nodes
+    class Node < NoEvents; end
+    class Stream < Node; end
+    class Document < Node; end
+    class Mapping < Node; end
+    class Sequence < Node; end
+    class Scalar < Node; end
+    class Alias < Node; end
+  end
+
+  module Visitors
+    class Visitor < NoEvents; end
+    class ToRuby < Visitor; end
+    class YAMLTree < Visitor; end
+    class DepthFirst < Visitor; end
+    class NoAliasRuby < ToRuby; end
+  end
+
+  class AnchorNotDefined < Exception; end
+  class DisallowedInstanceVariables < Exception; end
+
+  def self.parse(*) = NoEvents.unavailable("Psych.parse")
+  def self.parse_file(*) = NoEvents.unavailable("Psych.parse_file")
+  def self.parse_stream(*) = NoEvents.unavailable("Psych.parse_stream")
+
   def self.dump(obj, io = nil, **opts)
     s = Emitter.dump(obj, **opts.slice(:line_width, :indentation))
     return s if io.nil?

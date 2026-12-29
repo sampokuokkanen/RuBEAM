@@ -119,6 +119,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   under a second, and raises `Regexp::TimeoutError`. There's no `Regexp.timeout=` to set another limit.
 - `JSON.parse` raises for `object_class:`, `array_class:`, `decimal_class:` and `create_additions:`, and reads no `NaN`
   or trailing comma, whatever it's told to allow.
+- `YAML.load`, `safe_load` and `load_stream` read a YAML 1.1 subset in Ruby
+  ([what it reads](rails.md#activesupport-and-compile-time-lowering)).
+  libyaml's event API is not there: `Psych::Handler`, `TreeBuilder`, `Nodes`, `Visitors`, `Psych.parse` and
+  `parse_stream` raise NotImplementedError, which names the loader to use instead.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises.
 - `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
   raise.

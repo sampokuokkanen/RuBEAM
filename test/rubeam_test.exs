@@ -231,6 +231,30 @@ defmodule RuBEAMTest do
     end
   end
 
+  describe "yaml" do
+    test "the event and node API, which has no events here, names what to use instead" do
+      # (the interpreter can't run the shim: `module Psych` is a module)
+      code = """
+      require "yaml"
+      def no_events
+        yield
+      rescue NotImplementedError => e
+        e.message[/\\A\\S+/]
+      end
+      p [no_events { Psych::Handler.new },
+         no_events { Psych::TreeBuilder.new },
+         no_events { Psych::Nodes::Document.new },
+         no_events { Psych::Visitors::ToRuby.new },
+         no_events { Psych::ScalarScanner.new },
+         no_events { Psych.parse("--- 1") }]
+      p YAML.safe_load("a: 1")
+      """
+
+      assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) ==
+               ~s|["Psych::Handler", "Psych::TreeBuilder", "Psych::Nodes::Document", "Psych::Visitors::ToRuby", "Psych::ScalarScanner", "Psych.parse"]\n{"a" => 1}\n|
+    end
+  end
+
   describe "concurrency" do
     test "spawn and pmap" do
       assert run("p [1, 2, 3].map { |n| spawn { n * 2 } }.map(&:value), (1..4).to_a.pmap { it ** 2 }") ==
