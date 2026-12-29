@@ -68,7 +68,36 @@ defmodule RuBEAM.Cache do
   The main module name for a cached program: every build's, or no class's code
   (which names its modules) would be the same in two
   """
-  def main_module(key), do: Module.concat([RuBEAM.Prog, "C" <> program(key)])
+  def main_module(key), do: Module.concat([RuBEAM.Prog, if(RuBEAM.Compiler.quick?(), do: "Quick", else: "C" <> program(key))])
+
+  # --- classes that programs share --------------------------------------------
+  # A quick compile's classes, by the hash of their code (unit/3), for every program:
+  # those of ActiveRecord are the same in each that loads it (Compiler.listed), and
+  # were compiled again for each. One file a class: `units/<hash>`.
+  @doc "The modules any program's compile made of a unit, or nil"
+  def shared(unit) do
+    p = shared_path(unit)
+
+    with {:ok, bin} <- File.read(p) do
+      _ = File.touch(p)
+      for {m, b} <- :erlang.binary_to_term(bin), do: {m, :zlib.gunzip(b)}
+    else
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  @doc "Keeps what a unit compiled to for the other programs"
+  def share(unit, beams) do
+    p = shared_path(unit)
+    File.mkdir_p!(Path.dirname(p))
+    put_file(p, :erlang.term_to_binary(for {m, b} <- beams, do: {m, :zlib.gzip(strip(b))}))
+  rescue
+    _ -> :ok
+  end
+
+  defp shared_path(unit), do: Path.join([dir(), "units", Base.encode16(unit, case: :lower)])
 
   @doc """
   The hash of a module's code and of all that what it compiles to depends on

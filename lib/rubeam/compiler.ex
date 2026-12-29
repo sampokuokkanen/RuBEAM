@@ -299,7 +299,7 @@ defmodule RuBEAM.Compiler do
         |> Task.async_stream(
           fn {item, i} ->
             :erlang.system_flag(:min_heap_size, compile_heap(i, length(items)))
-            p = :persistent_term.get(key)
+            p = seen_by(item, :persistent_term.get(key))
             for {k, v} <- p.dict, k not in [:"$ancestors", :"$initial_call", :"$callers"], do: Process.put(k, v)
             # (and the process Elixir compiles the class in has it from this one)
             Process.flag(:error_handler, RuBEAM.Compiler.NoMacros)
@@ -311,7 +311,7 @@ defmodule RuBEAM.Compiler do
                   # not loaded yet, which happens one module at a time
                   :erlang.put(:elixir_compiler_dest, {"", false})
                   # (what's missing is known by now: nothing will be run)
-                  {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p.last) end)
+                  {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p) end)
                   if System.get_env("RUBEAM_TIME_MODS") && gen + us > 500_000,
                     do: IO.puts(:stderr, "[time]   #{if is_binary(item), do: item, else: inspect(item)}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
                   {:beams, unit, beams, if(keep? or dump != nil, do: m)}
@@ -340,7 +340,7 @@ defmodule RuBEAM.Compiler do
         end)
 
       if last,
-        do: RuBEAM.Timing.note(fn -> "#{Enum.count(Process.get(:rubeam_units, []), fn {u, _} -> is_map_key(last, u) end)} of #{length(items)} modules as they were" end)
+        do: RuBEAM.Timing.note(fn -> "#{Enum.count(Process.get(:rubeam_units, []), fn {u, _} -> is_map_key(last, u) end)} of #{length(items)} modules as they were, #{:ets.lookup_element(answers, :shared, 2, 0)} library classes compiled before" end)
 
       [_env | beams] = Enum.reverse(Process.get(:rubeam_beams))
       RuBEAM.Timing.phase("load compiled", fn -> RuBEAM.Cache.load_beams(beams) end)
@@ -380,9 +380,25 @@ defmodule RuBEAM.Compiler do
   # code: most of an edited program is as it was, and most of any program when
   # it's RuBEAM that changed. See RuBEAM.Cache.unit for what else a module
   # depends on. -> {its code's hash, beams}
-  defp compile_unit(m, file, nil), do: {nil, compile_one(RuBEAM.Parser.own_strings(m), file)}
+  defp compile_unit(m, file, %{last: nil}), do: {nil, compile_one(RuBEAM.Parser.own_strings(m), file)}
 
-  defp compile_unit(m, file, last) do
+  # (a library's class, in a quick compile: whichever program compiled it)
+  defp compile_unit(m, _file, %{last: last, ctx: %{own: own}}) when own != nil do
+    unit = RuBEAM.Cache.unit(m, "(library)", @compiler_options)
+
+    case RuBEAM.Cache.unit_beams(last, unit) || RuBEAM.Cache.shared(unit) do
+      nil ->
+        beams = compile_one(RuBEAM.Parser.own_strings(m), "(library)")
+        RuBEAM.Cache.share(unit, beams)
+        {unit, beams}
+
+      beams ->
+        :ets.update_counter(:erlang.get(:rubeam_answers), :shared, 1, {:shared, 0})
+        {unit, beams}
+    end
+  end
+
+  defp compile_unit(m, file, %{last: last}) do
     unit = RuBEAM.Cache.unit(m, file, @compiler_options)
     # (generating the code cut strings up again)
     {unit, RuBEAM.Cache.unit_beams(last, unit) || compile_one(RuBEAM.Parser.own_strings(m), file)}
@@ -394,8 +410,11 @@ defmodule RuBEAM.Compiler do
   # time through the code server, to warn about code nobody wrote
   def compile_one(m, file), do: :elixir_compiler.quoted(m, file, fn _, _ -> :ok end)
 
-  defp generate(item, %{own: own} = p) when own != nil and is_binary(item),
-    do: RuBEAM.Fresh.scoped(item, fn -> generate_module(item, if(MapSet.member?(own, item), do: p, else: put_in(p.ctx.own, own))) end)
+  # the program as the code of one of its classes sees it (Ctx.own)
+  defp seen_by(item, %{own: own} = p) when own != nil and is_binary(item),
+    do: if(MapSet.member?(own, item), do: p, else: put_in(p.ctx.own, own))
+
+  defp seen_by(_, p), do: p
 
   defp generate(item, p), do: RuBEAM.Fresh.scoped(item, fn -> generate_module(item, p) end)
 

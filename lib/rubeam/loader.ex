@@ -424,14 +424,22 @@ defmodule RuBEAM.Loader do
     {idx, files} =
       case Map.fetch(files, path) do
         {:ok, i} -> {i, files}
-        :error -> (i = div(map_size(files), 2) + 1; {i, files |> Map.put(path, i) |> Map.put(i, path)})
+        :error -> (i = new_index(path, files); {i, files |> Map.put(path, i) |> Map.put(i, path)})
       end
 
     Process.put(:rubeam_files, files)
     # a big program is all alive until it's compiled: with room to grow, it
     # isn't copied by a collection every few files
-    if idx == @big_program, do: Process.flag(:min_heap_size, 40_000_000)
+    if div(map_size(files), 2) == @big_program, do: Process.flag(:min_heap_size, 40_000_000)
     idx * @line_unit
+  end
+
+  # Numbered as they're loaded; in a quick compile by the path, as a line's number is in the
+  # code of its class, which another program that loads other files too is to share
+  defp new_index(path, files) do
+    if RuBEAM.Compiler.quick?(),
+      do: (:erlang.phash2(path, 100_000_000) + 1) |> Stream.iterate(&(&1 + 1)) |> Enum.find(&(not is_map_key(files, &1))),
+      else: div(map_size(files), 2) + 1
   end
 
   # the table of files: this process's own while it loads a program, then
