@@ -261,9 +261,12 @@ defmodule RuBEAM.CLI do
     # (what compiling needed isn't kept while the program runs)
     :erlang.garbage_collect()
     RuBEAM.Timing.memory("loaded")
+    # (a server is stopped by a signal, which nothing runs after: written every second)
+    if f = System.get_env("RUBEAM_RECORD_USED"), do: spawn(fn -> for(_ <- Stream.interval(1000), do: RuBEAM.Cold.record(f)) end)
     RuBEAM.Timing.phase("run", fn -> RuBEAM.Timing.profile(fn -> main.run() end) end)
   after
     RuBEAM.Timing.memory("done")
+    if f = System.get_env("RUBEAM_RECORD_USED"), do: RuBEAM.Cold.record(f)
     if opts[:cache_key], do: (RuBEAM.Cache.store_evals(main); RuBEAM.Cache.done(main))
   end
 

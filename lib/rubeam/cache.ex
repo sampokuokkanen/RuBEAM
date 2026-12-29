@@ -21,7 +21,8 @@ defmodule RuBEAM.Cache do
   (RuBEAM.Fresh).
 
   An entry is an index, `<program>-<build>.cache`, and a directory of its
-  modules, `<program>-<build>.<unique>.d`, a compressed `.beam` file for each.
+  modules, `<program>-<build>.<unique>.d`, a compressed `.beam` file for each. (Of a
+  class with a slim version, that's the `.beam`, and `.whole` has all of it: RuBEAM.Cold.)
   The directory is on the code path, so the VM loads a module when something
   first calls it: a Rails app calls 270 of its 2,000 modules in a boot and two
   pages. RUBEAM_EAGER_LOAD=1 loads them all before the program starts.
@@ -43,7 +44,7 @@ defmodule RuBEAM.Cache do
   see `shared/1`).
   """
 
-  @version 6
+  @version 7
   # the compile context's file, in an entry's directory
   @ctx "ctx"
 
@@ -280,11 +281,23 @@ defmodule RuBEAM.Cache do
   # earlier run's in this VM.
   defp now(mods) do
     all? = eager?()
-    Enum.filter(mods, fn {m, file} -> all? or file != file_name(m) or :erlang.module_loaded(m) end)
+    # (the profiler counts the calls of the modules that are loaded: the whole ones)
+    slim = if all? and not profiled?(), do: for({{:slim, m}, _} <- mods, into: MapSet.new(), do: m), else: MapSet.new()
+
+    Enum.flat_map(mods, fn
+      {{:slim, m}, file} -> if m in slim and not :erlang.module_loaded(m), do: [{m, file}], else: []
+      {m, file} = x ->
+        cond do
+          :erlang.module_loaded(m) -> [x]
+          m in slim -> []
+          all? or (file != file_name(m) and file != whole_name(m)) -> [x]
+          true -> []
+        end
+    end)
   end
 
-  # (the profiler counts the calls of the modules that are loaded)
-  defp eager?, do: System.get_env("RUBEAM_EAGER_LOAD") not in [nil, "", "0"] or System.get_env("RUBEAM_PROFILE") != nil
+  defp eager?, do: System.get_env("RUBEAM_EAGER_LOAD") not in [nil, "", "0"] or profiled?()
+  defp profiled?, do: System.get_env("RUBEAM_PROFILE") != nil
 
   # (this VM's last run of the program had another directory)
   defp on_path(main, d) do
@@ -327,17 +340,51 @@ defmodule RuBEAM.Cache do
     if nil not in beams, do: beams
   end
 
+  # A class with a slim version (RuBEAM.Cold) has that under its own name, for the VM
+  # to find, and the whole one beside it.
+  defp file_name({:slim, m}), do: file_name(m)
   defp file_name(m), do: "#{m}.beam"
+  defp whole_name(m), do: "#{m}.whole"
+
+  @doc "The whole of a class whose slim version is loaded"
+  def whole(main, mod) do
+    with d when d != nil <- :persistent_term.get({:rubeam_code_dir, main}, nil),
+         {:ok, bin} <- File.read(Path.join(d, whole_name(mod))),
+         do: {:ok, :zlib.gunzip(bin)}
+  end
+
+  @doc """
+  A slim class had to be loaded whole, for a method it was compiled without: the
+  program's next runs load it whole, and its next compile knows of the method.
+  """
+  def missed(main, mod, method) do
+    d = :persistent_term.get({:rubeam_code_dir, main})
+    tmp = Path.join(d, "tmp-#{System.pid()}-#{System.unique_integer([:positive])}")
+    with :ok <- File.ln(Path.join(d, whole_name(mod)), tmp), do: File.rename(tmp, Path.join(d, file_name(mod)))
+    _ = File.write(misses_path(main), "#{RuBEAM.Cold.class(mod)} #{method}\n", [:append])
+    :ok
+  end
+
+  @doc "What missed/3 wrote"
+  def misses(main) do
+    case File.read(misses_path(main)) do
+      {:ok, text} -> text
+      _ -> ""
+    end
+  end
+
+  defp misses_path(main), do: Path.join(dir(), "#{main |> Atom.to_string() |> String.split(".") |> List.last()}.used")
 
   # Writes modules to a directory; [{module, its file}]. The VM looks for one in
   # `<name>.beam`: a name that can't be a file's, or is another's but for its
   # case (the same file on a Mac), gets a file of another name.
   defp write_beams(d, beams) do
     there = for f <- File.ls!(d), into: MapSet.new(), do: String.downcase(f)
+    slim = for {{:slim, m}, _} <- beams, into: MapSet.new(), do: m
 
     {named, _} =
       Enum.map_reduce(beams, there, fn {m, b}, there ->
-        name = file_name(m)
+        name = if m in slim, do: whole_name(m), else: file_name(m)
         low = String.downcase(name)
         ok? = byte_size(name) <= 255 and not String.contains?(name, ["/", "\0"]) and low not in there
         file = if ok?, do: name, else: "other-" <> (:crypto.hash(:sha256, name) |> Base.encode16(case: :lower) |> binary_part(0, 32))
@@ -449,6 +496,7 @@ defmodule RuBEAM.Cache do
   @low_memory {8, 4}
 
   def load_beams(beams) do
+    beams = Enum.reject(beams, &match?({{:slim, _}, _}, &1))
     {batch, loaders} = if System.get_env("RUBEAM_LOW_MEMORY") in [nil, "", "0"], do: {@batch, System.schedulers_online()}, else: @low_memory
     beams |> Enum.chunk_every(batch) |> Enum.each(&load_batch(&1, loaders))
   end
@@ -632,6 +680,9 @@ defmodule RuBEAM.Cache do
     new = path(key)
     old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
     Enum.each(old ++ Enum.drop(entries("") -- [new | old], keep() - 1), &File.rm/1)
+
+    # (what a program's slim classes missed goes with its last index)
+    for f <- ls(dir()), String.ends_with?(f, ".used"), "C" <> p = Path.rootname(f), entries(p) == [], do: File.rm(Path.join(dir(), f))
 
     # the directories of no index, and the ones this program's index had before
     # (one another process is writing is marked by it)

@@ -1148,8 +1148,8 @@ defmodule RuBEAM.Interpreter do
       fun = String.to_atom("rb_" <> name)
 
       cond do
-        function_exported?(mod, plain, 4) -> {:compiled, mod, plain, false}
-        function_exported?(mod, fun, 4) -> {:compiled, mod, fun, false}
+        RuBEAM.Runtime.exported?(mod, plain) -> {:compiled, mod, plain, false}
+        RuBEAM.Runtime.exported?(mod, fun) -> {:compiled, mod, fun, false}
         true -> nil
       end
     end

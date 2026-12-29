@@ -239,6 +239,34 @@ app's server from the cache, three alternating rounds, load average 7-8 (32 clie
 - File names on a Mac don't tell case apart (`JSON`, `Json`): the second one's module gets a file of another name, and
   is loaded at the start.
 
+**Slim classes.** Four fifths of a Rails app's compiled methods never run, and a loaded one takes memory for its code, its
+literals and its place in the VM's tables. So each class is compiled twice (`RuBEAM.Cold`): whole, and slim, with only the
+methods that programs are known to use. The slim one is loaded. The first call to a method it leaves out loads the whole
+class in its place, for good, so a wrong guess costs one load and no call is slower after it. The miss is also written to
+the cache, so that the next start loads that class whole, and the next compile keeps the method.
+
+- The list (`lib/rubeam/cold/used.txt`) has the methods of Rails, the gems and the shims that ran in the Rails scripts and the
+  bench app. `zsh bench/used.sh` records it again; run it after moving to another Rails commit. Nothing breaks when it's old:
+  a class that isn't in it stays whole, and a new method of one that is loads the class when it's called.
+- A class of the program's own is never slim, nor is a method that the program adds to one of Rails. A model leaves out
+  what it inherits when the class it's inherited from does.
+- `$handle_undefined_function` is what the VM calls for a function that a module hasn't got, so a call to a method that is
+  there costs nothing extra. Ask `Runtime.exported?` whether a class has a method: it knows those left out.
+- `RUBEAM_USED=<file>` takes another list (an empty file: no slim classes). Quick compiles and programs that aren't cached
+  have none.
+
+The bench app from the cache, four alternated rounds, load average 10-13, M1 Max (the first round of the slim build left
+out: it was a first server after a compile):
+
+| | whole | slim |
+|---|---:|---:|
+| memory when ready, MB | 215-224 | 191-201 |
+| memory with 32 clients on `/posts`, median, MB | 260-263 | 235-243 |
+| `/posts`, requests/s | 25,059-26,060 | 25,660-25,908 |
+| `/compute` with 256 clients, requests/s | 6,153-6,212 | 6,118-6,183 |
+
+With a list made without it, the bench app met four methods that weren't there, in four small classes.
+
 **What a boot compiles** is kept in the entry as well: methods from source text (`class_eval`), and the module a route
 set compiles to. It's added when the program ends, or when its server starts listening, and what the server's first
 requests compile once nothing new has been for two seconds (Rails defines a model's attribute methods when it's first

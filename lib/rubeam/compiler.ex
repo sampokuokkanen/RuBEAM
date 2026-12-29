@@ -283,7 +283,7 @@ defmodule RuBEAM.Compiler do
     # (an error handler isn't loaded by being called)
     Code.ensure_loaded!(RuBEAM.Compiler.NoMacros)
     answers = :ets.new(:rubeam_answers, [:public, read_concurrency: true, write_concurrency: true])
-    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
+    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, used: if(last && !quick?(), do: RuBEAM.Cold.used(ctx.main, own_classes(stmts))), top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
@@ -356,6 +356,22 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # The names of a class's methods that the program's own files define, also in a class of
+  # Rails: a helper, a method added to String
+  defp own_methods({:defmodule, _, [mod | _]}, ctx) do
+    with {_, c} <- Enum.find(ctx.classes, fn {_, c} -> c.mod == mod end) do
+      # (a shim's line has no file, nor has the main program's)
+      shim? = MapSet.member?(Process.get(:rubeam_shim_classes, MapSet.new()), c.name)
+
+      for {n, %{"line" => l}} <- Enum.concat(c.methods, Enum.map(c.smethods, fn {n, d} -> {"." <> n, d} end)), is_integer(l), not RuBEAM.Loader.library_line?(l),
+          not (shim? and match?({nil, _}, RuBEAM.Loader.decode_line(l))),
+          into: MapSet.new(),
+          do: n
+    else
+      _ -> MapSet.new()
+    end
+  end
+
   # The classes only the program's own files define: neither a gem's or Ruby's nor a shim's
   defp own_classes(stmts) do
     shims = Process.get(:rubeam_shim_classes, MapSet.new())
@@ -399,10 +415,15 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  defp compile_unit(m, file, %{last: last}) do
-    unit = RuBEAM.Cache.unit(m, file, @compiler_options)
+  defp compile_unit(m, file, %{last: last, used: used} = p) do
+    slim = RuBEAM.Cold.slim(m, used, own_methods(m, p.ctx))
+    unit = RuBEAM.Cache.unit(if(slim, do: [m, slim], else: m), file, @compiler_options)
+
     # (generating the code cut strings up again)
-    {unit, RuBEAM.Cache.unit_beams(last, unit) || compile_one(RuBEAM.Parser.own_strings(m), file)}
+    {unit,
+     RuBEAM.Cache.unit_beams(last, unit) ||
+       compile_one(RuBEAM.Parser.own_strings(m), file) ++
+         if(slim, do: for({mod, beam} <- compile_one(RuBEAM.Parser.own_strings(slim), file), do: {{:slim, mod}, beam}), else: [])}
   end
 
   @doc false

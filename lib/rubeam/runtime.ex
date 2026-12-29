@@ -387,7 +387,9 @@ defmodule RuBEAM.Runtime do
   """
   def exported?(m, fun) do
     :erlang.function_exported(m, fun, 4) or
-      (not :erlang.module_loaded(m) and Code.ensure_loaded?(m) and :erlang.function_exported(m, fun, 4))
+      (not :erlang.module_loaded(m) and Code.ensure_loaded?(m) and :erlang.function_exported(m, fun, 4)) or
+      # (a slim class: RuBEAM.Cold)
+      (:erlang.function_exported(m, :__left_out__, 1) and m.__left_out__(fun))
   end
 
   @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
