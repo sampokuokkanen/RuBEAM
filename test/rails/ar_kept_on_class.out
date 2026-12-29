@@ -114,5 +114,14 @@ true
 [true]
 ["slow", false, [true]]
 ["heard", 1]
+[:me, :me]
+["outer", true]
+asker: true
+asked_by: true
+["a", [:a]]
+nested ||=: every thread reads the same one
+nested ||=, by its keys: every thread reads the same one
+true
+state=: every thread reads the same one
 "stored"
 "stored"

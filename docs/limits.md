@@ -30,6 +30,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   returned (`header.get(:x).parameters["a"] = 1`) is lost. With `header[:x]` it raises, unless the class has a `[]=`,
   which then gets the change. Put the first part in a variable (`field = header.get(:x); field.parameters["a"] = 1`):
   the change is in `field`.
+- A block given what a method or a constant gives (`def self.configure = yield(config)`, with `App.configure { |c| c.name = "x" }`)
+  sets it in a copy, and it's lost. Yield the instance variable that keeps it: `@config ||= Config.new; yield(@config)`,
+  in a class method.
+- A method that changes a keyword argument or what's in a splat (`def add(to:) = to << 1`) changes a copy.
 - An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy: what's changed
   in it that way is lost. One whose `initialize` makes a `Mutex` or a `Monitor` is shared instead
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. An
@@ -223,7 +227,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 ## Ruby that doesn't work yet
 
-Most of it gives an error when compiling or running:
+Most of it gives an error when compiling or running (not the flip-flop, `if (x == 2)..(x == 3)`: it's a Range here, so
+always true):
 
 - `case/in` and `value => pattern`.
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant

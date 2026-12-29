@@ -312,6 +312,47 @@ t do
   [x.name, heard.size]
 end
 
+# what a request worked out of a record that it stored before its transaction ended is its
+# own here (in Ruby everybody's)
+def is(what, ruby, rubeam = ruby) = puts("#{what}: #{Thread.new { yield }.value == (RUBY_ENGINE == "rubeam" ? rubeam : ruby)}")
+class Person
+  def asked_by(who) = @asked_by ||= who
+  def asker = @asked_by
+  def tree(k)
+    @tree ||= { all: {} }
+    @tree[:all][k] ||= k.to_s
+  end
+  def leaf = @tree[:all][:c] ||= 1
+  def tree_keys = @tree&.dig(:all)&.keys
+  def lists(k) = (@lists ||= {})[k] ||= k.to_s
+  def list_keys = @lists&.keys
+  def branch = (@state = :new; @children = [])
+  def state=(s)
+    @state = s
+  end
+end
+t { Person.transaction { x = Person.create!(name: "outer"); Person.stored = x; [x.asked_by(:me), x.asker] } }
+t { [Person.stored.name, Person.stored.persisted?] }
+is("asker", :me, nil) { Person.stored.asker }
+is("asked_by", :me, :other) { Person.stored.asked_by(:other) }
+
+# a hash in a hash, an entry that the program adds, and a record with a @state
+x = Person.create!(name: "tree")
+x.tree(:a)
+x.lists(:a)
+x.branch
+Person.stored = x
+t { [Person.stored.tree(:a), Person.stored.tree_keys] }
+refused("nested ||=") { Person.stored.tree(:b) }
+refused("nested ||=, by its keys") { Person.stored.leaf }
+asks, tells = Queue.new, Queue.new
+reader = Thread.new { Person.stored.lists(:b); asks << 1; tells.pop; Person.stored.list_keys }
+asks.pop
+Person.stored.lists(:c)
+tells << 1
+p reader.value.include?(:c)
+refused("state=") { Person.stored.state = :old }
+
 # a class made at run time
 Made = Class.new(ActiveRecord::Base) { self.table_name = "settings" }
 class Holding

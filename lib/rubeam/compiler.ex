@@ -8708,7 +8708,10 @@ defmodule RuBEAM.Compiler do
 
   defp rebind_receiver(recv, name, mut, n, ctx, ret \\ Macro.var(:_, nil))
 
-  # (`@x[k] ||= v`, as `@x[k] || (@x[k] = v)`)
+  # (`@x[k] ||= v`, as `@x[k] || (@x[k] = v)`; not `@x[a][b] ||= v`, which changes a hash in @x's)
+  defp rebind_receiver(%{"type" => "call_node", "name" => "[]"} = recv, name, mut, %{"__memo_in" => true} = n, ctx, ret),
+    do: rebind_receiver(recv, name, mut, Map.delete(n, "__memo_in"), ctx, ret)
+
   defp rebind_receiver(recv, name, mut, %{"__memo_in" => true} = n, ctx, ret),
     do: memo(fn -> rebind_receiver(recv, name, mut, Map.delete(n, "__memo_in"), ctx, ret) end, :memo_in)
 

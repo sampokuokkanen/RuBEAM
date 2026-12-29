@@ -74,23 +74,49 @@ defmodule RuBEAM.Native.SharedMap do
   end
 
   @doc "put unless there is one; the value that's there (another process may have been first)"
-  def put_new({:shared_map, id} = m, k, v) do
+  def put_new(m, k, v), do: m |> put_first(k, v) |> elem(1)
+
+  @doc "put unless there is one: the one that's there, or nil when there was none"
+  def put_if_absent(m, k, v) do
+    case put_first(m, k, v) do
+      {true, _} -> nil
+      {false, there} -> there
+    end
+  end
+
+  # {whether it's this one, the value that's there}
+  defp put_first({:shared_map, id} = m, k, v) do
     case get(m, k) do
       @missing ->
-        if PD.get({__MODULE__, id}) == nil do
-          RuBEAM.Kept.keep(share(v))
-          RuBEAM.Kept.keep(share(k))
-          n = order()
-          {there, v} = RuBEAM.Once.put({__MODULE__, id, k}, {n, v})
-          if there == n, do: :ets.insert(table(), {{id, n}, k})
-          v
-        else
-          put(m, k, v)
+        cond do
+          PD.get({__MODULE__, id}) != nil ->
+            {true, put(m, k, v)}
+
+          # (a record of a process that isn't first stays its own to change: RuBEAM.Kept)
+          RuBEAM.Kept.moves?([k, v]) ->
+            RuBEAM.Native.Lock.with_lock({__MODULE__, id, k}, fn ->
+              case get(m, k) do
+                @missing -> add(id, k, v)
+                there -> {false, there}
+              end
+            end)
+
+          true ->
+            add(id, k, v)
         end
 
-      old ->
-        old
+      there ->
+        {false, there}
     end
+  end
+
+  defp add(id, k, v) do
+    RuBEAM.Kept.keep(share(v))
+    RuBEAM.Kept.keep(share(k))
+    n = order()
+    {there, v} = RuBEAM.Once.put({__MODULE__, id, k}, {n, v})
+    if there == n, do: :ets.insert(table(), {{id, n}, k})
+    {there == n, v}
   end
 
   @doc "remove a key; its value, or nil"

@@ -49,6 +49,9 @@ defmodule RuBEAM.Kept do
     v
   end
 
+  @doc "Whether keep/1 would move something of this process's"
+  def moves?(v), do: Enum.any?(walk(v, %{}), fn {id, st} -> is_integer(id) and st not in [nil, true, false] end)
+
   defp share(id, st), do: :persistent_term.put({:rubeam_holder, id}, Map.put(st, :__kept__, {version(), %{}}))
 
   # `__kept__` in the state: its version, which a process notes with what it worked out from
@@ -104,7 +107,8 @@ defmodule RuBEAM.Kept do
   end
 
   @doc "`@key[k] ||= …`: v is @key with the new entry"
-  def memo_in(id, key, v), do: if(main?(), do: write(id, %{key => v}), else: mine(id, %{key => v}))
+  # (the program's entry is in the hash of a process that had made its own, too: that one goes)
+  def memo_in(id, key, v), do: if(main?(), do: write(id, %{key => v}, [], true, [key]), else: mine(id, %{key => v}))
 
   @doc "Whether writing nil where it's nil says something: the program forgets what others may have worked out"
   def resets?(id, key), do: main?() and kept?(id) and key not in @attributes and key not in @notes and not String.starts_with?(Atom.to_string(key), "@_")
@@ -118,8 +122,8 @@ defmodule RuBEAM.Kept do
 
     cond do
       # (how a transaction ended is said by the one thread that runs it, of records it may
-      # have stored already)
-      main?() or match?(%{"@children": _, "@state": _}, st) ->
+      # have stored already: its TransactionState, which is no record)
+      main?() or (match?(%{"@children": _, "@state": _}, st) and not is_map_key(st, :"@attributes")) ->
         read = gone == [] and not association?(st) and Enum.all?(set, fn {k, v} -> k != :"@association_cache" and read?(k, Map.get(st, k), v) end)
         write(id, Map.new(set), gone, not (read and reset == []), reset)
 
@@ -168,7 +172,7 @@ defmodule RuBEAM.Kept do
   defp main?, do: PD.get(:rubeam_booting) == true
 
   # `changed?`: not only what reading works out. `also`: what was set, though to what it was.
-  defp write(id, set, gone \\ [], changed? \\ false, also \\ []) do
+  defp write(id, set, gone, changed?, also \\ []) do
     SharedMap.share(set)
     old = :persistent_term.get({:rubeam_holder, id})
     new = old |> Map.merge(set) |> Map.drop(gone)
@@ -278,8 +282,8 @@ defmodule RuBEAM.Kept do
       kept?(id) ->
         if not (ended or main?()), do: refuse("anything")
         PD.put(id, seen(id, :persistent_term.get({:rubeam_holder, id})))
-        PD.delete({__MODULE__, :mine, id})
-        PD.put({__MODULE__, id}, :kept)
+        own = with({_, mine} <- PD.delete({__MODULE__, :mine, id}), do: mine)
+        PD.put({__MODULE__, id}, {:kept, own || %{}})
         true
 
       true ->
@@ -301,9 +305,14 @@ defmodule RuBEAM.Kept do
       :wanted ->
         keep(o)
 
-      :kept ->
+      # (what this process had worked out itself, for whoever it works for, stays its own)
+      {:kept, own} ->
         st = PD.delete(id)
-        write(id, Map.delete(st, :__kept__), Map.keys(:persistent_term.get({:rubeam_holder, id})) -- Map.keys(st), true)
+        shared = :persistent_term.get({:rubeam_holder, id})
+        own = Map.filter(own, fn {k, v} -> match?(%{^k => ^v}, st) end)
+        st = st |> Map.drop(Map.keys(own)) |> Map.merge(Map.take(shared, Map.keys(own)))
+        write(id, Map.delete(st, :__kept__), Map.keys(shared) -- Map.keys(st), true)
+        mine(id, own)
     end
 
     nil
@@ -372,7 +381,9 @@ defmodule RuBEAM.Kept do
     # (nobody's twice: one that a request took out of the class and put in another is somebody's)
     first = nobodys()
     if first != [], do: Process.sleep(@wait)
-    free(first)
+    freed = free(first)
+    if freed != %{}, do: Process.sleep(5_000)
+    give_back(freed)
     :erlang.garbage_collect()
     wait()
   end
@@ -381,24 +392,37 @@ defmodule RuBEAM.Kept do
     receive do: (:replaced -> drain()), after: (0 -> :ok)
   end
 
-  @doc "Free those of ids that nothing kept refers to"
+  @doc "Free those of ids that nothing kept refers to: gives id => state of what was freed"
   def free(ids) do
     now = MapSet.new(nobodys())
 
     # (each makes the VM look through every process, and who wants to keep something waits)
-    for id <- ids, MapSet.member?(now, id) do
+    for id <- ids, MapSet.member?(now, id), st = :persistent_term.get({:rubeam_holder, id}, nil), st != nil, into: %{} do
       :persistent_term.erase({:rubeam_holder, id})
       Process.sleep(2)
+      {id, st}
     end
+  end
 
+  @doc "Of what free/1 gave, what a thread that still had it put in a class again meanwhile"
+  def give_back(freed) when freed == %{}, do: nil
+
+  def give_back(freed) do
+    all = :persistent_term.get()
+    nobodys = all |> unreached(Map.merge(states(all), freed)) |> MapSet.new()
+    for {id, st} <- freed, not MapSet.member?(nobodys, id), do: :persistent_term.put({:rubeam_holder, id}, st)
     nil
   end
 
   @doc "The kept objects that no class, constant or shared object refers to, itself or through others"
   def nobodys do
     all = :persistent_term.get()
-    states = for {{:rubeam_holder, id}, %{__kept__: _} = st} <- all, into: %{}, do: {id, st}
+    unreached(all, states(all))
+  end
 
+  defp states(all), do: for({{:rubeam_holder, id}, %{__kept__: _} = st} <- all, into: %{}, do: {id, st})
+
+  defp unreached(all, states) do
     if states == %{} do
       []
     else
