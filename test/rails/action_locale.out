@@ -1,0 +1,28 @@
+/around?locale=fi: <html lang="fi!">suomeksi (osa fi) </html> 
+  then en
+/around?: <html lang="en">english (part en) (osa fi) (part en) </html> 
+  then en
+/show?: <html lang="en">english (part en) (osa fi) (part en) </html> 
+  then en
+/around?: <html lang="en">english (part en) (osa fi) (part en) </html> 
+  then en
+/before?: <html lang="fi!">suomeksi (osa fi) </html> 
+  then fi
+/inside?: <html lang="fi!">suomeksi (osa fi) </html> 
+  then en
+/after?: [:fi, :en, :en]
+  then en
+/context?: [:fi, :fi] (osa fi)
+  then fi
+/another?: [:fi, :en]
+  then fi
+/raises?: I18n::InvalidLocale en en
+  then en
+/nested?: <html lang="fi!">suomeksi (osa fi) </html> en
+  then en
+/config?: <html lang="fi!">suomeksi (osa fi) </html> 
+  then fi
+/show?: <html lang="fi!">suomeksi (osa fi) </html> 
+  then fi
+/show?: <html lang="en">english (part en) (osa fi) (part en) </html> 
+  then en

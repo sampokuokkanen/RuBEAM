@@ -1406,7 +1406,8 @@ other response goes Rails' way (`test/rails/response_sending.rb`). The lock Rail
 gets its variables in one write (0.65 µs each before), and its form builder is asked for by the first form.
 
 What's left of the controller against CRuby 4.1, on the build before these: finding the route and the controller (8.8 µs against 1.3), the
-filtered parameters (4.6, 0.3), and the I18n configuration each action swaps for a proxy and back (about 4, 1).
+filtered parameters (4.6, 0.3). The I18n configuration is no longer swapped for a proxy around each action
+(an action that sets a bare body 32-34 → 30 µs, load average 8-11; not measurable in a whole page): see Locales in [rails.md](rails.md).
 
 ## Next
 
