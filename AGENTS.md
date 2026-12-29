@@ -44,7 +44,7 @@ a job; on a pull request with the classes that are as they were taken from main'
   (`zsh test/rails/run.sh ar_basics ar_dirty`).
 - **Before opening a PR:** the review in `.claude/skills/rubeam-review/SKILL.md` (`/rubeam-review`), with what it finds
   fixed or answered.
-- **Before merging a PR:** CI green on everything.
+- **Before merging a PR:** CI green on everything (one marked `[no ci]` has none to wait for).
 - **Before a commit straight to `main`, or for a risky compiler change:** both suites in full, locally.
 
 Rails scripts need `-I` flags for each Rails library;

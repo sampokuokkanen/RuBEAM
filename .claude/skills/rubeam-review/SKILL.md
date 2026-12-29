@@ -57,8 +57,9 @@ run, the steps that lead to it). Mark what you didn't reproduce as unconfirmed. 
 ## 3. Deal with what it finds
 
 1. Reproduce each finding yourself. It can be wrong, or be the same on `origin/main`.
-2. Fix those this branch causes, each with a test recorded from CRuby. A bug that `main` has too goes to the user as a
-   finding of its own, unless the fix is small and in the code this branch changes.
+2. Fix those this branch causes, each with a test recorded from CRuby, or, where RuBEAM raises and CRuby doesn't, one
+   that checks the error (`test/rubeam_test.exs`). A bug that `main` has too goes to the user as a finding of its own,
+   unless the fix is small and in the code this branch changes.
 3. What stays different by design goes in `docs/limits.md`.
 4. Run the tests that AGENTS.md asks for before a commit. One review is enough, unless a fix rewrote a part of the change.
 
