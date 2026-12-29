@@ -20,13 +20,25 @@ module ActionDispatch
   class Request
     alias_method :__rails_POST, :POST
 
+    # (a value: each request that has it has its own)
+    NO_PARAMETERS = ActiveSupport::HashWithIndifferentAccess.new # :nodoc:
+
     def POST
-      if !has_header?("action_dispatch.request.request_parameters") && !has_header?(TRANSFER_ENCODING) &&
-          get_header("CONTENT_LENGTH").to_i == 0 && (m = get_header("REQUEST_METHOD")) && (m == "GET" || m == "HEAD")
-        self.request_parameters = ActiveSupport::HashWithIndifferentAccess.new
+      env = @env
+      kept = env["action_dispatch.request.request_parameters"]
+      return kept if kept
+
+      if __no_body?(env)
+        set_header("action_dispatch.request.request_parameters", NO_PARAMETERS)
       else
         __rails_POST
       end
+    end
+
+    # a GET or HEAD without one
+    def __no_body?(env) # :nodoc:
+      ((m = env["REQUEST_METHOD"]) == "GET" || m == "HEAD") && ((length = env["CONTENT_LENGTH"]).nil? || length.to_i == 0) &&
+        !env.key?(TRANSFER_ENCODING)
     end
     alias :request_parameters :POST
   end
@@ -47,14 +59,19 @@ end
 # RuBEAM: with no query string there are no query parameters, and Rails looks up
 # the action's param_encoding and builds them all the same. With neither those nor
 # request parameters, `parameters` is the path's: one Hash is built for it, not a
-# copy, a merge and another merge. 8 us less for a request that has none.
+# copy, a merge and another merge (8 us less for a request that has none), and `env` is
+# written once (2 more).
 module ActionDispatch
   class Request
     alias_method :__rails_GET, :GET
 
     def GET
-      if !has_header?("action_dispatch.request.query_parameters") && ((qs = get_header("QUERY_STRING")).nil? || qs.empty?)
-        set_header("action_dispatch.request.query_parameters", ActiveSupport::HashWithIndifferentAccess.new)
+      env = @env
+      kept = env["action_dispatch.request.query_parameters"]
+      return kept if kept
+
+      if (qs = env["QUERY_STRING"]).nil? || qs.empty?
+        set_header("action_dispatch.request.query_parameters", NO_PARAMETERS)
       else
         __rails_GET
       end
@@ -64,11 +81,25 @@ module ActionDispatch
     alias_method :__rails_parameters, :parameters
 
     def parameters
-      params = get_header("action_dispatch.request.parameters")
+      env = @env
+      params = env["action_dispatch.request.parameters"]
       return params if params
-      return __rails_parameters unless request_parameters.empty? && query_parameters.empty?
 
-      set_header("action_dispatch.request.parameters", ActiveSupport::HashWithIndifferentAccess.new(path_parameters))
+      if instance_of?(Request) && __no_body?(env) && ((qs = env["QUERY_STRING"]).nil? || qs.empty?) &&
+          !env.key?("action_dispatch.request.request_parameters") && !env.key?("action_dispatch.request.query_parameters")
+        env["action_dispatch.request.request_parameters"] = NO_PARAMETERS
+        env["action_dispatch.request.query_parameters"] = NO_PARAMETERS
+        path = env["action_dispatch.request.path_parameters"] || {}
+      else
+        return __rails_parameters unless request_parameters.empty? && query_parameters.empty?
+        path = path_parameters
+        env = @env
+      end
+      params = __native__(:Params, :indifferent, NO_PARAMETERS, path)
+      params = ActiveSupport::HashWithIndifferentAccess.new(path) if params == :__missing__
+      env["action_dispatch.request.parameters"] = params
+      @env = env
+      params
     end
     alias :params :parameters
   end
@@ -78,7 +109,7 @@ end
 # of the last ones out of `env`, finds the controller's class by its name, asks it
 # for the action's encodings and puts both in `env`: four writes of the request, 4 us
 # in all. The class a name gives is kept (none is ever reloaded), and `env` is
-# written once. For a controller seen before, valid strings, and an action without
+# written once, in one pass. For a controller seen before, valid strings, and an action without
 # encodings of its own: anything else goes Rails' way.
 module ActionDispatch
   class Request
@@ -94,11 +125,14 @@ module ActionDispatch
       found = __native__(:Memo, :get, :controller_class, key)
       if found != :__missing__ && __native__(:View, :all_valid, parameters) && !found.action_encoding_template(parameters[:action])
         env = @env
-        env.delete("action_dispatch.request.parameters")
-        env["action_dispatch.request.path_parameters"] = parameters
-        env["action_dispatch.request.controller_class"] = found
-        env["action_dispatch.route"] = route if route
-        @env = env
+        unless new_env = __native__(:Params, :matched, env, parameters, found, route)
+          env.delete("action_dispatch.request.parameters")
+          env["action_dispatch.request.path_parameters"] = parameters
+          env["action_dispatch.request.controller_class"] = found
+          env["action_dispatch.route"] = route if route
+          new_env = env
+        end
+        @env = new_env
       else
         self.__rails_path_parameters = parameters
         found = @env["action_dispatch.request.controller_class"]

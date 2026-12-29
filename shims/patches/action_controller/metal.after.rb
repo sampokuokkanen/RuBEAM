@@ -38,3 +38,19 @@ module ActionController
     end
   end
 end
+
+# RuBEAM: a controller with middleware of its own is rare, and its stack was asked
+# through Enumerable#any?, with a block, for each request (1 us).
+module ActionController
+  class Metal
+    class << self
+      alias_method :__rails_dispatch, :dispatch
+
+      def dispatch(name, req, res) # :nodoc:
+        return __rails_dispatch(name, req, res) unless middleware_stack.middlewares.empty?
+
+        new.dispatch(name, req, res)
+      end
+    end
+  end
+end

@@ -1,0 +1,22 @@
+
+# RuBEAM: an application has one list of filters, which every request looks up its
+# ParameterFilter by. The first list's is kept beside the table: 0.9 us -> 0.2. (Only the
+# first: each write of class-level state makes the VM look through every process.)
+module ActionDispatch
+  module Http
+    module FilterParameters
+      class << self
+        alias_method :__rails_parameter_filter_for, :parameter_filter_for
+
+        def parameter_filter_for(filters) # :nodoc:
+          kept = @__first_filter
+          return kept[1] if kept && kept[0] == filters
+
+          filter = __rails_parameter_filter_for(filters)
+          @__first_filter = [filters, filter] unless kept
+          filter
+        end
+      end
+    end
+  end
+end
