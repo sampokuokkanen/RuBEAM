@@ -44,7 +44,7 @@ defmodule RuBEAM.Holder do
   def pack(v) do
     case collect(v, %{}) do
       none when none == %{} -> v
-      states -> {:rubeam_holders, v, states}
+      states -> (for {_, nil} <- states, do: elsewhere(nil); {:rubeam_holders, v, states})
     end
   end
 
@@ -134,10 +134,23 @@ defmodule RuBEAM.Holder do
 
   # (state published for every process, Holder.publish: this one has no copy)
   defp shared_miss(id, key) do
-    case :persistent_term.get({:rubeam_holder, id}, %{}) do
+    case :persistent_term.get({:rubeam_holder, id}, nil) do
       %{^key => v} -> v
+      nil -> elsewhere(key)
       _ -> nil
     end
+  end
+
+  # No state here and none published: another process made the object. Its state can't be
+  # read from here, and nil would look like a value.
+  defp elsewhere(key) do
+    what = if key, do: "read #{key} of", else: "use"
+
+    RuBEAM.RubyError.raise!(
+      "NotImplementedError",
+      "can't #{what} an object that another thread made: a job, a record, a connection or a mailer stays in its thread. " <>
+        "Give the thread its id or its attributes, or make the object there"
+    )
   end
 
   def get(%{__holder__: {:shared, _} = id}, key), do: shared_miss(id, key)
@@ -211,11 +224,13 @@ defmodule RuBEAM.Holder do
   defp state_of({:shared, ref}), do: Map.new(:ets.match(@shared, {{ref, :"$1"}, :"$2"}), fn [k, v] -> {k, v} end)
 
   defp state_of(id) do
-    case PD.get(id) do
-      nil -> :persistent_term.get({:rubeam_holder, id}, %{})
-      st -> st
-    end
+    PD.get(id) || :persistent_term.get({:rubeam_holder, id}, nil) || elsewhere(nil)
   end
+
+  @doc "state/1, or nil for an object of another process: for walks over whole values"
+  def known_state(%{__holder__: {:shared, _}} = iv), do: state(iv)
+  def known_state(%{__holder__: id}), do: PD.get(id) || :persistent_term.get({:rubeam_holder, id}, nil)
+  def known_state(ivars), do: ivars
 
   @doc """
   Make an object's state (and that of every holder reachable from it) readable
@@ -225,7 +240,7 @@ defmodule RuBEAM.Holder do
   def publish(v) do
     RuBEAM.Native.SharedMap.share(v)
 
-    for {id, st} <- collect(v, %{}) do
+    for {id, st} when st != nil <- collect(v, %{}) do
       :persistent_term.put({:rubeam_holder, id}, st)
       PD.delete(id)
     end
@@ -322,6 +337,8 @@ defmodule RuBEAM.Holder do
       {ids, _} = held -> forget(held, changes(ids)); erase_base(v)
     end
 
+    # (who still has the object reads that it has nothing, as `active?` after `disconnect!`)
+    PD.put(root, %{})
     nil
   end
 
@@ -411,7 +428,7 @@ defmodule RuBEAM.Holder do
     if is_map_key(seen, id) do
       seen
     else
-      st = state(iv)
+      st = known_state(iv)
       collect(st, Map.put(seen, id, st))
     end
   end

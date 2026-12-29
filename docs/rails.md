@@ -375,8 +375,12 @@ what CRuby writes, so either can enqueue for it. `perform_async`, `perform_in`, 
 
 What's patched (`shims/patches/sidekiq/`): the configuration, its capsules and the middleware chains are shared by all
 threads (`RuBEAM::Shared`). Client middleware gets the job as an object with a Hash's methods, so that the next one sees
-its changes: `job["x"] = 1` works, `job.is_a?(Hash)` is false. With `transactional_push!`, `client_class` is never
+its changes: `job["x"] = 1` works, `job.is_a?(Hash)` is false. It has the methods that read a Hash, and `[]=`, `store`,
+`merge!`, `update`, `delete`, `replace` and `clear` (others, like `job.delete_if`, raise a NoMethodError). It's gone once
+the chain is done: to keep a job, keep `job.to_h`. With `transactional_push!`, `client_class` is never
 stored in Redis.
+
+What enqueueing costs, against CRuby: [performance.md](performance.md#enqueueing-with-sidekiq).
 
 Not supported: `Sidekiq.testing!` (it loads code that changes the client, and raises here), and the `sidekiq` command.
 Untested: the web page.

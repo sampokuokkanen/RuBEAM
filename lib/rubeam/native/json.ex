@@ -123,6 +123,58 @@ defmodule RuBEAM.Native.JSON do
     end
   end
 
+  @doc "JSON.generate's text of a value that is all core values, or :fallback: the others have their #to_json"
+  def generate_plain(v), do: if(plain?(v), do: IO.iodata_to_binary(enc(v)), else: @fallback)
+
+  @doc """
+  The objects in v that have a #to_json of their own, in the order generate_with/2 meets
+  them; :fallback when it holds something else (a key that's an object, a subclass of Hash).
+  """
+  def objects(v), do: catch_other(fn -> v |> objects([]) |> Enum.reverse() end)
+
+  defp catch_other(f) do
+    f.()
+  catch
+    :other -> @fallback
+  end
+
+  defp objects(v, acc) when is_binary(v) or is_number(v) or is_boolean(v) or v == nil, do: acc
+  defp objects({:sym, _}, acc), do: acc
+  defp objects(l, acc) when is_list(l), do: Enum.reduce(l, acc, &objects/2)
+  defp objects({:hash, p}, acc), do: Enum.reduce(p, acc, fn {k, v}, acc -> if(is_binary(k) or match?({:sym, _}, k), do: objects(v, acc), else: throw(:other)) end)
+  defp objects({:mhash, _, _} = h, acc), do: objects(RuBEAM.Values.hn(h), acc)
+  defp objects({:class, _} = c, acc), do: [c | acc]
+  defp objects(%Obj{class: c, ivars: iv} = o, acc) when c != "JSON::Fragment" and not is_map_key(iv, :__value__), do: [o | acc]
+  defp objects(_, _), do: throw(:other)
+
+  @doc "JSON.generate's text of v, `texts` in place of the objects that objects/1 gave"
+  def generate_with(v, texts) do
+    {json, []} = with_texts(v, texts)
+    IO.iodata_to_binary(json)
+  end
+
+  defp with_texts(l, texts) when is_list(l) do
+    {items, texts} = Enum.map_reduce(l, texts, &with_texts/2)
+    {["[", Enum.intersperse(items, ","), "]"], texts}
+  end
+
+  defp with_texts({:hash, p}, texts) do
+    {items, texts} = Enum.map_reduce(p, texts, fn {k, v}, texts -> with({json, texts} <- with_texts(v, texts), do: {[key(k), ":", json], texts}) end)
+    {["{", Enum.intersperse(items, ","), "}"], texts}
+  end
+
+  defp with_texts({:mhash, _, _} = h, texts), do: with_texts(RuBEAM.Values.hn(h), texts)
+  defp with_texts({:class, _}, [text | texts]), do: {text, texts}
+  defp with_texts(%Obj{}, [text | texts]), do: {text, texts}
+  defp with_texts(v, texts), do: {enc(v), texts}
+
+  @doc "Would JSON give v back as it is? (nil, booleans, numbers, and Strings, Arrays and Hashes with String keys; of no subclass)"
+  def round_trips?(v) when is_binary(v) or is_integer(v) or is_float(v) or is_boolean(v) or v == nil, do: true
+  def round_trips?(l) when is_list(l), do: Enum.all?(l, &round_trips?/1)
+  def round_trips?({:hash, p}), do: Enum.all?(p, fn {k, v} -> is_binary(k) and round_trips?(v) end)
+  def round_trips?({:mhash, _, _} = h), do: round_trips?(RuBEAM.Values.hn(h))
+  def round_trips?(_), do: false
+
   defp plain?(v) when is_binary(v) or is_integer(v) or is_float(v) or is_boolean(v) or v == nil, do: true
   defp plain?({:sym, _}), do: true
   defp plain?(l) when is_list(l), do: Enum.all?(l, &plain?/1)
@@ -152,6 +204,7 @@ defmodule RuBEAM.Native.JSON do
   defp enc(i) when is_integer(i), do: Integer.to_string(i)
   defp enc(f) when is_float(f), do: float(f)
   defp enc(a) when a in [:infinity, :neg_infinity], do: RubyError.raise!("JSON::GeneratorError", "Infinity not allowed in JSON")
+  defp enc({:nan}), do: RubyError.raise!("JSON::GeneratorError", "NaN not allowed in JSON")
   defp enc(s) when is_binary(s), do: str(s)
   defp enc({:sym, s}), do: str(s)
   defp enc(l) when is_list(l), do: ["[", Enum.map_intersperse(l, ",", &enc/1), "]"]
@@ -206,6 +259,8 @@ defmodule RuBEAM.Native.JSON do
   defp key(k) when is_float(k), do: str(float(k))
   defp key(nil), do: str("")
   defp key(k) when is_boolean(k), do: str(to_string(k))
+  # (of a class that inherits String)
+  defp key(%Obj{ivars: %{__value__: k}}) when is_binary(k), do: str(k)
   defp key(k), do: str(inspect(k))
 
   # the json gem's default escaping: ", \, control characters; UTF-8 kept as is

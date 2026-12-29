@@ -1,10 +1,10 @@
 ["none", 0.0, 0, 0, nil]
 ["before", 1008.0, 1, 0, :plain]
-["both", 1500.0, 2, 1, :less]
-["twice", 1650.0, 4, 2, :a_bit_less]
+["both", 501000.0, 2, 1, :less]
+["twice", 551100.0, 4, 2, :a_bit_less]
 ["after", 200.0, 1, 0, :plain]
 ["before", 1008.0, 1, 0, :plain]
-["both", 1500.0, 2, 1, :plain]
+["both", 501000.0, 2, 1, :plain]
 ["after", 200.0, 1, 0, :plain]
 5.0
 1

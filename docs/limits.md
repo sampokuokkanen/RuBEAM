@@ -85,6 +85,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A method made private or protected at run time (`private(name)` in a class method, `class_eval`'d text) is so to
   `respond_to?`, `public_send` and `send`, but `object.name` written in the program still reaches it: calls are checked
   for the names that are private when compiling.
+- `Hash.ruby2_keywords_hash?` is always false: a Hash is a value, with no mark that `ruby2_keywords_hash` could leave.
+  (Active Job's arguments keep theirs: [rails.md](rails.md).)
 - A `ruby2_keywords` method that changes `args` (`args.pop`, `args = …`) passes the keywords on as a Hash.
 - `instance_eval` of source text runs with the object as `self`, but doesn't see the caller's local variables, and
   raises when the text defines a method.
@@ -145,8 +147,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `has_and_belongs_to_many` raises. Use `has_many :through` with a join model.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
-- A record made in one thread can't be read in another (`undefined method 'fetch_value_at!' for nil`): its attributes
-  stay in the process that made it. Pass its id.
+- A record, a job or a mailer made in one thread can't be used in another: its state stays in the process that made it,
+  and reading, changing or dumping it raises `NotImplementedError`. Give the thread its id or its attributes. One kept on
+  a class (`@default ||= Setting.first`) is the first thread's or request's only: keep its attributes there instead.
+- A connection held across `disconnect!` doesn't reconnect: a query on it raises. Lease one again.
 - After a `transaction do … end` around a save rolls back, `changed` on the record is still empty (Rails: what the save
   had written), and a new record keeps the `id` it was given. `new_record?` and `persisted?` are right, and the next
   save writes it all.

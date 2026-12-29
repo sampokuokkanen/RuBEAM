@@ -162,7 +162,11 @@ t("nested") { Plain.perform_async([1, [Time.at(0).utc]]) }
 t("nan") { Plain.perform_async(Float::INFINITY) }
 t("no class") { Sidekiq::Client.push("args" => [1]) }
 t("args") { Sidekiq::Client.push("class" => Plain, "args" => 1) }
-t("not a job") { Sidekiq::Client.push("class" => Marks, "args" => []) rescue raise(ArgumentError, "refused") }
+begin
+  Sidekiq::Client.push("class" => TinyRedis, "args" => [])
+rescue ArgumentError => e
+  puts "not a job: #{e.message[/.*TinyRedis/]}" # (its ancestors follow)
+end
 t("bulk args") { Plain.perform_bulk([1, 2]) }
 t("bulk at") { Sidekiq::Client.push_bulk("class" => Plain, "args" => [[1]], "at" => [1, 2]) }
 t("retry_for") { Plain.set(retry_for: "x").perform_async }
@@ -201,6 +205,35 @@ puts queue("mw")
 Sidekiq.default_configuration.client_middleware.remove(Marks)
 Sidekiq.default_configuration.client_middleware.clear
 p Sidekiq.default_configuration.client_middleware.empty?
+
+# what they make of a job is what's checked, sent and run
+class Changes
+  def initialize(args) = @args = args
+  def call(_worker, job, *)
+    job["args"] = @args + job["args"]
+    p job.select { |k, _| k == "args" }.merge("a" => 1), job.reject { |k, _| k != "queue" }.class, job == "x", job == nil, job == job.to_h
+    p job.delete("none") { |k| "no #{k}" }, job.delete("none"), job.key(@args), job.value?(@args), job.compact.size == job.size
+    yield
+  end
+end
+class Swallows
+  def call(*) = (yield; 5)
+end
+def changed(*args) = Sidekiq.configure_client { |c| c.client_middleware { |chain| chain.add Changes, args } }
+changed(:sym)
+t("bulk changed") { Plain.set(queue: "changed").perform_bulk([[1]]) }
+t("inline changed") { Under.perform_inline(1) }
+t("push changed") { Plain.perform_async(1) }
+Sidekiq.default_configuration.client_middleware.clear
+changed("first")
+p Under.perform_inline(2), Plain.set(queue: "changed").perform_bulk([[1]]).size
+p queue("changed").map { |j| j["args"] }
+Sidekiq.default_configuration.client_middleware.add Swallows
+p Under.perform_sync(3)
+Sidekiq.default_configuration.client_middleware.clear
+Sidekiq.default_configuration.server_middleware { |chain| chain.add Changes, ["server"] }
+p Under.perform_inline(4)
+Sidekiq.default_configuration.server_middleware.clear
 
 # another pool, and threads
 pool = Sidekiq::RedisConnection.create(url: url(6))

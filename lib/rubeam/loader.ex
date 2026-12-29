@@ -111,16 +111,34 @@ defmodule RuBEAM.Loader do
 
   # `begin; gem "activejob"; require "active_job"; class X … end; rescue LoadError; end` at the
   # top of a file: whether what it needs is here is known now, and the classes are the
-  # program's, as they're outside a `begin`
+  # program's, as they're outside a `begin`. What ran before a `require` that fails did run.
+  # (Where it can't be told what's rescued, it stays a `begin`, whose classes don't compile)
   defp definitions_if_loaded(%{"type" => "begin_node", "statements" => %{"body" => stmts}, "rescue_clause" => %{"subsequent" => nil, "exceptions" => [_ | _] = errors} = r} = b,
          file, load_path) do
     if b["else_clause"] == nil and b["ensure_clause"] == nil and Enum.any?(stmts, &(&1["type"] in ["class_node", "module_node"])) and
          Enum.all?(errors, &(RuBEAM.Compiler.Namespaces.path_name(&1) in ["LoadError", "Gem::LoadError", "Gem::MissingSpecError"])) do
-      if Enum.any?(stmts, &statement_error(&1, file, load_path)), do: (r["statements"] || %{})["body"] || [], else: stmts
+      {ran, rest} = Enum.split_while(stmts, &(statement_error(&1, file, load_path) == nil))
+      names = Enum.map(errors, &RuBEAM.Compiler.Namespaces.path_name/1)
+
+      cond do
+        Enum.any?(ran, &raises?/1) -> nil
+        rest == [] -> stmts
+        required(hd(rest)) == nil or r["reference"] != nil -> nil
+        # (`gem "x"` is what raises a Gem::LoadError; a `require` alone doesn't)
+        "LoadError" in names or Enum.any?(ran, &(&1["type"] == "call_node" and &1["name"] == "gem")) -> ran ++ ((r["statements"] || %{})["body"] || [])
+        true -> nil
+      end
     end
   end
 
   defp definitions_if_loaded(_, _, _), do: nil
+
+  # (as it runs: not in a method's body)
+  defp raises?(%{"type" => "def_node"}), do: false
+  defp raises?(%{"type" => "call_node", "name" => n, "receiver" => nil}) when n in ["raise", "fail"], do: true
+  defp raises?(%{} = n), do: Enum.any?(n, fn {_, v} -> raises?(v) end)
+  defp raises?(l) when is_list(l), do: Enum.any?(l, &raises?/1)
+  defp raises?(_), do: false
 
   # `Dir.glob(File.expand_path("core_ext/*.rb", __dir__)).sort.each { |path| require path }`
   # (also `Dir[...]`): one `require "<file>"` per match, in sorted order
