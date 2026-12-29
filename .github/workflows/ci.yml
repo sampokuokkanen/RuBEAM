@@ -18,7 +18,7 @@ concurrency:
 # is this repository's: move them here and there together.
 env:
   OTP_VERSION: "29.2.1"
-  ELIXIR_COMMIT: f44e5f76f6222bedcbc1dd8c84d1d948f037b04e
+  ELIXIR_COMMIT: a736d85e677aa6d8d968eca6626c74686489debd
   RUBY_VERSION: "4.1.0"
   RAILS_COMMIT: fa4220e52bb9183b3f8936da3090d90d5cf5b8c5
   SPEC_COMMIT: d276d062506272ebdc92080c200b5f18d6958c79
