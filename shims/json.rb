@@ -31,7 +31,15 @@ module JSON
     source.to_s.empty? ? nil : parse(source, **(options || {}), **opts)
   end
 
-  def self.generate(obj, *_opts) = __native__(:JSON, :generate, __tree(obj), {})
+  def self.generate(obj, *_opts)
+    json = __native__(:JSON, :generate_plain, obj)
+    return json unless json == :fallback
+
+    objects = __native__(:JSON, :objects, obj)
+    return __native__(:JSON, :generate, __tree(obj), {}) if objects == :fallback
+
+    __native__(:JSON, :generate_with, obj, objects.map { |o| o.to_json(State.new) })
+  end
   def self.fast_generate(obj, *_opts) = generate(obj)
   def self.dump(obj, *_rest) = generate(obj)
   def self.pretty_generate(obj, *_opts) = __native__(:JSON, :generate, __tree(obj), { "pretty" => true })

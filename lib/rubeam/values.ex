@@ -630,7 +630,19 @@ defmodule RuBEAM.Values do
   The integer a string is, by Integer()'s rules (`0x1f`, `0b11`, `017`, `1_000`),
   or :error. A base of nil goes by the prefix.
   """
-  def parse_integer(s, base \\ nil) do
+  def parse_integer(s, base \\ nil)
+
+  # (plain decimal digits, as nearly all are: 0.05 µs, not 2)
+  def parse_integer(<<c, r::binary>> = s, base) when c in ?1..?9 and base in [nil, 10] and byte_size(s) <= 18, do: decimal(r, c - ?0) || spelled_integer(s, base)
+  def parse_integer(<<?-, c, r::binary>> = s, base) when c in ?1..?9 and base in [nil, 10] and byte_size(s) <= 18, do: decimal(r, ?0 - c) || spelled_integer(s, base)
+  def parse_integer("0", base) when base in [nil, 10], do: {:ok, 0}
+  def parse_integer(s, base), do: spelled_integer(s, base)
+
+  defp decimal(<<c, r::binary>>, n) when c in ?0..?9, do: decimal(r, if(n < 0, do: n * 10 - (c - ?0), else: n * 10 + (c - ?0)))
+  defp decimal("", n), do: {:ok, n}
+  defp decimal(_, _), do: nil
+
+  defp spelled_integer(s, base) do
     case Regex.run(~r/\A\s*([-+]?)(0[xX]|0[bB]|0[oO]|0[dD]|0(?=_?\d))?(\w+)\s*\z/, s) do
       [_, sign, prefix, digits] ->
         named = case String.downcase(prefix) do "" -> nil; "0x" -> 16; "0b" -> 2; "0d" -> 10; _ -> 8 end

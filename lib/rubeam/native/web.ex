@@ -9,6 +9,13 @@ defmodule RuBEAM.Native.Web do
   def random_bytes(n) when is_integer(n) and n >= 0, do: :crypto.strong_rand_bytes(n)
   def hex_encode(bin) when is_binary(bin), do: Base.encode16(bin, case: :lower)
   def base64(bin) when is_binary(bin), do: Base.encode64(bin)
+
+  @doc "A random UUID (version 4)"
+  def uuid do
+    <<a::48, _::4, b::12, _::2, c::62>> = :crypto.strong_rand_bytes(16)
+    <<p::binary-8, q::binary-4, r::binary-4, s::binary-4, t::binary-12>> = Base.encode16(<<a::48, 4::4, b::12, 2::2, c::62>>, case: :lower)
+    <<p::binary, ?-, q::binary, ?-, r::binary, ?-, s::binary, ?-, t::binary>>
+  end
   def bytes_to_int(bin) when is_binary(bin), do: :binary.decode_unsigned(bin)
 
   def encode_www_form_component(s) when is_binary(s) do

@@ -14,12 +14,7 @@ module SecureRandom
     padding ? s : s.delete("=")
   end
 
-  def self.uuid
-    h = hex(16)
-    v = (h[12, 4].to_i(16) & 0x0fff | 0x4000).to_s(16).rjust(4, "0")
-    r = (h[16, 4].to_i(16) & 0x3fff | 0x8000).to_s(16).rjust(4, "0")
-    "#{h[0, 8]}-#{h[8, 4]}-#{v}-#{r}-#{h[20, 12]}"
-  end
+  def self.uuid = __native__(:Web, :uuid)
 
   def self.uuid_v4 = uuid
 

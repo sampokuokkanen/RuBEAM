@@ -12,6 +12,14 @@ module I18n
   module Backend
     class Simple
       include RuBEAM::Holder
+
+      # (published empty as well: a thread that asks before anything is loaded reads that
+      # nothing is, and loads it. An object only one process knows raises in the others)
+      def self.new(...)
+        backend = super
+        __native__(:Holder, :publish, backend)
+        backend
+      end
     end
   end
 end
@@ -33,15 +41,19 @@ module I18n
           current = Utils.deep_merge!(current, data)
           table[locale] = current
           @translations = table
-          # (translations are global: once published, stored ones are published
-          # too. Each publish makes the VM scan every process; apps store theirs
-          # at boot)
-          __native__(:Holder, :publish, self) if @initialized
+          # (translations are global, so what's stored is published. Each publish makes
+          # the VM scan every process: the files' are published once, when all are read)
+          __native__(:Holder, :publish, self) unless @loading
           current
         end
 
         def init_translations
-          load_translations
+          @loading = true
+          begin
+            load_translations
+          ensure
+            @loading = false
+          end
           @initialized = true
           __native__(:Holder, :publish, self)
         end

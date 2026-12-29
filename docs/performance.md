@@ -464,6 +464,36 @@ reflection works out about its class and keys.
   that's how to find such work. Shared so far: the settings each request's env starts with, `Importmap::Map` and the
   message verifiers. A page Campfire has in its cache takes 5.4 ms through HTTP (CRuby on Puma 0.9; load average 7-14).
 
+## Enqueueing with Sidekiq
+
+Jobs a second into a Redis on the same machine, one process (`bench/rails/enqueue.rb`), best of three rounds taken in
+turns, M1 Pro, load average 3.9-5.6:
+
+| | threads | before | RuBEAM | CRuby 4.1, YJIT |
+|---|---:|---:|---:|---:|
+| `perform_async` | 1 | 5,194 | 5,833 | 8,276 |
+| | 4 | 13,936 | 16,528 | 19,941 |
+| | 8 | 24,319 | 28,009 | 20,353 |
+| `perform_later` (Active Job) | 1 | 2,568 | 3,836 | 7,129 |
+| | 4 | 8,481 | 10,979 | 15,713 |
+| | 8 | 14,459 | 19,367 | 15,482 |
+| `perform_bulk` of 1,000 | 1 | 49,837 | 99,335 | 311,975 |
+
+CRuby runs one thread at a time, so it needs more processes to go further. Of the 166 µs of a `perform_async`, about 111
+are the round trip to Redis, which plain Erlang takes too (CRuby's: 100). What made the difference:
+
+- **`JSON.generate`** writes core values in one native pass, and asks only the objects among them for their `to_json`
+  (4.0 → 2.1 µs for a job). Sidekiq's check that a job's arguments survive JSON is one native walk (8.3 → 0.6 µs).
+- **A Redis command** is written in one go (`shims/patches/redis_client/`), and the client waits for its answer once, where
+  it read, found nothing, and waited: 161 → 145 µs for the two commands of a job.
+- **`caller_locations`** keeps the lines of the methods it was asked about: Rails' event reporter asks where each event
+  came from, and unpacking a class's lines took 19 µs of that.
+- **Active Job's events** cost nothing when nobody listens (`EMITS`, as for Action Controller's).
+- **`SecureRandom.uuid`** 3.9 → 0.6 µs, **`Time#iso8601`** 6.2 → 0.8, `Integer("12")` without a regular expression.
+
+Erlang's newer socket backend (`inet_backend: :socket`) gained nothing on a job's two commands, nor did busy-waiting
+(`+sbwt`).
+
 ## Calls and method lookup
 
 The usual costs of a call, with YJIT's in brackets: a compiled method returning its argument 4 ns (32), `s.to_s` 4 (32),

@@ -600,6 +600,10 @@ defmodule RuBEAM.Runtime do
   # didn't have as such when it was compiled (Compiler.late?)
   def late_mcall(env, %Obj{} = r, name, args, kw, blk, pos) do
     case I.user_method(r, name, env.program, true) do
+      {:dynamic, {:fn, mod, fun, true}} ->
+        {v, new, changed} = apply(mod, fun, [r, args, kw, blk])
+        {v, new, outs(pos, given_back(args, mod, fun, changed))}
+
       {:dynamic, e} ->
         {v, new, _} = mutating_dyn(env, r, e, args, kw, blk)
         {v, new, outs(pos, args)}
@@ -613,6 +617,21 @@ defmodule RuBEAM.Runtime do
   end
 
   def late_mcall(env, r, name, args, kw, blk, pos), do: mcall(env, r, name, args, kw, blk, pos)
+
+  # the arguments, with those that a method eval'd from text gives back as it left them
+  defp given_back(args, _, _, []), do: args
+
+  defp given_back(args, mod, fun, changed) do
+    n = length(args)
+    at = if function_exported?(mod, :__rb_inout, 0), do: Map.get(mod.__rb_inout(), fun, []), else: []
+
+    at
+    |> Enum.zip(changed)
+    |> Enum.reduce(args, fn {i, v}, args ->
+      i = if i < 0, do: n + i, else: i
+      if i in 0..(n - 1)//1, do: List.replace_at(args, i, v), else: args
+    end)
+  end
 
   defp class_mcall(env, {:class, c} = r, ma, name, args, kw, blk, pos) do
     # (what the lookup finds, cached as the function to call: RuBEAM.MethodCache)
