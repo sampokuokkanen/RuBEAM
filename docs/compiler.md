@@ -184,7 +184,7 @@ compiled class depends on: RuBEAM's structs, the compiler's options, Elixir and 
 (`class_eval` of text) are reused the same way.
 
 **`RUBEAM_QUICK_COMPILE=1`** leaves out the passes of the Erlang compiler that only make code faster, for tests, which
-ask what a program does. It's an entry of its own in the cache. `test/rails/run.sh` sets it, but not in CI.
+ask what a program does. It's an entry of its own in the cache. `test/rails/run.sh` sets it, but for CI's `shipped` jobs.
 `test/rails/ar_basics.rb` (1,424 modules) from scratch, load average 3-6 on an M1 Pro: 54.5-54.6 s as programs ship,
 35.4-36.0 s so.
 

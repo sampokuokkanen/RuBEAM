@@ -69,8 +69,7 @@ jobs:
   rails:
     name: Rails scripts (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    # (compiled from nothing, as main always is, a job has taken 56)
-    timeout-minutes: 90
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -99,14 +98,11 @@ jobs:
         env:
           RAILS: ${{ github.workspace }}/vendor/rails
           SHARD: ${{ matrix.shard }}
-          # (a compile uses every core only part of the time: two at once take 22% less time
-          # with main's classes, 0-8% less from nothing, and leave 7.7 of the 16 GB free)
+          # (a compile uses every core only part of the time)
           JOBS: 2
           # (freed memory kept for reuse, which `rubeam` turns off for servers'
           # sake: a compile takes and frees a lot of it)
           ERL_FLAGS: +MMmcs 10
-          # (with every optimisation, as programs ship)
-          RUBEAM_QUICK_COMPILE: 0
         run: |
           zsh test/rails/run.sh
           zsh test/rails/run.sh
@@ -115,6 +111,48 @@ jobs:
         with:
           path: ~/.cache/rubeam-rails
           key: rubeam-programs-${{ strategy.job-index }}-${{ github.sha }}
+
+  # The scripts above are compiled quickly: Rails' classes once for all of a job's
+  # scripts, without the Erlang compiler's optimisations and without slim classes. These,
+  # some of each part of Rails, are compiled as programs ship. Every script that way
+  # took each of the 8 jobs 27-56 minutes.
+  shipped:
+    name: Rails scripts as shipped (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: records
+            scripts: ar_basics ar_eager_load ar_commit_callbacks active_storage_models
+          - part: apps
+            scripts: railtie_jobs railtie_mailer railtie_startup cable_basics
+          - part: pages
+            scripts: controller_api views_basic sessions_cookies action_text_fragments
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rails/rails
+          ref: ${{ env.RAILS_COMMIT }}
+          path: vendor/rails
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh
+      # (from the cache the second time, which is when slim classes load: RuBEAM.Cold)
+      - name: Each script against CRuby's recorded output, compiled and then from the cache
+        env:
+          RAILS: ${{ github.workspace }}/vendor/rails
+          JOBS: 2
+          ERL_FLAGS: +MMmcs 10
+          RUBEAM_QUICK_COMPILE: 0
+          SCRIPTS: ${{ matrix.scripts }}
+        run: |
+          zsh test/rails/run.sh $SCRIPTS
+          zsh test/rails/run.sh $SCRIPTS
 
   cable:
     name: Action Cable
