@@ -3,6 +3,7 @@
 # active_support/parameter_filter, action_dispatch/http/request and filter_parameters,
 # journey/router/utils, action_controller/metal; RuBEAM.Native.Params).
 require "action_controller"
+require "action_dispatch/http/filter_parameters"
 require "stringio"
 
 PF = ActiveSupport::ParameterFilter
@@ -19,6 +20,8 @@ PARAMS = {
   user: { name: "é", otp: 1, list: [1, "two", { token: 1, deep: [[{ salt: 2, "ok" => nil }]] }] },
   file: Upload.new("a"), empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "to\u212Aen" => 4
 }
+# (one name that isn't ASCII sends the whole hash to Rails' own filter: without them, it's filtered natively)
+ASCII = PARAMS.reject { |k, _| !k.to_s.ascii_only? }
 FILTERS = {
   list: LIST, strings: ["PASSW", "Token"], precompiled: PF.precompile_filters(LIST), one: [:id], none: [],
   regexps: [/^pass/, /token\z/i, :email], mixed: PF.precompile_filters([:passw, /to/, "salt"]),
@@ -27,9 +30,11 @@ FILTERS = {
 }
 FILTERS.each do |name, filters|
   f = PF.new(filters)
-  p name, f.filter(PARAMS), f.filter(HWIA.new(PARAMS))
+  p name, f.filter(PARAMS), f.filter(HWIA.new(PARAMS)), f.filter(ASCII), f.filter(HWIA.new(ASCII))
   p [f.filter_param("password", 1), f.filter_param("id", 2)]
 end
+# (lists that are == and not eql?)
+[[1.0], [1], [1.0]].each { |l| p ActionDispatch::Http::FilterParameters.parameter_filter_for(l).filter({ "pin1" => 1, "pin1.0" => 2 }) }
 p PF.new(LIST, mask: "*").filter({ a: 1, otp: 2 }), PF.new(LIST, mask: nil).filter({ a: 1, otp: 2 }), PF.new([:a], mask: :gone).filter({ a: 1 })
 big = (1..40).to_h { |i| ["k#{i}", i] }.merge("k_token" => 1)
 p PF.new(LIST).filter(big), PF.new(LIST).filter(HWIA.new(big)).class

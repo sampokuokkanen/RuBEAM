@@ -10,7 +10,8 @@ module ActionDispatch
 
         def parameter_filter_for(filters) # :nodoc:
           kept = @__first_filter
-          return kept[1] if kept && kept[0] == filters
+          # (eql?, as the table's keys: [1.0] == [1], and they filter different names)
+          return kept[1] if kept && kept[0].eql?(filters)
 
           filter = __rails_parameter_filter_for(filters)
           @__first_filter = [filters, filter] unless kept
