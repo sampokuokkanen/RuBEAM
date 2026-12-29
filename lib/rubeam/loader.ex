@@ -300,7 +300,7 @@ defmodule RuBEAM.Loader do
 
               if MapSet.member?(seen, key),
                 do: {[], seen},
-                else: expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, key))
+                else: expand_stmts(shim_body(src, name), file, load_path, MapSet.put(seen, key))
 
             path when is_map_key(st, "__optional") and is_binary(path) ->
               if loadable?(path, load_path),
@@ -370,6 +370,25 @@ defmodule RuBEAM.Loader do
   defp file_return(%{"type" => t, "predicate" => p, "statements" => %{"body" => [%{"type" => "return_node"}]}} = n) when t in ["if_node", "unless_node"],
     do: if(n["subsequent"] == nil and n["else_clause"] == nil, do: {t, p})
   defp file_return(_), do: nil
+
+  # a shim's statements. Its lines aren't tagged with a file, so the classes in it are
+  # noted by name: they're no classes of the program's own (Compiler.own_classes)
+  defp shim_body(src, name) do
+    stmts = body(Parser.parse_string!(src, "shim:" <> name))
+    Process.put(:rubeam_shim_classes, class_names(stmts, "", Process.get(:rubeam_shim_classes, MapSet.new())))
+    stmts
+  end
+
+  defp class_names(stmts, in_, acc) do
+    Enum.reduce(stmts, acc, fn
+      %{"type" => t, "constant_path" => p} = n, acc when t in ["class_node", "module_node"] ->
+        name = in_ <> (RuBEAM.Compiler.Namespaces.path_name(p) || "?")
+        class_names((n["body"] || %{})["body"] || [], name <> "::", MapSet.put(acc, name))
+
+      _, acc ->
+        acc
+    end)
+  end
 
   @doc "is this line of a gem or of a load path's file"
   def library_line?(l) do
@@ -577,7 +596,7 @@ defmodule RuBEAM.Loader do
 
     {loaded, seen} =
       case path do
-        {:shim, src} -> expand_stmts(body(Parser.parse_string!(src, "shim:" <> name)), file, load_path, MapSet.put(seen, "shim:" <> name))
+        {:shim, src} -> expand_stmts(shim_body(src, name), file, load_path, MapSet.put(seen, "shim:" <> name))
         path -> expand_stmts([require_node(path)], file, load_path, seen)
       end
 
@@ -1964,7 +1983,7 @@ defmodule RuBEAM.Loader do
           if MapSet.member?(seen, "shim:" <> lib) do
             {acc, seen}
           else
-            shim = body(Parser.parse_string!(RuBEAM.Native.shim(lib), "shim:" <> lib))
+            shim = shim_body(RuBEAM.Native.shim(lib), lib)
             {sts, seen} = expand_stmts(shim, file, load_path, MapSet.put(seen, "shim:" <> lib))
             {acc ++ sts, seen}
           end

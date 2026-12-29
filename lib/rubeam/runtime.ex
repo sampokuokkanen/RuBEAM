@@ -1425,6 +1425,14 @@ defmodule RuBEAM.Runtime do
 
   defp public?(env, recv, name), do: I.visibility(recv, name, env.program) == :public
 
+  @doc "Would hidden_call turn this call away? Asked where the classes with a private `name` aren't all listed (Compiler.unlisted_clauses)"
+  def hidden?(env, me, recv, name) when is_struct(recv, Obj) or (is_tuple(recv) and elem(recv, 0) == :class) do
+    vis = I.visibility(recv, name, env.program)
+    vis != :public and not (vis == :protected and kin?(env, me, recv, name))
+  end
+
+  def hidden?(_env, _me, _recv, _name), do: false
+
   @doc """
   A call from outside of a method that's private or protected in the receiver's
   class (`me`: the caller's self): what method_missing answers, or a NoMethodError

@@ -37,6 +37,9 @@ defmodule RuBEAM.Compiler do
               ext_names: MapSet.new(),
               # names private or protected in some class (hidden_names)
               hidden: %{},
+              # in a library's class, of a quick compile: the program's own classes, which
+              # its code doesn't list (listed/2). nil: code lists every class
+              own: nil,
               module: nil,
               class: nil,
               kind: :main,
@@ -279,7 +282,7 @@ defmodule RuBEAM.Compiler do
     # (an error handler isn't loaded by being called)
     Code.ensure_loaded!(RuBEAM.Compiler.NoMacros)
     answers = :ets.new(:rubeam_answers, [:public, read_concurrency: true, write_concurrency: true])
-    :persistent_term.put(key, %{stmts: stmts, ctx: ctx, env: env, last: last, top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
+    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
@@ -352,6 +355,17 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # The classes only the program's own files define: neither a gem's or Ruby's nor a shim's
+  defp own_classes(stmts) do
+    shims = Process.get(:rubeam_shim_classes, MapSet.new())
+
+    stmts
+    |> Enum.filter(&(&1["type"] == "class_node"))
+    |> Enum.group_by(& &1["name"], &(RuBEAM.Loader.library_line?(&1["line"]) or &1["line"] == nil))
+    |> Enum.flat_map(fn {c, library} -> if Enum.any?(library) or Values.builtin?(c) or MapSet.member?(shims, c), do: [], else: [c] end)
+    |> MapSet.new()
+  end
+
   # The heap, in words, a process starts with while the i-th biggest class is
   # compiled. Elixir compiles each in a process it spawns, and growing from
   # nothing to hundreds of MB, collecting on the way, was a third of the time.
@@ -379,6 +393,9 @@ defmodule RuBEAM.Compiler do
   # every module a module calls, on disk when it isn't compiled yet, one at a
   # time through the code server, to warn about code nobody wrote
   def compile_one(m, file), do: :elixir_compiler.quoted(m, file, fn _, _ -> :ok end)
+
+  defp generate(item, %{own: own} = p) when own != nil and is_binary(item),
+    do: RuBEAM.Fresh.scoped(item, fn -> generate_module(item, if(MapSet.member?(own, item), do: p, else: put_in(p.ctx.own, own))) end)
 
   defp generate(item, p), do: RuBEAM.Fresh.scoped(item, fn -> generate_module(item, p) end)
 
@@ -451,6 +468,28 @@ defmodule RuBEAM.Compiler do
   # A call on self of a method its class has: directly, or by self's class where
   # subclasses have their own. (Through `mod` it costs an export-table lookup and a
   # list of the arguments: 22 ns, and 5 directly.)
+  defp self_static(%{own: own} = ctx, name, aq, kw, bq) when own != nil do
+    owners = method_owners(ctx, name)
+    whose = for c <- subclasses(ctx, ctx.class), o = owners[c], uniq: true, do: o
+
+    cond do
+      Values.builtin?(ctx.class) ->
+        self_dispatch(ctx, name, [self_var(), aq, kw, bq])
+
+      # (whether a class of the program has its own is asked of all of them)
+      match?([_], whose) ->
+        [{kind, o}] = whose
+        owner = ctx.classes[o]
+        if kind == :method, do: target_call(owner.mod, fname(name), owner.methods[name], [self_var(), aq, kw, bq]), else: dyn_call(owner.mod, fname(name), [self_var(), aq, kw, bq])
+
+      true ->
+        {pre, aq, kw, bq} = once(aq, kw, bq)
+        args = [self_var(), aq, kw, bq]
+        rest = quote(do: (_ -> unquote(self_dispatch(ctx, name, args))))
+        block(pre ++ [{:case, [], [self_var(), [do: (static_clauses(ctx, name, subclasses(ctx, ctx.class), args) || []) ++ rest]]}])
+    end
+  end
+
   defp self_static(ctx, name, aq, kw, bq) do
     among = subclasses(ctx, ctx.class)
 
@@ -1007,18 +1046,52 @@ defmodule RuBEAM.Compiler do
     r = Macro.var(:hidden_r, __MODULE__)
 
     objects =
-      case hidden(ctx, name) do
+      case listed(ctx, hidden(ctx, name)) do
         [] -> []
         cs -> ({pat, guard} = class_in(ctx, cs); quote(do: (unquote(pat) = unquote(r) when unquote(guard) -> unquote(turned.(r)))))
       end
 
     classes =
-      case hidden(ctx, {:s, name}) do
+      case listed(ctx, hidden(ctx, {:s, name})) do
         [] -> []
         cs -> quote(do: ({:class, c} = unquote(r) when c in unquote(Enum.sort(cs)) -> unquote(turned.(r))))
       end
 
     objects ++ classes
+  end
+
+  # The clauses for what a library's class doesn't list (listed/2): after the classes
+  # it does, and before the clause for the rest, which takes an object for one whose
+  # class has no such method.
+  defp unlisted_clauses(%{own: nil}, _, _, _, _), do: []
+
+  defp unlisted_clauses(ctx, name, aq, kw, bq) do
+    r = Macro.var(:hidden_r, __MODULE__)
+    turned = quote(do: RT.hidden_call(env(), rb_self, unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+
+    objects =
+      cond do
+        hidden(ctx, name) != [] -> quote(do: (%RuBEAM.Obj{mod: m} = unquote(r) when m != nil -> unquote(turned)))
+        # (RT.call finds it, or the attr_writer)
+        String.ends_with?(name, "=") -> []
+        true -> quote(do: (%RuBEAM.Obj{mod: m} = unquote(r) when m != nil -> unquote(dyn_call(quote(do: m), fname(name), [r, aq, kw, bq]))))
+      end
+
+    objects ++ if(hidden(ctx, {:s, name}) != [], do: quote(do: ({:class, _} = unquote(r) -> unquote(turned))), else: [])
+  end
+
+  # The classes a call lists, to call their method directly. Code of a library lists the
+  # library's only, in a quick compile: with `User` in them, ActiveRecord::Base was another
+  # module in every program, and each test compiled its own. The program's own classes go
+  # the way of one made while running, which is slower.
+  defp listed(%{own: nil}, cs), do: cs
+  defp listed(%{own: own}, cs), do: Enum.reject(cs, &MapSet.member?(own, &1))
+
+  defp guard_hidden(r, call, %{own: own} = ctx, name, aq, kw, bq, wrap) when own != nil do
+    turned = wrap.(quote(do: RT.hidden_call(env(), rb_self, unquote(r), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
+    clauses = hidden_clauses(ctx, name, aq, kw, bq, wrap)
+    rest = quote(do: (_ -> if(RT.hidden?(env(), rb_self, unquote(r), unquote(name)), do: unquote(turned), else: unquote(call))))
+    if hidden(ctx, name) == [] and hidden(ctx, {:s, name}) == [], do: call, else: {:case, [], [r, [do: clauses ++ rest]]}
   end
 
   defp guard_hidden(r, call, ctx, name, aq, kw, bq, wrap) do
@@ -1312,7 +1385,7 @@ defmodule RuBEAM.Compiler do
     owners = method_owners(ctx, name)
 
     targets =
-      for c <- among -- apart, o = owners[c], do: {c, {elem(o, 0), ctx.classes[elem(o, 1)]}}
+      for c <- listed(ctx, among -- apart), o = owners[c], do: {c, {elem(o, 0), ctx.classes[elem(o, 1)]}}
 
     if length(targets) <= @max_static do
       targets
@@ -5281,7 +5354,8 @@ defmodule RuBEAM.Compiler do
          false <- ctx.classes[c][:module?] == true,
          nil <- find_method(ctx, c, "===", :smethods) do
       subs = for {k, _} <- ctx.classes, Enum.any?(chain(ctx, k), &(&1.name == c)), do: k
-      {opat, guard} = class_in(ctx, subs)
+      # (other_is_a? knows any class)
+      {opat, guard} = class_in(ctx, listed(ctx, subs))
       quote(do: match?(unquote(opat) when unquote(guard), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
     else
       _ -> nil
@@ -5965,13 +6039,18 @@ defmodule RuBEAM.Compiler do
 
     if MapSet.member?(ctx.user_names, op) do
       apart = hidden(ctx, op)
+      # (a private operator: every class listed, so none is taken for a public one)
+      ctx = if apart == [], do: ctx, else: %{ctx | own: nil}
+
+      any =
+        quote do
+          %RuBEAM.Obj{mod: m} when m != nil -> RT.unquote(if(op in @core_names, do: :obj_core_call, else: :obj_call))(unquote(a), unquote(fname(op)), unquote(op), [unquote(b)], nil, nil, env())
+        end
 
       clauses =
         hidden_clauses(ctx, op, [b], nil, nil) ++
-        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil], apart) ||
-           quote do
-             %RuBEAM.Obj{mod: m} when m != nil -> RT.unquote(if(op in @core_names, do: :obj_core_call, else: :obj_call))(unquote(a), unquote(fname(op)), unquote(op), [unquote(b)], nil, nil, env())
-           end) ++ quote(do: (_ -> unquote(generic)))
+        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil], apart) || any) ++
+        if(ctx.own, do: any, else: []) ++ quote(do: (_ -> unquote(generic)))
 
       {:case, [], [a, [do: clauses]]}
     else
@@ -8064,7 +8143,10 @@ defmodule RuBEAM.Compiler do
       {pre, aq, kw, bq} = once(aq, kw, bq)
 
       clauses =
-        Enum.flat_map(groups, fn {o, cs} ->
+        groups
+        |> Enum.map(fn {o, cs} -> {o, listed(ctx, cs)} end)
+        |> Enum.reject(&match?({_, []}, &1))
+        |> Enum.flat_map(fn {o, cs} ->
           owner = ctx.classes[o]
           call = target_call(owner.mod, sname(name), owner.smethods[name], [self_var(), aq, kw, bq])
           quote(do: ({:class, c} when c in unquote(Enum.sort(cs)) -> unquote(call)))
@@ -8173,7 +8255,7 @@ defmodule RuBEAM.Compiler do
       if (not mut_ok and Map.has_key?(RuBEAM.Mutation.get(), name)) or
            Enum.any?(@value_classes, &RuBEAM.MethodTables.responds?(&1, name)),
         do: [],
-        else: for({_, c} = t <- smethod_owners(ctx, name), c not in apart, do: t)
+        else: for({_, c} = t <- smethod_owners(ctx, name), c not in apart, ctx.own == nil or not MapSet.member?(ctx.own, c), do: t)
 
     if length(targets) <= @max_class_static do
       targets
@@ -8205,10 +8287,13 @@ defmodule RuBEAM.Compiler do
 
   # `apart`: the classes `turned` (hidden_clauses) turns away
   defp send_q3(r, name, aq, kw, bq, ctx, apart, turned) do
+    # (core_fallback answers these for the classes not listed)
+    ctx = if name in ["class", "nil?"], do: %{ctx | own: nil}, else: ctx
+
     cond do
       MapSet.member?(ctx.user_names, name) ->
         inline =
-          case {aq, kw, bq, attr_classes(ctx, name) -- apart} do
+          case {aq, kw, bq, listed(ctx, attr_classes(ctx, name) -- apart)} do
             {[], nil, nil, [_ | _] = cs} ->
               {pat, guard} = class_in(ctx, cs, ivars: quote(do: iv))
 
@@ -8245,17 +8330,18 @@ defmodule RuBEAM.Compiler do
                 rest = if MapSet.member?(ctx.ext_names, name), do: :static_rest, else: :static_rest_plain
                 quote(do: (_ -> RT.unquote(rest)(env(), unquote(r), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq))))
               end
-            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ turned ++ core_fallback(ctx, name, aq, kw, bq) ++ other]]}])
+            block(pre ++ [{:case, [], [r, [do: inline ++ static ++ turned ++ core_fallback(ctx, name, aq, kw, bq) ++ unlisted_clauses(ctx, name, aq, kw, bq) ++ other]]}])
 
           inline != [] or turned != [] ->
-            {:case, [], [r, [do: inline ++ turned ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
+            rest = if apart != [] or turned != [], do: unlisted_clauses(ctx, name, aq, kw, bq), else: []
+            {:case, [], [r, [do: inline ++ turned ++ rest ++ quote(do: (_ -> unquote(generic.(aq, kw, bq))))]]}
 
           true ->
             generic.(aq, kw, bq)
         end
 
       turned != [] ->
-        {:case, [], [r, [do: turned ++ quote(do: (_ -> unquote(send_q3(r, name, aq, kw, bq, ctx, [], []))))]]}
+        {:case, [], [r, [do: turned ++ unlisted_clauses(ctx, name, aq, kw, bq) ++ quote(do: (_ -> unquote(send_q3(r, name, aq, kw, bq, ctx, [], []))))]]}
 
       name == "class" and aq == [] and kw == nil and bq == nil ->
         other = quote(do: (_ -> RT.unquote(call_fun(ctx, name))(env(), unquote(r), :class, "class", [], nil, nil)))
@@ -8389,7 +8475,7 @@ defmodule RuBEAM.Compiler do
       end
 
     mut =
-      case {aq, kw, bq, accessor_classes(ctx, n["name"]) -- apart} do
+      case {aq, kw, bq, listed(ctx, accessor_classes(ctx, n["name"]) -- apart)} do
         # `o.y = v` where `y=` is an attr_accessor's: the ivar written here,
         # as RT.mutating does once it has looked the method up (~150 ns)
         {[vq], nil, nil, [_ | _] = cs} ->
