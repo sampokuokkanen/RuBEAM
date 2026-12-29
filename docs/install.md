@@ -44,4 +44,4 @@ APP_DB=/tmp/posts.db ./rubeam -I $R/activesupport/lib -I $R/activemodel/lib -I $
   -I $R/actionview/lib -I $R/actionpack/lib serve bench/rails/config.ru
 ```
 
-The first run compiles for a few minutes. Later runs start from the cache (`~/.cache/rubeam`) in seconds.
+The first run compiles the app and what it uses of Rails: a script with only Active Record takes 54 s on an M1 Pro, and this app has more. Later runs start from the cache (`~/.cache/rubeam`) in seconds.
