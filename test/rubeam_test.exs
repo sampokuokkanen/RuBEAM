@@ -337,6 +337,57 @@ defmodule RuBEAMTest do
     Task.await(server)
   end
 
+  test "a request past RUBEAM_REQUEST_MAX_HEAP is killed and answered 500, and the others go on" do
+    on_exit(fn -> System.delete_env("RUBEAM_REQUEST_MAX_HEAP") end)
+
+    handler = fn [{:mhash, %{"PATH_INFO" => path}, _}, _input] ->
+      if path == "/grows", do: Enum.reduce(1..3_000_000, [], &[&1 | &2])
+      [200, [["content-type", "text/plain"]], "ok"]
+    end
+
+    # (46,000: the VM would start a process with 46,422 words for it, over the limit)
+    for max <- ["233", "46000", "1000000"] do
+      System.put_env("RUBEAM_REQUEST_MAX_HEAP", max)
+      {:ok, l} = :gen_tcp.listen(0, [])
+      {:ok, port} = :inet.port(l)
+      :gen_tcp.close(l)
+
+      err =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          server = Task.async(fn -> RuBEAM.Native.Server.serve("127.0.0.1", port, handler, {:hash, [{"quiet", true}, {"max_requests", 3}]}) end)
+
+          for {path, status} <- [{"/a", if(max == "233", do: nil, else: "200")}, {"/grows", "500"}, {"/b", if(max == "233", do: nil, else: "200")}] do
+            {:ok, s} = Enum.find_value(1..50, fn _ -> with {:error, _} <- :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false]), do: (Process.sleep(20); nil) end)
+            :ok = :gen_tcp.send(s, "GET #{path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n")
+            {:ok, resp} = :gen_tcp.recv(s, 0, 5000)
+            # (233 words, the VM's least, may be too few for any request: it's answered all the same)
+            assert resp =~ if(status, do: "HTTP/1.1 #{status} ", else: "HTTP/1.1 ")
+            :gen_tcp.close(s)
+          end
+
+          Task.await(server)
+        end)
+
+      assert err =~ "RUBEAM_REQUEST_MAX_HEAP allows"
+    end
+
+    for {heap, max} <- [{"5000000", "46000"}, {"", "300"}, {"", ""}] do
+      System.put_env("RUBEAM_REQUEST_HEAP", heap)
+      System.put_env("RUBEAM_REQUEST_MAX_HEAP", max)
+      {start, _, {fits, max}} = RuBEAM.Native.Server.request_heaps()
+      assert start <= fits
+      {pid, mon} = :erlang.spawn_opt(fn -> :ok end, [:monitor, min_heap_size: fits, max_heap_size: %{size: max, kill: true, error_logger: false}])
+      assert_receive {:DOWN, ^mon, :process, ^pid, :normal}
+    end
+
+    System.delete_env("RUBEAM_REQUEST_HEAP")
+
+    for bad <- ["abc", "0", "232", "-5"] do
+      System.put_env("RUBEAM_REQUEST_MAX_HEAP", bad)
+      assert_raise RuBEAM.RubyError, ~r/233 or more/, fn -> RuBEAM.Native.Server.request_heaps() end
+    end
+  end
+
   test "the server passes requests to the app, and its answers back, whole" do
     {:ok, l} = :gen_tcp.listen(0, [])
     {:ok, port} = :inet.port(l)

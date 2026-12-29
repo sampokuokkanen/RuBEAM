@@ -28,6 +28,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     stmts = stmts |> RuBEAM.Compiler.Structs.run() |> outer_locals() |> Enum.map(&builtin_module/1)
     # every constant the program defines, for compile-time `defined?(X)`
     Process.put({__MODULE__, :known}, known_constants(stmts, [], MapSet.new()))
+    Process.put({__MODULE__, :module_names}, module_names(stmts, [], %{}))
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
@@ -123,6 +124,24 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp known_constants(%{"type" => _} = n, lex, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> known_constants(v, lex, acc) end)
   defp known_constants(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &known_constants(&1, lex, &2))
   defp known_constants(_, _lex, acc), do: acc
+
+  # `X = A::B` in a file or a module's body: "X" => {"A::B", the scopes it's read in}
+  defp module_names(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &module_names(&1, lex, &2))
+  defp module_names(%{"type" => "statements_node", "body" => b}, lex, acc), do: module_names(b, lex, acc)
+
+  defp module_names(%{"type" => t} = n, lex, acc) when t in ["class_node", "module_node"] do
+    name = path_name(n["constant_path"]) || n["name"]
+    module_names(n["body"], [if(lex == [], do: name, else: hd(lex) <> "::" <> name) | lex], acc)
+  end
+
+  defp module_names(%{"type" => "constant_write_node", "name" => name, "value" => %{"type" => t} = v}, lex, acc) when t in ["constant_read_node", "constant_path_node"] do
+    case path_name(v) do
+      nil -> acc
+      path -> Map.put(acc, if(lex == [], do: name, else: hd(lex) <> "::" <> name), {path, lex})
+    end
+  end
+
+  defp module_names(_, _, acc), do: acc
 
   # `defined?(X)` / `defined?(A::B)` with a constant: true/false at compile time
   # (the program is closed), nil when it isn't a constant test
@@ -1012,14 +1031,23 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp hook_params(%{"parameters" => %{"requireds" => [%{"name" => p} | _]}}), do: [p]
   defp hook_params(_), do: []
 
-  defp resolve_mixin(nil, _, _), do: nil
+  defp resolve_mixin(name, lex, table, seen \\ [])
+  defp resolve_mixin(nil, _, _, _), do: nil
 
+  defp resolve_mixin(name, lex, table, seen) do
+    names = Process.get({__MODULE__, :module_names}, %{})
 
-  defp resolve_mixin(name, lex, table) do
     in_scope = fn scopes ->
-      Enum.find_value(scopes, fn
-        nil -> if Map.has_key?(table, name), do: name
-        scope -> if Map.has_key?(table, scope <> "::" <> name), do: scope <> "::" <> name
+      Enum.find_value(scopes, fn scope ->
+        full = if scope, do: scope <> "::" <> name, else: name
+
+        cond do
+          is_map_key(table, full) -> full
+          full in seen -> nil
+          # (another name of one: `ClientMiddleware = ServerMiddleware`)
+          other = names[full] -> resolve_mixin(elem(other, 0), elem(other, 1), table, [full | seen])
+          true -> nil
+        end
       end)
     end
 

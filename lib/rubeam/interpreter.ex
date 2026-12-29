@@ -1092,10 +1092,16 @@ defmodule RuBEAM.Interpreter do
   # (a method defined at run time: {:dynamic_in, the class whose table has it, entry})
   defp find_class_method(c, name, program, allow_private) do
     find_in_chain(c, program, fn k ->
-      Map.get(k.smethods, name) || (is_map_key(program, :main) && RuBEAM.Runtime.dyn_method(program, RuBEAM.Runtime.singleton_key(k.name), name))
+      Map.get(k.smethods, name) || (is_map_key(program, :main) && RuBEAM.Runtime.dyn_method(program, RuBEAM.Runtime.singleton_key(k.name), name)) || extended_method(k, name, program)
     end) ||
       class_object_method(c, name, program, allow_private)
   end
+
+  # what a module the class extends got at run time (`ClassMethods.class_eval "def …"`)
+  defp extended_method(%{extends: [_ | _] = extends}, name, %{main: _} = program),
+    do: Enum.find_value(extends, &RuBEAM.Runtime.dyn_method(program, &1, name))
+
+  defp extended_method(_, _, _), do: nil
 
   @doc "a class is a Class and a Module: their reopenings (`class Module; def module_parent`), and an Object"
   def class_object_method(c, name, program, allow_private) do
@@ -1187,7 +1193,7 @@ defmodule RuBEAM.Interpreter do
 
   def visibility({:class, c}, name, program) do
     find_in_chain(c, program, fn k ->
-      (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public)
+      (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public) || module_visibility(k.extends, name, program)
     end) || with({v, _} <- private_object_method(c, name, program), do: v) || :public
   end
 
@@ -1203,11 +1209,21 @@ defmodule RuBEAM.Interpreter do
           # value may have its own of that name, which isn't in this table)
           (k.privates != nil && k.privates[name]) ||
             if(is_struct(recv, Obj) and match?({:compiled, _, _, true}, k.methods[name]), do: :private, else: :public)
-        k.privates != nil -> k.privates[name]
+        v = k.privates != nil && k.privates[name] -> v
+        main != nil -> module_visibility(RuBEAM.Runtime.dyn_includes(main, k.name) ++ k.includes, name, program)
         true -> nil
       end
     end) || :public
   end
+
+  # of a method that one of the modules got at run time
+  defp module_visibility([_ | _] = modules, name, %{main: main}) do
+    Enum.find_value(modules, fn m ->
+      if is_map_key(RuBEAM.Runtime.dyn_table(main, m), name), do: RuBEAM.Runtime.dyn_visibility(main, m, name) || :public
+    end)
+  end
+
+  defp module_visibility(_, _, _), do: nil
 
   # `attr_accessor :x`'s x= (compiled inline at static call sites)
   defp writer(attrs, name) do

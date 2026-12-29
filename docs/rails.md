@@ -325,10 +325,11 @@ The parts of these that [Campfire](https://github.com/basecamp/once-campfire) ne
 
 - **Active Job** (`aj_basics`, `aj_async`): the async adapter (the default: a pool of threads in the server, `wait:`
   too), the inline and test adapters, callbacks, `discard_on`, `rescue_from`, `after_discard`, arguments and GlobalIDs.
-  A job is a holder, since its callbacks and handlers change it, and so is the test adapter. An Array carries no
-  `ruby2_keywords` mark, so a job's last symbol-keyed Hash is passed as keywords when its `perform` takes some, and as a
-  Hash when it takes none.
+  A job is a holder, since its callbacks and handlers change it, and so is the test adapter. A Hash carries no
+  `ruby2_keywords` mark, so the job remembers whether its last argument was passed as keywords, and stores it as Ruby
+  does (`aj_keywords`). A mail's own arguments are an exception: a last Hash with symbol keys only is taken for keywords.
 - **Solid Queue** 1.7 (`solid_queue`): [below](#solid-queue).
+- **Sidekiq** 8.1, enqueueing only (`aj_sidekiq`): [below](#sidekiq).
 - **Active Storage** (`active_storage_disk`, `active_storage_models`): the disk service, content types by `marcel`, and
   the blob and attachment models: `has_one_attached`, `has_many_attached`, reading back, replacing, purging and signed
   ids. Untested: variants, previews, direct uploads and the other services.
@@ -364,3 +365,18 @@ What's patched (`shims/patches/solid_queue/`): the workers, the dispatcher and t
 share (`RuBEAM::Shared`), and they pass each other records' ids, since a record can be read only in the thread that made
 it. A sleeping worker is woken through a `Queue`, not a pipe. A job's `arguments` are assigned, not changed in place.
 Untested: recurring tasks, batches, and the `bin/jobs` command.
+
+### Sidekiq
+
+A program can enqueue jobs with Sidekiq 8.1; running them needs a Sidekiq process on CRuby for now. What's in Redis is
+what CRuby writes, so either can enqueue for it. `perform_async`, `perform_in`, `perform_at`, `perform_bulk`, `set`,
+`sidekiq_options`, Active Job's `:sidekiq` adapter (`perform_all_later` too), client middleware with
+`CurrentAttributes` and I18n, and `Sidekiq.transactional_push!` work (`aj_sidekiq`).
+
+What's patched (`shims/patches/sidekiq/`): the configuration, its capsules and the middleware chains are shared by all
+threads (`RuBEAM::Shared`). Client middleware gets the job as an object with a Hash's methods, so that the next one sees
+its changes: `job["x"] = 1` works, `job.is_a?(Hash)` is false. With `transactional_push!`, `client_class` is never
+stored in Redis.
+
+Not supported: `Sidekiq.testing!` (it loads code that changes the client, and raises here), and the `sidekiq` command.
+Untested: the web page.

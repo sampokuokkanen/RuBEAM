@@ -218,6 +218,7 @@ defmodule RuBEAM.Compiler do
     holder_mode(ctx)
     info = owner && ctx.classes[owner]
     ctx = %{ctx | class: info && info.name, module: mod, lex: (info && info.lex) || [], kind: :instance}
+    ctx = if info && info.module? && Enum.any?(ctx.classes, fn {_, c} -> owner in c.extends end), do: Map.put(ctx, :extends_class, true), else: ctx
 
     funs =
       Enum.flat_map(defs, fn d ->
@@ -1594,6 +1595,8 @@ defmodule RuBEAM.Compiler do
 
   # what a class and a module have as well: self may be one, whose ivars are its own
   @of_classes_too ~w(Object Kernel Module Class)
+  # (and what's eval'd into a module that a class extends)
+  defp of_classes_too?(ctx), do: ctx.class in @of_classes_too or is_map_key(ctx, :extends_class)
 
   defp class_module(info, ctx, _env) do
     ctx = %{ctx | class: info.name, module: info.mod, lex: info.lex}
@@ -3835,7 +3838,7 @@ defmodule RuBEAM.Compiler do
   end
 
   defp node("instance_variable_read_node", %{"name" => name}, ctx) do
-    if ctx.kind == :instance and ctx.class not in @of_classes_too,
+    if ctx.kind == :instance and not of_classes_too?(ctx),
       do: {ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom(name)), ctx},
       else: {quote(do: RT.civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)))), ctx}
   end
@@ -4534,7 +4537,7 @@ defmodule RuBEAM.Compiler do
         class = quote(do: if(RT.civar?(unquote(ctx.main), rb_self, unquote(key)), do: "instance-variable"))
 
         cond do
-          ctx.kind != :instance or ctx.class in @of_classes_too -> {class, ctx}
+          ctx.kind != :instance or of_classes_too?(ctx) -> {class, ctx}
           # (a self-block may run with a class as self, see instance_variable_read_node)
           ctx.self_block == true -> {quote(do: case(rb_self, do: ({:class, _} -> unquote(class); _ -> unquote(obj)))), ctx}
           true -> {obj, ctx}
@@ -5161,7 +5164,7 @@ defmodule RuBEAM.Compiler do
      ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
   end
 
-  defp set_ivar(name, q, %{kind: :instance, class: c} = ctx) when c in @of_classes_too do
+  defp set_ivar(name, q, %{kind: :instance, class: c} = ctx) when c in @of_classes_too or is_map_key(ctx, :extends_class) do
     t = tmp()
     key = String.to_atom(name)
 
@@ -6798,6 +6801,11 @@ defmodule RuBEAM.Compiler do
   defp mentions_name?(l, iv) when is_list(l), do: Enum.any?(l, &mentions_name?(&1, iv))
   defp mentions_name?(_, _), do: false
 
+  # a name that only the text being eval'd now has as mutating (RuBEAM.Eval): the program's
+  # classes don't know it, and answer a call of it with the value alone
+  defp late?(%{late: names}, name), do: MapSet.member?(names, name)
+  defp late?(_, _), do: false
+
   defp c_mut_call_held(n, ctx) do
     name = n["name"]
     m = ctx.mut[name]
@@ -6929,6 +6937,9 @@ defmodule RuBEAM.Compiler do
 
         true ->
           cond do
+            late?(ctx, name) ->
+              quote(do: RT.late_mcall(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
+
             name in @core_names ->
               quote(do: RT.mcall_core(env(), unquote(rq), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout)))
 
@@ -7346,6 +7357,7 @@ defmodule RuBEAM.Compiler do
         MapSet.member?(ctx.ext_names, name) ->
           quote(do: RT.ext_name_mcall(unquote(r), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(RuBEAM.Builtins.mutator?(name)), env()))
         # (core_read and core_blank match this call's arguments by position)
+        late?(ctx, name) -> quote(do: RT.late_mcall(env(), unquote(r), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout)))
         true -> quote(do: RT.obj_value_mcall(unquote(r), unquote(fname(name)), unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), nil, unquote(m.inout), unquote(RuBEAM.Builtins.mutator?(name)), env()))
       end
 
