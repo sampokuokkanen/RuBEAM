@@ -1,0 +1,88 @@
+["none", 0.0, 0, 0, nil]
+["before", 1008.0, 1, 0, :plain]
+["both", 1500.0, 2, 1, :less]
+["twice", 1650.0, 4, 2, :a_bit_less]
+["after", 200.0, 1, 0, :plain]
+["before", 1008.0, 1, 0, :plain]
+["both", 1500.0, 2, 1, :plain]
+["after", 200.0, 1, 0, :plain]
+5.0
+1
+["none", 0.0, 0, 0, nil]
+0.0
+0
+["Views: 1.2ms", "ActiveRecord: 2.0ms (2 queries, 1 cached)"]
+nil
+"one"
+"one"
+"two"
+"one"
+"three"
+"two"
+nil
+["show", 0.0, 0, 0, :plain]
+[{}, {}, {"controller" => "wrapped", "action" => "show"}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"token" => "1", "a" => "2"}, {}, {"token" => "[FILTERED]", "a" => "2", "controller" => "wrapped", "action" => "show"}, ActionController::Parameters, "/show?token=[FILTERED]&a=2", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{}, {}, {"controller" => "wrapped", "action" => "show"}, ActionController::Parameters, "/app/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"post" => {}}, {"post" => {}}, {"controller" => "wrapped", "action" => "show", "post" => {}}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"title" => "t", "other" => 1, "post" => {"title" => "t"}}, {"title" => "t", "other" => 1, "post" => {"title" => "t"}}, {"title" => "t", "other" => 1, "controller" => "wrapped", "action" => "show", "post" => {"title" => "t"}}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"title" => "t", "token" => "secret", "post" => {"title" => "given"}}, {"title" => "t", "token" => "secret", "post" => {"title" => "given"}}, {"title" => "t", "token" => "[FILTERED]", "post" => {"title" => "given"}, "controller" => "wrapped", "action" => "show"}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"token" => "secret", "title" => {"token" => "inner"}, "post" => {"title" => {"token" => "inner"}, "token" => "secret"}}, {"token" => "secret", "title" => {"token" => "inner"}, "post" => {"title" => {"token" => "inner"}, "token" => "secret"}}, {"token" => "[FILTERED]", "title" => {"token" => "[FILTERED]"}, "controller" => "wrapped", "action" => "show", "post" => {"title" => {"token" => "[FILTERED]"}, "token" => "[FILTERED]"}}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"_json" => [1, 2], "post" => {}}, {"_json" => [1, 2], "post" => {}}, {"_json" => [1, 2], "controller" => "wrapped", "action" => "show", "post" => {}}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, nil]
+ActionDispatch::Http::Parameters::ParseError
+["show", 0.0, 0, 0, :plain]
+[{}, {}, {"controller" => "wrapped", "action" => "show"}, ActionController::Parameters, "/show", WrappedController, "show"]
+["show", 0.0, 0, 0, :plain]
+[{"title" => "t"}, {"title" => "t"}, {"title" => "t", "controller" => "wrapped", "action" => "show"}, ActionController::Parameters, "/show", WrappedController, "show"]
+11
+["standard", 1000.0, 1, 0, nil]
+["standard", ActionController::RoutingError, "none here"]
+["other", 1000.0, 1, 0, nil]
+["other", Grave, "not yet"]
+["rescued", 1000.0, 1, 0, :plain]
+["rescued", 422, "rescued no key"]
+["thrown", 0.0, 0, 0, :plain]
+["thrown", 200, "fine"]
+["halted", 0.0, 0, 0, nil]
+["halted", 403, ""]
+start standard false
+["standard", 1000.0, 1, 0, nil]
+finish standard [404, "STANDARD", 1000.0, ["ActionController::RoutingError", "none here"]] ActionController::RoutingError NilClass
+["process_action.action_controller", Time, true, String, "STANDARD"]
+["standard", ActionController::RoutingError, "none here"]
+start other false
+["other", 1000.0, 1, 0, nil]
+finish other [nil, "OTHER", 1000.0, ["Grave", "not yet"]] Grave NilClass
+["process_action.action_controller", Time, true, String, "OTHER"]
+["other", Grave, "not yet"]
+start rescued false
+["rescued", 1000.0, 1, 0, :plain]
+finish rescued [422, "RESCUED", 1000.0, nil] NilClass ActionDispatch::Response
+["process_action.action_controller", Time, true, String, "RESCUED"]
+["rescued", 422, "rescued no key"]
+start thrown false
+["thrown", 0.0, 0, 0, :plain]
+finish thrown [200, "THROWN", 0.0, nil] NilClass ActionDispatch::Response
+["process_action.action_controller", Time, true, String, "THROWN"]
+["thrown", 200, "fine"]
+start halted false
+["halted", 0.0, 0, 0, nil]
+finish halted [403, "HALTED", 0.0, nil] NilClass ActionDispatch::Response
+["process_action.action_controller", Time, true, String, "HALTED"]
+["halted", 403, ""]
+["thrown", false, false, nil, nil]
+nil
+["Shown", "go", "HEAD", :html, "/n"]
+["go", 0.0, 0, 0, nil]
+["Shown", "go", "HEAD", :html, "/n"]
+["go", 0.0, 0, 0, nil]
+["FailsController", "thrown", "HEAD", :html, "/n"]
+["thrown", 0.0, 0, 0, :plain]

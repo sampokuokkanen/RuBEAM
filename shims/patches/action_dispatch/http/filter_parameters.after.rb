@@ -21,3 +21,18 @@ module ActionDispatch
     end
   end
 end
+
+# (ActionController::ParamsWrapper: parameters added to a request's own, and to the ones
+# that go to the log)
+module ActionDispatch
+  class Request
+    def __wrapped_parameters(wrapped, filtered) # :nodoc:
+      all = parameters.merge(wrapped)
+      posted = request_parameters.merge(wrapped)
+      logged = filtered_parameters.merge(filtered)
+      set_header("action_dispatch.request.parameters", all)
+      set_header("action_dispatch.request.request_parameters", posted)
+      @filtered_parameters = logged
+    end
+  end
+end

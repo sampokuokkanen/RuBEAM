@@ -53,6 +53,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
+- `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block that also has a
   default (`|a = 1, *b, last|`), and raises.
 - A block's own locals after `;` (`|a; b|`, `->(a; b)`) are a syntax error.

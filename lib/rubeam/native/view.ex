@@ -77,19 +77,34 @@ defmodule RuBEAM.Native.View do
   end
 
   @doc "formats= on `values`: its deduplicated list once validated (formats_keep), or nil"
-  def formats_known(values) when is_list(values) do
+  # (one format: there are only so many of those)
+  def formats_known([{:sym, _} = format] = values) do
+    case :persistent_term.get({__MODULE__, :format, format}, nil) do
+      nil -> formats_kept(values)
+      _ -> values
+    end
+  end
+
+  def formats_known(values), do: formats_kept(values)
+
+  defp formats_kept(values) when is_list(values) do
     case RuBEAM.Native.Memo.get(:formats, values) do
       {:sym, "__missing__"} -> nil
       found -> found
     end
   end
 
-  def formats_known(_), do: nil
+  defp formats_kept(_), do: nil
 
   @doc "Array#uniq (LookupContext#formats=)"
   def uniq(xs) when is_list(xs), do: RuBEAM.Builtins.uniq_list(xs)
 
   @doc "keeps formats= on `values` (validated): `found`"
+  def formats_keep([{:sym, _} = format] = values, values) do
+    RuBEAM.Once.put({__MODULE__, :format, format}, true)
+    values
+  end
+
   def formats_keep(values, found) when is_list(values) and is_list(found), do: RuBEAM.Native.Memo.put(:formats, values, found)
 
   # --- Mime::Mimes#valid_symbols? --------------------------------------------
@@ -134,6 +149,9 @@ defmodule RuBEAM.Native.View do
   @doc "whether the options have any of the keys"
   def any_key({:hash, pairs}, keys) when is_list(keys), do: Enum.any?(pairs, fn {k, _} -> :lists.member(k, keys) end)
   def any_key(_, _), do: true
+
+  @doc "whether it can be an action's name: it has no slash"
+  def no_slash(name) when is_binary(name), do: :binary.match(name, "/") == :nomatch
 
   # --- LookupContext#find -----------------------------------------------------
   # What a template search found, for every process: persistent terms, as a

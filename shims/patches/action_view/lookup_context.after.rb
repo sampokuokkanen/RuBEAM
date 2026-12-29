@@ -75,8 +75,13 @@ module ActionView
         end
       end
 
-      @html_fallback_for_js = found == JS_ONLY
-      super(@html_fallback_for_js ? JS_HTML : found)
+      js = found == JS_ONLY
+      @html_fallback_for_js = js unless js == @html_fallback_for_js
+      return super(found) if found.empty?
+
+      # (what `super` does with a list that's there: Accessors#formats=)
+      found = JS_HTML if js
+      _set_detail(:formats, found) if found != @details[:formats]
     end
   end
 end
