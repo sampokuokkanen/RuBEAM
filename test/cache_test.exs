@@ -336,8 +336,13 @@ defmodule RuBEAM.CacheTest do
     send(hd(compiling), :done)
     Process.sleep(200)
     refute gone?.()
+    # (and a thread that has compiled lives on)
+    thread = spawn(fn -> (RuBEAM.Cache.with_ctx(entry.main, &is_map/1); send(me, :compiled); receive do: (:done -> :ok)) end)
+    assert_receive :compiled, 5000
     Process.exit(List.last(compiling), :kill)
     assert Enum.any?(1..100, fn _ -> Process.sleep(20); gone?.() end)
+    assert Process.alive?(thread)
+    send(thread, :done)
 
     # a request that has compiled, and goes on: it would be killed
     limit = [max_heap_size: %{size: 1_000_000, kill: true, error_logger: false}]
