@@ -155,6 +155,7 @@ that decide how it uses the machine:
 | `RUBEAM_LOW_MEMORY=1` | off | with `RUBEAM_EAGER_LOAD=1`, loads 8 modules at a time and not 64: 318-322 MB when ready, not 387-391, and a boot of 3.3-3.4 s, not 2.7-2.8 (load average 4-12) |
 | `ERL_FLAGS="+sbwt medium"` | `+sbwt none` | idle schedulers spin before they sleep |
 | `ERL_FLAGS="+MMmcs 0"` | `+MMmcs 5` | how many freed memory segments the VM keeps: with 0, about 25 MB less idle and slower computing |
+| `ERL_FLAGS="+P 262144 +Q 65536"` | a million processes; as many ports as files may be open, 65,536 at least | about 30 MB less, for a small server: the VM writes both tables in full at start, 16 MB for a million entries. A connection takes a port and a process or two, and past a limit new ones fail, so leave them alone where there may be many connections. 214 MB idle became 181-196 (M1 Max, load average 2-10), with as many requests/s |
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The escript turns that
 off (`emu_args` in `mix.exs`): spinning took 5,000 quiet WebSockets from 24-26% of a core to 33-47%, before one process
