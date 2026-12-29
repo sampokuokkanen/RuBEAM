@@ -136,7 +136,7 @@ what makes it fast.
 ## Rails
 
 RuBEAM uses Rails master at a pinned commit. Where Rails or a gem relies on something RuBEAM does
-differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 100 scripts in
+differently, the file is patched in `shims/patches/`, each patch with a comment saying why. Over 100 scripts in
 `test/rails/` are checked against the output CRuby gives for them.
 
 | Part | Works | Not yet |

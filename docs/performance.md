@@ -497,7 +497,6 @@ alone on 2026-12-29:
 |---|---:|---:|
 | finding the route and the controller | 8.8 | 1.3 |
 | the filtered parameters | 4.6 | 0.3 |
-| the I18n configuration, swapped for a proxy and back | about 4 | 1 |
 | the request's `formats` | 3.5 | 0.5 |
 | the view context | 2.4 | 2.0 |
 | the `Vary` header | 2.3 | 0.5 |

@@ -116,14 +116,60 @@ module ActionView
   end
 end
 
-# RuBEAM: Rails sets the locale on I18n.config (or the config it wraps), an
-# object it holds for a moment. Under value semantics that's a copy and the
-# write would be lost; I18n.locale= stores it in the thread's config itself.
+# RuBEAM: one lookup context for the controller, its view and the renderers, as in Ruby:
+# a locale or formats set through one of them is seen by the others.
+require "rubeam/holder"
+
 module ActionView
   class LookupContext
+    include RuBEAM::Holder
+  end
+end
+
+# RuBEAM: a locale set while an action runs is the lookup context's too, so
+# `index.fi.html.erb` is found under `I18n.with_locale(:fi)`. Rails swaps I18n.config for
+# an I18nProxy around each action, which tells the lookup context and then the config it
+# stands for, an object. Here the config is a value, and a changed one is always stored
+# with `I18n.config=`: the lookup context of the action that runs is told there, and
+# there's no proxy to make and put back (3 us an action).
+module ActionView
+  class LookupContext
+    def self.following = Thread.current[:rubeam_locale_followed_by] # :nodoc:
+    def self.following=(context) # :nodoc:
+      Thread.current[:rubeam_locale_followed_by] = context
+    end
+
+    # (another context's locale isn't the running action's, though it is I18n's)
     def locale=(value)
-      I18n.locale = value if value
-      super(default_locale)
+      if value
+        action, LookupContext.following = LookupContext.following, nil
+        begin
+          I18n.locale = value
+        ensure
+          LookupContext.following = action
+        end
+      end
+      __locale_changed
+    end
+
+    def __locale_changed = __set_locale(default_locale) # :nodoc:
+
+    module Accessors
+      alias_method :__set_locale, :locale=
+    end
+  end
+end
+
+module I18n
+  module Base
+    alias_method :__rails_config=, :config=
+
+    def config=(value)
+      # (i18n 1.15 does this once it's stored, when it's a copy, and each read then took the
+      # config for another fiber's)
+      value.owner = Fiber.current if value.respond_to?(:owner=) && !value.frozen?
+      self.__rails_config = value
+      ActionView::LookupContext.following&.__locale_changed
     end
   end
 end

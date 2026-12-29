@@ -72,6 +72,10 @@ then the rescue is taken.
   (`shims/patches/active_support/i18n_railtie.after.rb`). With `config.i18n.fallbacks` on, the backend becomes an
   `I18n::Backend::SimpleWithFallbacks`, as a class can't include a module at boot. With a backend of your own, include
   `I18n::Backend::Fallbacks` in its class.
+- A locale set in an action or a mailer (`I18n.with_locale(:fi) { … }`, in a callback or a template too) is the one its
+  templates, layout and partials are looked up in: `index.fi.html.erb`. In place of Rails' proxy around `I18n.config`, the
+  running action's lookup context is told of each change (`shims/patches/action_view/lookup_context.after.rb`,
+  `test/rails/action_locale.rb`).
 - `isolate_namespace` gives an engine's module its `table_name_prefix` and the rest, and `main_app` or a mounted
   engine's name answers in controllers and views (`railtie_responses`).
 
