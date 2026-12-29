@@ -4,7 +4,7 @@ Versions, the test suites and what each needs. [Installing](install.md) has the 
 [AGENTS.md](../AGENTS.md) the daily commands.
 
 - **Elixir master** (built from source, as the code uses compiler APIs newer than any release) on **OTP 29**, native (arm64
-  on Apple silicon: an x86 Erlang under Rosetta segfaults). CI and development use Elixir `f44e5f76f` and OTP 29.2.1.
+  on Apple silicon: an x86 Erlang under Rosetta segfaults). CI and development use Elixir `a736d85e6` and OTP 29.2.1.
 - **Building:** `mix deps.get && mix escript.build`. exqlite compiles its NIF and SQLite, so a C compiler is needed (Xcode's
   command line tools on macOS). `mix.exs` applies `patches/exqlite.patch` to it first, with `patch`. After a change to that
   file: `mix deps.clean exqlite && mix deps.get`.
