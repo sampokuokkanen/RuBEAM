@@ -145,7 +145,7 @@ that decide how it uses the machine:
 | `RUBEAM_EAGER_LOAD=1` | off | loads every module before the program starts ([what it costs](compiler.md#the-compile-cache)) |
 | `RUBEAM_LOW_MEMORY=1` | off | with `RUBEAM_EAGER_LOAD=1`, loads 8 modules at a time and not 64: 318-322 MB when ready, not 387-391, and a boot of 3.3-3.4 s, not 2.7-2.8 (load average 4-12) |
 | `ERL_FLAGS="+sbwt medium"` | `+sbwt none` | idle schedulers spin before they sleep |
-| `ERL_FLAGS="+MMmcs 10"` | `+MMmcs 0` | the VM keeps freed memory segments |
+| `ERL_FLAGS="+MMmcs 0"` | `+MMmcs 5` | how many freed memory segments the VM keeps: with 0, about 25 MB less idle and slower computing |
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The escript turns that
 off (`emu_args` in `mix.exs`): spinning took 5,000 quiet WebSockets from 24-26% of a core to 33-47%, before one process
@@ -153,8 +153,19 @@ sent all the pings, and requests cost the same without it. The price is paid by 
 an update is the VM waking a scheduler after each SQLite call. `ERL_ZFLAGS="+sbwt very_long +sbwtdio very_long"` takes
 that off, for the CPU it costs.
 
-**Freed memory goes back to the system.** The VM keeps up to 10 freed segments to reuse, and boot frees large ones. With
-`+MMmcs 0` none are kept: the idle bench app has 208 MB and not 789, for the same requests/s.
+**Most freed memory goes back to the system.** The VM keeps up to 10 freed segments to reuse, and boot frees large ones:
+the idle bench app had 789 MB in some boots. The escript keeps 5 (`+MMmcs 5`). With none, every request with a heap over
+512 KB got its memory from the system and gave it back, about 340 µs of the 1.6 ms of CPU a `/compute` took with 32
+connections, where it's 190 with 5. With 256 connections computing, four alternated rounds, load average 11-15:
+
+| | none kept | 5 kept |
+|---|---:|---:|
+| requests/s | 5,145-5,443 | 6,092-6,196 |
+| memory idle after boot, MB | 192-195 | 217-225 |
+| memory while computing, median, MB | 311-344 | 378-411 |
+| most memory, MB | 482-652 | 518-599 |
+
+Pages fit in a smaller heap and answer as many requests/s either way, with about 70 MB more under load.
 
 <a id="a-heap-the-vm-can-reuse"></a>**A heap the VM can reuse.** 46,000 words become 46,422, 371 KB: the VM rounds a
 heap up to one of its own sizes. `/posts` allocates about 350 KB, so it finishes without a garbage collection, only
@@ -165,7 +176,9 @@ all blocks up to 4 MB kept by the VM (`+MHsbct 4096`), and the request run in th
 
 **A route's heap, learned.** A request that outgrows its heap collects, copying what it holds. The server remembers what
 each request used by the shape of its path (`/posts/3` and `/posts/4` are one; 4,096 slots, so made-up paths can't grow
-it), and the next one there starts with that much, up to 8 MB, when it's more than twice the default. A page that grows
+it), and the next one there starts with that much, up to 8 MB, when it's more than twice the default. The VM counts a
+heap as used to its end, so such a route's size goes up with each request until 8 MB; what a request doesn't touch takes
+no memory, and learning the size it needs made no difference. A page that grows
 only once was 2-5% slower starting bigger. `/compute`, which builds 3.5 MB of lists, answers 7-14% more requests/s.
 
 <a id="requests-at-once"></a>**Requests at once** (`RuBEAM.Native.Admission`). Every request running holds its heap and

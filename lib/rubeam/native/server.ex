@@ -258,7 +258,10 @@ defmodule RuBEAM.Native.Server do
   # than twice the default: a page building 2 MB of lists answered 10-17% more
   # requests/s with a heap it fit in. Slots
   # are a fixed array, so paths a client makes up can't grow it (two shapes
-  # may share one: each then starts with the other's last size). Up to 8 MB.
+  # may share one: each then starts with the other's last size). Up to 8 MB,
+  # which such a route reaches in a few requests: the VM counts a heap as used to
+  # its end. Learning only from a request that outgrew its heap was no faster and
+  # took no less memory (what isn't touched takes none).
   # Not used when RUBEAM_REQUEST_HEAP sets the heap.
   @heap_slots Admission.slots()
   @heap_cap 1_000_000
