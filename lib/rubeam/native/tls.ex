@@ -12,28 +12,45 @@ defmodule RuBEAM.Native.Tls do
   alias RuBEAM.Native.{Deadline, Tcp}
   alias RuBEAM.RubyError
 
-  # Starts a handshake. ca: DERs, or true for the system's; own: [certificate, [its chain], key] or nil
-  def start({:tcp, owner, table} = h, {:sym, side}, host, check_name, verify, depth, ca, own, versions, ciphers, alpn) do
+  @doc "An SSLSocket's handle, on its socket's"
+  def handle({:tcp, owner, table}), do: {:tls, owner, table, id()}
+  def id, do: :erlang.unique_integer([:positive])
+
+  # The contexts this process gave to a socket, the last 200: where one is set up, it's changed
+  def take(id) do
+    unless taken(id), do: Process.put({__MODULE__, :taken}, [id | Enum.take(Process.get({__MODULE__, :taken}, []), 199)])
+    nil
+  end
+
+  def taken(id), do: id in Process.get({__MODULE__, :taken}, [])
+
+  # Starts a handshake. ca: DERs, and true for the system's; own: [certificate, [its chain], form, key] or nil
+  def start({:tls, owner, table, id} = h, {:sym, side}, host, check_name, verify, depth, ca, own, versions, ciphers, alpn) do
     {:ok, _} = Application.ensure_all_started(:ssl)
-    if Tcp.socket(h) == :handshake or Tcp.tls?(Tcp.socket(h)), do: error!("SSL_#{side}: TLS is spoken on this socket already")
+    plain = {:tcp, owner, table}
 
     # (what came before is no part of TLS: whoever is in between could have put it there)
-    if Tcp.buffer(h) != "", do: error!("SSL_#{side}: the other side sent data before the handshake")
+    if Tcp.buffer(plain) != "", do: error!("SSL_#{side}: the other side sent data before the handshake")
 
+    # (a name's last dot, for the root, is no part of it here)
+    host = host && String.replace_suffix(host, ".", "")
     peer? = Bitwise.band(verify, 1) == 1
     ip = if host, do: ip(host)
+    for_ = if side == "connect", do: :server, else: :client
 
     options =
       [log_level: :none, versions: Enum.map(versions, &String.to_existing_atom/1), verify: if(peer?, do: :verify_peer, else: :verify_none)] ++
         if(ciphers == nil, do: [], else: [ciphers: ciphers(ciphers, versions)]) ++
         if(own == nil, do: [], else: [certs_keys: [own(own)]]) ++
-        if(peer?, do: [cacerts: Enum.flat_map(ca, &authorities/1), verify_fun: {&verify/4, {check_name, ca}}] ++ if(depth, do: [depth: depth], else: []), else: [])
+        if(peer?, do: [cacerts: Enum.flat_map(ca, &elem(trusted(&1, for_), 0)), verify_fun: {&verify/4, {check_name, ca, for_}}] ++ if(depth, do: [depth: depth], else: []), else: [])
 
     shake =
       if side == "connect" do
         options =
           options ++
-            [reuse_sessions: false, server_name_indication: if(host != nil and ip == nil, do: String.to_charlist(host), else: :disable)] ++
+            # (what ssl would resume by itself was maybe checked by another context's rules)
+            if("tlsv1.2" in versions, do: [reuse_sessions: false], else: []) ++
+            [server_name_indication: if(host not in [nil, ""] and ip == nil, do: String.to_charlist(host), else: :disable)] ++
             if(peer?, do: [customize_hostname_check: if(check_name, do: match(), else: [match_fun: fn _, _ -> true end])], else: []) ++
             if(alpn == nil, do: [], else: [alpn_advertised_protocols: alpn])
 
@@ -54,23 +71,84 @@ defmodule RuBEAM.Native.Tls do
         &:ssl.handshake(&1, options, :infinity)
       end
 
-    :ets.insert(table, {:socket, :handshake})
-    send(owner, {:handshake, shake})
+    # (one handshake a socket: of two threads that call connect, the second waits for the first's)
+    if :ets.insert_new(table, {:claimed, id}) do
+      :ets.insert(table, {:socket, :handshake})
+      send(owner, {:handshake, shake})
+    else
+      if :ets.lookup_element(table, :claimed, 2) != id, do: spoken!(side)
+    end
+
+    Tcp.closed(h)
     nil
   end
 
-  # As ssl decides without one, but for a certificate that has no name to look at, when names aren't
-  # checked, and for one that signed itself and is among those trusted. (Its dates and name come next)
-  defp verify(_, _, {:bad_cert, :hostname_check_failed}, {false, _} = state), do: {:valid, state}
-  defp verify(_, der, {:bad_cert, :selfsigned_peer} = bad, {_, ca} = state), do: if(der in ca, do: {:valid, state}, else: {:fail, bad})
+  defp spoken!(side), do: error!("SSL_#{side}: another SSLSocket speaks TLS on this socket already")
+
+  # What ssl leaves to this: a certificate that has no name to look at, when names aren't checked;
+  # one that signed itself and is among those trusted (its dates and name come next); and keys as
+  # short as OpenSSL doesn't take. (`for_`: whose certificate it is)
+  defp verify(_, _, {:bad_cert, :hostname_check_failed}, {false, _, _} = state), do: {:valid, state}
+
+  defp verify(cert, der, {:bad_cert, :selfsigned_peer} = bad, {_, ca, for_} = state) do
+    cond do
+      not Enum.any?(ca, &(der in elem(trusted(&1, for_), 1))) -> {:fail, bad}
+      short?(cert) -> {:fail, {:bad_cert, :key_too_short}}
+      not speaks_for?(cert, for_) -> {:fail, {:bad_cert, :unsuitable_purpose}}
+      true -> {:valid, state}
+    end
+  end
+
   defp verify(_, _, {:bad_cert, _} = bad, _), do: {:fail, bad}
   defp verify(_, _, {:extension, _}, state), do: {:unknown, state}
-  defp verify(_, _, _, state), do: {:valid, state}
+  defp verify(cert, _, _, state), do: if(short?(cert), do: {:fail, {:bad_cert, :key_too_short}}, else: {:valid, state})
+
+  # OpenSSL's security level 2
+  defp short?({:OTPCertificate, t, _, _}) do
+    case elem(t, 7) do
+      {:OTPSubjectPublicKeyInfo, _, {:RSAPublicKey, n, _}} -> n < Bitwise.bsl(1, 2047)
+      {:OTPSubjectPublicKeyInfo, _, {:ECPoint, point}} -> byte_size(point) < 32
+      _ -> false
+    end
+  end
+
+  @basic {2, 5, 29, 19}
+  @usage {2, 5, 29, 15}
+  @purpose {2, 5, 29, 37}
+  @any {2, 5, 29, 37, 0}
+  defp extension({:OTPCertificate, t, _, _}, id) do
+    extensions = elem(t, 10)
+    if is_list(extensions), do: Enum.find_value(extensions, fn {:Extension, i, _, v} -> i == id && v end)
+  end
+
+  defp purpose?(cert, for_) do
+    ids = extension(cert, @purpose)
+    ids == nil or @any in ids or if(for_ == :server, do: {1, 3, 6, 1, 5, 5, 7, 3, 1}, else: {1, 3, 6, 1, 5, 5, 7, 3, 2}) in ids
+  end
+
+  defp speaks_for?(cert, for_) do
+    usage = extension(cert, @usage)
+    purpose?(cert, for_) and (usage == nil or Enum.any?([:digitalSignature, :keyEncipherment, :keyAgreement], &(&1 in usage)))
+  end
+
+  # Whether what's trusted may sign others: ssl asks that only of the certificates below it
+  defp authority?({:OTPCertificate, t, _, _} = cert, for_) do
+    usage = extension(cert, @usage)
+
+    ca? =
+      case extension(cert, @basic) do
+        {:BasicConstraints, ca?, _} -> ca?
+        nil -> usage != nil or (elem(t, 1) in [:v1, 0] and :public_key.pkix_is_self_signed(cert))
+      end
+
+    ca? and (usage == nil or :keyCertSign in usage) and purpose?(cert, for_) and not short?(cert)
+  end
 
   @doc "Whether the handshake is over within that many seconds (nil: as long as it takes)"
   def over(h, 0), do: Tcp.socket(h) != :handshake
 
-  def over({:tcp, owner, _} = h, timeout) do
+  def over(h, timeout) do
+    owner = elem(h, 1)
     ref = :erlang.monitor(:process, owner, alias: :reply_demonitor)
     send(owner, {:over?, ref})
 
@@ -88,18 +166,27 @@ defmodule RuBEAM.Native.Tls do
   end
 
   @doc "How far the handshake is: nil when none was started, false until it's over, true; raises when it failed"
-  def done({:tcp, _, table} = h, {:sym, side}) do
-    case Tcp.socket(h) do
-      :handshake ->
+  def done({:tls, _, table, id} = h, {:sym, side}) do
+    case {:ets.lookup(table, :claimed), Tcp.socket(h)} do
+      {[], _} ->
+        nil
+
+      {[{_, ^id}], :handshake} ->
         false
 
-      socket ->
+      {[{_, ^id}], socket} ->
         cond do
           Tcp.tls?(socket) -> true
           (failed = :ets.lookup(table, :failed)) != [] -> raise!("SSL_#{side}", failed[:failed])
-          true -> nil
+          # (another thread is about to start it)
+          true -> false
         end
+
+      _ ->
+        spoken!(side)
     end
+  rescue
+    ArgumentError -> RubyError.raise!("IOError", "closed stream")
   end
 
   def raise!(call, reason), do: error!("#{call}: #{said(reason)}")
@@ -114,6 +201,9 @@ defmodule RuBEAM.Native.Tls do
 
     cond do
       ours? and text =~ "hostname_check_failed" -> said(:hostname_mismatch)
+      ours? and text =~ "key_too_short" -> "certificate verify failed (certificate key too weak)"
+      ours? and text =~ "unsuitable_purpose" -> "certificate verify failed (unsuitable certificate purpose)"
+      ours? and text =~ "invalid_key_usage" -> "certificate verify failed (invalid CA certificate)"
       ours? and text =~ "selfsigned_peer" -> "certificate verify failed (self-signed certificate)"
       ours? and (kind == :unknown_ca or text =~ "unknown_ca") -> "certificate verify failed (unable to get local issuer certificate)"
       ours? and kind == :certificate_expired -> "certificate verify failed (certificate has expired)"
@@ -124,7 +214,11 @@ defmodule RuBEAM.Native.Tls do
     end
   end
 
-  defp said(reason), do: inspect(reason)
+  # (never the whole of it: ssl's options have the key)
+  defp said({:options, {name, _}}) when is_atom(name), do: "ssl doesn't take this #{name}"
+  defp said({:options, _, [{name, _} | _]}) when is_atom(name), do: "ssl doesn't take this #{name}"
+  defp said(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp said(_), do: "the handshake failed"
 
   defp words(kind), do: kind |> Atom.to_string() |> String.replace("_", " ")
   # (what comes after "TLS client: In state … - Bad Certificate\n")
@@ -132,10 +226,11 @@ defmodule RuBEAM.Native.Tls do
 
   # ["TLSv1.3", "TLS_AES_256_GCM_SHA384", bits, the protocol ALPN chose]
   def info(h) do
-    with socket when is_tuple(socket) <- Tcp.socket(h),
+    with true <- done(h, {:sym, "connect"}),
+         socket = Tcp.socket(h),
          {:ok, info} <- :ssl.connection_information(socket, [:protocol, :selected_cipher_suite]) do
       suite = info[:selected_cipher_suite]
-      bits = with [n] <- Regex.run(~r/\d{3}/, Atom.to_string(suite.cipher)), do: String.to_integer(n), else: (_ -> 256)
+      bits = with [_, n] <- Regex.run(~r/^aes_(\d+)/, Atom.to_string(suite.cipher)), do: String.to_integer(n), else: (_ -> 256)
       alpn = with({:ok, p} <- :ssl.negotiated_protocol(socket), do: p, else: (_ -> nil))
       [String.replace(Atom.to_string(info[:protocol]), "tlsv", "TLSv"), List.to_string(:ssl.suite_to_openssl_str(suite)), bits, alpn]
     else
@@ -144,33 +239,47 @@ defmodule RuBEAM.Native.Tls do
   end
 
   def peer_certificate(h) do
-    socket = Tcp.socket(h)
+    socket = if done(h, {:sym, "connect"}), do: Tcp.socket(h)
     if Tcp.tls?(socket), do: with({:ok, der} <- :ssl.peercert(socket), do: der, else: (_ -> nil))
   end
 
   # ---- certificates ----
 
-  # the system's, decoded once: each connection would do it for all of them (5 ms)
-  defp authorities(true), do: cached({:file, System.get_env("SSL_CERT_FILE")}) ++ cached({:dir, System.get_env("SSL_CERT_DIR")})
-  defp authorities(der), do: [der]
-
-  defp cached({:file, nil}), do: if(System.get_env("SSL_CERT_DIR"), do: [], else: :public_key.cacerts_get())
-  defp cached({:dir, nil}), do: []
-
-  defp cached({kind, path} = key) do
-    stamp = with {:ok, s} <- File.stat(path), do: {s.mtime, s.size}
-
-    case :persistent_term.get({__MODULE__, key}, nil) do
-      {^stamp, certs} ->
-        certs
-
-      _ ->
-        files = if kind == :dir, do: Path.wildcard(Path.join(path, "*")), else: [path]
-        certs = for f <- files, {:ok, text} <- [File.read(f)], der <- certificates(text), do: {:cert, der, :public_key.pkix_decode_cert(der, :otp)}
-        :persistent_term.put({__MODULE__, key}, {stamp, certs})
-        certs
+  # {those that may sign others, as ssl takes them; the DERs of all}. The system's are looked at once:
+  # each connection would do it for all of them (5 ms)
+  defp trusted(true, for_) do
+    case {System.get_env("SSL_CERT_FILE"), System.get_env("SSL_CERT_DIR")} do
+      {nil, nil} -> cached({for_, :system}, nil, fn -> :public_key.cacerts_get() end)
+      {file, dir} -> cached({for_, file, dir}, {stamp(file), stamp(dir)}, fn -> Enum.flat_map(List.wrap(file) ++ hashed(dir), &certificates_of/1) |> Enum.map(&decoded/1) end)
     end
   end
+
+  defp trusted(der, for_) do
+    certs = [decoded(der)]
+    {for({:cert, _, c} = cert <- certs, authority?(c, for_), do: cert), [der]}
+  end
+
+  defp cached(key, stamp, read) do
+    case :persistent_term.get({__MODULE__, key}, nil) do
+      {^stamp, found} ->
+        found
+
+      _ ->
+        certs = read.()
+        found = {for({:cert, _, c} = cert <- certs, authority?(c, elem(key, 0)), do: cert), for({:cert, der, _} <- certs, do: der)}
+        :persistent_term.put({__MODULE__, key}, {stamp, found})
+        found
+    end
+  end
+
+  defp stamp(nil), do: nil
+  defp stamp(path), do: with({:ok, s} <- File.stat(path), do: {s.mtime, s.size})
+  defp decoded(der), do: {:cert, der, :public_key.pkix_decode_cert(der, :otp)}
+  defp certificates_of(file), do: with({:ok, text} <- File.read(file), do: certificates(text), else: (_ -> []))
+
+  @doc "The files of a folder of certificates that OpenSSL would look at: they have a hash for a name (c_rehash)"
+  def hashed(nil), do: []
+  def hashed(dir), do: for(f <- Enum.sort(with({:ok, l} <- File.ls(dir), do: l, else: (_ -> []))), f =~ ~r/\A[0-9a-f]{8}\.\d+\z/, do: Path.join(dir, f))
 
   @doc "The DERs of a text's certificates: PEM, or DER itself"
   def certificates(text) do
@@ -184,7 +293,7 @@ defmodule RuBEAM.Native.Tls do
   def certificate(der) do
     {:OTPCertificate, t, {:SignatureAlgorithm, _, _} = _algorithm, _} = :public_key.pkix_decode_cert(der, :otp)
     {:OTPTBSCertificate, version, serial, _, issuer, {:Validity, from, to}, subject, _, _, _, _} = t
-    [name(subject), name(issuer), serial, %{v1: 0, v2: 1, v3: 2}[version], time(from), time(to)]
+    [name(subject), name(issuer), serial, %{v2: 1, v3: 2}[version] || 0, time(from), time(to)]
   rescue
     _ -> nil
   end
@@ -197,15 +306,34 @@ defmodule RuBEAM.Native.Tls do
     {2, 5, 4, 3} => "CN", {2, 5, 4, 4} => "SN", {2, 5, 4, 5} => "serialNumber", {2, 5, 4, 6} => "C", {2, 5, 4, 7} => "L", {2, 5, 4, 8} => "ST",
     {2, 5, 4, 9} => "street", {2, 5, 4, 10} => "O", {2, 5, 4, 11} => "OU", {2, 5, 4, 12} => "title", {2, 5, 4, 42} => "GN",
     {2, 5, 4, 97} => "organizationIdentifier", {1, 2, 840, 113549, 1, 9, 1} => "emailAddress", {0, 9, 2342, 19200300, 100, 1, 25} => "DC",
-    {0, 9, 2342, 19200300, 100, 1, 1} => "UID"
+    {0, 9, 2342, 19200300, 100, 1, 1} => "UID", {2, 5, 4, 15} => "businessCategory", {2, 5, 4, 17} => "postalCode",
+    {2, 5, 4, 46} => "dnQualifier", {2, 5, 4, 13} => "description", {2, 5, 4, 41} => "name", {2, 5, 4, 43} => "initials",
+    {2, 5, 4, 44} => "generationQualifier", {2, 5, 4, 65} => "pseudonym", {1, 3, 6, 1, 4, 1, 311, 60, 2, 1, 1} => "jurisdictionL",
+    {1, 3, 6, 1, 4, 1, 311, 60, 2, 1, 2} => "jurisdictionST", {1, 3, 6, 1, 4, 1, 311, 60, 2, 1, 3} => "jurisdictionC"
   }
   defp name({:rdnSequence, parts}) do
     for part <- parts, {:AttributeTypeAndValue, oid, value} <- part do
-      value = with({_, v} <- value, do: v)
-      value = if is_list(value), do: List.to_string(value), else: value
-      [Map.get(@names, oid) || oid |> Tuple.to_list() |> Enum.join("."), value]
+      [Map.get(@names, oid) || oid |> Tuple.to_list() |> Enum.join("."), text(value), type(oid, value)]
     end
   end
+
+  # its ASN.1 type's number
+  defp type(_, {:asn1_OPENTYPE, <<t, _::binary>>}), do: t
+  defp type(_, {t, _}), do: %{utf8String: 12, printableString: 19, teletexString: 20, universalString: 28, bmpString: 30}[t]
+  defp type(oid, _), do: if(oid in [{1, 2, 840, 113549, 1, 9, 1}, {0, 9, 2342, 19200300, 100, 1, 25}], do: 22, else: 19)
+
+  @doc "A name's value as OpenSSL writes it: in its old form, or in RFC 2253's"
+  def escape(v, {:sym, "old"}), do: for(<<c <- v>>, into: "", do: if(c in 0x20..0x7E, do: <<c>>, else: "\\x" <> Base.encode16(<<c>>)))
+  def escape(v, _), do: v |> String.replace(~r/([,+"\\<>;])/, "\\\\\\1") |> String.replace(~r/\A([# ])|( )\z/, "\\\\\\1\\2")
+
+  defp text({:asn1_OPENTYPE, <<_, n, v::binary-size(n)>>}) when n < 128, do: v
+  defp text({:asn1_OPENTYPE, <<_, 0x81, n, v::binary-size(n)>>}), do: v
+  # (as OpenSSL gives them: the two bytes, or four, of each character)
+  defp text({:bmpString, chars}), do: for(c <- chars, into: "", do: with({_, _, a, b} <- c, do: <<a, b>>, else: (c -> <<c::16>>)))
+  defp text({:universalString, chars}), do: for({a, b, c, d} <- chars, into: "", do: <<a, b, c, d>>)
+  defp text({_, v}), do: text(v)
+  defp text(v) when is_list(v), do: List.to_string(v)
+  defp text(v), do: v
 
   defp time({:utcTime, [a, b | _] = t}), do: time({:generalTime, if([a, b] >= ~c"50", do: ~c"19", else: ~c"20") ++ t})
 
@@ -246,7 +374,7 @@ defmodule RuBEAM.Native.Tls do
       nil -> "no key in it"
       {_, _, :not_encrypted} -> key(entry)
       {_, _, _} when pass == nil -> "it needs its password"
-      _ -> (k = :public_key.pem_entry_decode(entry, String.to_charlist(pass)); key({elem(k, 0), :public_key.der_encode(elem(k, 0), k), :not_encrypted}))
+      _ -> (k = :public_key.pem_entry_decode(entry, :binary.bin_to_list(pass)); key({elem(k, 0), :public_key.der_encode(elem(k, 0), k), :not_encrypted}))
     end
   rescue
     _ -> "it can't be decoded"
@@ -262,6 +390,8 @@ defmodule RuBEAM.Native.Tls do
     decoded = :public_key.pem_entry_decode(entry)
 
     case kind(decoded) do
+      # (to_pem gives these in the form of their kind, whichever they came in)
+      {kind, true} when kind != "PKey" -> [kind, true, Atom.to_string(elem(decoded, 0)), :public_key.der_encode(elem(decoded, 0), decoded)]
       {kind, private?} -> [kind, private?, Atom.to_string(form), der]
       nil -> "a kind that isn't known"
     end
@@ -302,6 +432,8 @@ defmodule RuBEAM.Native.Tls do
   defp own([cert, chain, form, key]), do: %{cert: [cert | chain], key: {String.to_existing_atom(form), key}}
 
   # (names that OpenSSL has, for TLS up to 1.2; 1.3's are the ones there are)
+  defp ciphers([], _), do: error!("SSL_CTX_set_cipher_list: no cipher match")
+
   defp ciphers(names, versions) do
     old =
       for n <- names, s = :ssl.str_to_suite(String.to_charlist(n)) do

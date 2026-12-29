@@ -1,18 +1,21 @@
 # Makes the certificates of certs.rb, with CRuby: ruby make.rb <a folder>. A CA; a server's, a client's
 # and one that has ended, signed by it; one that signed itself; a chain of three; one signed by a
 # certificate that is no CA; one of another CA with the first one's name; one with its name in CN only.
+# Then what isn't fit: trusted ones that may not sign others and what they signed, one for clients that
+# signed itself, a key that's too short, a CA that has ended; and a subject of many kinds of names.
 require "openssl"
-def cert(cn, key, issuer = nil, issuer_key = key, ca: false, san: nil, from: Time.utc(2020), to: Time.utc(2120), serial: 1)
+def cert(cn, key, issuer = nil, issuer_key = key, ca: false, san: nil, from: Time.utc(2020), to: Time.utc(2120), serial: 1, eku: nil, ku: nil, name: nil)
   c = OpenSSL::X509::Certificate.new
   c.version = 2; c.serial = serial; c.not_before = from; c.not_after = to
-  c.subject = OpenSSL::X509::Name.parse("/O=RuBEAM tests/CN=#{cn}")
+  c.subject = name || OpenSSL::X509::Name.parse("/O=RuBEAM tests/CN=#{cn}")
   c.issuer = issuer ? issuer.subject : c.subject
   c.public_key = key
   e = OpenSSL::X509::ExtensionFactory.new(issuer || c, c)
   c.add_extension(e.create_extension("basicConstraints", ca ? "CA:TRUE" : "CA:FALSE", true))
-  c.add_extension(e.create_extension("keyUsage", ca ? "keyCertSign,cRLSign" : "digitalSignature", true))
+  c.add_extension(e.create_extension("keyUsage", ku || ca && "keyCertSign,cRLSign" || "digitalSignature", true))
   c.add_extension(e.create_extension("subjectKeyIdentifier", "hash"))
   c.add_extension(e.create_extension("subjectAltName", san)) if san
+  c.add_extension(e.create_extension("extendedKeyUsage", eku)) if eku
   c.sign(issuer_key, "SHA256")
 end
 ec = -> { OpenSSL::PKey::EC.generate("prime256v1") }
@@ -29,4 +32,12 @@ k = ec.call; out[:leaf] = cert("localhost", k, middle, mk, san: "DNS:localhost",
 cl = OpenSSL::X509::Certificate.new(out[:client]); clk = OpenSSL::PKey.read(out[:client_key])
 k = ec.call; out[:forged] = cert("localhost", k, cl, clk, san: "DNS:localhost", serial: 22).to_pem; out[:forged_key] = k.private_to_pem
 k = ec.call; out[:cn_only] = cert("localhost", k, ca, cak, serial: 30).to_pem; out[:cn_only_key] = k.private_to_pem
+{ no_ca: {}, no_sign_ca: { ca: true, ku: "digitalSignature" }, client_ca: { ca: true, eku: "clientAuth" }, old_ca: { ca: true, to: Time.utc(2021) } }.each do |n, o|
+  ik = ec.call; i = cert(n.to_s, ik, **o); out[n] = i.to_pem
+  k = ec.call; out[:"under_#{n}"] = cert("localhost", k, i, ik, san: "DNS:localhost").to_pem; out[:"under_#{n}_key"] = k.private_to_pem
+end
+k = ec.call; out[:self_client] = cert("localhost", k, san: "DNS:localhost", eku: "clientAuth").to_pem; out[:self_client_key] = k.private_to_pem
+r = OpenSSL::PKey::RSA.new(1024); out[:short] = cert("localhost", r, ca, cak, san: "DNS:localhost").to_pem; out[:short_key] = r.private_to_pem
+n = OpenSSL::X509::Name.new([["C", "FI"], ["postalCode", "00100"], ["jurisdictionC", "FI"], ["O", "\u00c5, \"b\"", 12], ["CN", "\u00e9".encode("UTF-16BE").b, 30], ["emailAddress", "a@b"], ["dnQualifier", "q"]])
+out[:names] = cert("x", ec.call, ca, cak, name: n).to_pem
 out.each { |n, t| File.write(File.join(ARGV[0], "#{n}.txt"), t) }

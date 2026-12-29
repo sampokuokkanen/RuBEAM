@@ -22,6 +22,16 @@ t(13) { i = Zlib::Inflate.new; i.close; i.inflate(d) }
 t(14) { i = Zlib::Inflate.new; a = i.inflate(d); i.reset; [a, i.inflate(d), i.total_out] }
 t(15) { i = Zlib::Inflate.new; [i.inflate(nil), i.finish] }
 t(16) { i = Zlib::Inflate.new; i.inflate(d + "tail"); i.total_out }
+t(17) { i = Zlib::Inflate.new; [i.inflate(d.byteslice(0, 5)), i.inflate(nil)] }
+t(18) { x = Zlib::Deflate.new; a = x.deflate("abc") + x.deflate(nil); [Zlib.inflate(a), x.finish, x.finish] }
+t(19) { x = Zlib::Deflate.new; x << "abc"; s = +""; r = x.finish { |c| s << c }; [r, Zlib.inflate(s)] }
+t(20) { i = Zlib::Inflate.new; [i.inflate(d), i.finish, i.finish] }
+t(21) { Zlib::Inflate.new.inflate(5) }
+t(22) { Zlib::Deflate.new.deflate(5) }
+t(23) { Zlib::Inflate.new(99) }
+t(24) { Zlib::Deflate.new(9, 99) }
+t(25) { i = Zlib::Inflate.new; i.inflate(d.byteslice(0, 4) + "\xff".b * 200) }
+t(26) { x = Zlib::Deflate.new; a = x.deflate("abc", Zlib::FINISH); x.reset; [a == x.deflate("abc", Zlib::FINISH), x.total_in] }
 
 require "net/http"
 require "socket"

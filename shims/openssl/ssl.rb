@@ -17,13 +17,16 @@ module OpenSSL
 
       def initialize(parts = [])
         raise NotImplementedError, "OpenSSL::X509::Name.new on RuBEAM takes [[name, value], …]" unless parts.is_a?(Array)
-        @parts = parts.map { |name, value| [name, value] }
+        @parts = parts.map { |name, value, type| [name, value, type || { "C" => 19, "emailAddress" => 22, "DC" => 22 }[name] || 12] }
       end
 
-      # ([name, value, the ASN.1 type]: the type isn't kept)
-      def to_a = @parts.map { |name, value| [name, value, nil] }
-      def to_s(_format = nil) = @parts.map { |name, value| "/#{name}=#{value}" }.join
-      def to_utf8 = @parts.reverse.map { |name, value| "#{name}=#{value}" }.join(",")
+      # [name, value, the number of its ASN.1 type]
+      def to_a = @parts
+      def to_s(format = nil)
+        raise NotImplementedError, "OpenSSL::X509::Name#to_s on RuBEAM takes no format: to_utf8 is the one of RFC 2253" if format
+        @parts.map { |name, value| "/#{name}=#{__native__(:Tls, :escape, value, :old)}" }.join
+      end
+      def to_utf8 = @parts.reverse.map { |name, value| "#{name}=#{__native__(:Tls, :escape, value, :rfc2253)}" }.join(",")
       def inspect = "#<OpenSSL::X509::Name #{to_utf8}>"
       def <=>(other) = other.is_a?(Name) ? to_s <=> other.to_s : nil
       def eql?(other) = other.is_a?(Name) && to_s == other.to_s
@@ -68,7 +71,7 @@ module OpenSSL
 
     # The authorities a connection trusts
     class Store
-      attr_accessor :time
+      def time=(_) = raise(NotImplementedError, "RuBEAM checks certificates' dates against the clock: OpenSSL::X509::Store#time= isn't supported")
 
       def initialize = @trusted = []
 
@@ -78,14 +81,15 @@ module OpenSSL
       end
 
       def add_file(path)
-        ders = __native__(:Tls, :certificates, File.binread(path))
-        raise StoreError, "loading cert file: no certificate in #{path}" if ders.empty?
+        ders = File.file?(path) ? __native__(:Tls, :certificates, File.binread(path)) : []
+        raise StoreError, "X509_LOOKUP_load_file: no certificate in #{path}" if ders.empty?
         @trusted += ders
         self
       end
 
+      # (the files that have their subject's hash for a name, as c_rehash links them)
       def add_path(path)
-        Dir[File.join(path, "*")].sort.each { |f| @trusted += __native__(:Tls, :certificates, File.binread(f)) if File.file?(f) }
+        __native__(:Tls, :hashed, path).each { |f| @trusted += __native__(:Tls, :certificates, File.binread(f)) }
         self
       end
 
@@ -128,11 +132,19 @@ module OpenSSL
       SESSION_CACHE_NO_INTERNAL = 0x300
 
       # (sessions aren't kept, nor resumed: the cache's mode and the callback for new ones change nothing)
-      attr_accessor :ca_file, :ca_path, :cert_store, :cert, :key, :extra_chain_cert, :verify_mode, :verify_depth, :verify_hostname,
-        :timeout, :ssl_timeout, :options, :alpn_protocols, :session_cache_mode, :session_new_cb, :session_id_context
-      attr_reader :min_version, :max_version, :ciphers
+      SETTINGS__ = %i[ca_file ca_path cert_store cert key extra_chain_cert verify_mode verify_depth verify_hostname
+                      timeout ssl_timeout options alpn_protocols session_cache_mode session_new_cb session_id_context].freeze
+      attr_reader(*SETTINGS__, :min_version, :max_version, :ciphers)
+
+      SETTINGS__.each do |name|
+        define_method(:"#{name}=") do |value|
+          __open!
+          instance_variable_set(:"@#{name}", value)
+        end
+      end
 
       def initialize(version = nil)
+        @id = __native__(:Tls, :id)
         @options = OP_ALL
         self.ssl_version = version if version
       end
@@ -147,7 +159,22 @@ module OpenSSL
         params
       end
 
+      def initialize_copy(_other)
+        super
+        @id = __native__(:Tls, :id)
+      end
+
+      # A socket or a server has a copy of it: a change after that would be lost, and with it maybe a check
+      # (OpenSSL freezes it when a socket takes it)
+      def __open!
+        return unless __native__(:Tls, :taken, @id)
+        raise FrozenError, "can't modify frozen OpenSSL::SSL::SSLContext: an SSLSocket or SSLServer has it already. Set everything before you give it to one"
+      end
+
+      def __take = __native__(:Tls, :take, @id)
+
       def add_certificate(cert, key, extra = nil)
+        __open!
         raise ArgumentError, "public key mismatch" unless cert.check_private_key(key)
         raise NotImplementedError, "An SSLContext on RuBEAM has one certificate" if @cert
         @cert = cert
@@ -157,10 +184,12 @@ module OpenSSL
       end
 
       def min_version=(version)
+        __open!
         @min_version = __version(version)
       end
 
       def max_version=(version)
+        __open!
         @max_version = __version(version)
       end
 
@@ -172,6 +201,7 @@ module OpenSSL
 
       # (their names, as a list or with colons; TLS 1.3's are always the ones OTP has)
       def ciphers=(names)
+        __open!
         names = names.split(/[:, ]/) if names.is_a?(String)
         @ciphers = names&.map { |n| n.is_a?(Array) ? n[0] : n }
       end
@@ -181,7 +211,9 @@ module OpenSSL
         define_method(:"#{name}=") { |value| value.nil? ? nil : raise(NotImplementedError, "OpenSSL::SSL::SSLContext##{name}= isn't supported under RuBEAM: #{instead}") }
       end
 
-      def setup = nil
+      def setup = __native__(:Tls, :taken, @id) ? nil : (__take; true)
+      def freeze = (__take; self)
+      def frozen? = __native__(:Tls, :taken, @id)
 
       def __version(version)
         return version if version.nil? || version.is_a?(Integer)
@@ -200,7 +232,11 @@ module OpenSSL
       def __trusted
         trusted = @cert_store ? @cert_store.__trusted : []
         files = X509::Store.new
-        files.add_file(@ca_file) if @ca_file
+        begin
+          files.add_file(@ca_file) if @ca_file
+        rescue X509::StoreError => e
+          raise SSLError, "SSL_CTX_load_verify_file: #{e.message}"
+        end
         files.add_path(@ca_path) if @ca_path
         trusted + files.__trusted
       end
@@ -225,21 +261,29 @@ module OpenSSL
       alias to_io io
 
       def initialize(io, context = nil)
+        raise NotImplementedError, "RuBEAM speaks TLS on a TCPSocket or UNIXSocket, not on a #{io.class}" if io.is_a?(SSLSocket) || !io.is_a?(BasicSocket)
         @io = io
         @context = context || SSLContext.new
-        self.__handle = io.__tcp
+        @context.__take
+        self.__handle = __native__(:Tls, :handle, io.__tcp)
       end
 
-      def connect
-        __shake("connect")
-        __native__(:Tls, :over, @tcp, nil)
-        __shaken("connect")
+      # (the socket's own)
+      def timeout = @io.timeout
+      def timeout=(seconds)
+        @io.timeout = seconds
       end
 
-      def accept
-        __shake("accept")
-        __native__(:Tls, :over, @tcp, nil)
-        __shaken("accept")
+      def __timeout = @io.__timeout
+      def connect = __whole("connect")
+      def accept = __whole("accept")
+
+      def __whole(side)
+        __shake(side)
+        until __shaken(side)
+          __native__(:Tls, :over, @tcp, __timeout) || raise(IO::TimeoutError, "Blocking operation timed out!")
+        end
+        self
       end
 
       def connect_nonblock(exception: true) = __nonblock("connect", exception)
@@ -282,7 +326,12 @@ module OpenSSL
       def alpn_protocol = __info[3]
       def __info = __native__(:Tls, :info, @tcp) || raise(SSLError, "the handshake isn't done")
       def state = closed? ? "SSLERR" : "SSLOK "
-      def verify_result = 0
+      # (V_OK: a certificate that isn't fine ends the handshake)
+      def verify_result
+        return 0 if ((@context.verify_mode || VERIFY_NONE) & VERIFY_PEER) != 0
+        raise NotImplementedError, "OpenSSL::SSL::SSLSocket#verify_result on RuBEAM needs VERIFY_PEER: without it nothing is checked"
+      end
+
       def session = nil
       def session_reused? = false
       def session=(_)
@@ -303,6 +352,7 @@ module OpenSSL
       def initialize(server, context)
         @to_io = server
         @context = context
+        context.__take
         @start_immediately = true
       end
 

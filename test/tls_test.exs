@@ -6,7 +6,7 @@ defmodule RuBEAM.TlsTest do
   @source ~S"""
   require "openssl"
   require "net/http"
-  require_relative "tls/certs"
+  require "tls/certs"
   def try(label)
     puts "#{label}: #{yield.inspect}"
   rescue OpenSSL::SSL::SSLError, NotImplementedError, IOError => e
@@ -47,14 +47,40 @@ defmodule RuBEAM.TlsTest do
   s.close
   p s.closed?, s.to_io.closed?
   try("afterwards") { s.write("x") }
+
+  # what a socket has already
+  taken = OpenSSL::SSL::SSLContext.new
+  OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", early.addr[1]), taken)
+  begin
+    taken.verify_mode = OpenSSL::SSL::VERIFY_PEER
+  rescue => e
+    puts "a context changed late: #{e.class} #{e.message}"
+  end
+  other = taken.dup
+  other.verify_mode = OpenSSL::SSL::VERIFY_PEER
+  p other.verify_mode, taken.verify_mode
+  try("a store's time") { Certs.trusting(:ca).time = Time.now }
+  try("a result without a check") { OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", port)).connect.verify_result }
+  try("a result") { connect.(verify_hostname: false).verify_result }
+  try("TLS in TLS") { OpenSSL::SSL::SSLSocket.new(connect.(verify_hostname: false)) }
+  twice = TCPSocket.new("127.0.0.1", port)
+  OpenSSL::SSL::SSLSocket.new(twice).connect
+  try("two on one socket") { OpenSSL::SSL::SSLSocket.new(twice).connect }
+
+  # (their messages are a test's own there: each Ruby words them its way)
+  odd = Zlib::Inflate.new
+  odd << Zlib.deflate("abc").byteslice(0, 5)
+  begin; odd.finish; rescue Zlib::BufError; end
+  try("after a failed finish") { odd.inflate("x") }
+  try("into a buffer") { Zlib::Inflate.new.inflate("x", buffer: +"") }
   """
 
   test "says so when it can't, and takes no less care than CRuby" do
-    file = Path.expand("fixtures/tls_#{System.unique_integer([:positive])}.rb", __DIR__)
+    file = Path.join(System.tmp_dir!(), "rubeam_tls_#{System.unique_integer([:positive])}.rb")
     File.write!(file, @source)
     on_exit(fn -> File.rm(file) end)
 
-    assert capture_io(fn -> RuBEAM.CLI.run_file(file, %{mode: :compile, load_path: []}) end) == """
+    assert capture_io(fn -> RuBEAM.CLI.run_file(file, %{mode: :compile, load_path: [Path.expand("fixtures", __DIR__)]}) end) == """
            a name in CN only: OpenSSL::SSL::SSLError SSL_connect: certificate verify failed (hostname mismatch)
            a callback: NotImplementedError OpenSSL::SSL::SSLContext#verify_callback= isn't supported under RuBEAM: use verify_mode or a cert_store
            no callback: "TLSv1.3"
@@ -70,6 +96,16 @@ defmodule RuBEAM.TlsTest do
            true
            true
            afterwards: IOError closed stream
+           a context changed late: FrozenError can't modify frozen OpenSSL::SSL::SSLContext: an SSLSocket or SSLServer has it already. Set everything before you give it to one
+           1
+           0
+           a store's time: NotImplementedError RuBEAM checks certificates' dates against the clock: OpenSSL::X509::Store#time= isn't supported
+           a result without a check: NotImplementedError OpenSSL::SSL::SSLSocket#verify_result on RuBEAM needs VERIFY_PEER: without it nothing is checked
+           a result: 0
+           TLS in TLS: NotImplementedError RuBEAM speaks TLS on a TCPSocket or UNIXSocket, not on a OpenSSL::SSL::SSLSocket
+           two on one socket: OpenSSL::SSL::SSLError SSL_connect: another SSLSocket speaks TLS on this socket already
+           after a failed finish: NotImplementedError RuBEAM's Zlib::Inflate can't go on once finish has raised: reset it
+           into a buffer: NotImplementedError Zlib::Inflate#inflate(buffer:) would change a copy of it under RuBEAM: use what inflate returns
            """
   end
 end

@@ -52,11 +52,18 @@ module Zlib
     private
       def start(stream)
         @stream = stream
+        @done = false
         @total_in = @total_out = 0
         @waiting = "".b
       end
 
       def ready! = @stream || raise(Error, "stream is not ready")
+
+      def string(data)
+        return data if data.is_a?(String)
+        raise TypeError, "no implicit conversion of #{data.class} into String" unless data.respond_to?(:to_str)
+        data.to_str
+      end
 
       # what << left, and this
       def given(out)
@@ -72,13 +79,20 @@ module Zlib
 
     def initialize(level = nil, wbits = nil, mem_level = nil, strategy = nil)
       raise NotImplementedError, "RuBEAM's Zlib::Deflate has the default strategy only" unless strategy.nil? || strategy == DEFAULT_STRATEGY
-      start(__native__(:Zlib, :open_deflate, level, wbits || MAX_WBITS, mem_level || DEF_MEM_LEVEL))
+      @how = [level, wbits || MAX_WBITS, mem_level || DEF_MEM_LEVEL]
+      raise StreamError, "stream error" unless level.nil? || (level >= -1 && level <= 9)
+      start(__native__(:Zlib, :open_deflate, *@how))
     end
 
+    # (nil is the end of it)
     def deflate(data, flush = NO_FLUSH)
       ready!
-      @total_in += data.to_s.bytesize
-      out = given(__native__(:Zlib, :deflate_part, @stream, data.to_s, flush))
+      flush = FINISH if data.nil?
+      data = data.nil? ? "" : string(data)
+      raise StreamError, "stream error" if @done && !data.empty?
+      @total_in += data.bytesize
+      out = given(@done ? "".b : __native__(:Zlib, :deflate_part, @stream, data, flush))
+      @done = true if flush == FINISH
       return out unless block_given?
       yield out unless out.empty?
       nil
@@ -90,12 +104,12 @@ module Zlib
     end
 
     def flush(how = SYNC_FLUSH) = how == NO_FLUSH ? "".b : deflate("", how)
-    def finish = deflate("", FINISH)
+    def finish(&) = deflate("", FINISH, &)
 
     def reset
       ready!
-      __native__(:Zlib, :reset_deflate, @stream)
-      start(@stream)
+      __native__(:Zlib, :close_stream, @stream)
+      start(__native__(:Zlib, :open_deflate, *@how))
       nil
     end
   end
@@ -104,17 +118,24 @@ module Zlib
     def self.inflate(data) = __native__(:Zlib, :inflate, data.to_s)
 
     def initialize(wbits = nil)
-      start(__native__(:Zlib, :open_inflate, wbits || MAX_WBITS))
+      @wbits = wbits || MAX_WBITS
+      start(__native__(:Zlib, :open_inflate, @wbits))
     end
 
     # (with a block, in pieces: what a few bytes expand to needn't fit in memory)
+    # What follows the stream's end counts in total_in, and is left out.
     def inflate(data, buffer: nil)
       ready!
-      data = data.to_s
+      raise NotImplementedError, "Zlib::Inflate#inflate(buffer:) would change a copy of it under RuBEAM: use what inflate returns" if buffer
+      raise NotImplementedError, "RuBEAM's Zlib::Inflate can't go on once finish has raised: reset it" if @stopped && data && !data.empty?
+      last = data.nil?
+      data = last ? "" : string(data)
+      first = @total_in == 0
       @total_in += data.bytesize
       out = "".b
       loop do
-        part, more = __native__(:Zlib, :inflate_part, @stream, data)
+        break if @done
+        part, more = __native__(:Zlib, :inflate_part, @stream, data, first)
         part = given(part)
         if block_given?
           yield part unless part.empty?
@@ -124,8 +145,8 @@ module Zlib
         break unless more
         data = ""
       end
-      return if block_given?
-      buffer ? buffer.replace(out) : out
+      finish if last
+      block_given? ? nil : out
     end
 
     def <<(data)
@@ -135,14 +156,22 @@ module Zlib
 
     def finish
       ready!
-      raise BufError, "buffer error" unless __native__(:Zlib, :inflated, @stream)
-      given("".b)
+      unless @done
+        @done = !@stopped && __native__(:Zlib, :inflated, @stream)
+        @stopped = !@done
+        raise BufError, "buffer error" if @stopped
+      end
+      out = given("".b)
+      return out unless block_given?
+      yield out unless out.empty?
+      nil
     end
 
     def reset
       ready!
-      __native__(:Zlib, :reset_inflate, @stream)
-      start(@stream)
+      __native__(:Zlib, :close_stream, @stream)
+      start(__native__(:Zlib, :open_inflate, @wbits))
+      @stopped = false
       nil
     end
   end

@@ -257,7 +257,9 @@ module OpenSSL
     class RSAError < PKeyError; end
 
     def self.read(text, password = nil)
-      kind, *key = __native__(:Tls, :read_key, text.respond_to?(:read) ? text.read : text.to_s, password)
+      text = text.respond_to?(:read) ? text.read : text.to_s
+      kind, *key = __native__(:Tls, :read_key, text, password)
+      kind, *key = __native__(:Tls, :read_key, text, yield(false)) if kind == "it needs its password" && block_given?
       raise PKeyError, "Could not parse PKey: #{kind}" if key.empty?
       { "RSA" => RSA, "EC" => EC }.fetch(kind, PKey).allocate.__keep(*key)
     end
@@ -268,6 +270,7 @@ module OpenSSL
       def initialize(text = nil, password = nil)
         raise NotImplementedError, UNSUPPORTED__ unless text.is_a?(String)
         kind, *key = __native__(:Tls, :read_key, text, password)
+        kind, *key = __native__(:Tls, :read_key, text, yield(false)) if kind == "it needs its password" && block_given?
         raise PKeyError, "Could not parse PKey: #{key.empty? ? kind : "a key of another kind"}" unless is_a?({ "RSA" => RSA, "EC" => EC }.fetch(kind, PKey)) && key.any?
         __keep(*key)
       end

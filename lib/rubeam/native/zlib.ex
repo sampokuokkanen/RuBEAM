@@ -49,28 +49,35 @@ defmodule RuBEAM.Native.Zlib do
     z = :zlib.open()
     :ok = :zlib.deflateInit(z, level(level), :deflated, bits, memory, :default)
     z
+  rescue
+    _ -> stream_error!()
   end
-
-  def reset_deflate(z), do: (:zlib.deflateReset(z); nil)
 
   def open_inflate(bits) do
     z = :zlib.open()
     :ok = :zlib.inflateInit(z, bits)
     z
+  rescue
+    _ -> stream_error!()
   end
 
-  def reset_inflate(z), do: (:zlib.inflateReset(z); nil)
+  defp stream_error!, do: RuBEAM.RubyError.raise!("Zlib::StreamError", "stream error")
 
   # [what came out, whether there's more without more data]
-  def inflate_part(z, data) do
+  # (first: whether it's the stream's first data. zlib says no more than that it's wrong)
+  def inflate_part(z, data, first) do
     case :zlib.safeInflate(z, bytes(data)) do
       {:continue, out} -> [IO.iodata_to_binary(out), true]
       {:finished, out} -> [IO.iodata_to_binary(out), false]
       {:need_dictionary, _, _} -> RuBEAM.RubyError.raise!("Zlib::NeedDict", "need dictionary")
     end
   rescue
-    e in ErlangError -> RuBEAM.RubyError.raise!("Zlib::DataError", if(e.original == :data_error, do: "incorrect header check", else: inspect(e.original)))
+    ErlangError -> RuBEAM.RubyError.raise!("Zlib::DataError", if(first and not header?(data), do: "incorrect header check", else: "invalid compressed data"))
   end
+
+  defp header?(<<0x1F, 0x8B, _::binary>>), do: true
+  defp header?(<<a, b, _::binary>>), do: rem(a * 256 + b, 31) == 0 and rem(a, 16) == 8
+  defp header?(_), do: false
 
   # Whether the data ended where it says it does
   def inflated(z) do

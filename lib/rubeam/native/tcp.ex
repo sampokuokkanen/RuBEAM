@@ -10,7 +10,8 @@ defmodule RuBEAM.Native.Tcp do
   What was read and not asked for yet is the connection's, not its reader's: it's
   in an ETS table of the owner's, `{:buffer, binary}`, next to `{:socket, socket}`: gen_tcp's,
   ssl's once TLS is spoken on it (RuBEAM.Native.Tls), or :handshake meanwhile. The handle the shim
-  keeps is `{:tcp, owner, table}`; the table is gone once it's closed.
+  keeps is `{:tcp, owner, table}`; the table is gone once it's closed. An SSLSocket's is
+  `{:tls, owner, table, id}`: nothing goes through that one but what its own handshake encrypts.
 
   A connection Ruby drops without closing stays open until the program ends or
   is told to close it: nothing here notices what Ruby would collect.
@@ -66,7 +67,9 @@ defmodule RuBEAM.Native.Tcp do
 
   # What's there, up to `max` bytes: nil at the end, :wait_readable when nothing
   # came within the time
-  def read_some(h, max, timeout) do
+  def read_some(h, max, timeout), do: alone(h, timeout, fn -> some(h, max, timeout) end, fn -> {:sym, "wait_readable"} end)
+
+  defp some(h, max, timeout) do
     case buffer(h) do
       "" ->
         case receive_more(h, ms(timeout)) do
@@ -82,15 +85,18 @@ defmodule RuBEAM.Native.Tcp do
 
   # `max` bytes, or what there is before the end ("" and none left: nil)
   # (timeout, of each wait for data: IO#timeout, in seconds or nil)
-  def read(h, nil, timeout), do: read_all(h, buffer(h), timeout)
+  def read(h, max, timeout), do: alone(h, timeout, fn -> whole(h, max, timeout) end, &late!/0)
 
-  def read(h, max, timeout) do
+  defp whole(h, nil, timeout), do: read_all(h, buffer(h), timeout)
+
+  defp whole(h, max, timeout) do
     data = read_until(h, buffer(h), &(byte_size(&1) >= max), timeout)
     if data == "" and max > 0, do: nil, else: split(h, data, max)
   end
 
   # a line with its separator, or nil at the end
-  def gets(h, separator, limit, timeout), do: gets(h, buffer(h), 0, separator, limit, timeout)
+  def gets(h, separator, limit, timeout),
+    do: alone(h, timeout, fn -> gets(h, buffer(h), 0, separator, limit, timeout) end, &late!/0)
 
   defp gets(h, data, from, separator, limit, timeout) do
     case :binary.match(data, separator, scope: {from, byte_size(data) - from}) do
@@ -111,11 +117,14 @@ defmodule RuBEAM.Native.Tcp do
   end
 
   def readable(h, timeout) do
-    cond do
-      # (its handshake over, one way or the other: connect_nonblock says which)
-      socket(h) == :handshake ->
-        RuBEAM.Native.Tls.over(h, timeout)
+    # (its handshake over, one way or the other: connect_nonblock says which)
+    if socket(h) == :handshake,
+      do: RuBEAM.Native.Tls.over(h, timeout),
+      else: alone(h, timeout, fn -> comes?(h, timeout) end, fn -> false end)
+  end
 
+  defp comes?(h, timeout) do
+    cond do
       buffer(h) != "" ->
         true
 
@@ -150,13 +159,12 @@ defmodule RuBEAM.Native.Tcp do
     nil
   end
 
-  def close({:tcp, owner, table}) do
+  def close(h) do
+    owner = elem(h, 1)
     ref = Process.monitor(owner)
 
     # (in a handshake it hears nothing until that's over)
-    if :ets.info(table, :id) != :undefined and :ets.lookup(table, :socket) == [{:socket, :handshake}],
-      do: Process.exit(owner, :kill),
-      else: send(owner, {:close, ref, self()})
+    if :ets.lookup_element(elem(h, 2), :socket, 2, nil) == :handshake, do: Process.exit(owner, :kill), else: send(owner, {:close, ref, self()})
 
     receive do
       {:closed, ^ref} -> Process.demonitor(ref, [:flush])
@@ -164,12 +172,18 @@ defmodule RuBEAM.Native.Tcp do
     end
 
     nil
+  rescue
+    # (another process closed it already)
+    ArgumentError -> nil
   end
 
-  def closed({:tcp, _, table}), do: :ets.info(table, :id) == :undefined
+  def timeout(h), do: if(not closed(h), do: :ets.lookup_element(elem(h, 2), :timeout, 2, nil))
+  def set_timeout(h, seconds), do: if(closed(h), do: closed!(), else: (:ets.insert(elem(h, 2), {:timeout, seconds}); seconds))
+
+  def closed(h), do: :ets.info(elem(h, 2), :id) == :undefined
 
   def option(h, {:sym, name}, on) do
-    socket = usable(h)
+    socket = usable({:tcp, elem(h, 1), elem(h, 2)})
     options = [{String.to_existing_atom(name), on}]
     if tls?(socket), do: :ssl.setopts(socket, options), else: :inet.setopts(socket, options)
     nil
@@ -230,9 +244,8 @@ defmodule RuBEAM.Native.Tcp do
 
       # (as ssl wants it from the socket's owner: RuBEAM.Native.Tls)
       {:handshake, shake} ->
-        :ets.insert(table, {:socket, :handshake})
-
-        case shake.(socket) do
+        # (an error in here would be logged with ssl's options: the key is among them)
+        case (try do shake.(socket) catch _, _ -> {:error, :failed} end) do
           {:ok, tls} ->
             :ets.insert(table, {:socket, tls})
             owner(table, tls)
@@ -266,11 +279,51 @@ defmodule RuBEAM.Native.Tcp do
     end
   end
 
-  def buffer({:tcp, _, table}), do: element(table, :buffer)
-  def socket({:tcp, _, table}), do: element(table, :socket)
+  def buffer(h) do
+    started!(h)
+    element(elem(h, 2), :buffer)
+  end
+
+  def socket(h), do: element(elem(h, 2), :socket)
+
+  defp started!({:tls, _, table, id}) do
+    if :ets.lookup_element(table, :claimed, 2, nil) != id or not tls?(element(table, :socket)),
+      do: RubyError.raise!("OpenSSL::SSL::SSLError", "SSL session is not started yet")
+  rescue
+    ArgumentError -> closed!()
+  end
+
+  defp started!(_), do: nil
+
+  # One reader at a time, of TLS: of two processes in ssl's recv, one is never answered
+  defp alone(h, timeout, read, late) do
+    if tls?(socket(h)) do
+      key = {__MODULE__, elem(h, 2)}
+
+      if RuBEAM.Native.Lock.acquire(key, ms(timeout)) do
+        try do
+          read.()
+        after
+          RuBEAM.Native.Lock.release(key)
+        end
+      else
+        Deadline.check!()
+        late.()
+      end
+    else
+      read.()
+    end
+  end
+
+  defp late!, do: RubyError.raise!("IO::TimeoutError", "Blocking operation timed out!")
   # (one that can be used now)
   defp usable(h) do
-    with :handshake <- socket(h), do: RubyError.raise!("IOError", "the TLS handshake on this socket isn't over yet")
+    with socket when socket != :handshake <- socket(h) do
+      started!(h)
+      socket
+    else
+      _ -> RubyError.raise!("IOError", "the TLS handshake on this socket isn't over yet")
+    end
   end
 
   def tls?(socket), do: is_tuple(socket) and elem(socket, 0) == :sslsocket
@@ -281,7 +334,7 @@ defmodule RuBEAM.Native.Tcp do
     ArgumentError -> closed!()
   end
 
-  defp keep({:tcp, _, table}, data), do: :ets.insert(table, {:buffer, data})
+  defp keep(h, data), do: :ets.insert(elem(h, 2), {:buffer, data})
 
   defp split(h, data, max) when byte_size(data) <= max do
     keep(h, "")
