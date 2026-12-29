@@ -412,8 +412,22 @@ defmodule RuBEAM.Loader do
   defp shim_body(src, name) do
     stmts = body(Parser.parse_string!(src, "shim:" <> name))
     Process.put(:rubeam_shim_classes, class_names(stmts, "", Process.get(:rubeam_shim_classes, MapSet.new())))
+    Process.put(:rubeam_shim_methods, shim_methods(stmts, Process.get(:rubeam_shim_methods, MapSet.new())))
     stmts
   end
+
+  # The names of the methods it defines, ".x" for a class's own: any other one of a shim's class
+  # is the main file's, whose lines have no file either (Compiler.own_methods)
+  defp shim_methods(nodes, acc) when is_list(nodes), do: Enum.reduce(nodes, acc, &shim_methods/2)
+  defp shim_methods(%{"type" => "def_node", "name" => n}, acc), do: acc |> MapSet.put(n) |> MapSet.put("." <> n)
+
+  defp shim_methods(%{"type" => "call_node", "name" => k, "arguments" => %{"arguments" => args}}, acc)
+       when k in ~w[attr attr_reader attr_writer attr_accessor alias_method define_method],
+       do: for(%{"type" => "symbol_node", "unescaped" => n} <- args, m <- [n, n <> "=", "." <> n, "." <> n <> "="], into: acc, do: m)
+
+  defp shim_methods(%{"type" => "alias_method_node", "new_name" => %{"unescaped" => n}}, acc), do: acc |> MapSet.put(n) |> MapSet.put("." <> n)
+  defp shim_methods(%{} = n, acc), do: n |> Map.values() |> shim_methods(acc)
+  defp shim_methods(_, acc), do: acc
 
   defp class_names(stmts, in_, acc) do
     Enum.reduce(stmts, acc, fn

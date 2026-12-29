@@ -189,6 +189,33 @@ defmodule RuBEAM.ColdTest do
     assert misses(dir) == []
   end
 
+  test "what the main file adds to a class of a shim stays", %{dir: dir} do
+    File.write!(Path.join(dir, "main.rb"), """
+    require "set"
+    class Set
+      attr_accessor :app_note
+      def app_label = "a set of \#{size}"
+      def self.app_of(*all) = new(all)
+    end
+    s = Set.app_of(1, 2)
+    s.app_note = 3
+    puts s.app_label, s.app_note
+    """)
+
+    File.write!(Path.join(dir, "used.txt"), "C_Set initialize size .new\n")
+    for _ <- 1..2, do: assert(run(dir) == "a set of 2\n3\n")
+    assert {loaded("Set"), misses(dir)} == {:slim, []}
+  end
+
+  test "a program that is recorded may delete the variable that says where to", %{dir: dir} do
+    System.put_env("RUBEAM_RECORD_USED", dir)
+    on_exit(fn -> System.delete_env("RUBEAM_RECORD_USED") end)
+    File.write!(Path.join(dir, "main.rb"), "ENV.delete(\"RUBEAM_RECORD_USED\")\nputs 1\n")
+    File.write!(Path.join(dir, "used.txt"), "")
+    assert run(dir) == "1\n"
+    assert File.exists?(Path.join(dir, "#{System.pid()}.used"))
+  end
+
   test "classes whose names differ only by case are each other's neither slim nor whole", %{dir: dir} do
     # (one file on a Mac; of the last, only the slim version's name fits a file's)
     more = for i <- 1..12, do: "  def m#{i} = #{i}\n"
