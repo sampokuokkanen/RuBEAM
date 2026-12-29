@@ -211,3 +211,17 @@ module ActionView
     end
   end
 end
+
+# RuBEAM: AbstractRenderer#prepend_formats for a text (ActionView::Rendering#render_to_body)
+module ActionView
+  class LookupContext
+    TEXT = [:text].freeze # :nodoc:
+
+    def __text_first # :nodoc:
+      return if html_fallback_for_js
+
+      current = formats
+      self.formats = __native__(:View, :formats_union, TEXT, current) unless :text.equal?(current.first)
+    end
+  end
+end

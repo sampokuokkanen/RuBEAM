@@ -21,10 +21,13 @@ defmodule RuBEAM.Native.Facts do
   @missing {:sym, "__missing__"}
   @every 1000
 
-  @doc "the facts `ns` of the class, or :__missing__ (work them out and `keep` them)"
-  def get(ns, {:class, c}) do
+  @doc """
+  the facts `ns` of the class, or :__missing__ (work them out and `keep` them); `on` is
+  :methods for ones that depend on which methods there are, and on no setting
+  """
+  def get(ns, {:class, c}, on \\ nil) do
     key = {__MODULE__, ns, c}
-    notify = Notify.version()
+    notify = if on == nil, do: Notify.version()
     methods = RuBEAM.MethodCache.version()
 
     case :persistent_term.get(key, nil) do
@@ -46,9 +49,9 @@ defmodule RuBEAM.Native.Facts do
   end
 
   @doc "keeps the facts, worked out since `get` said they were missing; returns them"
-  def keep(ns, {:class, c}, facts) do
+  def keep(ns, {:class, c}, facts, on \\ nil) do
     key = {__MODULE__, ns, c}
-    notify = Notify.version()
+    notify = if on == nil, do: Notify.version()
     methods = RuBEAM.MethodCache.version()
 
     # (nil when working them out asked for them too, and kept them)

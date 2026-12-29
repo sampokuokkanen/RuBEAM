@@ -1141,8 +1141,8 @@ defmodule RuBEAM.Builtins do
   defp meth({:unbound_method, _, n, _}, :name, _, [], _, _), do: {:sym, n}
   defp meth({:unbound_method, c, n, _}, m, name, [], blk, env) when m in [:owner, :parameters, :arity], do: meth({:method, %Obj{class: c}, n}, m, name, [], blk, env)
 
-  # the class whose body (or included module's copy) defines it; a class's own
-  # method is its singleton class's
+  # the class or module whose body defines it; a class's own method is its singleton
+  # class's (an extended module's too)
   defp meth({:method, {:class, c}, n}, :owner, _, [], _, env) do
     case defining(c, env, &(is_map_key(&1.smethods, n) or is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, RuBEAM.Runtime.singleton_key(&1.name)), n))) do
       nil -> {:class, "Class"}
@@ -1151,7 +1151,15 @@ defmodule RuBEAM.Builtins do
   end
 
   defp meth({:method, r, n}, :owner, _, [], _, env) do
-    {:class, defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, &1.name), n) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)}
+    dyn? = &is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, &1), n)
+    c = defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or dyn?.(&1.name) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)
+    k = env.program.classes[c]
+
+    # (a module's methods are copied into the class that includes it, which has only the
+    # names of its own)
+    static? = k != nil and is_map_key(k.methods, n) and not k.module? and not dyn?.(c)
+    own? = static? and n in (k.own || [])
+    {:class, (static? && Enum.find(Values.ancestors(c, env.program), &((own? and &1 == c) or module_method?(env.program.classes[&1], n)))) || c}
   end
 
   defp meth({:method, r, n}, :parameters, _, [], _, env) do
@@ -1168,6 +1176,9 @@ defmodule RuBEAM.Builtins do
   defp meth({:method, r, n}, c__m, _c, [], _, _) when c__m in [:inspect, :to_s], do: "#<Method: #{Values.class_of(r)}##{n}>"
   defp meth(m, :"==", _, [o], _, _), do: m == o
   defp meth(m, c__m, c, args, blk, env), do: generic(m, c__m, c, args, blk, env)
+
+  defp module_method?(%{module?: true} = k, n), do: n in (k.own || []) or is_map_key(k.privates || %{}, n)
+  defp module_method?(_, _), do: false
 
   # (builtin methods: `*`, as for C functions with optional arguments)
   defp method_params(r, n, env) do
@@ -1882,6 +1893,8 @@ defmodule RuBEAM.Builtins do
       klass = env.program.classes[k]
       dyn = :persistent_term.get({:rubeam_dm, env.program[:main], k}, %{})
       static = (klass && (if args == [false] and klass.own, do: klass.own, else: Enum.uniq(Map.keys(klass.methods) ++ (klass.own || [])))) || []
+      # (a module's `own` are its public ones)
+      static = if klass && klass.module?, do: static ++ Map.keys(klass.privates || %{}), else: static
       attrs = (klass && Enum.flat_map(klass.attrs, fn {a, kind} -> if kind == :accessor, do: [a, a <> "="], else: [a] end)) || []
       Enum.filter(static ++ Map.keys(dyn) ++ attrs, &(private?.(k, &1) == (n == "private_instance_methods")))
     end

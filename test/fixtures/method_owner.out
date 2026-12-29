@@ -1,0 +1,28 @@
+[:again, :pub]
+[:hid, :late, :turned]
+[]
+[:hid2]
+[:a]
+[:b]
+[:mine]
+true
+false
+true
+true
+false
+[:pub, A, D]
+[:hid, A, A]
+[:hid2, B, B]
+[:mine, C, C]
+[:rd, C, C]
+[:again, A, A]
+[:late, A, A]
+D
+A
+Both
+Both
+E1
+Array
+String
+C
+C

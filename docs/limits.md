@@ -69,7 +69,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A constant assigned in `X = Class.new do … end` is X's. In Ruby it's the enclosing class's, or a top-level one.
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`: `include?`,
-  `is_a?` and `===` say false.
+  `is_a?` and `===` say false, and `instance_method(:x).owner` names the class.
+- In a module, a method with a `super` that is replaced and kept under another name (`alias_method :old_x, :x`, then a new
+  `x`) raises NoMethodError when the old one gets to its `super`. Write the old body out in the new method.
 - A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and
   `base.class_eval` are part of the class's body, compiled with it, and the rest is a method called from there. So
   `base.attr_accessor :x` under an `if` raises, as at any other time the program runs, and a `return` ends only the part

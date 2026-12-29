@@ -109,6 +109,32 @@ defmodule RuBEAM.Native.View do
     end
   end
 
+  # --- render's options --------------------------------------------------------
+  # (what may go with a text and has nothing to do with how it's rendered)
+  @with_text for k <- ~w(status content_type location), do: {:sym, k}
+
+  @doc "the text of `render plain:` or `body:` with nothing else that a view or a layout would need, or nil"
+  def text_only({:hash, pairs}), do: text_only(pairs, nil, nil)
+  def text_only(_), do: nil
+
+  defp text_only([{{:sym, "plain"}, s} | rest], _, body) when is_binary(s), do: text_only(rest, s, body)
+  defp text_only([{{:sym, "body"}, s} | rest], plain, _) when is_binary(s), do: text_only(rest, plain, s)
+  defp text_only([{k, _} | rest], plain, body) when k in @with_text, do: text_only(rest, plain, body)
+  defp text_only([], plain, body), do: body || plain
+  defp text_only(_, _, _), do: nil
+
+  @doc "whether render's options are normalized already: no HTML to escape, no status to look up, no text but Strings"
+  def normalized({:hash, pairs}), do: normalized(pairs)
+  def normalized([{{:sym, k}, _} | _]) when k in ["html", "status"], do: false
+  def normalized([{{:sym, k}, v} | _]) when k in ["plain", "body"] and not is_binary(v), do: false
+  def normalized([_ | rest]), do: normalized(rest)
+  def normalized([]), do: true
+  def normalized(_), do: false
+
+  @doc "whether the options have any of the keys"
+  def any_key({:hash, pairs}, keys) when is_list(keys), do: Enum.any?(pairs, fn {k, _} -> :lists.member(k, keys) end)
+  def any_key(_, _), do: true
+
   # --- LookupContext#find -----------------------------------------------------
   # What a template search found, for every process: persistent terms, as a
   # template is large and read without copying. Each is kept with the version
