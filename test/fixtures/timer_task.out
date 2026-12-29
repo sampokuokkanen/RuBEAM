@@ -1,0 +1,11 @@
+false
+0.05
+[:run, :run, :run]
+true
+0
+false
+[[Time, 1, NilClass, nil], [Time, nil, ArgumentError, "second"], [Time, 3, NilClass, nil]]
+false
+0
+ArgumentError
+"no block given"

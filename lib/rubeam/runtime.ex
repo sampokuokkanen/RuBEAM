@@ -1095,6 +1095,16 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  @doc "`super` from a class method that no superclass has: Class', Module's or Object's own by that name, else the builtin one"
+  def class_super(env, {:class, c} = s, name, args, kw, blk) do
+    case I.class_object_method(c, name, env.program, false) do
+      nil -> Builtins.call(s, name, I.with_kw(args, kw), blk, env)
+      m -> I.invoke_value(m, s, args, kw, blk, env)
+    end
+  end
+
+  def class_super(env, s, name, args, kw, blk), do: Builtins.call(s, name, I.with_kw(args, kw), blk, env)
+
   @doc "super_dyn from a method that may change self: {value, self}"
   def super_dyn_mut(env, s, owner, name, args, kw, blk) do
     case dyn_after(env, s, owner, name) do
@@ -2120,6 +2130,8 @@ defmodule RuBEAM.Runtime do
     do: RubyError.raise!("TypeError", "#{name} must return #{sig}, returned #{Values.class_of(v)}")
 
   # --- objects -----------------------------------------------------------
+  def default_init(_env, %Obj{class: "Class"}, [{:class, base} | _], _kw), do: I.class_at_run_time!(base)
+
   def default_init(env, obj, args, kw), do: I.default_init(obj, args, kw, env)
 
   def super_default_init(env, self, sup, args, kw, nil), do: super_default_init(env, self, sup, args, kw)

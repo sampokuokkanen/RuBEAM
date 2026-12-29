@@ -1,0 +1,25 @@
+"Foo!"
+"Mod!"
+"String!"
+"Foo 2"
+"Mod 1"
+[[false, true], [false, true], [true, false], [true, false], [true, false], [true, false]]
+["Foo!", "Mod!"]
+true
+"Foo!"
+false
+"Mod!"
+"own Loud!"
+"own Louder!"
+["own Louder!", "own Loud!", "Foo!"]
+"Foo"
+Time
+"Foo"
+"an object's now"
+"an object's now"
+"an object's name"
+NoMethodError
+false
+true
+"hidden"
+undefined method 'unknown' for class Foo

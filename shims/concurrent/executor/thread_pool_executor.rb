@@ -57,7 +57,7 @@ module Concurrent
 
     def shutdown = __native__(:ThreadPool, :shutdown, @pool)
     def kill = __native__(:ThreadPool, :kill, @pool)
-    def wait_for_termination(timeout = nil) = __native__(:ThreadPool, :wait, @pool, timeout)
+    def wait_for_termination(timeout = nil) = __native__(:ThreadPool, :wait, @pool, timeout && Float(timeout))
 
     def running? = __native__(:ThreadPool, :state, @pool) == "running"
     def shuttingdown? = __native__(:ThreadPool, :state, @pool) == "shuttingdown"

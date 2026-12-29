@@ -876,7 +876,7 @@ defmodule RuBEAM.Loader do
 
         _ ->
           {stripped, found} = st |> engine_helpers() |> strip_autoloads([])
-          {stripped, acc ++ for({c, p} <- Enum.reverse(found) ++ engine_files(st), do: {i, c, p})}
+          {stripped, acc ++ for({c, p} <- Enum.reverse(found) ++ engine_files(st) ++ gem_files(st, stmts), do: {i, c, p})}
       end
     end)
   end
@@ -888,20 +888,61 @@ defmodule RuBEAM.Loader do
   # application's, with its lib, as well.
   defp engine_files(%{"type" => "class_node", "superclass" => %{}} = n) do
     {_, dirs, acronyms} = app_dirs(n)
-
-    for {dir, rel} <- dir_files(dirs) do
-      {mods, [c]} = rel |> String.split("/") |> Enum.map(&camelize(&1, acronyms)) |> Enum.split(-1)
-      f = Path.join(dir, rel <> ".rb")
-      Process.put({:rubeam_autoload_in, c, f}, [Enum.join(mods, "::")])
-      Process.put(:rubeam_top_autoloads, MapSet.put(Process.get(:rubeam_top_autoloads, MapSet.new()), {c, f}))
-      {c, f}
-    end
+    for {dir, rel} <- dir_files(dirs), do: path_const(dir, rel, &camelize(&1, acronyms))
   end
 
   defp engine_files(%{"type" => t, "body" => %{"body" => stmts}}) when t in ["module_node", "class_node"] and is_list(stmts),
     do: Enum.flat_map(stmts, &engine_files/1)
 
   defp engine_files(_), do: []
+
+  # the constant a file's path names -> {its last name, the file}
+  defp path_const(dir, rel, name) do
+    {mods, [c]} = rel |> String.split("/") |> Enum.map(name) |> Enum.split(-1)
+    f = Path.join(dir, rel <> ".rb")
+    Process.put({:rubeam_autoload_in, c, f}, [Enum.join(mods, "::")])
+    Process.put(:rubeam_top_autoloads, MapSet.put(Process.get(:rubeam_top_autoloads, MapSet.new()), {c, f}))
+    {c, f}
+  end
+
+  # `loader = Zeitwerk::Loader.for_gem` in a gem's main file: the files beside it
+  # and below, but for those the loader is told to `ignore`, by the names it's told
+  # to `inflect`.
+  defp gem_files(%{"line" => line} = st, stmts) do
+    with %{} = call <- for_gem(st),
+         {file, _} when is_binary(file) <- decode_line(line) do
+      dir = Path.dirname(file)
+      gem = Path.basename(file, ".rb")
+      # (what's said to the loader, to the end of the file)
+      said = for s <- stmts, {^file, _} <- [decode_line(s["line"])], %{"type" => "call_node"} = c <- nodes(s), c != call, do: c
+      ignored = for %{"name" => "ignore"} = c <- said, a <- nodes(c["arguments"]), p = dir_path(a, dir), do: p
+
+      names =
+        for %{"name" => "inflect"} = c <- said, %{"type" => "assoc_node", "key" => %{"unescaped" => k}, "value" => %{"unescaped" => v}} <- nodes(c["arguments"]),
+            into: %{}, do: {k, v}
+
+      for {dir, rel} <- dir_files([{dir, []}]), rel != gem, path = Path.join(dir, rel),
+          not Enum.any?(ignored, &(path == Path.rootname(&1) or String.starts_with?(path, &1 <> "/"))),
+          do: path_const(dir, rel, &(names[&1] || if(&1 == "version" and rel == gem <> "/version", do: "VERSION", else: camelize(&1, %{}))))
+    else
+      _ -> []
+    end
+  end
+
+  defp gem_files(_, _), do: []
+
+  defp for_gem(%{"type" => "local_variable_write_node", "value" => v}), do: for_gem(v)
+
+  defp for_gem(%{"type" => "call_node", "name" => "for_gem", "receiver" => %{} = r} = c),
+    do: if(RuBEAM.Compiler.Namespaces.path_name(r) in ["Zeitwerk::Loader", "::Zeitwerk::Loader"], do: c)
+
+  defp for_gem(_), do: nil
+
+  # `"#{__dir__}/generators"`
+  defp dir_path(%{"type" => "interpolated_string_node", "parts" => [first, %{"type" => "string_node", "unescaped" => s}]}, dir),
+    do: if(Enum.any?(nodes(first), &(&1["type"] == "call_node" and &1["name"] == "__dir__")), do: dir <> String.trim_trailing(s, "/"))
+
+  defp dir_path(_, _), do: nil
 
   # `helper Turbo::Engine.helpers` in an engine's class: Rails makes a module of all
   # those in the engine's app/helpers, found by their files' names. Named here.

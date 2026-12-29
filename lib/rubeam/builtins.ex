@@ -218,6 +218,8 @@ defmodule RuBEAM.Builtins do
   defp k("block_given?", [], _, env), do: {:ok, env.block != nil}
   # (until it's killed)
   defp k("sleep", a, _, _) when a in [[], [nil]], do: RuBEAM.Native.Deadline.sleep(:infinity)
+  # (ActiveSupport's 5.seconds)
+  defp k("sleep", [%Obj{} = o], blk, env), do: k("sleep", [I.call(o, "to_f", [], nil, nil, env)], blk, env)
   defp k("sleep", [n], _, _), do: (RuBEAM.Native.Deadline.sleep(round(n * 1000)); {:ok, round(n)})
   defp k("rand", [], _, _), do: {:ok, :rand.uniform()}
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
@@ -1895,7 +1897,7 @@ defmodule RuBEAM.Builtins do
   defp klass("Process", :clock_gettime, _, [clock], _, _), do: klass("Process", :clock_gettime, "clock_gettime", [clock, {:sym, "float_second"}], nil, nil)
 
   defp klass("Process", :clock_gettime, _, [clock, {:sym, unit}], _, _) do
-    ns = if clock == 0, do: :os.system_time(:nanosecond), else: :erlang.monotonic_time(:nanosecond)
+    ns = if clock == 0, do: :os.system_time(:nanosecond), else: :erlang.monotonic_time(:nanosecond) + since_boot()
 
     case unit do
       "float_second" -> ns / 1.0e9
@@ -4135,6 +4137,21 @@ defmodule RuBEAM.Builtins do
 
   defp generic(r, _n__m, n, args, blk, env),
     do: RuBEAM.CoreArgs.unmatched(r, n, args, env, &call(r, n, &1, blk, env))
+
+  # Erlang's monotonic clock starts far below zero, CRuby's at the machine's boot:
+  # `now - 0 > interval`, for what never ran, goes by that. What's between them, in ns
+  defp since_boot do
+    :persistent_term.get(:rubeam_since_boot, nil) ||
+      RuBEAM.Once.put(:rubeam_since_boot, os_monotonic() - :erlang.monotonic_time(:nanosecond))
+  end
+
+  defp os_monotonic do
+    case :erlang.system_info(:os_monotonic_time_source)[:time] do
+      t when is_integer(t) and t > 0 -> :erlang.convert_time_unit(t, :native, :nanosecond)
+      # (a machine with no such clock)
+      _ -> :os.system_time(:nanosecond)
+    end
+  end
 
   # ===================================================================
   # format / sprintf (subset)

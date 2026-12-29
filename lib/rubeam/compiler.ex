@@ -8882,7 +8882,7 @@ defmodule RuBEAM.Compiler do
             {quote(do: RuBEAM.Interpreter.construct(elem(rb_self, 1), unquote(aq), unquote(kw), unquote(bq), env())), ctx}
 
           # into Class/Module's own method (`def self.===(o) = super || …`)
-          nil -> {quote(do: RuBEAM.Builtins.call(rb_self, unquote(name), RuBEAM.Interpreter.with_kw(unquote(aq), unquote(kw)), unquote(bq), env())), ctx}
+          nil -> {quote(do: RT.class_super(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}
         end
 
       true ->

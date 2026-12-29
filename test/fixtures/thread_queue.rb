@@ -55,3 +55,6 @@ rescue ClosedQueueError => e
   puts e.message
 end
 p s.pop, s.pop, s.pop
+
+# the clock counts from the machine's boot: what never ran (0) is long ago
+p now.() > 60, (now.() - now.()).abs < 1
