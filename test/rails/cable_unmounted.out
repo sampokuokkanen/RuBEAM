@@ -1,0 +1,12 @@
+:sent
+:sent
+:sent
+{"adapter" => "async"}
+{"adapter" => "async"}
+2
+["DEPRECATION WARNING: old is deprecated", "Library"]
+:quiet
+1
+1
+true
+ActiveSupport::DeprecationException

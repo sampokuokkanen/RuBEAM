@@ -3,11 +3,12 @@
 # (`ActiveRecord.deprecator`, memoized on the module) and the application
 # keeps the same one in `Rails.application.deprecators`, whose `behavior =`
 # and `silenced =` (config.active_support.deprecation = :silence) must reach
-# the library's. Held (see RuBEAM::Holder), every copy shares its state.
-require "rubeam/holder"
+# the library's. Shared: a library may make its own in a request
+# (`@deprecator ||= …`), and every later one uses it.
+require "rubeam/shared"
 
 module ActiveSupport
   class Deprecation
-    include RuBEAM::Holder
+    include RuBEAM::Shared
   end
 end
