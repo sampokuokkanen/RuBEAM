@@ -299,9 +299,10 @@ defmodule RuBEAM.CacheTest do
     {_, entry} = run(dir)
     pid = RuBEAM.Cache.store_served(entry.main, 20)
     mod = RuBEAM.Native.Routes.compile([[["GET"], [["/"], ["lit", "served_test"]], true]])
-    Process.sleep(300)
+    evals = fn -> dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values() end
+    Enum.any?(1..100, fn _ -> Process.sleep(20); evals.() != [] end)
     Process.exit(pid, :kill)
-    assert [%{mods: [{^mod, _}]}] = dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values()
+    assert [%{mods: [{^mod, _}]}] = evals.()
   end
 
   test "a server lets go of the compile context, and reads it again for a later compile", %{dir: dir} do

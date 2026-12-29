@@ -572,6 +572,9 @@ defmodule RuBEAM.Cache do
   """
   def store_served(main, every \\ 2000) do
     if key = Process.get({__MODULE__, :entry}) do
+      # (made here: of two processes that make a table at once, one waits up to 250 ms)
+      for t <- [:rubeam_eval_run, :rubeam_ctx_users], do: table(t)
+
       spawn(fn ->
         spawn_link(fn -> forget_ctx(main, every, 0, nil) end)
         store_served(main, key, every, 0, 0)
