@@ -1,0 +1,9 @@
+"hi U"
+true
+[U, Outer::Real]
+"hi Outer::Deep::V"
+"hi Class"
+"hi W"
+true
+true
+[W, Outer::Real]

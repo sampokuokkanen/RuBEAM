@@ -27,6 +27,12 @@ defmodule RuBEAM.Desugar do
   # what may have `x.y = v` as its value (see setter_value)
   @holds_setter ~w(call_node or_node and_node parentheses_node if_node unless_node)
 
+  # `Ractor.current == Ractor.main` (is this the main one?): there's no Ractor here but the
+  # one that all code runs in, and `defined?(Ractor)` is nil
+  def run(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => nil, "block" => nil, "line" => l})
+      when n in ["current", "main"],
+      do: %{"type" => "symbol_node", "unescaped" => "main", "line" => l}
+
   # `(lookup_context).formats = v` (what `delegate :formats=` is written as): the
   # receiver without its parentheses, so that the change goes back to it
   def run(%{"type" => "call_node", "receiver" => %{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => rt} = r]}}} = n)

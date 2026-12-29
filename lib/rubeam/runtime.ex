@@ -596,6 +596,24 @@ defmodule RuBEAM.Runtime do
   def mcall(env, r, name, args, kw, blk, pos),
     do: {call(env, r, name, args, kw, blk), r, outs(pos, args)}
 
+  # a method eval'd code calls that changes its receiver, by a name the program
+  # didn't have as such when it was compiled (Compiler.late?)
+  def late_mcall(env, %Obj{} = r, name, args, kw, blk, pos) do
+    case I.user_method(r, name, env.program, true) do
+      {:dynamic, e} ->
+        {v, new, _} = mutating_dyn(env, r, e, args, kw, blk)
+        {v, new, outs(pos, args)}
+
+      {:writer, iv} ->
+        {hd(args), RuBEAM.Holder.put(r, iv, hd(args)), outs(pos, args)}
+
+      _ ->
+        {call(env, r, name, args, kw, blk), r, outs(pos, args)}
+    end
+  end
+
+  def late_mcall(env, r, name, args, kw, blk, pos), do: mcall(env, r, name, args, kw, blk, pos)
+
   defp class_mcall(env, {:class, c} = r, ma, name, args, kw, blk, pos) do
     # (what the lookup finds, cached as the function to call: RuBEAM.MethodCache)
     found =
