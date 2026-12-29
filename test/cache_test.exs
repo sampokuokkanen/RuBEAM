@@ -304,6 +304,19 @@ defmodule RuBEAM.CacheTest do
     assert [%{mods: [{^mod, _}]}] = dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values()
   end
 
+  test "a server lets go of the compile context, and reads it again for a later compile", %{dir: dir} do
+    write(dir, %{"main.rb" => "class Kept\n  def a = 1\nend\nKept.class_eval \"def b = a + 1\"\np Kept.new.b\n"})
+    {out, entry} = run(dir)
+    assert out == "2\n"
+    ctx = fn -> :persistent_term.get({:rubeam_ctx, entry.main}, nil) end
+    kept = ctx.()
+    assert is_map_key(kept.classes, "Kept")
+    pid = RuBEAM.Cache.store_served(entry.main, 20)
+    assert Enum.any?(1..100, fn _ -> Process.sleep(20); ctx.() == nil end)
+    assert RuBEAM.Cache.ctx(entry.main) == kept
+    Process.exit(pid, :kill)
+  end
+
   # as another VM: none of the program's modules loaded
   defp unload(entry) do
     for {m, _} <- entry.mods, do: (:code.purge(m); :code.delete(m); :code.purge(m))

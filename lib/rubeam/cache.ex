@@ -427,8 +427,9 @@ defmodule RuBEAM.Cache do
 
   @doc """
   The program's compile context, or nil. Only code compiled at run time needs
-  it, and a boot whose module_evals are all in the entry compiles none: tens of
-  megabytes, so it's read when it's asked for.
+  it, and a boot whose module_evals are all in the entry compiles none: over a
+  hundred megabytes, so it's read when it's asked for, and a server lets go of it
+  again (forget_ctx/5).
   """
   def ctx(main) do
     with nil <- :persistent_term.get({:rubeam_ctx, main}, nil),
@@ -500,6 +501,7 @@ defmodule RuBEAM.Cache do
       File.rename!(new, d)
       mods = write_beams(d, beams)
       put_file(Path.join(d, @ctx), :erlang.term_to_binary(:persistent_term.get({:rubeam_ctx, main}), compressed: 1))
+      :persistent_term.put({:rubeam_ctx_packed, main}, Path.join(d, @ctx))
       write(key, Map.merge(e, %{dir: name, mods: mods}))
       on_path(main, d)
       prune(key, name)
@@ -541,7 +543,12 @@ defmodule RuBEAM.Cache do
   compiled for a while, so that the next server's first request finds them.
   """
   def store_served(main, every \\ 2000) do
-    if key = Process.get({__MODULE__, :entry}), do: spawn(fn -> store_served(main, key, every, 0, 0) end)
+    if key = Process.get({__MODULE__, :entry}) do
+      spawn(fn ->
+        spawn_link(fn -> forget_ctx(main, every, 0, nil, 0) end)
+        store_served(main, key, every, 0, 0)
+      end)
+    end
   end
 
   defp store_served(main, key, every, last, stored) do
@@ -553,6 +560,33 @@ defmodule RuBEAM.Cache do
       stored + n > @most_served -> :ok
       true -> (store_evals(main, key); store_served(main, key, every, 0, stored + n))
     end
+  end
+
+  # The context those were compiled with (ctx/1) is 150 MB for a Rails app, and most
+  # servers never need it again: it goes once nothing has been compiled for five
+  # rounds. A later compile reads it back from the entry; an app that goes on
+  # compiling keeps it from the third time on. (The VM can give the memory back
+  # because +MIsbct, in mix.exs, has it in a carrier of its own.)
+  @quiet_rounds 5
+  @most_forgotten 3
+
+  defp forget_ctx(_main, _every, _quiet, _last, @most_forgotten), do: :ok
+
+  defp forget_ctx(main, every, quiet, last, times) do
+    Process.sleep(every)
+    ran = :ets.info(run_table(), :size)
+
+    cond do
+      ran != last or not ctx?(main) -> forget_ctx(main, every, 0, ran, times)
+      quiet + 1 < @quiet_rounds -> forget_ctx(main, every, quiet + 1, ran, times)
+      true -> (:persistent_term.erase({:rubeam_ctx, main}); forget_ctx(main, every, 0, ran, times + 1))
+    end
+  end
+
+  # in memory, and on disk to be read again
+  defp ctx?(main) do
+    packed = :persistent_term.get({:rubeam_ctx_packed, main}, nil)
+    :persistent_term.get({:rubeam_ctx, main}, nil) != nil and packed != nil and File.exists?(packed)
   end
 
   @doc "A module_eval compiled at an earlier boot: {mod, entries} or nil"

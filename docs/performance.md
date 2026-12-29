@@ -155,6 +155,7 @@ that decide how it uses the machine:
 | `RUBEAM_LOW_MEMORY=1` | off | with `RUBEAM_EAGER_LOAD=1`, loads 8 modules at a time and not 64: 318-322 MB when ready, not 387-391, and a boot of 3.3-3.4 s, not 2.7-2.8 (load average 4-12) |
 | `ERL_FLAGS="+sbwt medium"` | `+sbwt none` | idle schedulers spin before they sleep |
 | `ERL_FLAGS="+MMmcs 0"` | `+MMmcs 5` | how many freed memory segments the VM keeps: with 0, about 25 MB less idle and slower computing |
+| `ERL_FLAGS="+MIsbct 0"` | `+MIsbct 1024` | literals over this many KB get memory of their own, which is given back with them: see below |
 | `ERL_FLAGS="+P 262144 +Q 65536"` | a million processes; as many ports as files may be open, 65,536 at least | about 30 MB less, for a small server: the VM writes both tables in full at start, 16 MB for a million entries. A connection takes a port and a process or two, and past a limit new ones fail, so leave them alone where there may be many connections. 214 MB idle became 181-196 (M1 Max, load average 2-10), with as many requests/s |
 
 **No busy waiting.** The VM's schedulers spin for a while before they sleep, in case work comes. The escript turns that
@@ -167,6 +168,15 @@ that off, for the CPU it costs.
 reuse, and boot frees large ones: the idle bench app had 789 MB in some boots. The escript keeps 5 (`+MMmcs 5`). With none, every request with a heap over
 512 KB got its memory from the system and gave it back, about 340 µs of the 1.6 ms of CPU a `/compute` took with 32
 connections, where it's 190 with 5. With 256 connections computing, four alternated rounds, load average 11-15:
+
+**The first server after a compile.** Rails defines a model's attribute methods when one is first used, so that server's first
+request compiles some (the next server finds them in the cache). It reads the compile context for that: 150 MB, which used to
+stay for as long as the server ran. It now goes 10 seconds after the last method was compiled, and is read back (0.3 s) if another is
+needed. The bench app's first server settles at 243-245 MB, where it had 384-388; the first page takes 1.73 s and `/posts` does
+26,800-27,100 requests/s, both as before, and later servers are as they were (M1 Max, three alternated rounds, load average 4-6).
+Letting go wasn't enough: the VM puts small literals made later in what's left of a large one's carrier, which kept all of it. So
+the escript has `+MIsbct 1024`. Keeping the context on the heap of a process that exits was tried instead: every method defined
+makes the VM collect that process in full, and the first page took 13 s.
 
 | | none kept | 5 kept |
 |---|---:|---:|
