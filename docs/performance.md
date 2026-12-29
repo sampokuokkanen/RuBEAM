@@ -397,6 +397,11 @@ reflection works out about its class and keys.
 - **No body, no body parsing:** a GET or HEAD without one gets empty parameters directly; Rack's own
   `rack.request.form_*` keys aren't set for it. Path parameters go through Rails' check only when a native pass finds
   something that isn't valid UTF-8.
+- **Parameters** (`RuBEAM.Native.Params`): with neither a query string nor a body, a request's are its path's, copied in
+  one pass (4.5 → 2.4 µs with what it writes in `env`; CRuby 2.6). The ones filtered for the log are gone through once,
+  their keys held against a tree of the filters' words: 8.2 → 2.2 µs with the list Rails generates (CRuby 2.3). Filters
+  with procs, dotted keys or keys matched whole, and keys that aren't ASCII, are Rails' (`test/rails/param_filters.rb`).
+  A request for `render plain:` with that list takes 58-59 µs instead of 70-72 (CRuby 30; load average 8-12).
 - **HTML formats:** a request with no format in its parameters or path, not from XMLHttpRequest, and with no `Accept` or
   a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`).
 - **A response** starts as a copy of an empty one's state (`Native.Response`), unless its class has an `initialize` of
@@ -527,15 +532,14 @@ name only until 5,000 are kept, 1 MB (`test/fixtures/names_from_outside.rb`).
 
 ## Where a request's time goes
 
-`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 93-94 µs, `/posts/3`
-190-196 and `/posts` 231-235 (2026-12-29, load average 4-5, best of 6 rounds of 1,000 requests). When last taken apart,
-on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
-alone on 2026-12-29:
+`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 77 µs, `/posts/3` 196
+and `/posts` 204 (2026-12-29, the best of 3 runs, load average 5-17). When last taken apart, on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
+alone on 2026-12-29 (the first two measured another way, after the parameters got their native pass):
 
 | | RuBEAM | CRuby 4.1 |
 |---|---:|---:|
-| finding the route and the controller | 8.8 | 1.3 |
-| the filtered parameters | 4.6 | 0.3 |
+| finding the route and the controller | 7.4-7.9 (before: 10.3-11.2) | 1.6 |
+| the filtered parameters, with Rails' list | 2.2 (before: 8.2) | 2.3 |
 | the request's `formats` | 3.5 | 0.5 |
 | the view context | 2.4 | 2.0 |
 | the `Vary` header | 2.3 | 0.5 |

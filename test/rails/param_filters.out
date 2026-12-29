@@ -1,0 +1,386 @@
+:list
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: "[FILTERED]", key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", user: {name: "é", otp: "[FILTERED]", list: [1, "two", {token: "[FILTERED]", deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => "[FILTERED]", "ſſn" => "[FILTERED]", "toKen" => "[FILTERED]"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => "[FILTERED]", "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", "user" => {"name" => "é", "otp" => "[FILTERED]", "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => "[FILTERED]", "ſſn" => "[FILTERED]", "toKen" => "[FILTERED]"}
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: "[FILTERED]", key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", user: {name: "é", otp: "[FILTERED]", list: [1, "two", {token: "[FILTERED]", deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => "[FILTERED]", "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", "user" => {"name" => "é", "otp" => "[FILTERED]", "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+["[FILTERED]", 2]
+:strings
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: "[FILTERED]", deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => "[FILTERED]"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => "[FILTERED]"}
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: "[FILTERED]", deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+["[FILTERED]", 2]
+:precompiled
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: "[FILTERED]", key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", user: {name: "é", otp: "[FILTERED]", list: [1, "two", {token: "[FILTERED]", deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => "[FILTERED]", "ſſn" => "[FILTERED]", "toKen" => "[FILTERED]"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => "[FILTERED]", "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", "user" => {"name" => "é", "otp" => "[FILTERED]", "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => "[FILTERED]", "ſſn" => "[FILTERED]", "toKen" => "[FILTERED]"}
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: "[FILTERED]", key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", user: {name: "é", otp: "[FILTERED]", list: [1, "two", {token: "[FILTERED]", deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => "[FILTERED]", "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", "user" => {"name" => "é", "otp" => "[FILTERED]", "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+["[FILTERED]", 2]
+:one
+{controller: "posts", "action" => "show", id: "[FILTERED]", Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => "[FILTERED]", "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: "[FILTERED]", Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => "[FILTERED]", "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+[1, "[FILTERED]"]
+:none
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+[1, 2]
+:regexps
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: "[FILTERED]", deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => "[FILTERED]"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => "[FILTERED]"}
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: "[FILTERED]", deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+["[FILTERED]", 2]
+:mixed
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: "[FILTERED]", deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => "[FILTERED]"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => "[FILTERED]"}
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: "[FILTERED]", deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => "[FILTERED]", "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+["[FILTERED]", 2]
+:prefix
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: 3, Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+["[FILTERED]", 2]
+:odd
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => "[FILTERED]", api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => "[FILTERED]", "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => "[FILTERED]", api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => "[FILTERED]", "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+[1, 2]
+:dotted
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "[FILTERED]", otp: "[FILTERED]", list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "[FILTERED]", "otp" => "[FILTERED]", "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "[FILTERED]", otp: "[FILTERED]", list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "[FILTERED]", "otp" => "[FILTERED]", "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+[1, 2]
+:exact
+{controller: "posts", "action" => "show", id: "[FILTERED]", Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: "[FILTERED]", "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => "[FILTERED]", "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => "[FILTERED]", "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: "[FILTERED]", Password: "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, api_key: ["a"], key: "[FILTERED]", "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: "[FILTERED]", "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => "[FILTERED]", "Password" => "x", "user_password_again" => "y", "EMAIL" => nil, "e-mail" => 1, "api_key" => ["a"], "key" => "[FILTERED]", "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => "[FILTERED]", "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+[1, "[FILTERED]"]
+:procs
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank", "clé" => 1, "clé_secret" => 2, "ſſn" => 3, "toKen" => 4}
+{controller: "posts", "action" => "show", id: 3, Password: "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, api_key: ["a"], key: 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {a: 1}, user: {name: "é", otp: 1, list: [1, "two", {token: 1, deep: [[{salt: 2, "ok" => nil}]]}]}, file: #<Upload a>, empty: {}, none: [], "" => "blank"}
+{"controller" => "posts", "action" => "show", "id" => 3, "Password" => "x", "user_password_again" => "y", "EMAIL" => "[FILTERED]", "e-mail" => 1, "api_key" => ["a"], "key" => 1.5, "to" => "t", "toke" => true, "xtoken" => :s, "ssssn" => 1, "ssn" => {"a" => 1}, "user" => {"name" => "é", "otp" => 1, "list" => [1, "two", {"token" => 1, "deep" => [[{"salt" => 2, "ok" => nil}]]}]}, "file" => #<Upload a>, "empty" => {}, "none" => [], "" => "blank"}
+[1, 2]
+:symbol_and_empty
+{controller: "[FILTERED]", "action" => "[FILTERED]", id: "[FILTERED]", Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => "[FILTERED]", api_key: "[FILTERED]", key: "[FILTERED]", "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", user: "[FILTERED]", file: "[FILTERED]", empty: "[FILTERED]", none: "[FILTERED]", "" => "[FILTERED]", "clé" => "[FILTERED]", "clé_secret" => "[FILTERED]", "ſſn" => "[FILTERED]", "toKen" => "[FILTERED]"}
+{"controller" => "[FILTERED]", "action" => "[FILTERED]", "id" => "[FILTERED]", "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => "[FILTERED]", "api_key" => "[FILTERED]", "key" => "[FILTERED]", "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", "user" => "[FILTERED]", "file" => "[FILTERED]", "empty" => "[FILTERED]", "none" => "[FILTERED]", "" => "[FILTERED]", "clé" => "[FILTERED]", "clé_secret" => "[FILTERED]", "ſſn" => "[FILTERED]", "toKen" => "[FILTERED]"}
+{controller: "[FILTERED]", "action" => "[FILTERED]", id: "[FILTERED]", Password: "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => "[FILTERED]", api_key: "[FILTERED]", key: "[FILTERED]", "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", user: "[FILTERED]", file: "[FILTERED]", empty: "[FILTERED]", none: "[FILTERED]", "" => "[FILTERED]"}
+{"controller" => "[FILTERED]", "action" => "[FILTERED]", "id" => "[FILTERED]", "Password" => "[FILTERED]", "user_password_again" => "[FILTERED]", "EMAIL" => "[FILTERED]", "e-mail" => "[FILTERED]", "api_key" => "[FILTERED]", "key" => "[FILTERED]", "to" => "[FILTERED]", "toke" => "[FILTERED]", "xtoken" => "[FILTERED]", "ssssn" => "[FILTERED]", "ssn" => "[FILTERED]", "user" => "[FILTERED]", "file" => "[FILTERED]", "empty" => "[FILTERED]", "none" => "[FILTERED]", "" => "[FILTERED]"}
+["[FILTERED]", "[FILTERED]"]
+{"pin1" => 1, "pin1.0" => "[FILTERED]"}
+{"pin1" => "[FILTERED]", "pin1.0" => "[FILTERED]"}
+{"pin1" => 1, "pin1.0" => "[FILTERED]"}
+{a: 1, otp: "*"}
+{a: 1, otp: nil}
+{a: :gone}
+{"k1" => 1, "k2" => 2, "k3" => 3, "k4" => 4, "k5" => 5, "k6" => 6, "k7" => 7, "k8" => 8, "k9" => 9, "k10" => 10, "k11" => 11, "k12" => 12, "k13" => 13, "k14" => 14, "k15" => 15, "k16" => 16, "k17" => 17, "k18" => 18, "k19" => 19, "k20" => 20, "k21" => 21, "k22" => 22, "k23" => 23, "k24" => 24, "k25" => 25, "k26" => 26, "k27" => 27, "k28" => 28, "k29" => 29, "k30" => 30, "k31" => 31, "k32" => 32, "k33" => 33, "k34" => 34, "k35" => 35, "k36" => 36, "k37" => 37, "k38" => 38, "k39" => 39, "k40" => 40, "k_token" => "[FILTERED]"}
+ActiveSupport::HashWithIndifferentAccess
+{1 => 2, nil => 3}
+{otp: "[FILTERED]"}
+nil
+{"otp" => "[FILTERED]", "a" => 1}
+nil
+1
+1
+{"otp" => 1, "a" => 1}
+1
+ActiveSupport::HashWithIndifferentAccess
+false
+Sub
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "3", "token" => "[FILTERED]"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "[FILTERED]", "b" => "1", "id" => "3"}
+"/?email=[FILTERED]&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "[FILTERED]", "id" => "3"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "3", "token" => "[FILTERED]"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "[FILTERED]", "b" => "1", "id" => "3"}
+"/?email=[FILTERED]&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "[FILTERED]", "id" => "3"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "3", "token" => "t"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "a", "b" => "1", "id" => "3"}
+"/?email=a&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "2", "id" => "3"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "3", "token" => "t"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "a", "b" => "1", "id" => "3"}
+"/?email=a&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "2", "id" => "3"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "3", "token" => "[FILTERED]"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "[FILTERED]", "b" => "1", "id" => "3"}
+"/?email=[FILTERED]&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "[FILTERED]", "id" => "3"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "3", "token" => "[FILTERED]"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "[FILTERED]", "b" => "1", "id" => "3"}
+"/?email=[FILTERED]&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "[FILTERED]", "id" => "3"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "[FILTERED]", "token" => "t"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "a", "b" => "1", "id" => "[FILTERED]"}
+"/?email=a&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "[FILTERED]", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "2", "id" => "[FILTERED]"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{}
+{}
+"/"
+{}
+{}
+[nil, nil, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3", "token" => "t"}
+{"id" => "[FILTERED]", "token" => "t"}
+"/"
+{}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"email" => "a", "b" => "1", "id" => "3"}
+{"email" => "a", "b" => "1", "id" => "[FILTERED]"}
+"/?email=a&b=1"
+{}
+{"email" => "a", "b" => "1"}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "2", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+{"id" => "[FILTERED]", "x" => {"y" => 1}, "z" => [1, {"w" => 2}]}
+"/"
+{}
+{}
+["2", "2", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"a" => "1", "password" => "2", "id" => "3"}
+{"a" => "1", "password" => "2", "id" => "[FILTERED]"}
+"/"
+{"a" => "1", "password" => "2"}
+{}
+["3", "3", ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess, ActiveSupport::HashWithIndifferentAccess]
+{"id" => "3"}
+{}
+["action_dispatch.request.parameters", "action_dispatch.request.path_parameters", "action_dispatch.request.query_parameters", "action_dispatch.request.request_parameters"]
+{"id" => "4", "controller" => "posts"}
+{id: "4", controller: "posts"}
+{"id" => "3"}
+true
+{"q" => 1, "id" => "3"}
+{"q" => 1, id: "3"}
+["/", true]
+["", false]
+[nil, false]
+["/a", true]
+["/a/", false]
+["a", false]
+["a/", false]
+["//", false]
+["/a//b", false]
+["/a/b", true]
+["/%20", false]
+["/a%", false]
+["/é", true]
+["/é/", false]
+["/é//b", false]
+["/a b", true]
+["/.", true]
+["///", false]
+"/a/b"
+"/x%2F"
+"/é"
+["/plain/1", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {controller: \"plain\", action: \"show\", id: \"1\"}]"]
+["/plain//1/", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {controller: \"plain\", action: \"show\", id: \"1\"}]"]
+["/plain/%C3%A9", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"é\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"é\"}, {controller: \"plain\", action: \"show\", id: \"é\"}]"]
+["/stamped/2", 200, "in", "[{\"controller\" => \"stamped\", \"action\" => \"show\", \"id\" => \"2\"}, {\"controller\" => \"stamped\", \"action\" => \"show\", \"id\" => \"2\"}, {controller: \"stamped\", action: \"show\", id: \"2\"}]"]
+["/below/3", 200, "in", "[{\"controller\" => \"below\", \"action\" => \"show\", \"token\" => \"3\"}, {\"controller\" => \"below\", \"action\" => \"show\", \"token\" => \"[FILTERED]\"}, {controller: \"below\", action: \"show\", token: \"3\"}]"]
+["/pass/4", 200, nil, "last 4 false"]
+["/gone/5", ActionDispatch::MissingController, "uninitialized constant MissingController"]
+["/plain/6", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"6\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"6\"}, {controller: \"plain\", action: \"show\", id: \"6\"}]"]
+["/plain/7", 200, nil, "[{\"outer\" => \"o\", \"id\" => \"7\", \"controller\" => \"plain\", \"action\" => \"show\"}, {\"outer\" => \"o\", \"id\" => \"7\", \"controller\" => \"plain\", \"action\" => \"show\"}, {outer: \"o\", id: \"7\", controller: \"plain\", action: \"show\"}]"]
+["/plain/1", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {controller: \"plain\", action: \"show\", id: \"1\"}]"]
+["/plain//1/", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"1\"}, {controller: \"plain\", action: \"show\", id: \"1\"}]"]
+["/plain/%C3%A9", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"é\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"é\"}, {controller: \"plain\", action: \"show\", id: \"é\"}]"]
+["/stamped/2", 200, "in", "[{\"controller\" => \"stamped\", \"action\" => \"show\", \"id\" => \"2\"}, {\"controller\" => \"stamped\", \"action\" => \"show\", \"id\" => \"2\"}, {controller: \"stamped\", action: \"show\", id: \"2\"}]"]
+["/below/3", 200, "in", "[{\"controller\" => \"below\", \"action\" => \"show\", \"token\" => \"3\"}, {\"controller\" => \"below\", \"action\" => \"show\", \"token\" => \"[FILTERED]\"}, {controller: \"below\", action: \"show\", token: \"3\"}]"]
+["/pass/4", 200, nil, "last 4 false"]
+["/gone/5", ActionDispatch::MissingController, "uninitialized constant MissingController"]
+["/plain/6", 200, nil, "[{\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"6\"}, {\"controller\" => \"plain\", \"action\" => \"show\", \"id\" => \"6\"}, {controller: \"plain\", action: \"show\", id: \"6\"}]"]
+["/plain/7", 200, nil, "[{\"outer\" => \"o\", \"id\" => \"7\", \"controller\" => \"plain\", \"action\" => \"show\"}, {\"outer\" => \"o\", \"id\" => \"7\", \"controller\" => \"plain\", \"action\" => \"show\"}, {outer: \"o\", id: \"7\", controller: \"plain\", action: \"show\"}]"]

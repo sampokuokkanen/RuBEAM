@@ -19,7 +19,8 @@ module ActionDispatch
           return [404, { Constants::X_CASCADE => "pass" }, ["Not Found"]] unless route
 
           if params && route.__plain?
-            before = req.path_parameters
+            # (`path_parameters` would put an empty Hash in `env` first)
+            before = req.get_header("action_dispatch.request.path_parameters") || {}
             req.__matched(route, __parameters(before, route, params))
             response = route.app.serve(req)
             return response unless response[1][Constants::X_CASCADE] == "pass"
