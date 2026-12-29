@@ -131,12 +131,12 @@ One request alone still takes 1.7-2.0 times as long as on YJIT: 0.26 ms for the 
 
 In small benchmarks against CRuby 4.0, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
 collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and
-what each optimization gained.
+what makes it fast.
 
 ## Rails
 
 RuBEAM uses Rails master at a pinned commit. Where Rails or a gem relies on something RuBEAM does
-differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 90 scripts in
+differently, the file is patched in `shims/patches/`, each patch with a comment saying why. 100 scripts in
 `test/rails/` are checked against the output CRuby gives for them.
 
 | Part | Works | Not yet |
