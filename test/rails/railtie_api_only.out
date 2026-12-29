@@ -1,0 +1,11 @@
+GET /posts: 200 "application/json; charset=utf-8" nil []
+POST /posts: 201 "application/json; charset=utf-8" "http://example.org/posts/1" {"id":1,"title":"one"}
+POST /posts: 201 "application/json; charset=utf-8" "http://example.org/posts/2" {"id":2,"title":"wrapped"}
+POST /posts: 422 "application/json; charset=utf-8" nil {"title":["can't be blank"]}
+GET /posts/1: 200 "application/json; charset=utf-8" nil {"id":1,"title":"one"}
+GET /posts/9: 404 "application/json; charset=utf-8" nil {"error":"Post"}
+PATCH /posts/1: 303 "text/html; charset=utf-8" "http://example.org/posts/1" 
+DELETE /posts/2: 204 nil nil 
+GET /posts: 200 "application/json; charset=utf-8" nil [{"id":1,"title":"two"}]
+GET /nope: 404 "text/html; charset=UTF-8" nil 
+[]

@@ -89,7 +89,11 @@ load average 6-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
   them can hold all 8 of its processes. RuBEAM's pages carry on.
 - **Memory** is the resident memory of all a server's processes added up, looked at twice a second. What forked
   processes share is counted in each, so Puma's and Falcon's true figures are lower.
-  RuBEAM's round that compiled the app first, in the same process, held more: 503 MB on the pages, 943 in the whole run.
+  RuBEAM holds more than on 5e057a0 (309 MB on the pages, 508 in the whole run) because the VM now keeps 5 freed memory
+  segments and not 0 ([why](#most-freed-memory)). With the same setting the two builds hold the same, and 5 answers
+  10-12% more `/compute` requests with 256 connections (four alternated rounds, load average 9-17). The most in a run
+  varies by 100-300 MB. The first of the three rounds held more all along, 384 MB at the start and 943 at most: not
+  explained, and not seen again.
 - **Database connections:** 16 a core for RuBEAM ([why](#database-connections)), 5 a process for the others.
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections:
   `sudo sysctl kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
@@ -158,8 +162,8 @@ sent all the pings, and requests cost the same without it. The price is paid by 
 an update is the VM waking a scheduler after each SQLite call. `ERL_ZFLAGS="+sbwt very_long +sbwtdio very_long"` takes
 that off, for the CPU it costs.
 
-**Most freed memory goes back to the system.** The VM keeps up to 10 freed segments to reuse, and boot frees large ones:
-the idle bench app had 789 MB in some boots. The escript keeps 5 (`+MMmcs 5`). With none, every request with a heap over
+<a id="most-freed-memory"></a>**Most freed memory goes back to the system.** The VM keeps up to 10 freed segments to
+reuse, and boot frees large ones: the idle bench app had 789 MB in some boots. The escript keeps 5 (`+MMmcs 5`). With none, every request with a heap over
 512 KB got its memory from the system and gave it back, about 340 µs of the 1.6 ms of CPU a `/compute` took with 32
 connections, where it's 190 with 5. With 256 connections computing, four alternated rounds, load average 11-15:
 
@@ -455,6 +459,10 @@ The usual costs of a call, with YJIT's in brackets: a compiled method returning 
   compiled methods, 12 on a core value the compiler can't type. A holder's methods don't count, as their writes are
   outside the value.
 - **Reads of a Hash or Array** (`[]`, `size`, `key?`, `empty?`) are inline even where some class's `[]` mutates.
+- **Two Strings' `+`** is a concatenation wherever the compiler doesn't know the operands' types (`String#+` is sealed,
+  and a String subclass is an object): the two tests cost less than the dispatch through `RT.op`, which allocated the
+  argument list too. A million `s = S + ONE` in a loop: 0.224 → 0.003 s, 2.9 ns each (CRuby and YJIT 55; load average
+  6.4-6.8). An Integer test comes first where the types could be numbers, and `RT.op` still runs when one isn't a String.
 - **Core methods** are found by the name's atom, and the busiest come before the look for a method the program added. A
   name added to a core class (`class String; def squish`) costs one lookup, a name nobody added none.
 - **Constant hashes** of 16 pairs or more keep a map beside them, which `CONST[k]`, `fetch` and `key?` read
@@ -597,6 +605,9 @@ Each was measured in December 2026.
 - **Short lists kept as lists** in vector locals (8 or fewer elements): no gain.
 - **`:erlang.get` in place of Elixir's `Process.get`** (`RuBEAM.PD`): 10% fewer reductions, no change in time.
 - **`Mime[]`** (0.16 µs a call, three a request) and **`current_role`** and **`current_shard`** (0.03).
+- **A hand-written `String#downcase`**: 188,000 calls in a loop are 197 ns of their own time, of which Elixir's
+  C-backed `String.downcase` is 184 (`:ascii` mode and a hand-written loop are 270). No site of `/posts` dispatches
+  it (0 of 436).
 
 ## Small benchmarks against YJIT
 

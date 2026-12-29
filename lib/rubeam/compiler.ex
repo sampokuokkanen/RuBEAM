@@ -6019,6 +6019,13 @@ defmodule RuBEAM.Compiler do
                 ),
               else: slow
 
+          # (two Strings are a concatenation, sealed: a `s + x` on a local of
+          # no type compiles to a test, not to the dispatch of RT.op)
+          slow =
+            if op == "+",
+              do: quote(do: if(is_binary(unquote(a)) and is_binary(unquote(b)), do: unquote(a) <> unquote(b), else: unquote(slow))),
+              else: slow
+
           quote do
             unquote(a) = unquote(lq)
             unquote(b) = unquote(rq)
