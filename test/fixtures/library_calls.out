@@ -1,0 +1,38 @@
+["ruby", "book ruby, 100 pages", "book", true, true, true]
+"an item"
+["lava", "a lamp", "lamp", false, false, false]
+"something else"
+["oak", "box oak", "box", false, true, true]
+"a box"
+["pen", "item pen", "item", false, true, true]
+"an item"
+"a book tells"
+"a book tells"
+"guessed"
+"guessed"
+"NoMethodError: private method 'secret'"
+"locked"
+"NoMethodError: private method 'secret'"
+"item's secret"
+"a book tells"
+"locked"
+"item's secret"
+15.5
+"NoMethodError: undefined method 'weight'"
+[["NEW", ["renamed"]], ["new", ["renamed"]], ["new", ["renamed"]], ["new", ["renamed"]]]
+["book built, 100 pages", "a lamp", "box built", "box built"]
+["a", "b", "c"]
+"b"
+true
+"NoMethodError: protected method 'rank'"
+true
+false
+"a and b"
+3
+"NoMethodError: "
+"b"
+2
+[1, "abc"]
+"L"
+"L"
+["x"]

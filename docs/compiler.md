@@ -188,6 +188,19 @@ ask what a program does. It's an entry of its own in the cache. `test/rails/run.
 `test/rails/ar_basics.rb` (1,424 modules) from scratch, load average 3-6 on an M1 Pro: 54.5-54.6 s as programs ship,
 35.4-36.0 s so.
 
+Quick compiles also share a library's classes between programs: what `ActiveRecord` compiles to for one script is taken
+by the next that loads it, from one file a class in the cache's `units/`, named by the hash of the class's code. For that
+the code must be the same in every program that loads the library:
+
+- Code of a library doesn't list the program's own classes among those a call may reach; calls
+  on them go the way of any class that isn't listed (`Ctx.own`). Those calls are slower, so programs as they ship do list them.
+- The main module is named `RuBEAM.Prog.Quick` in all of them, and a source file is known by a hash of its path, not by
+  its place in the list of files.
+
+A script like `ar_chains` takes 1,420 of its 1,427 classes from the scripts before it: 29.5 s instead of 43.1. All 100
+Rails scripts, four at a time from an empty cache on an M1 Pro, take 19 minutes instead of 31. The gigabyte most recently
+used is kept (all the scripts' are 322 MB). A running program doesn't need the files: its entry has copies.
+
 **What keeps a compile quick:**
 
 - What a call can reach depends on the program's classes and the method's name. It's worked out once a name, in a table
