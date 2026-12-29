@@ -149,7 +149,8 @@ Stdlib pieces that are C in CRuby are shims:
 - `date`: `Date`/`DateTime` parse, strftime, arithmetic, `>>` and ranges, on OTP's `:calendar`.
 - `yaml`/`psych`: a YAML 1.1 subset in Ruby: block and flow collections, Psych's scalar resolution, block scalars,
   anchors, aliases and `<<` merges, `permitted_classes`/`aliases:` checks, `!ruby/object:` tags, and Psych's emitter
-  layout.
+  layout. libyaml's event API — `Psych::Handler`, `TreeBuilder`, `Nodes`, `Psych.parse` and `parse_stream` — raises
+  NotImplementedError, naming `YAML.load`/`safe_load`: there are no events to stream here, only the loaded objects.
 - `openssl`: digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`.
 - `erb`: a template becomes Ruby, compiled as a method when it's first run and kept in the cache for the next boot
   (`test/fixtures/erb_templates.rb`).
