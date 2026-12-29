@@ -532,9 +532,8 @@ name only until 5,000 are kept, 1 MB (`test/fixtures/names_from_outside.rb`).
 
 ## Where a request's time goes
 
-`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 77-78 µs, `/posts/3`
-196-199 and `/posts` 204-218 (2026-12-29, load average 5-17). When last taken apart,
-on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
+`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 77 µs, `/posts/3` 196
+and `/posts` 204 (2026-12-29, the best of 3 runs, load average 5-17). When last taken apart, on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
 alone on 2026-12-29 (the first two measured another way, after the parameters got their native pass):
 
 | | RuBEAM | CRuby 4.1 |
