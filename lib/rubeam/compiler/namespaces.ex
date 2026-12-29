@@ -131,13 +131,14 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp module_names(%{"type" => t} = n, lex, acc) when t in ["class_node", "module_node"] do
     name = path_name(n["constant_path"]) || n["name"]
-    module_names(n["body"], [if(lex == [], do: name, else: hd(lex) <> "::" <> name) | lex], acc)
+    module_names(n["body"], [if(lex == [] or rooted?(n["constant_path"]), do: name, else: hd(lex) <> "::" <> name) | lex], acc)
   end
 
   defp module_names(%{"type" => "constant_write_node", "name" => name, "value" => %{"type" => t} = v}, lex, acc) when t in ["constant_read_node", "constant_path_node"] do
     case path_name(v) do
       nil -> acc
-      path -> Map.put(acc, if(lex == [], do: name, else: hd(lex) <> "::" <> name), {path, lex})
+      # (`X = ::Target`: read at the top)
+      path -> Map.put(acc, if(lex == [], do: name, else: hd(lex) <> "::" <> name), {path, if(rooted?(v), do: [], else: lex)})
     end
   end
 
@@ -774,7 +775,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         {exts, body} = Enum.split_with(body, &match?(%{"type" => "__module_extend"}, &1))
 
         ext_defs =
-          for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table),
+          for %{"mods" => mods, "__lex" => lex} <- exts, m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table),
               d <- Map.get(table, full, []), d["type"] == "def_node", do: d
 
         added = for d <- ext_defs, not MapSet.member?(own_s, d["name"]), do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"]}}
@@ -804,7 +805,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         # (what the module itself is_a?)
         extends =
           if(c["__extend_self"], do: [c["name"] | mod_includes], else: []) ++
-            for %{"mods" => mods, "__lex" => lex} <- exts, m <- mods, full = resolve_mixin(path_name(m), lex, table) || builtin_mixin(path_name(m)), x <- trans.(trans, full, []), do: x
+            for %{"mods" => mods, "__lex" => lex} <- Enum.reverse(exts), m <- mods, full = resolve_mixin(path_name(m), lex, table) || builtin_mixin(path_name(m)), x <- trans.(trans, full, []), do: x
 
         Map.merge(%{c | "body" => %{b | "body" => body ++ added}}, %{"__includes" => mod_includes, "__extends" => Enum.uniq(extends)})
 
@@ -886,7 +887,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         # modules' `def self.included(base) = base.extend(ClassMethods)` hooks
         extended =
           (for %{"type" => "call_node", "receiver" => nil, "name" => "extend", "arguments" => %{"arguments" => mods}} = ext <- body,
-               m <- mods, full = resolve_mixin(path_name(m), stmt_lex(ext, c), table) || builtin_mixin(path_name(m)), do: full) ++
+               m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), stmt_lex(ext, c), table) || builtin_mixin(path_name(m)), do: full) ++
             # (extending an object runs `extended`, not `included`)
             if(c["__hidden"], do: [], else: Enum.flat_map(included, &Map.get(hooks, &1, [])))
 
@@ -912,7 +913,8 @@ defmodule RuBEAM.Compiler.Namespaces do
           Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "extend"}, &1)) ++ class_methods
 
         all_included = included |> Enum.reverse() |> Enum.flat_map(&trans.(trans, &1, [])) |> Enum.uniq()
-        extends = extended |> Enum.flat_map(&trans.(trans, &1, [])) |> Enum.uniq()
+        # (the last extended comes first, as in the class's singleton's ancestors)
+        extends = extended |> Enum.uniq() |> Enum.reverse() |> Enum.flat_map(&trans.(trans, &1, [])) |> Enum.uniq()
         Map.merge(c, %{"body" => %{b | "body" => body}, "__includes" => all_included, "__extends" => extends})
 
       other ->

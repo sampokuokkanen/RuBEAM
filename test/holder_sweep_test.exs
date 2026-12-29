@@ -3,7 +3,7 @@ defmodule RuBEAM.HolderSweepTest do
   alias RuBEAM.{Holder, Obj}
 
   defp obj(ivars), do: %Obj{class: "T", ivars: Holder.new(ivars)}
-  defp there?(%Obj{ivars: iv}), do: Holder.state(iv) != %{}
+  defp there?(%Obj{ivars: iv}), do: Holder.known_state(iv) not in [nil, %{}]
 
   test "sweep forgets the holders nothing in the process refers to" do
     Task.async(fn ->

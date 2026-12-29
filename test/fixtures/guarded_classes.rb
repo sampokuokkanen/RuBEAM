@@ -47,3 +47,25 @@ module Rm
   class Only; def x = "only"; end
 end
 p Rm::Only.new.x, Ractor.current == Ractor.main, Pathname.new("/a/b").basename.to_s
+# what ran before a require that fails did run, and `require` raises no Gem::LoadError
+begin
+  READY = [true]
+  require "surely/not/there"
+  class Never; end
+rescue LoadError
+  p READY
+end
+begin
+  gem "surely-not-there"
+  require "surely/not/there"
+  class Never; end
+rescue Gem::LoadError
+  puts "no gem"
+end
+module Own
+  parent = const_defined?(:String, false) ? Array : Hash
+  class A < parent; end
+  other = const_defined?(:String, true) ? Array : Hash
+  class B < other; end
+end
+p Own::A.superclass, Own::B.superclass

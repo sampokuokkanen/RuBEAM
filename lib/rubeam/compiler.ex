@@ -233,7 +233,10 @@ defmodule RuBEAM.Compiler do
       end)
 
     # (Method#parameters: a compiled class's are in the program's table)
-    params = Map.new(defs, &{String.to_atom(if(&1["receiver"], do: "rs_", else: "rb_") <> &1["name"]), param_list(&1)})
+    entry = &String.to_atom(if(&1["receiver"], do: "rs_", else: "rb_") <> &1["name"])
+    params = Map.new(defs, &{entry.(&1), param_list(&1)})
+    # (which arguments each gives back: RT.late_mcall)
+    inout = for d <- defs, m = ctx.mut[d["name"]], m.inout != [], into: %{}, do: {entry.(d), m.inout}
 
     quoted =
       quote do
@@ -242,6 +245,7 @@ defmodule RuBEAM.Compiler do
           unquote(env_ref(ctx.main))
           unquote_splicing(funs)
           def __rb_params, do: unquote(Macro.escape(params))
+          def __rb_inout, do: unquote(Macro.escape(inout))
         end
       end
 
@@ -8671,6 +8675,18 @@ defmodule RuBEAM.Compiler do
           # the change, anything else would lose it
           ctx.kind == :instance and ctx.in_block and not ctx.self_boxed and not Map.get(ctx, :self_block, false) ->
             {block([head, quote(do: if(unquote(kind) == :mutated, do: unquote(ivar_put_or(iv, new, quote(do: RT.block_ivar_error(unquote(iv)))))))]), ctx}
+
+          # (self may be a class: as in set_ivar)
+          ctx.kind == :instance and of_classes_too?(ctx) ->
+            set = quote(do: if(unquote(kind) == :mutated, do: RT.set_civar(unquote(ctx.main), rb_self, unquote(String.to_atom(iv)), unquote(new))))
+
+            if ctx.init? or ctx.mut? do
+              own = quote(do: if(unquote(kind) == :same, do: rb_self, else: unquote(ivar_put(String.to_atom(iv), new))))
+              {block([head, quote(do: rb_self = if(is_struct(rb_self, RuBEAM.Obj), do: unquote(own), else: (unquote(set); rb_self)))]), ctx}
+            else
+              own = quote(do: if(unquote(kind) == :mutated, do: unquote(ivar_put_or(iv, new, quote(do: RT.ivar_error(unquote(iv)))))))
+              {block([head, quote(do: if(is_struct(rb_self, RuBEAM.Obj), do: unquote(own), else: unquote(set)))]), ctx}
+            end
 
           (ctx.init? or ctx.mut?) and ctx.kind == :instance ->
             put = ivar_put(String.to_atom(iv), new)
