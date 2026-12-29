@@ -19,8 +19,7 @@ and the other pages record how each part works. The current goal is running Rail
 ## Build and test
 
 ```sh
-# Elixir master, and rbenv's Ruby 4.1.0: Homebrew's Elixir can't run the build, its Ruby can't load the gems
-export PATH=$HOME/rubeam-vendor/elixir/bin:$HOME/.rbenv/shims:$PATH
+export PATH=$HOME/rubeam-vendor/elixir/bin:$PATH   # Elixir master; Homebrew's release can't run the build
 export GEM_PATH=$HOME/rubeam-vendor/gems           # the gems of test/Gemfile
 mix escript.build                 # ./rubeam
 mix test                          # ~20 s; CI fails on any warning of Elixir's compiler
