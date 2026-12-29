@@ -218,6 +218,13 @@ defmodule RuBEAM.Builtins do
   defp k("block_given?", [], _, env), do: {:ok, env.block != nil}
   # (until it's killed)
   defp k("sleep", a, _, _) when a in [[], [nil]], do: RuBEAM.Native.Deadline.sleep(:infinity)
+  # (ActiveSupport's 5.seconds)
+  defp k("sleep", [%Obj{} = o], blk, env) do
+    n = I.user_method(o, "to_f", env.program, false) && I.call(o, "to_f", [], nil, nil, env)
+    if is_number(n), do: k("sleep", [n], blk, env), else: err("TypeError", "can't convert #{o.class} into time interval")
+  end
+
+  defp k("sleep", [s], _, _) when is_binary(s), do: err("TypeError", "can't convert String into time interval")
   defp k("sleep", [n], _, _), do: (RuBEAM.Native.Deadline.sleep(round(n * 1000)); {:ok, round(n)})
   defp k("rand", [], _, _), do: {:ok, :rand.uniform()}
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
@@ -273,7 +280,7 @@ defmodule RuBEAM.Builtins do
 
     case Enum.find(names, &(I.call(v, "respond_to?", [{:sym, &1}], nil, nil, env) == true)) do
       nil -> err("TypeError", "can't convert #{if is_boolean(v), do: v, else: Values.shown_class(Values.class_of(v))} into #{f}")
-      m -> {:ok, I.call(v, m, [], nil, nil, env)}
+      m -> {:ok, converted(v, m, f, I.call(v, m, [], nil, nil, env))}
     end
   end
 
@@ -323,6 +330,13 @@ defmodule RuBEAM.Builtins do
        do: err("NotImplementedError", "#{r}: runtime metaprogramming isn't supported (classes are closed)")
 
   defp k(_, _, _, _), do: :none
+
+  defp converted(_, _, _, n) when is_number(n) or n in @floats, do: n
+
+  defp converted(v, m, f, got) do
+    c = Values.shown_class(Values.class_of(v))
+    err("TypeError", "can't convert #{c} to #{f} (#{c}##{m} gives #{Values.shown_class(Values.class_of(got))})")
+  end
 
   # (a require the loader followed is gone from the program; one left is under
   # a condition decided at run time, of a name computed then, or of a file it
@@ -1908,7 +1922,7 @@ defmodule RuBEAM.Builtins do
   defp klass("Process", :clock_gettime, _, [clock], _, _), do: klass("Process", :clock_gettime, "clock_gettime", [clock, {:sym, "float_second"}], nil, nil)
 
   defp klass("Process", :clock_gettime, _, [clock, {:sym, unit}], _, _) do
-    ns = if clock == 0, do: :os.system_time(:nanosecond), else: :erlang.monotonic_time(:nanosecond)
+    ns = if clock == 0, do: :os.system_time(:nanosecond), else: :erlang.monotonic_time(:nanosecond) + since_boot()
 
     case unit do
       "float_second" -> ns / 1.0e9
@@ -4148,6 +4162,21 @@ defmodule RuBEAM.Builtins do
 
   defp generic(r, _n__m, n, args, blk, env),
     do: RuBEAM.CoreArgs.unmatched(r, n, args, env, &call(r, n, &1, blk, env))
+
+  # Erlang's monotonic clock starts far below zero, CRuby's at the machine's boot:
+  # `now - 0 > interval`, for what never ran, goes by that. What's between them, in ns
+  defp since_boot do
+    :persistent_term.get(:rubeam_since_boot, nil) ||
+      RuBEAM.Once.put(:rubeam_since_boot, os_monotonic() - :erlang.monotonic_time(:nanosecond))
+  end
+
+  defp os_monotonic do
+    case :erlang.system_info(:os_monotonic_time_source)[:time] do
+      t when is_integer(t) and t > 0 -> :erlang.convert_time_unit(t, :native, :nanosecond)
+      # (a machine with no such clock)
+      _ -> :os.system_time(:nanosecond)
+    end
+  end
 
   # ===================================================================
   # format / sprintf (subset)

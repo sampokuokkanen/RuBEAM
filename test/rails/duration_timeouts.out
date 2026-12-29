@@ -1,0 +1,9 @@
+nil
+nil
+nil
+:done
+Timeout::Error
+"Pong"
+Net::ReadTimeout
+IO::TimeoutError
+0.05 seconds

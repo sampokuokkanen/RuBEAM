@@ -138,6 +138,22 @@ defmodule RuBEAM.Native.Server do
     ArgumentError -> []
   end
 
+  @doc "An address as C writes it (`0:0:0:0:0:0:0:1` is `::1`): Addrinfo"
+  def canonical_address(ip) do
+    case :inet.parse_strict_address(String.to_charlist(ip)) do
+      {:ok, a} -> if String.contains?(ip, "%"), do: ip, else: List.to_string(:inet.ntoa(a))
+      _ -> ip
+    end
+  end
+
+  @doc "The port of a service in /etc/services (`http`), or nil: Addrinfo"
+  def service_port(name, protocol) do
+    case :inet.getservbyname(String.to_charlist(name), if(protocol == "udp", do: :udp, else: :tcp)) do
+      {:ok, port} -> port
+      _ -> nil
+    end
+  end
+
   # an IPv4 address in IPv6's clothes, which some systems answer when there's no other
   defp mapped?({0, 0, 0, 0, 0, 0xFFFF, _, _}), do: true
   defp mapped?(_), do: false

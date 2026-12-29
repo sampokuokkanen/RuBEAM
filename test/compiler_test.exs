@@ -11,6 +11,25 @@ defmodule CompilerTest do
   defp err(code, mode \\ :compile),
     do: capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: mode}) end) end)
 
+  test "a regexp that tries too long raises, where it said there's no match" do
+    out =
+      run_source("""
+      def try
+        yield
+      rescue Regexp::TimeoutError => e
+        e.message[0, 20]
+      end
+      s = "a" * 60 + "!"
+      re = /^(?:(?:a|aa)+b|.*!)$/
+      p try { re.match?(s) }, try { s =~ re }, try { s.match(re) }, try { s.sub(re, "") }, try { s.gsub(re, "") }
+      p try { s.scan(re) }, try { s.split(re) }, try { s[re] }, try { !!(s !~ re) }, try { ("b" * 9 + s).split(/b|^(?:a|aa)+c/).size }
+      p re.match?("a" * 9 + "!"), Regexp::TimeoutError.superclass
+      """)
+
+    given_up = String.duplicate(inspect("regexp match timeout") <> "\n", 9)
+    assert {given_up <> "10\ntrue\nRegexpError\n", ""} == out
+  end
+
   test "while threads rebound locals, with break and next" do
     assert both(~S"""
            i = 0
@@ -1299,6 +1318,80 @@ defmodule CompilerTest do
       """)
 
     assert out == "A.x is defined at run time\nB.x is defined at run time\nC.m is defined at run time\ndefined\n2\n1\n"
+  end
+
+  test "Class.new(Base).new is one class however often it runs, and raises where that would show" do
+    out =
+      run_source("""
+      class Base
+        class << self
+          attr_accessor :setting
+        end
+        def initialize(value = 0) = self.class.setting = value
+      end
+      class Under < Base; end
+      class Plain; end
+      class Keeps
+        def under = @under ||= Class.new(Under).new
+        def plain = @plain ||= Class.new(Plain).new
+        def self.once = @once ||= Class.new(Under).new
+      end
+      def raises
+        yield
+      rescue NotImplementedError => e
+        e.message[/a class while.*?\\)\\)/]
+      end
+      p Keeps.new.plain.is_a?(Plain), Keeps.once.is_a?(Under), Class.new(Plain).new.is_a?(Plain)
+      class Told
+        def self.inherited(child) = puts("told too early")
+      end
+      p raises { Keeps.new.under }, raises { Class.new(Under).new(1) }, raises { Class.new(Told).new }
+      """)
+
+    message = inspect("a class while the program runs (Class.new(Under))")
+    assert {"true\ntrue\ntrue\n#{message}\n#{message}\n#{String.replace(message, "Under", "Told")}\n", ""} == out
+  end
+
+  test "Class.new(Base).new raises when a module gives Base's class something to keep" do
+    out =
+      run_source("""
+      module Settings
+        def setting=(value)
+          @setting = value
+        end
+        def setting = @setting
+      end
+      module Quiet
+        def hello = "hello"
+      end
+      class Extended
+        extend Settings
+      end
+      class Later; end
+      Later.extend(Settings)
+      module Hooked
+        def self.included(base) = base.extend(ClassMethods)
+        module ClassMethods
+          include Settings
+        end
+      end
+      class Including
+        include Hooked
+      end
+      class Under < Including; end
+      class Greets
+        extend Quiet
+        include Comparable
+      end
+      def raises
+        yield.class.superclass
+      rescue NotImplementedError
+        :raises
+      end
+      p raises { Class.new(Extended).new }, raises { Class.new(Later).new }, raises { Class.new(Under).new }, raises { Class.new(Greets).new }
+      """)
+
+    assert {":raises\n:raises\n:raises\nGreets\n", ""} == out
   end
 
   test "respond_to? on core values: core tables, the program's reopenings, private methods, a method defined at run time" do

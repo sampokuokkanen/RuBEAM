@@ -112,6 +112,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `Warning`: the categories work, and a program can replace `Warning.warn` (in a reopening, not with `def Warning.warn`
   at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't reported. The categories are
   the process's: set them while the program starts, not in a request.
+- A regexp with very many ways to match a string (`/^(a|aa)+b/` on a long row of a's) is given up after so many tries,
+  under a second, and raises `Regexp::TimeoutError`. There's no `Regexp.timeout=` to set another limit.
+- `JSON.parse` raises for `object_class:`, `array_class:`, `decimal_class:` and `create_additions:`, and reads no `NaN`
+  or trailing comma, whatever it's told to allow.
 - `ERB#result` takes no binding: `result_with_hash` gives a template its values. `trim_mode: "%"` raises.
 - `Zlib::Deflate` and `Zlib::Inflate` objects (compressing piece by piece) and OpenSSL keys (`PKey::EC`, `PKey::RSA`)
   raise.
@@ -128,13 +132,15 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the lock, as
   Erlang has no `flock`. So two programs rotating the same log file at the same moment aren't kept apart either.
-- `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting) and `TCPServer` work ([how](rails.md#sockets-and-redis)). UDP,
+- `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting), `TCPServer` and `Addrinfo` (IP addresses only, no flags) work ([how](rails.md#sockets-and-redis)). UDP,
   `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`, so also `https:` with `net/http`) don't yet. A
   socket the program drops without closing stays open until it ends: no garbage collector closes it.
 
 ## Active Record and SQLite
 
 - SQLite is the only database: there's nothing in place of the C extensions `pg` and `mysql2`.
+- Migrations and schemas written for Rails 7.0 or older (`ActiveRecord::Migration[6.1]`) raise: write them for 7.1 or
+  later, or run them with CRuby.
 - `has_and_belongs_to_many` raises. Use `has_many :through` with a join model.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
@@ -212,7 +218,10 @@ Most of it gives an error when compiling or running:
 - `case/in` and `value => pattern`.
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant
   (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
-  `class X <`.
+  `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`. Those are one class however often they
+  run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar, its own or a
+  module's, or `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too. In
+  `@x ||= Class.new(Base).name` in a class method, `Base`'s `inherited` hook runs as the program starts.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
   `object.define_singleton_method`) and `refine`.
 - `eval`, `binding`, and globals of your own.

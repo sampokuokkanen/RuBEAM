@@ -605,7 +605,14 @@ defmodule RuBEAM.Runtime do
             # a singleton method's mutating entry (rs_x), or Module's instance
             # method (`class Module; def module_parent`) called on a class
             rs = String.to_atom("rs_" <> name)
-            if exported?(mod, rs), do: {:mut, mod, rs}, else: {:plain, mod, fun}
+            rb = String.to_atom("rb_" <> name)
+
+            cond do
+              exported?(mod, rs) -> {:mut, mod, rs}
+              # (Object's, which may change its arguments: `Foo.fill(list)`)
+              exported?(mod, String.to_atom("rb_" <> name <> "__plain")) -> {:mut, mod, rb}
+              true -> {:plain, mod, fun}
+            end
 
           # (none, private ones included: Interpreter.call would find none either)
           nil when name == "new" ->
@@ -1095,6 +1102,28 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  @doc "`super` from a class method that no superclass has: Class', Module's or Object's own by that name, else the builtin one"
+  def class_super(env, {:class, c} = s, name, args, kw, blk) do
+    case I.class_object_method(c, name, env.program, false) do
+      nil -> Builtins.call(s, name, I.with_kw(args, kw), blk, env)
+      m -> I.invoke_value(m, s, args, kw, blk, env)
+    end
+  end
+
+  def class_super(env, s, name, args, kw, blk), do: Builtins.call(s, name, I.with_kw(args, kw), blk, env)
+
+  @doc "class_super by a name whose methods may change their arguments: {value, those it changed, or nil}"
+  def class_super_mut(env, {:class, c} = s, name, args, kw, blk) do
+    with {:compiled, mod, _, _} <- I.class_object_method(c, name, env.program, true),
+         rb = String.to_atom("rb_" <> name),
+         true <- exported?(mod, String.to_atom("rb_" <> name <> "__plain")) do
+      {v, _, outs} = apply(mod, rb, [s, args, kw, blk])
+      {v, outs}
+    else
+      _ -> {class_super(env, s, name, args, kw, blk), nil}
+    end
+  end
+
   @doc "super_dyn from a method that may change self: {value, self}"
   def super_dyn_mut(env, s, owner, name, args, kw, blk) do
     case dyn_after(env, s, owner, name) do
@@ -1276,10 +1305,25 @@ defmodule RuBEAM.Runtime do
   """
   def send_call(env, recv, name, args, kw, blk) do
     case top_method(env, recv, name) do
-      nil -> if(kernel_function?(env, recv, name), do: kernel(env, name, args, kw, blk), else: I.call(recv, name, args, kw, blk, env))
-      m -> I.invoke_value(m, recv, args, kw, blk, env)
+      nil ->
+        case class_private(env, recv, name) do
+          nil -> if(kernel_function?(env, recv, name), do: kernel(env, name, args, kw, blk), else: I.call(recv, name, args, kw, blk, env))
+          m -> I.invoke_value(m, recv, args, kw, blk, env)
+        end
+
+      m ->
+        I.invoke_value(m, recv, args, kw, blk, env)
     end
   end
+
+  defp class_private(env, {:class, c} = r, name) do
+    with nil <- I.user_method(r, name, env.program, false),
+         {_, m} <- I.private_object_method(c, name, env.program),
+         do: m,
+         else: (_ -> nil)
+  end
+
+  defp class_private(_, _, _), do: nil
 
   # Kernel's functions, which are private methods of every object too
   # (`xs.each(&method(:puts))`, `strings.map(&method(:Integer))`)
@@ -2128,6 +2172,8 @@ defmodule RuBEAM.Runtime do
     do: RubyError.raise!("TypeError", "#{name} must return #{sig}, returned #{Values.class_of(v)}")
 
   # --- objects -----------------------------------------------------------
+  def default_init(_env, %Obj{class: "Class"}, [{:class, base} | _], _kw), do: I.class_at_run_time!(base)
+
   def default_init(env, obj, args, kw), do: I.default_init(obj, args, kw, env)
 
   def super_default_init(env, self, sup, args, kw, nil), do: super_default_init(env, self, sup, args, kw)
