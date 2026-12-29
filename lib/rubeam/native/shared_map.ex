@@ -170,7 +170,7 @@ defmodule RuBEAM.Native.SharedMap do
   defp walk(%Obj{ivars: %{__holder__: {:shared, _}}}, seen), do: seen
 
   defp walk(%Obj{ivars: %{__holder__: id} = iv}, seen) do
-    if is_map_key(seen, id), do: seen, else: walk(RuBEAM.Holder.state(iv), Map.put(seen, id, true))
+    if is_map_key(seen, id), do: seen, else: walk(RuBEAM.Holder.known_state(iv), Map.put(seen, id, true))
   end
 
   defp walk(m, seen) when is_map(m), do: :maps.fold(fn k, v, seen -> walk(v, walk(k, seen)) end, seen, m)

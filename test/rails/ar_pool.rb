@@ -31,3 +31,8 @@ rescue => e
 end
 hold.each(&:join)
 p User.with_connection { User.count }
+# a connection that was closed under who holds it
+c = ActiveRecord::Base.lease_connection
+c.select_value("select 1")
+ActiveRecord::Base.connection_pool.disconnect!
+p c.active?
