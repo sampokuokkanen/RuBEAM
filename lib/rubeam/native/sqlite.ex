@@ -107,6 +107,8 @@ defmodule RuBEAM.Native.SQLite do
         if not RuBEAM.Native.Lock.acquire(file, get_state(db, :busy_timeout, @busy_timeout)),
           do: RubyError.raise!("SQLite3::BusyException", "database is locked")
 
+        undo_dead_writer(file)
+        :ets.insert(table(), {{:writer, file}, db})
         PD.put(@writing, Map.put(held, db, file))
         try do
           fun.()
@@ -122,12 +124,23 @@ defmodule RuBEAM.Native.SQLite do
     end
   end
 
+  # A writer that died (Thread#kill) let go of its turn, but SQLite's own lock is its
+  # connection's, which closes when every process that ever had it has collected its
+  # garbage: until then each write was "database is locked". It never took its name
+  # off, so the next writer ends its transaction.
+  defp undo_dead_writer(file) do
+    with [{_, db}] <- :ets.lookup(table(), {:writer, file}) do
+      if not closed(db) and transaction_active(db), do: NIF.execute(db, "ROLLBACK")
+    end
+  end
+
   # the next writer's turn, unless this one's transaction goes on
   defp wrote(db), do: if(closed(db) or not transaction_active(db), do: let_go(db))
 
   defp let_go(db) do
     with %{^db => file} = held <- PD.get(@writing) do
       PD.put(@writing, Map.delete(held, db))
+      :ets.delete(table(), {:writer, file})
       RuBEAM.Native.Lock.release(file)
     end
 

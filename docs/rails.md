@@ -167,10 +167,11 @@ Not supported: async queries, `pin_connection!`, and `has_and_belongs_to_many`, 
 with a join model. A direct `set_callback(:commit, :after, on: …)` loses its `on:`; `after_create_commit` and the like
 keep theirs.
 
-**The connection pool** sits on Ecto's `DBConnection`, which owns the connections and replaces one whose process died.
-Callers wait in order of arrival, up to `checkout_timeout`. Unless the app says how many, there are 16 a core, opened as
-they're needed ([why](performance.md#database-connections)). Writers to one file take turns. `Thread` is a BEAM process
-(`ar_pool` runs several against one pool).
+**The connection pool** is RuBEAM's own (`RuBEAM.Native.Pool`). When a process dies with a connection (`Thread#kill`, a
+request that's killed), its connection is closed, its place is free, and the next writer rolls back what it left open
+(`ar_pool_deaths`). Callers wait in order of arrival, up to `checkout_timeout`. Unless the app says how many, there are
+16 a core, opened as they're needed ([why](performance.md#database-connections)). Writers to one file take turns.
+`Thread` is a BEAM process (`ar_pool` runs several against one pool).
 
 **Records are holders** (`shims/patches/active_record/base.after.rb`), as are associations and preloaders: a record's
 associations keep it as their owner, so `post.author = a` writes `author_id` into the post, and a new record given to a
