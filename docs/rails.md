@@ -44,8 +44,10 @@ one cut to a single file).
   `finisher`. A `require` at run time of a file the program has loaded returns false; of any other, it raises saying to
   require it at the top of a file.
 
-There is no Zeitwerk (`shims/patches/rails/autoloaders.rb`): the loaders are stubs, and `enable_reloading` raises. One
-process holds one application. Routes load at boot in development too. `Bundler.require` skips web servers (puma,
+There is no Zeitwerk (`shims/zeitwerk.rb`): the loaders are stubs, and `enable_reloading` raises. A gem that loads its
+own files with `Zeitwerk::Loader.for_gem` has their constants declared from the files' names, with what it says to
+`inflect` and `ignore`; as with the application's, a file that nothing names isn't in the program. One process holds one
+application. Routes load at boot in development too. `Bundler.require` skips web servers (puma,
 falcon, unicorn, thruster). Rake, thor, irb, minitest and the rails commands stay in CRuby: a `require` of one inside a
 method raises `LoadError` saying so, and what a railtie's `generators do`, `rake_tasks do`, `console do` and `runner do`
 blocks require isn't loaded. At the top of a file such a `require` is followed as any other, unless it's rescued there:
@@ -153,7 +155,7 @@ Stdlib pieces that are C in CRuby are shims:
 - `socket`: [below](#sockets-and-redis).
 - `Array#pack`/`String#unpack`: integers (`C S L Q n N v V`, `<`/`>`), `U`, `a A Z`, `H h`, `m`, `x`.
 - `json`, `digest`, `securerandom`, `thread`/`monitor`, `singleton`, `delegate`, `weakref`, `ostruct`, and
-  `concurrent-ruby`'s `Map`, atomics and thread pools.
+  `concurrent-ruby`'s `Map`, atomics, thread pools and timer tasks.
 - `coax` is its configuration only, as Action Cable needs no other server here. `resque/pool` raises when a pool starts,
   as it forks.
 
@@ -324,6 +326,7 @@ The parts of these that [Campfire](https://github.com/basecamp/once-campfire) ne
   A job is a holder, since its callbacks and handlers change it, and so is the test adapter. An Array carries no
   `ruby2_keywords` mark, so a job's last symbol-keyed Hash is passed as keywords when its `perform` takes some, and as a
   Hash when it takes none.
+- **Solid Queue** 1.7 (`solid_queue`): [below](#solid-queue).
 - **Active Storage** (`active_storage_disk`, `active_storage_models`): the disk service, content types by `marcel`, and
   the blob and attachment models: `has_one_attached`, `has_many_attached`, reading back, replacing, purging and signed
   ids. Untested: variants, previews, direct uploads and the other services.
@@ -338,3 +341,24 @@ The parts of these that [Campfire](https://github.com/basecamp/once-campfire) ne
   once. The `async` and `inline` adapters are the same thing here, and reach the whole server, which is one OS process;
   the `redis` and `postgresql` adapters are untested. `open_connections_statistics` raises: a process knows its own
   connection only. `shims/patches/action_cable.rb` declares the files that Zeitwerk finds in Rails.
+
+### Solid Queue
+
+Jobs kept in the database, with `config.active_job.queue_adapter = :solid_queue`: jobs that wait, are retried, run one at
+a time (`limits_concurrency`), fail, and are still there after a restart. The workers run as threads of the server's
+process, as there's no `fork`. In `config.ru`:
+
+```ruby
+workers = SolidQueue::Supervisor.start(mode: :async, standalone: false,
+  workers: [ { queues: "*", threads: 3, polling_interval: 0.1 } ], dispatchers: [ { polling_interval: 1 } ])
+at_exit { workers&.stop }
+```
+
+The process that compiles the program for `rubeam serve` boots the app too, and starts no workers: `start` returns nil
+there. `mode: :fork`, the gem's default, raises. The same lines work with Puma, and jobs queued by one are run by the other: the
+tables are the same.
+
+What's patched (`shims/patches/solid_queue/`): the workers, the dispatcher and the supervisor are objects that all threads
+share (`RuBEAM::Shared`), and they pass each other records' ids, since a record can be read only in the thread that made
+it. A sleeping worker is woken through a `Queue`, not a pipe. A job's `arguments` are assigned, not changed in place.
+Untested: recurring tasks, batches, and the `bin/jobs` command.
