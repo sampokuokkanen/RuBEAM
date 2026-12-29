@@ -42,6 +42,8 @@ a job; on a pull request with the classes that are as they were taken from main'
 
 - **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
   (`zsh test/rails/run.sh ar_basics ar_dirty`).
+- **Before opening a PR:** the review in `.claude/skills/rubeam-review/SKILL.md` (`/rubeam-review`), with what it finds
+  fixed or answered.
 - **Before merging a PR:** CI green on everything.
 - **Before a commit straight to `main`, or for a risky compiler change:** both suites in full, locally.
 
@@ -155,6 +157,8 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
 
 - **Commit messages:** the subject says what changed and the measured effect ("…: 7-10% more
   requests/s"). The body is a short list of the changes. Commit milestones on `main`.
+- **No CI for a change without code** (documents, comments, skills): `[no ci]` in the message of the branch's last commit,
+  which skips the pull request's run, and in the pull request's title, which skips `main`'s after the merge.
 - **README:** short, for someone new: what RuBEAM is, the main rules, what runs, headline numbers.
   Details go in `docs/`.
 - **`docs/`:** keep it current. Each feature's section says how it works, what it costs, and what
