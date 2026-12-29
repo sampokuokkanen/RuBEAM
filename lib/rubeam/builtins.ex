@@ -280,7 +280,7 @@ defmodule RuBEAM.Builtins do
 
     case Enum.find(names, &(I.call(v, "respond_to?", [{:sym, &1}], nil, nil, env) == true)) do
       nil -> err("TypeError", "can't convert #{if is_boolean(v), do: v, else: Values.shown_class(Values.class_of(v))} into #{f}")
-      m -> {:ok, I.call(v, m, [], nil, nil, env)}
+      m -> {:ok, converted(v, m, f, I.call(v, m, [], nil, nil, env))}
     end
   end
 
@@ -330,6 +330,13 @@ defmodule RuBEAM.Builtins do
        do: err("NotImplementedError", "#{r}: runtime metaprogramming isn't supported (classes are closed)")
 
   defp k(_, _, _, _), do: :none
+
+  defp converted(_, _, _, n) when is_number(n) or n in @floats, do: n
+
+  defp converted(v, m, f, got) do
+    c = Values.shown_class(Values.class_of(v))
+    err("TypeError", "can't convert #{c} to #{f} (#{c}##{m} gives #{Values.shown_class(Values.class_of(got))})")
+  end
 
   # (a require the loader followed is gone from the program; one left is under
   # a condition decided at run time, of a name computed then, or of a file it

@@ -1592,6 +1592,9 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # what a class and a module have as well: self may be one, whose ivars are its own
+  @of_classes_too ~w(Object Kernel Module Class)
+
   defp class_module(info, ctx, _env) do
     ctx = %{ctx | class: info.name, module: info.mod, lex: info.lex}
     own = info.methods
@@ -1602,16 +1605,18 @@ defmodule RuBEAM.Compiler do
         {m, d} -> method_defs(d, fname(m), %{ctx | kind: :instance})
       end)
 
+    read_attr = fn a -> elem(node("instance_variable_read_node", %{"name" => "@" <> a}, %{ctx | kind: :instance}), 0) end
+
     readers =
       for {a, _} <- info.attrs, not Map.has_key?(own, a) do
         if m = ctx.mut[a] do
           quote do
             def unquote(fname(a))(rb_self, [], nil, _),
-              do: {unquote(ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> a))), rb_self, unquote(Enum.map(m.inout, fn _ -> nil end))}
+              do: {unquote(read_attr.(a)), rb_self, unquote(Enum.map(m.inout, fn _ -> nil end))}
           end
         else
         quote do
-          def unquote(fname(a))(rb_self, [], nil, _), do: unquote(ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> a)))
+          def unquote(fname(a))(rb_self, [], nil, _), do: unquote(read_attr.(a))
           def unquote(fname(a))(_, args, _, _), do: RT.arity_error(unquote(a), length(args), "0")
         end
         end
@@ -1619,6 +1624,14 @@ defmodule RuBEAM.Compiler do
 
     # an attr_accessor's writer, as RT.missing_method's {:writer, …} did on every
     # call through $handle_undefined_function (Event#payload= on each notification)
+    put = fn iv, v ->
+      put = quote(do: RuBEAM.Holder.put(rb_self, unquote(iv), unquote(v)))
+
+      if info.name in @of_classes_too,
+        do: quote(do: if(is_struct(rb_self, RuBEAM.Obj), do: unquote(put), else: (RT.set_civar(unquote(ctx.main), rb_self, unquote(iv), unquote(v)); rb_self))),
+        else: put
+    end
+
     writers =
       for {a, :accessor} <- info.attrs, w = a <> "=", not Map.has_key?(own, w) do
         iv = String.to_atom("@" <> a)
@@ -1629,14 +1642,14 @@ defmodule RuBEAM.Compiler do
             outs = Enum.map(inout, fn i -> if i == 0, do: v, else: nil end)
 
             quote do
-              def unquote(fname(w))(rb_self, [unquote(v)], _, _), do: {unquote(v), RuBEAM.Holder.put(rb_self, unquote(iv), unquote(v)), unquote(outs)}
+              def unquote(fname(w))(rb_self, [unquote(v)], _, _), do: {unquote(v), unquote(put.(iv, v)), unquote(outs)}
               def unquote(fname(w))(_, args, _, _), do: RT.arity_error(unquote(w), length(args), "1")
             end
 
           nil ->
             quote do
               # (a holder's state is in the process dictionary: the write stays)
-              def unquote(fname(w))(rb_self, [unquote(v)], _, _), do: (_ = RuBEAM.Holder.put(rb_self, unquote(iv), unquote(v)); unquote(v))
+              def unquote(fname(w))(rb_self, [unquote(v)], _, _), do: (_ = unquote(put.(iv, v)); unquote(v))
               def unquote(fname(w))(_, args, _, _), do: RT.arity_error(unquote(w), length(args), "1")
             end
         end
@@ -3822,7 +3835,7 @@ defmodule RuBEAM.Compiler do
   end
 
   defp node("instance_variable_read_node", %{"name" => name}, ctx) do
-    if ctx.kind == :instance,
+    if ctx.kind == :instance and ctx.class not in @of_classes_too,
       do: {ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom(name)), ctx},
       else: {quote(do: RT.civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)))), ctx}
   end
@@ -4521,7 +4534,7 @@ defmodule RuBEAM.Compiler do
         class = quote(do: if(RT.civar?(unquote(ctx.main), rb_self, unquote(key)), do: "instance-variable"))
 
         cond do
-          ctx.kind != :instance -> {class, ctx}
+          ctx.kind != :instance or ctx.class in @of_classes_too -> {class, ctx}
           # (a self-block may run with a class as self, see instance_variable_read_node)
           ctx.self_block == true -> {quote(do: case(rb_self, do: ({:class, _} -> unquote(class); _ -> unquote(obj)))), ctx}
           true -> {obj, ctx}
@@ -5145,6 +5158,18 @@ defmodule RuBEAM.Compiler do
              _ -> unquote(ivar_put(key, t))
            end
        end
+     ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
+  end
+
+  defp set_ivar(name, q, %{kind: :instance, class: c} = ctx) when c in @of_classes_too do
+    t = tmp()
+    key = String.to_atom(name)
+
+    {block([
+       quote(do: unquote(t) = unquote(q)),
+       if(ctx.init? or ctx.mut?,
+         do: quote(do: rb_self = if(is_struct(rb_self, RuBEAM.Obj), do: unquote(ivar_put(key, t)), else: (RT.set_civar(unquote(ctx.main), rb_self, unquote(key), unquote(t)); rb_self))),
+         else: quote(do: if(is_struct(rb_self, RuBEAM.Obj), do: unquote(ivar_put_or(name, t, quote(do: RT.ivar_error(unquote(name))))), else: RT.set_civar(unquote(ctx.main), rb_self, unquote(key), unquote(t)))))
      ] ++ rbox_stores(ctx, "__self__") ++ [t]), ctx}
   end
 
@@ -7615,7 +7640,7 @@ defmodule RuBEAM.Compiler do
         call =
           cond do
             # (a self-block has no class: self may be anything)
-            ctx.kind == :instance and ctx.class != nil and aq == [] and kw == nil and bq == nil and
+            ctx.kind == :instance and ctx.class not in [nil | @of_classes_too] and aq == [] and kw == nil and bq == nil and
                 Enum.all?(subclasses(ctx, ctx.class), &(&1 in attr_classes(ctx, name))) ->
               ivar_read(quote(do: :erlang.map_get(:ivars, rb_self)), String.to_atom("@" <> name))
 

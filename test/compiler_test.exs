@@ -1323,11 +1323,14 @@ defmodule CompilerTest do
         e.message[/a class while.*?\\)\\)/]
       end
       p Keeps.new.plain.is_a?(Plain), Keeps.once.is_a?(Under), Class.new(Plain).new.is_a?(Plain)
-      p raises { Keeps.new.under }, raises { Class.new(Under).new(1) }
+      class Told
+        def self.inherited(child) = puts("told too early")
+      end
+      p raises { Keeps.new.under }, raises { Class.new(Under).new(1) }, raises { Class.new(Told).new }
       """)
 
     message = inspect("a class while the program runs (Class.new(Under))")
-    assert {"true\ntrue\ntrue\n#{message}\n#{message}\n", ""} == out
+    assert {"true\ntrue\ntrue\n#{message}\n#{message}\n#{String.replace(message, "Under", "Told")}\n", ""} == out
   end
 
   test "respond_to? on core values: core tables, the program's reopenings, private methods, a method defined at run time" do

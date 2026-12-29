@@ -32,3 +32,21 @@ NoMethodError
 :private
 false
 [:private, :private]
+:foo
+nil
+true
+false
+3
+"memo of true"
+"memo of true"
+"memo of false"
+"kept"
+nil
+1
+2
+3
+"kept"
+:module
+:module
+:module
+NoMethodError

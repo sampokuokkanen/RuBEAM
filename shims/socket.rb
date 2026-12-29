@@ -316,7 +316,7 @@ class Addrinfo
     raise NotImplementedError, "Addrinfo.getaddrinfo on RuBEAM takes no flags (#{flags})" unless flags.nil? || flags == 0
     raise Socket::ResolutionError, "getaddrinfo: ai_socktype not supported" unless [nil, 0, { 1 => 6, 2 => 17 }[type]].include?(protocol)
     port = __port(port, type)
-    look_up = -> { __native__(:Server, :addresses, host || "127.0.0.1") }
+    look_up = -> { host ? __native__(:Server, :addresses, host) : ["::1", "127.0.0.1"] }
     found = timeout ? __within(timeout, "#{host}:#{port}", &look_up) : look_up.call
     found = found.map { |ip| new([ip.include?(":") ? "AF_INET6" : "AF_INET", port, host, ip], nil, type, protocol || 0) }
     found = found.select { |a| a.afamily == wanted } unless wanted == 0
@@ -333,7 +333,7 @@ class Addrinfo
 
   # (a number, or a service's name)
   def self.__port(port, type)
-    return port.to_i unless port.is_a?(String) && port.match?(/\D/)
+    return port.to_i unless port.is_a?(String) && !port.match?(/\A\s*([-+]?\d+)?\z/)
     __native__(:Server, :service_port, port, type == 2 ? "udp" : "tcp") ||
       raise(Socket::ResolutionError, "getaddrinfo: nodename nor servname provided, or not known")
   end

@@ -65,7 +65,7 @@ class NoTime
 end
 full = SizedQueue.new(1)
 full << 1
-[-> { Queue.new.pop(timeout: "0") }, -> { full.push(2, timeout: "0") }, -> { sleep("1") }, -> { sleep(NoTime.new) }].each do |x|
+[-> { Queue.new.pop(timeout: "0") }, -> { full.push(2, timeout: "0") }, -> { sleep("1") }, -> { sleep(NoTime.new) }, -> { Queue.new.pop(timeout: NoTime.new) }, -> { Float(NoTime.new) }].each do |x|
   x.call
 rescue TypeError => e
   puts e.message

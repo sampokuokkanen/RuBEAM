@@ -122,14 +122,18 @@ defmodule RuBEAM.Lower do
     Enum.any?(line, &(&1 in stateful))
   end
 
-  # the classes whose body has a class method that writes an ivar, or a class_attribute
+  # the classes whose body has a class method that writes an ivar, `inherited`, or a class_attribute
   defp stateful(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
     full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
     stmts = (n["body"] && n["body"]["body"]) || []
 
+    # (`inherited` runs once for the hidden class, as the program starts)
+    hook? = fn s -> Enum.any?((s["body"] && s["body"]["body"]) || [], &match?(%{"type" => "def_node", "name" => "inherited"}, &1)) end
+
     state? =
       Enum.any?(stmts, fn
-        %{"type" => "singleton_class_node"} = s -> writes_ivar?(s) or calls?(s, ~w(attr_accessor attr_writer))
+        %{"type" => "singleton_class_node"} = s -> writes_ivar?(s) or calls?(s, ~w(attr_accessor attr_writer)) or hook?.(s)
+        %{"type" => "def_node", "name" => "inherited", "receiver" => %{"type" => "self_node"}} -> true
         %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d -> writes_ivar?(d)
         %{"type" => "call_node", "name" => "class_attribute", "receiver" => nil} -> true
         _ -> false

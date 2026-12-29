@@ -74,3 +74,39 @@ rescue NoMethodError => e
   puts e.class
 end
 p Foo.send(:kept_private), Foo.respond_to?(:kept_private), [Foo, Mod].map { |c| c.send(:kept_private) }
+
+# ivars of Object's methods are the class' own when it's called on one
+class Object
+  attr_accessor :note
+  def label = @label
+  def label=(x)
+    @label = x
+  end
+  def memo = @memo ||= "memo of #{is_a?(Class)}"
+  def labelled? = defined?(@label) ? true : false
+end
+class Foo
+  @label = :foo
+end
+p Foo.label, Mod.label, Foo.labelled?, Mod.labelled?
+Foo.label = 3
+Foo.note = "kept"
+p Foo.label, Foo.memo, Foo.memo, Foo.new.memo, Foo.note, Mod.note
+o = Foo.new
+o.label = 1
+o.note = 2
+p o.label, o.note, Foo.label, Foo.note
+
+# Module's comes before Object's, private or not
+class Object
+  private def nearest = :object
+end
+class Module
+  def nearest = :module
+end
+p Foo.nearest, Foo.public_send(:nearest), Mod.send(:nearest)
+begin
+  Foo.new.nearest
+rescue NoMethodError => e
+  puts e.class
+end

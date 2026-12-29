@@ -214,7 +214,7 @@ Most of it gives an error when compiling or running:
   (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
   `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`. Those are one class however often they
   run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar or
-  `class_attribute`, and the line may run more than once) they raise too.
+  `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
   `object.define_singleton_method`) and `refine`.
 - `eval`, `binding`, and globals of your own.

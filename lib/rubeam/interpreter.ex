@@ -1119,20 +1119,37 @@ defmodule RuBEAM.Interpreter do
   @doc "{:private or :protected, the method} of Object's own that `Foo.send(name)` runs, or nil"
   def private_object_method(c, name, program) do
     if not (RuBEAM.MethodTables.class?(name) or RuBEAM.MethodTables.own?(name, &(&1 == c or Values.subclass?(c, &1, program)))) do
-      find_in_chain("Object", program, fn k ->
-        case k.privates && k.privates[name] do
-          v when v in [nil, :public] -> nil
-          v -> with m when m != nil <- Map.get(k.methods, name), do: {v, m}
-        end
-      end)
+      # (the first that has it, which class_object_method finds)
+      has = fn k -> if m = Map.get(k.methods, name), do: {(k.privates && k.privates[name]) || :public, m} end
+
+      case Enum.find_value(["Class", "Module"], &(program.classes[&1] && has.(program.classes[&1]))) || find_in_chain("Object", program, has) do
+        {:public, _} -> nil
+        found -> found
+      end
     end
   end
 
   # (one below `private` is in `privates`; one at the top of the file says so itself)
   defp seen_method(k, name, allow_private) do
     if allow_private or k.privates == nil or k.privates[name] in [nil, :public],
-      do: public_method(Map.get(k.methods, name), allow_private)
+      do: public_method(Map.get(k.methods, name) || compiled_attr(k, name), allow_private)
   end
+
+  # `class Object; attr_accessor :note`: the functions compiled for it
+  defp compiled_attr(%{mod: mod, attrs: attrs}, name) when mod != nil do
+    if List.keymember?(attrs, String.trim_trailing(name, "="), 0) and Code.ensure_loaded?(mod) do
+      plain = String.to_atom("rb_" <> name <> "__plain")
+      fun = String.to_atom("rb_" <> name)
+
+      cond do
+        function_exported?(mod, plain, 4) -> {:compiled, mod, plain, false}
+        function_exported?(mod, fun, 4) -> {:compiled, mod, fun, false}
+        true -> nil
+      end
+    end
+  end
+
+  defp compiled_attr(_, _), do: nil
 
   defp find_instance_method(c, name, program, allow_private) do
     found =

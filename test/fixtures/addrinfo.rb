@@ -22,3 +22,4 @@ p long.ip_address, long.ipv6_loopback?, long.inspect_sockaddr
 rescue SocketError => e
   puts e.class
 end
+p Addrinfo.getaddrinfo(nil, 80, :INET6, :STREAM).map(&:ip_address), Addrinfo.getaddrinfo(nil, 80, :INET, :STREAM).map(&:ip_address), Addrinfo.tcp("127.0.0.1", "+80").ip_port

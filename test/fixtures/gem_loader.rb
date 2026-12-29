@@ -10,3 +10,8 @@ p defined?(ShelfGem::Ignored)
 # a loader kept in a constant
 require_relative "gem_loader/crate/crate_gem"
 p CrateGem.lid
+p CrateGem::Slats, CrateGem::Slats.class
+
+# one set up in the gem's module
+require_relative "gem_loader/inner/inner_gem"
+p InnerGem.part
