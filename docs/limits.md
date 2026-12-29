@@ -211,6 +211,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   prints the count.
 - The interpreter, which runs what the compiler can't, has no modules.
 - Type signatures are only checked when running, not when compiling.
+- A request may take 128 MB of heap, and one past that is killed and answered 500 (`RUBEAM_REQUEST_MAX_HEAP`; the VM's
+  `max_heap_size`). A page that legitimately needs more, in CRuby too, gets a 500 here until the limit is raised.
 
 ## Ruby that doesn't work yet
 

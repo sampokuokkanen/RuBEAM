@@ -40,7 +40,7 @@ defmodule RuBEAM.Native.Server do
 
     bandit = [
       # (only a server that counts its requests hears of each one)
-      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, {request_heap(), heap_sizes()}, Admission.new()}},
+      plug: {__MODULE__, {if(opts["max_requests"], do: self()), {handler, opts["to_s"], host || "0.0.0.0", Integer.to_string(port)}, {request_heap(), heap_sizes(), max_heap()}, Admission.new()}},
       ip: parse_ip(host),
       port: port,
       startup_log: false,
@@ -301,6 +301,26 @@ defmodule RuBEAM.Native.Server do
     i[:heap_size] + i[:old_heap_size] + i[:mbuf_size]
   end
 
+  # The most heap one request may take, in words (128 MB), and what keeps a
+  # request that grows without end from taking the VM's memory and the machine's:
+  # a page it doesn't fit is answered with 500, and the log says why (the
+  # process is killed where the VM's own limit, max_heap_size, is crossed).
+  # RUBEAM_REQUEST_MAX_HEAP chooses, for an app whose pages are larger.
+  @request_max_heap 16_000_000
+
+  defp max_heap do
+    case System.get_env("RUBEAM_REQUEST_MAX_HEAP") do
+      v when v in [nil, ""] ->
+        @request_max_heap
+
+      v ->
+        case Integer.parse(v) do
+          {n, ""} when n > 0 -> n
+          _ -> RubyError.raise!("ArgumentError", "RUBEAM_REQUEST_MAX_HEAP must be a positive number of words (8 bytes each), not #{inspect(v)}")
+        end
+    end
+  end
+
   defp request_heap do
     case System.get_env("RUBEAM_REQUEST_HEAP") do
       v when v in [nil, ""] ->
@@ -317,7 +337,7 @@ defmodule RuBEAM.Native.Server do
   # Each request runs in a process of its own: all it made (Rails makes a lot)
   # goes at once when it ends, most often without a garbage collection, and
   # nothing is left over for the connection's next request.
-  defp respond_apart(handler, req, {heap, nil}, admission) do
+  defp respond_apart(handler, req, {heap, nil, max}, admission) do
     slot = path_slot(req.path)
     ticket = Admission.enter(admission, slot)
     me = self()
@@ -331,13 +351,13 @@ defmodule RuBEAM.Native.Server do
           send(me, {tag, resp})
           Pool.give_back()
         end,
-        [:monitor, min_heap_size: heap]
+        [:monitor, min_heap_size: min(heap, max), max_heap_size: %{size: max, kill: true, error_logger: false}]
       )
 
-    await(tag, pid, mon, admission, ticket)
+    await(tag, pid, mon, admission, ticket, max)
   end
 
-  defp respond_apart(handler, req, {heap, sizes}, admission) do
+  defp respond_apart(handler, req, {heap, sizes, max}, admission) do
     slot = path_slot(req.path)
     ticket = Admission.enter(admission, slot)
     me = self()
@@ -346,6 +366,8 @@ defmodule RuBEAM.Native.Server do
     # 2-5% slower starting at the size above: only one that would collect
     # several times starts bigger)
     start = with used when used > 2 * heap <- :atomics.get(sizes, slot), do: used, else: (_ -> heap)
+    # (a limit below the size it would start with would end it at once)
+    start = min(start, max)
 
     {pid, mon} =
       :erlang.spawn_opt(
@@ -358,10 +380,10 @@ defmodule RuBEAM.Native.Server do
           # (the client has its answer by now)
           Pool.give_back()
         end,
-        [:monitor, min_heap_size: start]
+        [:monitor, min_heap_size: start, max_heap_size: %{size: max, kill: true, error_logger: false}]
       )
 
-    await(tag, pid, mon, admission, ticket)
+    await(tag, pid, mon, admission, ticket, max)
   end
 
   # (its place is free before the client has its answer: the client's next
@@ -372,21 +394,25 @@ defmodule RuBEAM.Native.Server do
     Admission.leave(admission, ticket)
   end
 
-  defp await(tag, pid, mon, admission, ticket) do
+  defp await(tag, pid, mon, admission, ticket, max) do
     receive do
       {^tag, resp} ->
         Process.demonitor(mon, [:flush])
         resp
 
-      {:DOWN, ^mon, :process, ^pid, why} ->
+      {:DOWN, ^mon, :process, ^pid, :killed} ->
         # (killed: it didn't give its place back)
-        if why == :killed, do: Admission.leave(admission, ticket)
+        Admission.leave(admission, ticket)
+        Pool.died(pid)
+        error_response("the request used more than the #{Float.round(max * 8 / 1_000_000, 1)} MB of heap RUBEAM_REQUEST_MAX_HEAP allows: raise it for pages that need more")
+
+      {:DOWN, ^mon, :process, ^pid, why} ->
         Pool.died(pid)
         error_response("request process ended: #{inspect(why)}")
     after
       if(ticket, do: Admission.long(), else: :infinity) ->
         Admission.leave(admission, ticket)
-        await(tag, pid, mon, nil, nil)
+        await(tag, pid, mon, nil, nil, max)
     end
   end
 
