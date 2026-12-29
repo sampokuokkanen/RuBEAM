@@ -274,6 +274,7 @@ defmodule RuBEAM.Lexer do
         <<"0", x, _::binary>> when x in [?x, ?X] -> radix(drop1(drop1(bin)), 16)
         <<"0", x, _::binary>> when x in [?b, ?B] -> radix(drop1(drop1(bin)), 2)
         <<"0", x, _::binary>> when x in [?o, ?O] -> radix(drop1(drop1(bin)), 8)
+        <<"0", x, _::binary>> when x in [?d, ?D] -> radix(drop1(drop1(bin)), 10)
         _ -> decimal(bin)
       end
 
@@ -315,7 +316,7 @@ defmodule RuBEAM.Lexer do
     clean = String.replace(int <> frac, "_", "")
 
     if frac == "" and exp == "" do
-      {{:int, String.to_integer(clean)}, rest}
+      {{:int, String.to_integer(clean, if(match?(<<"0", _, _::binary>>, clean), do: 8, else: 10))}, rest}
     else
       f = if frac == "", do: clean <> ".0", else: clean
       {{:float, String.to_float(f <> String.downcase(exp))}, rest}

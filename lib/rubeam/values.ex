@@ -101,6 +101,7 @@ defmodule RuBEAM.Values do
     {"MatchData", "Object"},
     {"Enumerator", "Object"},
     {"RegexpError", "StandardError"},
+    {"Regexp::TimeoutError", "RegexpError"},
     {"Numeric", "Object"},
     {"Integer", "Numeric"},
     {"Float", "Numeric"},

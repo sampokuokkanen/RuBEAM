@@ -28,8 +28,11 @@ defmodule RuBEAM.Native.Files do
 
     # (made with its permissions before anything is written to it)
     if made and creates?(mode) do
-      make!(path, perm)
-      open_device(path, if(is_integer(mode), do: Bitwise.band(mode, Bitwise.bnot(@excl)), else: mode))
+      perm = make!(path, perm)
+      device = open_device(path, if(is_integer(mode), do: Bitwise.band(mode, Bitwise.bnot(@excl)), else: mode))
+      # (last: one made to be read only is written by who made it)
+      done(:file.change_mode(path, perm), path)
+      device
     else
       open_device(path, mode)
     end
@@ -38,7 +41,7 @@ defmodule RuBEAM.Native.Files do
   defp creates?(mode) when is_integer(mode), do: Bitwise.band(mode, @creat) != 0
   defp creates?(mode), do: String.starts_with?(mode, ["w", "a"])
 
-  # an empty file with these permissions, less the umask's. (Erlang can't ask
+  # an empty file that only its owner opens; the permissions it's to have, less the umask's. (Erlang can't ask
   # what that is: it's what is missing from 0666 in a file just made. One that
   # hides reading hides running it too)
   defp make!(path, perm) do
@@ -46,7 +49,8 @@ defmodule RuBEAM.Native.Files do
     write!(path, "")
     hidden = band(0o666, bnot(stat!(path).mode))
     hidden = bor(hidden, bsr(band(hidden, 0o444), 2))
-    done(:file.change_mode(path, band(perm, bnot(hidden))), path)
+    done(:file.change_mode(path, 0o600), path)
+    band(perm, bnot(hidden))
   end
 
   def open_device(path, mode) when is_integer(mode) do
