@@ -169,6 +169,7 @@ defmodule RuBEAM.CLI do
     # $0: the script being run
     :persistent_term.put(:rubeam_program_name, label)
     RuBEAM.Fresh.reset()
+    RuBEAM.Native.Thread.forget_lines()
 
     try do
       cached = opts[:cache_key] && RuBEAM.Timing.phase("load cached", fn -> RuBEAM.Cache.load(opts[:cache_key]) end)

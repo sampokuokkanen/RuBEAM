@@ -111,6 +111,11 @@ defmodule RuBEAM.Native.Thread do
     end
   end
 
+  @doc "a program is loaded: another may have had its modules' names, with its methods on other lines"
+  def forget_lines do
+    if :ets.whereis(@lines) != :undefined, do: :ets.delete_all_objects(@lines)
+  end
+
   defp kept_line(key) do
     :ets.lookup(@lines, key)
   rescue

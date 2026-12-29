@@ -85,6 +85,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A method made private or protected at run time (`private(name)` in a class method, `class_eval`'d text) is so to
   `respond_to?`, `public_send` and `send`, but `object.name` written in the program still reaches it: calls are checked
   for the names that are private when compiling.
+- `Hash.ruby2_keywords_hash?` is always false: a Hash is a value, with no mark that `ruby2_keywords_hash` could leave.
+  (Active Job's arguments keep theirs: [rails.md](rails.md).)
 - A `ruby2_keywords` method that changes `args` (`args.pop`, `args = …`) passes the keywords on as a Hash.
 - `instance_eval` of source text runs with the object as `self`, but doesn't see the caller's local variables, and
   raises when the text defines a method.

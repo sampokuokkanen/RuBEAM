@@ -295,7 +295,11 @@ class Time
 
   # --- formatting ---
 
-  def strftime(fmt) = __native__(:Time, :strftime, @__ns.floor, @__off, @__utc, zone, fmt.to_s)
+  def strftime(fmt)
+    return __native__(:Time, :strftime, @__ns, @__off, @__utc, zone, fmt.to_s) if @__ns.is_a?(Integer)
+
+    __native__(:Time, :strftime_exact, @__ns.numerator, @__ns.denominator, @__off, @__utc, zone, fmt.to_s)
+  end
 
   def to_s = @__utc ? strftime("%Y-%m-%d %H:%M:%S UTC") : strftime("%Y-%m-%d %H:%M:%S %z")
 
