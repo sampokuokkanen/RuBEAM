@@ -44,4 +44,4 @@ APP_DB=/tmp/posts.db ./rubeam -I $R/activesupport/lib -I $R/activemodel/lib -I $
   -I $R/actionview/lib -I $R/actionpack/lib serve bench/rails/config.ru
 ```
 
-The first run compiles for a few minutes. Later runs start from the cache (`~/.cache/rubeam`) in seconds.
+The first run compiles for about a minute. Later runs start from the cache (`~/.cache/rubeam`) in seconds.
