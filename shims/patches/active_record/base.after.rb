@@ -8,5 +8,6 @@ require "rubeam/holder"
 module ActiveRecord
   class Base
     include RuBEAM::Holder
+    include RuBEAM::Kept
   end
 end

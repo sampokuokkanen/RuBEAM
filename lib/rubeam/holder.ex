@@ -50,6 +50,7 @@ defmodule RuBEAM.Holder do
 
   @doc "What pack/1 made, as new objects: a copy, as Marshal.load's is"
   def unpack({:rubeam_holders, v, states}) do
+    states = Map.new(states, fn {id, st} -> {id, Map.delete(st, :__kept__)} end)
     ids = Map.new(states, fn {id, _} -> {id, new_id()} end)
     for {id, st} <- states, do: PD.put(:erlang.map_get(id, ids), renew(st, ids))
     renew(v, ids)
@@ -96,13 +97,22 @@ defmodule RuBEAM.Holder do
 
     # (values nearly always: only a quick walk to see that)
     if inner(v, []) != [] do
-      for {id, _} <- collect(v, %{}), st = PD.get(id), st != nil do
+      RuBEAM.Kept.keep(v)
+
+      for {id, _} <- collect(v, %{}), st = PD.get(id), st != nil, not RuBEAM.Kept.held?(id) do
         :persistent_term.put({:rubeam_holder, id}, st)
         PD.delete(id)
       end
     end
 
     v
+  end
+
+  @doc "f folded over what the objects every process shares hold (RuBEAM.Kept)"
+  def shared_values(acc, f) do
+    for t <- [@shared, RuBEAM.Native.SharedTable], :ets.whereis(t) != :undefined, reduce: acc do
+      acc -> :ets.foldl(f, acc, t)
+    end
   end
 
   defp shared_row(ref, key, v), do: {{ref, key}, share_out(v)}
@@ -135,6 +145,7 @@ defmodule RuBEAM.Holder do
   # (state published for every process, Holder.publish: this one has no copy)
   defp shared_miss(id, key) do
     case :persistent_term.get({:rubeam_holder, id}, nil) do
+      %{__kept__: _} = st -> RuBEAM.Kept.seen(id, key, st)
       %{^key => v} -> v
       nil -> elsewhere(key)
       _ -> nil
@@ -154,7 +165,14 @@ defmodule RuBEAM.Holder do
   end
 
   def get(%{__holder__: {:shared, _} = id}, key), do: shared_miss(id, key)
-  def get(ivars, key), do: Map.get(state(ivars), key)
+  def get(%{__holder__: id}, key) do
+    case PD.get(id) do
+      nil -> shared_miss(id, key)
+      st -> Map.get(st, key)
+    end
+  end
+
+  def get(ivars, key), do: Map.get(ivars, key)
   def key?(%{__holder__: {:shared, ref}}, key), do: :ets.member(@shared, {ref, key})
   def key?(ivars, key), do: is_map_key(state(ivars), key)
 
@@ -162,8 +180,9 @@ defmodule RuBEAM.Holder do
   def put(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, key, v), do: (:ets.insert(@shared, shared_row(ref, key, v)); o)
 
   def put(%Obj{ivars: %{__holder__: id}} = o, key, v) do
-    case state_of(id) do
+    case PD.get(id) do
       %{^key => ^v} -> o
+      nil -> (published_put(id, key, v); o)
       st -> (PD.put(id, Map.put(st, key, v)); o)
     end
   end
@@ -184,7 +203,11 @@ defmodule RuBEAM.Holder do
 
   def put_many(%Obj{ivars: %{__holder__: id}} = o, kvs) do
     # (a new object's has none yet: it's the map as it is)
-    PD.put(id, :maps.merge(state_of(id), kvs))
+    case PD.get(id) do
+      nil -> write(id, kvs)
+      st -> PD.put(id, :maps.merge(st, kvs))
+    end
+
     o
   end
 
@@ -193,7 +216,7 @@ defmodule RuBEAM.Holder do
   def drop(%Obj{ivars: %{__holder__: {:shared, ref}}} = o, key), do: (:ets.delete(@shared, {ref, key}); o)
 
   def drop(%Obj{ivars: %{__holder__: id}} = o, key) do
-    PD.put(id, Map.delete(state_of(id), key))
+    write(id, %{}, [key])
     o
   end
 
@@ -205,16 +228,43 @@ defmodule RuBEAM.Holder do
   end
 
   def merge(%{__holder__: id} = iv, new) do
-    PD.put(id, Map.merge(state_of(id), new))
+    write(id, new)
     iv
   end
 
   def merge(iv, new), do: Map.merge(iv, new)
 
+  @doc "put/3 for `@key ||= v`, which reading an object may do: one that a class keeps, too (RuBEAM.Kept)"
+  def memo(%Obj{ivars: %{__holder__: id}} = o, key, v) when is_integer(id) do
+    if PD.get(id) == nil and RuBEAM.Kept.kept?(id), do: (RuBEAM.Kept.memo(id, key, v); o), else: put(o, key, v)
+  end
+
+  def memo(o, key, v), do: put(o, key, v)
+
+  @doc "the same for `@key[k] ||= …`: v is @key with the new entry"
+  def memo_in(%Obj{ivars: %{__holder__: id}} = o, key, v) when is_integer(id) do
+    if PD.get(id) == nil and RuBEAM.Kept.kept?(id) and get(o.ivars, key) !== v, do: (RuBEAM.Kept.memo_in(id, key, v); o), else: put(o, key, v)
+  end
+
+  def memo_in(o, key, v), do: put(o, key, v)
+
+  # (one that a class keeps is changed for every process, or not at all; another that's
+  # published, here only)
+  defp write(id, set, gone \\ []) do
+    if PD.get(id) == nil and RuBEAM.Kept.kept?(id),
+      do: RuBEAM.Kept.change(id, set, gone),
+      else: PD.put(id, state_of(id) |> Map.merge(set) |> Map.drop(gone))
+  end
+
+  defp published_put(id, key, v) do
+    # (`@total = nil` by the program is for every process, though it was nil here)
+    if not match?(%{^key => ^v}, state_of(id)) or (v == nil and RuBEAM.Kept.resets?(id, key)), do: write(id, %{key => v})
+  end
+
   def holder?(%Obj{ivars: %{__holder__: _}}), do: true
   def holder?(_), do: false
 
-  def dup(%Obj{ivars: %{__holder__: _} = iv} = o), do: %{o | ivars: new(state(iv))}
+  def dup(%Obj{ivars: %{__holder__: _} = iv} = o), do: %{o | ivars: new(Map.delete(state(iv), :__kept__))}
 
   @doc "Forget an object's state (its handles read as empty)."
   def release(%Obj{ivars: %{__holder__: {:shared, ref}}}), do: (:ets.match_delete(@shared, {{ref, :_}, :_}); nil)
@@ -223,13 +273,18 @@ defmodule RuBEAM.Holder do
 
   defp state_of({:shared, ref}), do: Map.new(:ets.match(@shared, {{ref, :"$1"}, :"$2"}), fn [k, v] -> {k, v} end)
 
-  defp state_of(id) do
-    PD.get(id) || :persistent_term.get({:rubeam_holder, id}, nil) || elsewhere(nil)
+  defp state_of(id), do: PD.get(id) || published_state(id) || elsewhere(nil)
+
+  defp published_state(id) do
+    case :persistent_term.get({:rubeam_holder, id}, nil) do
+      %{__kept__: _} = st -> RuBEAM.Kept.seen(id, st)
+      st -> st
+    end
   end
 
   @doc "state/1, or nil for an object of another process: for walks over whole values"
   def known_state(%{__holder__: {:shared, _}} = iv), do: state(iv)
-  def known_state(%{__holder__: id}), do: PD.get(id) || :persistent_term.get({:rubeam_holder, id}, nil)
+  def known_state(%{__holder__: id}), do: PD.get(id) || published_state(id)
   def known_state(ivars), do: ivars
 
   @doc """
@@ -240,7 +295,7 @@ defmodule RuBEAM.Holder do
   def publish(v) do
     RuBEAM.Native.SharedMap.share(v)
 
-    for {id, st} when st != nil <- collect(v, %{}) do
+    for {id, _} <- collect(v, %{}), st = PD.get(id), st != nil, not RuBEAM.Kept.held?(id) do
       :persistent_term.put({:rubeam_holder, id}, st)
       PD.delete(id)
     end

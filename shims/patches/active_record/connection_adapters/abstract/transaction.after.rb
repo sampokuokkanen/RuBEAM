@@ -8,6 +8,8 @@ module ActiveRecord
   module ConnectionAdapters
     class TransactionState
       include RuBEAM::Holder
+      # (a record that a class keeps reads there how its last transaction ended)
+      include RuBEAM::Kept
 
       # (a savepoint's records are settled with the transaction around it)
       def full_commit!

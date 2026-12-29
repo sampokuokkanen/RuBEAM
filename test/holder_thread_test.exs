@@ -43,7 +43,7 @@ defmodule RuBEAM.HolderThreadTest do
            can't use an object that another thread made
            can't use an object that another thread made
            can't use an object that another thread made
-           can't use an object that another thread made
+           can't read @a of an object that another thread made
            1
            true
            4
