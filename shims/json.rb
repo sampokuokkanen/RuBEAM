@@ -23,10 +23,12 @@ module JSON
   def self.parse(source, **opts) = __native__(:JSON, :parse, source.to_s, opts)
   def self.parse!(source, **opts) = parse(source, **opts)
 
-  def self.load(source, *_rest)
+  def self.load(source, proc = nil, options = nil, **opts)
+    raise NotImplementedError, "JSON.load on RuBEAM takes no proc: go through what it returns" if proc
     return nil if source.nil?
 
-    parse(source.respond_to?(:read) ? source.read : source)
+    source = source.read if source.respond_to?(:read)
+    source.to_s.empty? ? nil : parse(source, **(options || {}), **opts)
   end
 
   def self.generate(obj, *_opts) = __native__(:JSON, :generate, __tree(obj), {})

@@ -11,6 +11,25 @@ defmodule CompilerTest do
   defp err(code, mode \\ :compile),
     do: capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: mode}) end) end)
 
+  test "a regexp that tries too long raises, where it said there's no match" do
+    out =
+      run_source("""
+      def try
+        yield
+      rescue Regexp::TimeoutError => e
+        e.message[0, 20]
+      end
+      s = "a" * 60 + "!"
+      re = /^(?:(?:a|aa)+b|.*!)$/
+      p try { re.match?(s) }, try { s =~ re }, try { s.match(re) }, try { s.sub(re, "") }, try { s.gsub(re, "") }
+      p try { s.scan(re) }, try { s.split(re) }, try { s[re] }, try { !!(s !~ re) }, try { ("b" * 9 + s).split(/b|^(?:a|aa)+c/).size }
+      p re.match?("a" * 9 + "!"), Regexp::TimeoutError.superclass
+      """)
+
+    given_up = String.duplicate(inspect("regexp match timeout") <> "\n", 9)
+    assert {given_up <> "10\ntrue\nRegexpError\n", ""} == out
+  end
+
   test "while threads rebound locals, with break and next" do
     assert both(~S"""
            i = 0

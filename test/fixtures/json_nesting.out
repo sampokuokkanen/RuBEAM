@@ -1,0 +1,31 @@
+100
+101
+"JSON::NestingError: nesting of 101 is too deep"
+"JSON::NestingError: nesting of 101 is too deep"
+"JSON::NestingError: nesting of 101 is too deep"
+100
+"JSON::NestingError: nesting of 101 is too deep"
+"JSON::NestingError: nesting of 2 is too deep"
+2
+500
+500
+500
+"JSON::NestingError: nesting of 3 is too deep"
+[1]
+nil
+[1]
+true
+50000
+49999
+["k0", "k1", "k2"]
+[49998, 49999]
+{"a" => 3, "b" => 2}
+{a: 1, b: {c: [1, {d: nil}]}}
+{}
+[{}, []]
+60
+60
+59
+"k59"
+duplicate key "a"
+duplicate key "a"
