@@ -34,8 +34,6 @@ fails	integer/coerce	Integer#coerce bignum coerces both values to Floats and ret
 fails	integer/coerce	Integer#coerce fixnum tries to convert the given Object into a Float by using #to_f
 fails	integer/coerce	Integer#coerce fixnum when given a String raises an ArgumentError when trying to coerce with a non-number String
 fails	integer/coerce	Integer#coerce fixnum when given a String returns an array containing two Floats
-fails	integer/constants	Bignum is no longer defined
-fails	integer/constants	Fixnum is no longer defined
 fails	integer/div	*
 design	integer/divide	*
 fails	integer/divmod	Integer#divmod bignum raises a FloatDomainError if other is NaN
@@ -86,7 +84,6 @@ fails	integer/floor	Integer#floor with precision (:Integer) precision is negativ
 fails	integer/floor	Integer#floor with precision (:Integer) precision is positive returns self
 fails	integer/floor	Integer#floor with precision (:Integer) precision is zero returns integer self
 fails	integer/inspect	Integer#inspect is an alias of Integer#to_s
-fails	integer/integer	Integer is the class of both small and large integers
 fails	integer/left_shift	Integer#<< (with n << m) bignum calls #to_int to convert the argument to an Integer
 fails	integer/left_shift	Integer#<< (with n << m) fixnum calls #to_int to convert the argument to an Integer
 fails	integer/left_shift	Integer#<< (with n << m) when m is a bignum or larger than int raises RangeError when m > 0 and n != 0
@@ -129,4 +126,3 @@ fails	integer/truncate	Integer#truncate precision argument specified as part of 
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers raises an ArgumentError for non-numeric endpoints
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers when no block is given returned Enumerator size raises an ArgumentError for non-numeric endpoints
 fails	integer/upto	Integer#upto [stop] when self and stop are Integers yields while increasing self until it is greater than floor of a Float endpoint
-fails	integer/zero	Integer#zero? Integer#zero? overrides Numeric#zero?

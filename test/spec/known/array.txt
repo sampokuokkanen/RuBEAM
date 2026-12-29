@@ -190,9 +190,7 @@ fails	array/map	Array#map! when frozen raises a FrozenError when calling #each o
 fails	array/map	Array#map! when frozen raises a FrozenError when calling #each on the returned Enumerator when empty
 fails	array/map	Array#map! when frozen raises a FrozenError when empty
 fails	array/max	Array#max given a block with one argument yields in turn the last length-1 values from the array
-fails	array/max	Array#max is defined on Array
 fails	array/min	Array#min given a block with one argument yields in turn the last length-1 values from the array
-fails	array/min	Array#min is defined on Array
 fails	array/min	Array#min returns the minimum when using a block rule
 fails	array/minmax	Array#minmax (:minmax) min should return the minimum element
 fails	array/minmax	Array#minmax (:minmax) raises a NoMethodError for elements without #<=>
@@ -308,11 +306,9 @@ fails	array/slice	Array#slice! raises a FrozenError on a frozen array
 fails	array/sort	Array#sort does not freezes self during being sorted
 design	array/sort	Array#sort does not return self even if the array would be already sorted
 fails	array/sort	Array#sort properly handles recursive arrays
-fails	array/sort	Array#sort uses #<=> of elements in order to sort
 runner	array/sort	Array#sort uses the sign of Integer block results as the sort result
 fails	array/sort	Array#sort! makes some modification even if finished sorting when it would break in the given block
 fails	array/sort	Array#sort! raises a FrozenError on a frozen array
-fails	array/sort	Array#sort! uses #<=> of elements in order to sort
 fails	array/sort_by	Array#sort_by! (:sort_by!) tolerates increasing an array size during iteration
 fails	array/sort_by	Array#sort_by! (:sort_by!) when no block is given returned Enumerator size returns the enumerable size
 fails	array/sort_by	Array#sort_by! makes some modification even if finished sorting when it would break in the given block
