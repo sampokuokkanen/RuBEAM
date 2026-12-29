@@ -1,12 +1,15 @@
 # What Ruby means here
 
-The full rules: values, mutation, strings and regexps. The README has the short version.
+The specification: what Ruby code means on RuBEAM, where that differs from CRuby or needs saying. The
+README has the short version, and [Not yet](limits.md) lists what doesn't work.
 
 - [The rules](#the-rules)
 - [Mutation: Swift-style value semantics](#mutation-swift-style-value-semantics)
+- [Hashes: pairs, and a map once large](#hashes-pairs-and-a-map-once-large)
 - [Core methods and their arguments](#core-methods-and-their-arguments)
 - [Strings are UTF-8](#strings-are-utf-8)
 - [Regexps](#regexps)
+- [Objects shared by threads](#objects-shared-by-threads)
 
 ## The rules
 
@@ -26,10 +29,10 @@ The full rules: values, mutation, strings and regexps. The README has the short 
 | a method mutates an argument (`list << x`, `cb.match(e)`) | the parameter is **inout**: its final value comes back and the caller's variable is rebound |
 | `d = c; d.incr` changes `c` too        | `c` is untouched: no two variables share an object (the one place Ruby code behaves differently) |
 | `h[k] << x`, `@grid[i][j] = v`         | same as Ruby: `t = h[k]; t << x; h[k] = t`, rebinding each container in turn |
-| objects have identity                  | equality is structural; equal values are the same value (a bare `Object.new` sentinel is the exception: each is distinct) . A class's own `==`, `eql?` and `hash` are asked too, in arrays, hashes and sets as in Ruby (`[a] == [b]`, `include?`, `uniq`, `h[b]`), once the contents turn out to differ (`RuBEAM.Equal`); so an `==` that says no to an object with the same contents isn't heard there, just as Ruby doesn't ask it of the same object. `compare_by_identity` compares contents only |
+| objects have identity                  | equality is structural; equal values are the same value (a bare `Object.new` sentinel is the exception: each is distinct). A class's own `==`, `eql?` and `hash` are asked too, in arrays, hashes and sets as in Ruby (`[a] == [b]`, `include?`, `uniq`, `h[b]`), once the contents turn out to differ (`RuBEAM.Equal`); so an `==` that says no to an object with the same contents isn't heard there, just as Ruby doesn't ask it of the same object. `compare_by_identity` compares contents only |
 | reopen a class                         | adds to it (methods, `include`s); a redefinition replaces the earlier method, in load order, and `alias_method` copies the one current at that point (ActiveSupport's `alias_method :x_without_y, :x` chains). All resolved at compile time |
-| redefine a basic operation of a core class (`Integer#+`, `String#==`, `Array#each`, `Hash#fetch`, `is_a?`), `equal?` in any class, or `==`, `!=`, `superclass` on a class (`def self.==`) | a `RuntimeError`, as in ZRuby: compiled code does these inline (list: `lib/rubeam/sealed.ex`; `a.equal?(b)` is a match, 126 -> 7 ns). Any other core method can be redefined, and any class of the program's own can define them on its instances |
-| `private`, `protected`, `public_send`  | same as Ruby: a call with a receiver of a private method raises `NoMethodError` (or goes to `method_missing`), `self.x` is allowed, and `send` reaches everything. Which names are private somewhere is known when compiling, so only calls of those names are checked, and those by the receiver's class: any other call costs what it did |
+| redefine a basic operation of a core class (`Integer#+`, `String#==`, `Array#each`, `Hash#fetch`, `is_a?`), `equal?` in any class, or `==`, `!=`, `superclass` on a class (`def self.==`) | a `RuntimeError`, as in ZRuby: compiled code does these inline (list: `lib/rubeam/sealed.ex`). Any other core method can be redefined, and any class of the program's own can define them on its instances |
+| `private`, `protected`, `public_send`  | same as Ruby: a call with a receiver of a private method raises `NoMethodError` (or goes to `method_missing`), `self.x` is allowed, and `send` reaches everything. Only calls of names that are private somewhere are checked, by the receiver's class |
 | redefine in `Object`, `Kernel` or `BasicObject` a method every object has (`nil?`, `inspect`, `dup`), or `<`, `<=`, `>`, `>=` in `Comparable` | a `RuntimeError`, as in ZRuby: core values would have it at some calls and not at others. Adding methods there is fine |
 | `$globals`                             | don't exist, except read-only `$stdout`/`$stderr`/`$stdin` (and `STDOUT`/`STDERR`/`STDIN`), `$0`/`$PROGRAM_NAME`, and `$LOAD_PATH`/`$:` (the `-I` directories; changing it changes nothing loaded, as every require was resolved at compile time) |
 | `LIST << x`, `RENDERERS.target = @all` on a constant | in its module body, part of the constant's value; elsewhere the changed value is written back, and every process sees it (each write makes the VM scan every process: not per request). A constant bound to a literal is inlined where it's read, so a change to it raises |
@@ -57,7 +60,8 @@ Objects are values, but Ruby code that mutates them keeps working. A whole-progr
 So `traverse_sequences(a, b, callbacks)` followed by `callbacks.diffs` works as in Ruby. What
 changes is **aliasing**: `d = c; d.incr` leaves `c` alone, because no two variables share an
 object. Escaping blocks (lambdas, procs) hold a copy of `self` and can't mutate it
-(`ImmutableError`, also for `@h[k] = v` or `@a << x` there; a holder keeps the change). Iterator blocks (`each`, `times`, `loop`…) run as loop bodies, so they can.
+(`ImmutableError`, also for `@h[k] = v` or `@a << x` there; a holder keeps the change). Iterator blocks
+(`each`, `times`, `loop`…) run as loop bodies, so they can.
 
 In `User.first.post.touch`, where `touch` changes the post, the post goes back through `User.first`.
 What the chain starts with is evaluated once and kept for that (`Compiler.hold_receiver`). It's read
@@ -80,7 +84,7 @@ A block may change the variable its call is made on (`@h.fetch(k) { @h[k] = v }`
 unless the call itself changed the receiver, whose value then wins.
 
 `dup` and `clone` of an object run its class's `initialize_dup` or `initialize_clone`, then
-`initialize_copy`, on the copy, as in Ruby. A class without them pays only the lookup; a record, which has seven, takes 56-161 µs to `dup`.
+`initialize_copy`, on the copy, as in Ruby.
 
 `Hash.new(0)` / `Hash.new { |h, k| h[k] = [] }` work. A read of a missing key returns the default
 **without storing it**, because reads never mutate. `h[k] << x` does store. The same goes for a `default`
@@ -97,24 +101,16 @@ insertion order (`Values.mh`). Reads and writes by key (`[]`, `[]=`, `fetch`, `k
 (`Values.hn`), and a write through one of them makes it a large hash again. Keys compare as
 `eql?`, so `1` and `1.0` are two keys (in a pair list they are still one).
 
-Building a 10,000-key hash by `h[k] = v` took 645 ms as pairs (each write copies the list) and
-takes 3.7 ms (CRuby 4.8); 10,000 reads of it, 507 ms → 1.7 ms; a tally of 20,000 integers into
-5,000 keys, 556 → 5.5 ms. A Rails request's env reaches 40 keys after `env.merge!(env_config)`
-and is a large hash from there, but `/posts` and `/posts/3` didn't get measurably faster (load
-average 4-6): most reads are of its first keys, which a scan finds at once.
-
-Not yet: a hash with a default (`Hash.new(0)`) and an instance of a Hash subclass
-(`HashWithIndifferentAccess`) stay pairs at any size. Native functions take a large hash where
-they take hashes at all (`load_tag_types`, `tag_options`, JSON, XML namespaces, the server's
-options); converting every argument at the boundary made pairs of `TAG_TYPES` (106 keys) for every
-tag and cost 55 µs a page.
+A hash with a default (`Hash.new(0)`) and an instance of a Hash subclass (`HashWithIndifferentAccess`)
+stay pairs at any size, so reading a large one by key is slow. Native functions take a large hash where
+they take hashes at all: converting every argument to pairs at the boundary cost 55 µs a page.
 
 ## Core methods and their arguments
 
 Core methods given arguments they don't take raise CRuby's errors, after its conversions (`to_str`,
 `to_int`, …). `tool/core_args.rb` asks CRuby what each method takes and writes
-`lib/rubeam/core_args.txt`, which is read only once a call has failed: requests take as long as
-before. A call that Ruby takes and RuBEAM doesn't yet says "RuBEAM doesn't have String#tr_s …".
+`lib/rubeam/core_args.txt`, which is read only once a call has failed. A call that Ruby takes
+and RuBEAM doesn't yet says "RuBEAM doesn't have String#tr_s …".
 
 ## Strings are UTF-8
 
@@ -160,30 +156,22 @@ Ruby regexps compile to Elixir `Regex` (PCRE2), cached per literal:
   is UTF-8 by itself (`/x/u`, `/é/`, `/\u00e9/`) raises there in CRuby. Here it does too, except where
   a simple pattern is matched without PCRE (`/é/`, `/[é]+/`): that looks for the bytes of `é`
 - `$~`, `$1…`, `` $` ``, `$'` are frame-local as in Ruby: a compiled method that can match saves and
-  restores its caller's last match, and one that asks for the match has none until it matches; methods without regexps pay nothing. Nor does a method that never
-  asks for the match (ZRuby's idea) and only tests literals: `s =~ /x/`, `!~`, `===`, `match` and
-  `when /x/` then make no match data (`Compiler.quiet_match`; `if s =~ /json; (\w+)/` 686 -> 428 ns,
-  what `match?` takes, a `case` of two regexps 1,049 -> 730 ns). `=~`, `===` and `match` of String and
-  Regexp can't be redefined, as `match?` can't
+  restores its caller's last match, and one that asks for the match has none until it matches. A method
+  that never asks for the match (ZRuby's idea) and only tests literals makes no match data
+  (`Compiler.quiet_match`). `=~`, `===` and `match` of String and Regexp can't be redefined, as `match?`
+  can't
 - `xs.map(&:name)`, and the like for the methods that just call their block, compiles as
-  `xs.map { |x| x.name }`: 4 elements 313 -> 138 ns (`Compiler.sym_block`). Neither this nor the
-  above changes a Rails request measurably (`/posts` 545-560 µs before, 549-551 after; load average 6-8)
+  `xs.map { |x| x.name }` (`Compiler.sym_block`)
 
 **Simple regexps skip PCRE.** On OTP 29 `:re.run` costs ≈250 ns a call before it looks at the
 subject (≈500 with Unicode options); CRuby's whole `match?` takes ≈60. A regexp without groups,
 alternation or `\b` (literals, `.`, `\s\d\w\h` and their negations, bracket classes with ranges and
 `[:space:]`, `^ $ \A \z \Z`, greedy and lazy quantifiers, flags `i` and `m`) is compiled once into a
 list of items (`lib/rubeam/regexp_simple.ex`) and matched by a backtracking loop over the binary.
-Start positions come from a loop over the bytes that tests the first item, and an `/i` literal
-(`/XMLHttpRequest/i`) compares 7 bytes at a time with the case bit masked. A match it can't decide as
-PCRE would (a non-ASCII subject under `/i`, which PCRE folds by Unicode's tables, or invalid UTF-8
-where it must decode) goes to PCRE. Times per `match?`, PCRE in brackets:
-`/[;,"\s]/` on `"text/html"` 106 ns (274), `/\A[[:space:]]*\z/` (`String#blank?`) 95 (303),
-`/XMLHttpRequest/i` 152 (345), `/[^a-z]/` on 16 letters 117 (288). A request for `/posts` takes
-698–708 → 678–680 µs, `/posts/3` 564–571 → 555–559 µs (load average 6–7). `test/regexp_simple_test.exs`
-matches random patterns against PCRE at every offset. Not yet: groups and alternation, which most
-`gsub`/`scan` rule tables have; and finding the regexp costs ≈40 ns (`persistent_term` keyed by
-its source, which is hashed on every call).
+A match it can't decide as PCRE would (a non-ASCII subject under `/i`, which PCRE folds by Unicode's
+tables, or invalid UTF-8 where it must decode) goes to PCRE. `/[;,"\s]/` on `"text/html"` takes 106 ns a
+`match?` this way, and 274 with PCRE. `test/regexp_simple_test.exs` matches random patterns against PCRE
+at every offset. Not yet: groups and alternation, which most `gsub`/`scan` rule tables have.
 
 ## Objects shared by threads
 
