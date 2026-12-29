@@ -24,12 +24,12 @@ rescue ThreadError => e
 end
 
 # joined again after a join that didn't wait long enough
-slow = Thread.new { sleep 0.1; :done }
+slow = Thread.new { sleep 1; :done }
 p slow.join(0.01), slow.join(0.01), slow.join(5)&.value, slow.value
-late = Thread.new { sleep 0.05; raise ArgumentError, "too late" }
+late = Thread.new { sleep 0.5; raise ArgumentError, "too late" }
 late.report_on_exception = false
 p late.join(0.01)
-sleep 0.1
+sleep 0.8
 begin
   late.join(5)
 rescue ArgumentError => error
