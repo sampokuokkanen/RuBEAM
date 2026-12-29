@@ -1067,6 +1067,9 @@ defmodule RuBEAM.Compiler.Namespaces do
               old_mixin = keep.(Map.get(prev, "__mixin", []), p_mixin)
               merged = put_in(prev, ["body", "body"], old ++ new)
               merged = Map.put(merged, "__mixin", old_mixin ++ new_mixin)
+              # (a method's last definition says whether it's public)
+              [was_public, was_private, public, private] = for n <- [prev, m], k <- ["__public_methods", "__private_methods"], do: n[k] || []
+              merged = Map.merge(merged, %{"__public_methods" => (was_public -- private) ++ (public -- was_public), "__private_methods" => (was_private -- public) ++ (private -- was_private)})
               {List.replace_at(out, idx, merged), seen}
 
             _ ->
@@ -1393,6 +1396,10 @@ defmodule RuBEAM.Compiler.Namespaces do
     all = aliases(Enum.reverse(defs), false)
     {mixin, funcs} = Enum.split_with(all, &(&1["__mixin"] == true))
 
+    # (an alias waiting for the module's reopenings counts by its new name)
+    names = mixin |> Enum.map(fn m -> if(an = alias_names(m), do: elem(an, 0), else: m["name"]) end) |> Enum.filter(&is_binary/1)
+    public = public_defs(stmts) |> Enum.filter(&(&1 in names))
+
     mod = %{
       "type" => "class_node",
       "name" => full,
@@ -1402,12 +1409,8 @@ defmodule RuBEAM.Compiler.Namespaces do
       "__extend_self" => extends_self?,
       "__lex" => lex,
       "__mixin" => Enum.map(mixin, &Map.delete(&1, "__mixin")),
-      "__public_methods" =>
-        (
-          # (an alias waiting for the module's reopenings counts by its new name)
-          names = MapSet.new(mixin, fn m -> if(an = alias_names(m), do: elem(an, 0), else: m["name"]) end)
-          public_defs(stmts) |> Enum.filter(&MapSet.member?(names, &1))
-        ),
+      "__public_methods" => public,
+      "__private_methods" => Enum.uniq(names) -- public,
       "body" => %{"type" => "statements_node", "body" => funcs, "line" => m["line"]}
     }
 

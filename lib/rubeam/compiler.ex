@@ -843,7 +843,7 @@ defmodule RuBEAM.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"]}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
@@ -1166,7 +1166,7 @@ defmodule RuBEAM.Compiler do
           sparams: Values.zterm(Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end)),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
-          privates: visibilities(c.methods, Map.get(c, :vis, %{})),
+          privates: visibilities(c.methods, Map.merge(Map.new(c[:hidden] || [], &{&1, :private}), Map.get(c, :vis, %{}))),
           sprivates: visibilities(c.smethods, Map.get(c, :svis, %{})),
           # (a module's methods live in its includers: the names its body defines)
           own: Map.get(c, :publics) || for({m, d} <- c.methods, d["__copied"] != true and not String.starts_with?(m, "__"), do: m),

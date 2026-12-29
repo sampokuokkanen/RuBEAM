@@ -146,7 +146,7 @@ end
 # RuBEAM: nearly every request for a page asks for HTML the same way: no format in
 # its parameters, no extension in its path, not from XMLHttpRequest, and an Accept
 # that is missing or a browser's. Rails goes through all of its questions, each a
-# header or a parameter read again (5 us); here they're asked of `env`, read once.
+# header or a parameter read again (5 us); here they're asked of `env` in one pass (0.5).
 # Any other answer is Rails' to work out.
 module ActionDispatch
   class Request
@@ -163,29 +163,22 @@ module ActionDispatch
 
     # The Vary this request's response needs, or nil (ActionController::Rendering#_set_vary_header)
     def __vary # :nodoc:
-      env = @env
-      params = env["action_dispatch.request.parameters"]
-      if params.nil? || env["HTTP_X_REQUESTED_WITH"]
+      unless __native__(:Params, :unnamed_format, @env)
         return should_apply_vary_header? ? vary_headers.join(", ") : nil
       end
-      return if params["format"]
 
       Http::MimeNegotiation.ignore_accept_header ? "X-Requested-With" : "Accept, X-Requested-With"
     end
 
     private
       def __plain_html?(env)
-        # (not read yet: reading them can fail, which Rails handles)
-        params = env["action_dispatch.request.parameters"]
-        return false if params.nil? || params["format"] || env["HTTP_X_REQUESTED_WITH"]
+        # (false too for parameters not read yet: reading them can fail, which Rails handles)
+        return false unless __native__(:Params, :unnamed_format, env)
 
-        accept = env["HTTP_ACCEPT"]
-        unless accept.nil? || accept.empty?
-          return false if Http::MimeNegotiation.strict_accept_header || !accept.match?(Http::MimeNegotiation::BROWSER_LIKE_ACCEPTS)
-        end
+        accept = __native__(:Params, :accept, env)
+        return accept.nil? unless accept
 
-        path = env["action_dispatch.original_path"] || env["PATH_INFO"]
-        !path.nil? && !path.include?(".")
+        !Http::MimeNegotiation.strict_accept_header && accept.match?(Http::MimeNegotiation::BROWSER_LIKE_ACCEPTS)
       end
   end
 end
@@ -204,5 +197,13 @@ module ActionDispatch
       set_header("action_dispatch.request.parameters", params)
       set_header("action_dispatch.request.formats", extensions.map { |extension| Mime::Type.lookup_by_extension(extension) })
     end
+  end
+end
+
+# RuBEAM: each render asks for the request's variant, which makes an empty list of them
+# when none was set, and asks it whether anything is there (1.5 us).
+module ActionDispatch
+  class Request
+    def __no_variant? = instance_of?(Request) && @variant.nil? # :nodoc:
   end
 end

@@ -403,7 +403,17 @@ reflection works out about its class and keys.
   with procs, dotted keys or keys matched whole, and keys that aren't ASCII, are Rails' (`test/rails/param_filters.rb`).
   A request for `render plain:` with that list takes 58-59 µs instead of 70-72 (CRuby 30; load average 8-12).
 - **HTML formats:** a request with no format in its parameters or path, not from XMLHttpRequest, and with no `Accept` or
-  a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`).
+  a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`). `env` is gone through natively:
+  2.5 → 1.5 µs, and 2.2 → 0.95 for the `Vary` header.
+- **`render plain:` and `body:`** with a String and nothing a view or a layout would need make no view, renderer or
+  template: the text is the body, with the event of its rendering and the format it leaves in the controller. A
+  controller that has `view_context`, `_render_template` or another of the methods left out from anywhere but Rails
+  renders as Rails does (`test/rails/render_text.rb`). What any render asks first (a variant, a renderer named in the
+  options, options to normalize, the content type) is answered in one pass each. The `render` takes 8.6 µs instead of
+  20-21 (CRuby 10.4), the request with its route 44-48 instead of 59-60 (CRuby 29), and `/posts` 333-337 µs of the
+  server's CPU instead of 343-351 (load average 5-20).
+- **What a controller's class says** (its renderers, view paths and prefixes) is kept by `Native.Facts` until a setting
+  changes. Which methods are Rails' own takes longest to find out (7 µs each), so it's kept apart, until a method is defined.
 - **A response** starts as a copy of an empty one's state (`Native.Response`), unless its class has an `initialize` of
   its own. A commit with a content type, a status that has a body and nothing about caching has nothing to do
   (`test/rails/response_sending.rb`).
@@ -532,17 +542,18 @@ name only until 5,000 are kept, 1 MB (`test/fixtures/names_from_outside.rb`).
 
 ## Where a request's time goes
 
-`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 77 µs, `/posts/3` 196
-and `/posts` 204 (2026-12-29, the best of 3 runs, load average 5-17). When last taken apart, on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
+`bench/rails/phases.rb` times the pieces of a request alone. A route and `render plain:` take 56 µs, `/posts/3` 165
+and `/posts` 175 (2026-12-29, the best of 3 runs, load average 4-14; 71, 171 and 191 before `render` got its shortcuts). When last taken apart, on 2026-12-27, half of the difference from YJIT was routing and the controller. Its steps now, in µs, each measured
 alone on 2026-12-29 (the first two measured another way, after the parameters got their native pass):
 
 | | RuBEAM | CRuby 4.1 |
 |---|---:|---:|
 | finding the route and the controller | 7.4-7.9 (before: 10.3-11.2) | 1.6 |
 | the filtered parameters, with Rails' list | 2.2 (before: 8.2) | 2.3 |
-| the request's `formats` | 3.5 | 0.5 |
+| the request's `formats` | 1.5 (before: 2.5) | 0.5 |
+| `render plain:` in the action | 8.6 (before: 20-21) | 10.4 |
 | the view context | 2.4 | 2.0 |
-| the `Vary` header | 2.3 | 0.5 |
+| the `Vary` header | 0.95 (before: 2.2) | 0.5 |
 | the server's question whether the body is an array | 0.9 | 0.2 |
 | `view_assigns` | 0.8 | 0.5 |
 | making the response | 0.75 | 1.6 |

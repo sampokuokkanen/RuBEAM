@@ -51,6 +51,47 @@ defmodule RuBEAM.Native.Params do
   defp matched?([_ | rest]), do: matched?(rest)
   defp matched?([]), do: false
 
+  # --- Request#formats, #__vary -------------------------------------------------
+  @doc """
+  Whether a request whose parameters were read names no format in them and isn't from
+  XMLHttpRequest: the formats it takes are its Accept's and its path's to say.
+  """
+  def unnamed_format({t, _} = env) when t == :hash, do: unnamed_format_in(env)
+  def unnamed_format({:mhash, _, _} = env), do: unnamed_format_in(env)
+  def unnamed_format(_), do: false
+
+  defp unnamed_format_in(env) do
+    with %Obj{class: @hwia, ivars: %{__value__: params}} <- at(env, "action_dispatch.request.parameters") do
+      at(params, "format") in [nil, false] and at(env, "HTTP_X_REQUESTED_WITH") in [nil, false]
+    else
+      _ -> false
+    end
+  end
+
+  @doc "for such a request: the Accept to look at (nil: there's none), or false when its path may name a format"
+  def accept(env) do
+    path = at(env, "action_dispatch.original_path") || at(env, "PATH_INFO")
+
+    if is_binary(path) and :binary.match(path, ".") == :nomatch do
+      case at(env, "HTTP_ACCEPT") do
+        "" -> nil
+        accept -> accept
+      end
+    else
+      false
+    end
+  end
+
+  defp at({:hash, pairs}, k) do
+    case :lists.keyfind(k, 1, pairs) do
+      {_, v} -> v
+      false -> nil
+    end
+  end
+
+  defp at({:mhash, m, _}, k), do: Map.get(m, k)
+  defp at(_, _), do: nil
+
   # --- HashWithIndifferentAccess -----------------------------------------------
   @doc "`empty` (a new HashWithIndifferentAccess) with the pairs of a Hash of plain values"
   def indifferent(%Obj{class: @hwia, ivars: %{__value__: {:hash, []}} = iv} = empty, {:hash, pairs}) do
