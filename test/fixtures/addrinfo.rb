@@ -12,3 +12,13 @@ begin
 rescue SocketError => e
   puts e.class
 end
+
+# services by name, numbers as strings, and an address in another spelling
+p Addrinfo.tcp("127.0.0.1", "http").ip_port, Addrinfo.tcp("127.0.0.1", "8080").ip_port, Addrinfo.getaddrinfo("127.0.0.1", nil, nil, :STREAM)[0].ip_port
+long = Addrinfo.tcp("0:0:0:0:0:0:0:1", 80)
+p long.ip_address, long.ipv6_loopback?, long.inspect_sockaddr
+[-> { Addrinfo.tcp("127.0.0.1", "nosuchservice") }, -> { Addrinfo.getaddrinfo("127.0.0.1", 80, nil, :STREAM, Socket::IPPROTO_UDP) }].each do |x|
+  x.call
+rescue SocketError => e
+  puts e.class
+end

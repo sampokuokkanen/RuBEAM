@@ -18,3 +18,11 @@ true
 #<Addrinfo: 127.0.0.1:53 UDP>
 #<Addrinfo: ::1>
 Socket::ResolutionError
+80
+8080
+0
+"::1"
+true
+"[::1]:80"
+Socket::ResolutionError
+Socket::ResolutionError

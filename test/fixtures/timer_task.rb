@@ -42,3 +42,36 @@ begin
 rescue ArgumentError => e
   p e.message
 end
+
+# an observer that raises doesn't stop it
+class Raises
+  def update(*) = raise("told")
+end
+p Concurrent::TimerTask.new(execution: 0.02) { }.execution_interval
+runs = Queue.new
+task = Concurrent::TimerTask.new(execution_interval: 0.02, run_now: true) { runs << 1 }
+task.add_observer(Raises.new)
+task.execute
+p 3.times.map { runs.pop(timeout: 5) }, task.running?
+task.shutdown
+p task.running?, task.wait_for_termination(5)
+
+# the block is given its task
+seen = Queue.new
+task = Concurrent::TimerTask.new(execution_interval: 0.02) { |me| seen << me.running?; me.shutdown }
+task.execute
+p seen.pop(timeout: 5)
+sleep 0.1
+p task.running?, seen.size
+
+# started again while it ends
+gate, inside = Queue.new, Queue.new
+task = Concurrent::TimerTask.new(execution_interval: 0.02) { inside << 1; gate.pop(timeout: 5) }
+task.execute
+inside.pop
+task.shutdown
+p task.running?
+task.execute
+20.times { gate << 1 }
+p task.running?, 3.times.map { inside.pop(timeout: 5) }
+task.shutdown

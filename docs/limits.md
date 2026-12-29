@@ -126,7 +126,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the lock, as
   Erlang has no `flock`. So two programs rotating the same log file at the same moment aren't kept apart either.
-- `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting), `TCPServer` and `Addrinfo` (IP addresses only) work ([how](rails.md#sockets-and-redis)). UDP,
+- `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting), `TCPServer` and `Addrinfo` (IP addresses only, no flags) work ([how](rails.md#sockets-and-redis)). UDP,
   `Socket.new` with its raw calls, `IO.select` and TLS (`OpenSSL::SSL`, so also `https:` with `net/http`) don't yet. A
   socket the program drops without closing stays open until it ends: no garbage collector closes it.
 
@@ -212,7 +212,9 @@ Most of it gives an error when compiling or running:
 - `case/in` and `value => pattern`.
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant
   (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
-  `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`.
+  `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`. Those are one class however often they
+  run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar or
+  `class_attribute`, and the line may run more than once) they raise too.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
   `object.define_singleton_method`) and `refine`.
 - `eval`, `binding`, and globals of your own.

@@ -309,16 +309,33 @@ end
 class Addrinfo
   attr_reader :ip_address, :ip_port, :afamily, :socktype, :protocol, :canonname
 
-  def self.getaddrinfo(host, port, family = nil, socktype = nil, protocol = nil, _flags = nil, timeout: nil)
+  def self.getaddrinfo(host, port, family = nil, socktype = nil, protocol = nil, flags = nil, timeout: nil)
     wanted = __constant(family, "AF_")
     type = __constant(socktype, "SOCK_")
     raise NotImplementedError, "Addrinfo.getaddrinfo on RuBEAM needs its socket type, :STREAM or :DGRAM" if type == 0
+    raise NotImplementedError, "Addrinfo.getaddrinfo on RuBEAM takes no flags (#{flags})" unless flags.nil? || flags == 0
+    raise Socket::ResolutionError, "getaddrinfo: ai_socktype not supported" unless [nil, 0, { 1 => 6, 2 => 17 }[type]].include?(protocol)
+    port = __port(port, type)
     look_up = -> { __native__(:Server, :addresses, host || "127.0.0.1") }
-    found = timeout ? Thread.new(&look_up).then { |t| t.join(timeout) ? t.value : raise(Errno::ETIMEDOUT, "user specified timeout for #{host}:#{port}") } : look_up.call
-    found = found.map { |ip| new([ip.include?(":") ? "AF_INET6" : "AF_INET", port.to_i, host, ip], nil, type, protocol || 0) }
+    found = timeout ? __within(timeout, "#{host}:#{port}", &look_up) : look_up.call
+    found = found.map { |ip| new([ip.include?(":") ? "AF_INET6" : "AF_INET", port, host, ip], nil, type, protocol || 0) }
     found = found.select { |a| a.afamily == wanted } unless wanted == 0
     raise Socket::ResolutionError, "getaddrinfo: nodename nor servname provided, or not known" if found.empty?
     found
+  end
+
+  def self.__within(timeout, label, &look_up)
+    t = Thread.new(&look_up)
+    return t.value if t.join(timeout)
+    t.kill
+    raise Errno::ETIMEDOUT, "user specified timeout for #{label}"
+  end
+
+  # (a number, or a service's name)
+  def self.__port(port, type)
+    return port.to_i unless port.is_a?(String) && port.match?(/\D/)
+    __native__(:Server, :service_port, port, type == 2 ? "udp" : "tcp") ||
+      raise(Socket::ResolutionError, "getaddrinfo: nodename nor servname provided, or not known")
   end
 
   def self.tcp(host, port) = getaddrinfo(host, port, nil, :STREAM).first
@@ -338,7 +355,7 @@ class Addrinfo
     raise NotImplementedError, "Addrinfo.new on RuBEAM takes an Array like IPSocket#addr's, not a packed address" unless sockaddr.is_a?(Array)
     @afamily = Addrinfo.__constant(sockaddr[0], "AF_")
     @ip_port = sockaddr[1].to_i
-    @ip_address = sockaddr[3] || sockaddr[2]
+    @ip_address = __native__(:Server, :canonical_address, sockaddr[3] || sockaddr[2])
     @socktype = Addrinfo.__constant(socktype, "SOCK_")
     @protocol = protocol == 0 ? { 1 => 6, 2 => 17 }.fetch(@socktype, 0) : protocol
     @name = sockaddr[2] if sockaddr[2] != @ip_address

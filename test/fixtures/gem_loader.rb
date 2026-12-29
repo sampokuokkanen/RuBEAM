@@ -5,3 +5,8 @@ require_relative "gem_loader/lib/shelf_gem"
 p ShelfGem::DEFAULT.size, ShelfGem.page, ShelfGem::VERSION
 p ShelfGem::Execution.new.attributes, ShelfGem::Scheduled.new.attributes
 p ShelfGem::Scheduled.go_twice, ShelfGem::Scheduled.include?(ShelfGem::Execution::Dispatching)
+p defined?(ShelfGem::Ignored)
+
+# a loader kept in a constant
+require_relative "gem_loader/crate/crate_gem"
+p CrateGem.lid

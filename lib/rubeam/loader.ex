@@ -909,19 +909,23 @@ defmodule RuBEAM.Loader do
   # and below, but for those the loader is told to `ignore`, by the names it's told
   # to `inflect`.
   defp gem_files(%{"line" => line} = st, stmts) do
-    with %{} = call <- for_gem(st),
+    with {loader, call} <- for_gem(st),
          {file, _} when is_binary(file) <- decode_line(line) do
       dir = Path.dirname(file)
       gem = Path.basename(file, ".rb")
-      # (what's said to the loader, to the end of the file)
-      said = for s <- stmts, {^file, _} <- [decode_line(s["line"])], %{"type" => "call_node"} = c <- nodes(s), c != call, do: c
-      ignored = for %{"name" => "ignore"} = c <- said, a <- nodes(c["arguments"]), p = dir_path(a, dir), do: p
+      # (what's said to this loader, to the end of the file, but in methods)
+      said = for s <- stmts, {^file, _} <- [decode_line(s["line"])], %{"type" => "call_node"} = c <- run_nodes(s), c != call, do: c
+      loader? = &match?(%{"type" => t, "name" => ^loader} when t in ["local_variable_read_node", "constant_read_node"], &1)
+
+      ignored =
+        for %{"name" => "ignore", "receiver" => r, "arguments" => %{"arguments" => args}} <- said, loader?.(r), a <- args,
+            a <- (if a["type"] == "array_node", do: a["elements"], else: [a]), p = static_string(a, %{"__dir__" => dir}, nil), do: String.trim_trailing(p, "/")
 
       names =
-        for %{"name" => "inflect"} = c <- said, %{"type" => "assoc_node", "key" => %{"unescaped" => k}, "value" => %{"unescaped" => v}} <- nodes(c["arguments"]),
+        for %{"name" => "inflect", "receiver" => %{"name" => "inflector", "receiver" => r}} = c <- said, loader?.(r), %{"type" => "assoc_node", "key" => %{"unescaped" => k}, "value" => %{"unescaped" => v}} <- nodes(c["arguments"]),
             into: %{}, do: {k, v}
 
-      for {dir, rel} <- dir_files([{dir, []}]), rel != gem, path = Path.join(dir, rel),
+      for {dir, rel} <- dir_files([{dir, []}], &RuBEAM.Cache.glob/1), rel != gem, path = Path.join(dir, rel),
           not Enum.any?(ignored, &(path == Path.rootname(&1) or String.starts_with?(path, &1 <> "/"))),
           do: path_const(dir, rel, &(names[&1] || if(&1 == "version" and rel == gem <> "/version", do: "VERSION", else: camelize(&1, %{}))))
     else
@@ -931,18 +935,19 @@ defmodule RuBEAM.Loader do
 
   defp gem_files(_, _), do: []
 
-  defp for_gem(%{"type" => "local_variable_write_node", "value" => v}), do: for_gem(v)
-
-  defp for_gem(%{"type" => "call_node", "name" => "for_gem", "receiver" => %{} = r} = c),
-    do: if(RuBEAM.Compiler.Namespaces.path_name(r) in ["Zeitwerk::Loader", "::Zeitwerk::Loader"], do: c)
+  # {the variable or constant it's kept in, the call}
+  defp for_gem(%{"type" => t, "name" => name, "value" => %{"type" => "call_node", "name" => "for_gem", "receiver" => %{} = r} = c})
+       when t in ["local_variable_write_node", "constant_write_node"],
+       do: if(RuBEAM.Compiler.Namespaces.path_name(r) in ["Zeitwerk::Loader", "::Zeitwerk::Loader"], do: {name, c})
 
   defp for_gem(_), do: nil
 
-  # `"#{__dir__}/generators"`
-  defp dir_path(%{"type" => "interpolated_string_node", "parts" => [first, %{"type" => "string_node", "unescaped" => s}]}, dir),
-    do: if(Enum.any?(nodes(first), &(&1["type"] == "call_node" and &1["name"] == "__dir__")), do: dir <> String.trim_trailing(s, "/"))
-
-  defp dir_path(_, _), do: nil
+  # those that run where they are
+  defp run_nodes(%{"type" => "def_node"}), do: []
+  defp run_nodes(%{"type" => _} = n), do: [n | n |> Map.values() |> Enum.flat_map(&run_nodes/1)]
+  defp run_nodes(l) when is_list(l), do: Enum.flat_map(l, &run_nodes/1)
+  defp run_nodes(%{} = m), do: m |> Map.values() |> Enum.flat_map(&run_nodes/1)
+  defp run_nodes(_), do: []
 
   # `helper Turbo::Engine.helpers` in an engine's class: Rails makes a module of all
   # those in the engine's app/helpers, found by their files' names. Named here.

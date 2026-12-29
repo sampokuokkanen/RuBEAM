@@ -7,4 +7,7 @@ loader.setup
 module ShelfGem
   DEFAULT = Pools::Small.new(3)
   def self.page = HTMLPage.new.to_s
+
+  # (another loader, and a method nobody calls)
+  def self.unused(other) = other.inflector.inflect("html_page" => "OtherPage")
 end

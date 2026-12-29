@@ -23,3 +23,12 @@ false
 true
 "hidden"
 undefined method 'unknown' for class Foo
+:ok
+[1, :base]
+[:base, :own]
+[[:base], [:base]]
+NoMethodError
+NoMethodError
+:private
+false
+[:private, :private]

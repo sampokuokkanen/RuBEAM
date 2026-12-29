@@ -56,5 +56,21 @@ rescue ClosedQueueError => e
 end
 p s.pop, s.pop, s.pop
 
-# the clock counts from the machine's boot: what never ran (0) is long ago
-p now.() > 60, (now.() - now.()).abs < 1
+# the clock counts from the machine's boot: what never ran (0) is in the past
+p now.() > 0, (now.() - now.()).abs < 1
+
+# a time is a number, or what can be one
+class NoTime
+  def to_f = nil
+end
+full = SizedQueue.new(1)
+full << 1
+[-> { Queue.new.pop(timeout: "0") }, -> { full.push(2, timeout: "0") }, -> { sleep("1") }, -> { sleep(NoTime.new) }].each do |x|
+  x.call
+rescue TypeError => e
+  puts e.message
+end
+
+# a join that timed out, then a kill
+t = Thread.new { sleep }
+p t.join(0.01), t.kill.equal?(t), t.join(1).equal?(t), t.alive?

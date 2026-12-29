@@ -4,7 +4,21 @@
 module SolidQueue
   class ThreadPool
     Claimed = Struct.new(:id) do
-      def perform = SolidQueue::ClaimedExecution.find(id).perform
+      # (Not found, it's no longer this worker's. When it can't be looked up, the claim would
+      # stay with a worker that lives and doesn't run it: the worker stops, which gives its
+      # claims back, and is replaced.)
+      def perform
+        claim.perform
+      end
+
+      private
+        def claim
+          SolidQueue::ClaimedExecution.find(id)
+        rescue ActiveRecord::RecordNotFound
+          raise
+        rescue => error
+          raise Processes::UnrecoverableError, "claimed execution #{id} couldn't be read: #{error.message} (#{error.class})"
+        end
     end
 
     private

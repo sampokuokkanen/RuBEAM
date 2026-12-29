@@ -1301,6 +1301,35 @@ defmodule CompilerTest do
     assert out == "A.x is defined at run time\nB.x is defined at run time\nC.m is defined at run time\ndefined\n2\n1\n"
   end
 
+  test "Class.new(Base).new is one class however often it runs, and raises where that would show" do
+    out =
+      run_source("""
+      class Base
+        class << self
+          attr_accessor :setting
+        end
+        def initialize(value = 0) = self.class.setting = value
+      end
+      class Under < Base; end
+      class Plain; end
+      class Keeps
+        def under = @under ||= Class.new(Under).new
+        def plain = @plain ||= Class.new(Plain).new
+        def self.once = @once ||= Class.new(Under).new
+      end
+      def raises
+        yield
+      rescue NotImplementedError => e
+        e.message[/a class while.*?\\)\\)/]
+      end
+      p Keeps.new.plain.is_a?(Plain), Keeps.once.is_a?(Under), Class.new(Plain).new.is_a?(Plain)
+      p raises { Keeps.new.under }, raises { Class.new(Under).new(1) }
+      """)
+
+    message = inspect("a class while the program runs (Class.new(Under))")
+    assert {"true\ntrue\ntrue\n#{message}\n#{message}\n", ""} == out
+  end
+
   test "respond_to? on core values: core tables, the program's reopenings, private methods, a method defined at run time" do
     {out, _} =
       run_source("""

@@ -34,3 +34,18 @@ end
 
 p Queued::Scheduled.dispatch([3]), Queued::Scheduled.dispatch_all, Queued::Scheduled.new.dispatch
 p Queued::Scheduled.dispatched, Queued::Later.respond_to?(:dispatch), Queued::Scheduled.include?(Queued::Execution::Dispatching)
+
+# a module of its own comes before the superclass', whether or not it has a hook
+class Parcel
+  module Marked
+    def self.included(base) = base.class_eval { attr_accessor :mark }
+  end
+end
+class Letter < Parcel
+  module Marked; end
+  include Marked
+end
+class Box < Parcel
+  include Marked
+end
+p Letter.new.respond_to?(:mark), Box.new.respond_to?(:mark)

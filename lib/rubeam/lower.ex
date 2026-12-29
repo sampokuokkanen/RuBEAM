@@ -76,6 +76,8 @@ defmodule RuBEAM.Lower do
   # aren't the program's, before the statement that uses it).
   defp nameless_classes(%{"body" => stmts} = b) when is_list(stmts) do
     classes = Enum.reduce(stmts, %{}, &class_spots(&1, [], &2))
+    # (read only when such a class is found: see keeps_state?)
+    Process.put({__MODULE__, :all}, stmts)
 
     {stmts, made} =
       stmts
@@ -87,18 +89,68 @@ defmodule RuBEAM.Lower do
         end
       end)
 
+    for k <- [:all, :stateful], do: Process.delete({__MODULE__, k})
     if made == [], do: b, else: %{b | "body" => place_nameless(stmts, made)}
   end
 
   defp nameless_classes(b), do: b
 
   defp subclass_made(%{"type" => "call_node", "name" => "new", "block" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Class"},
-                       "arguments" => %{"arguments" => [base]}} = made, path, classes) do
+                       "arguments" => %{"arguments" => [base]}} = made, path, classes, once?) do
     with name when name != nil <- full_name(RuBEAM.Compiler.Namespaces.path_name(base), path, classes),
-         do: hidden_class(rooted_path(name, made["line"]), [], made["line"])
+         true <- once? or not keeps_state?(name),
+         do: hidden_class(rooted_path(name, made["line"]), [], made["line"]),
+         else: (_ -> nil)
   end
 
-  defp subclass_made(_, _, _), do: nil
+  defp subclass_made(_, _, _, _), do: nil
+
+  # Do instances of the class, or of one it inherits from, find something kept by their own
+  # class (`self.class.setting`)? Those of two subclasses would each find their own.
+  defp keeps_state?(name) do
+    {supers, stateful} =
+      with nil <- Process.get({__MODULE__, :stateful}) do
+        all = Process.get({__MODULE__, :all}, [])
+        found = {written_supers(all, "Object", %{}), stateful(all, "Object", MapSet.new())}
+        Process.put({__MODULE__, :stateful}, found)
+        found
+      end
+
+    was = Process.put({__MODULE__, :superclasses}, supers)
+    line = [name | superclass_line(name)]
+    if was, do: Process.put({__MODULE__, :superclasses}, was), else: Process.delete({__MODULE__, :superclasses})
+    Enum.any?(line, &(&1 in stateful))
+  end
+
+  # the classes whose body has a class method that writes an ivar, or a class_attribute
+  defp stateful(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = (n["body"] && n["body"]["body"]) || []
+
+    state? =
+      Enum.any?(stmts, fn
+        %{"type" => "singleton_class_node"} = s -> writes_ivar?(s) or calls?(s, ~w(attr_accessor attr_writer))
+        %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d -> writes_ivar?(d)
+        %{"type" => "call_node", "name" => "class_attribute", "receiver" => nil} -> true
+        _ -> false
+      end)
+
+    stateful(stmts, full, if(state?, do: MapSet.put(acc, full), else: acc))
+  end
+
+  defp stateful(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &stateful(&1, owner, &2))
+  defp stateful(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &stateful(&1, owner, &2))
+  defp stateful(_, _owner, acc), do: acc
+
+  defp writes_ivar?(%{"type" => "instance_variable_" <> rest} = n), do: String.ends_with?(rest, "write_node") or writes_ivar?(Map.delete(n, "type"))
+  defp writes_ivar?(%{} = n), do: Enum.any?(Map.values(n), &writes_ivar?/1)
+  defp writes_ivar?(l) when is_list(l), do: Enum.any?(l, &writes_ivar?/1)
+  defp writes_ivar?(_), do: false
+
+  defp calls?(%{"type" => "call_node", "name" => name} = n, names), do: name in names or calls?(Map.delete(n, "type"), names)
+  defp calls?(%{} = n, names), do: Enum.any?(Map.values(n), &calls?(&1, names))
+  defp calls?(l, names) when is_list(l), do: Enum.any?(l, &calls?(&1, names))
+  defp calls?(_, _), do: false
 
   # A reference to it; the class is written by nameless_classes. (One that only tries a
   # module on is like an object's own, `+…+`: its object's `class` is just the name between.
@@ -149,18 +201,31 @@ defmodule RuBEAM.Lower do
 
   # `Class.new(Base).new(x)`, and `@renderer ||= Class.new(ActionController::Base).renderer`
   # (ActionText::Rendering): one hidden class for however many times it runs, which can't
-  # be told apart when only instances are made, or when it runs once. (Others raise.)
+  # be told apart when only instances are made, or when it runs once: when a class or a
+  # module keeps it, that is. An object's `@it ||=` runs once for each, so it's like the
+  # first. Instances may tell by what their class keeps: that isn't done. (Others raise.)
   defp nameless(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "call_node", "name" => "new"} = made} = n, path, classes) do
     n = Map.new(n, fn {k, v} -> {k, if(k == "receiver", do: v, else: nameless(v, path, classes))} end)
-    %{n | "receiver" => subclass_made(made, path, classes) || nameless(made, path, classes)}
+    %{n | "receiver" => subclass_made(made, path, classes, false) || nameless(made, path, classes)}
   end
 
   defp nameless(%{"type" => t, "value" => %{"type" => "call_node", "receiver" => %{} = made} = v} = n, path, classes)
        when t in ["instance_variable_or_write_node", "class_variable_or_write_node", "constant_or_write_node"] do
-    case subclass_made(made, path, classes) do
+    once? = t != "instance_variable_or_write_node" or Process.get({__MODULE__, :of_object}) != true
+
+    case subclass_made(made, path, classes, once?) do
       nil -> Map.new(n, fn {k, v} -> {k, nameless(v, path, classes)} end)
       ref -> %{n | "value" => Map.new(v, fn {k, x} -> {k, if(k == "receiver", do: ref, else: nameless(x, path, classes))} end)}
     end
+  end
+
+  # (an instance method's `@x` is each object's; a class' and a module's own are kept once)
+  defp nameless(%{"type" => t} = n, path, classes) when t in ["def_node", "singleton_class_node"] do
+    of_object? = t == "def_node" and n["receiver"] == nil and List.last(path) != "ClassMethods" and Process.get({__MODULE__, :of_object}) != :singleton
+    was = Process.put({__MODULE__, :of_object}, if(of_object?, do: true, else: :singleton))
+    n = Map.new(n, fn {k, v} -> {k, nameless(v, path, classes)} end)
+    if was, do: Process.put({__MODULE__, :of_object}, was), else: Process.delete({__MODULE__, :of_object})
+    n
   end
 
   defp nameless(%{} = n, path, classes), do: Map.new(n, fn {k, v} -> {k, nameless(v, path, classes)} end)
@@ -1204,11 +1269,13 @@ defmodule RuBEAM.Lower do
           # (an `include` spliced from another module's hook: looked up where it
           # was written first)
           candidates = Enum.map(clex ++ Enum.reverse(scopes), &(&1 <> "::" <> name))
-          # (last, as in Ruby: a module of the superclass', and one at the top level)
-          find = fn names -> Enum.find(names, &Map.has_key?(table, &1)) end
+          # (last, as in Ruby: a module of the superclass', and one at the top level.
+          # The first there is, with a hook or none)
+          known = Process.get({__MODULE__, :superclasses}, %{})
+          find = fn names -> Enum.find(names, &(is_map_key(table, &1) or is_map_key(known, &1))) end
 
           case find.(candidates) || find.(Enum.map(superclass_line(owner), &(&1 <> "::" <> name)) ++ [name]) do
-            nil ->
+            full when not is_map_key(table, full) ->
               []
 
             full ->

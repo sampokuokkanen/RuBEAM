@@ -9,3 +9,14 @@ false
 0
 ArgumentError
 "no block given"
+0.02
+[1, 1, 1]
+true
+false
+true
+true
+false
+0
+false
+true
+[1, 1, 1]

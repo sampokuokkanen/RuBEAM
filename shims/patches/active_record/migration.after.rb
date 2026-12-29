@@ -5,12 +5,17 @@
 module ActiveRecord
   class Migration
     class Current
-      def compatible_table_definition(t)
+      # (before it has changed anything)
+      def exec_migration(conn, direction)
         if self.class <= Compatibility::V7_0
-          raise NotImplementedError, "a migration or schema written for Rails 7.0 or older (#{self.class}) isn't supported by RuBEAM: " \
+          raise NotImplementedError, "a migration written for Rails 7.0 or older (#{self.class}) isn't supported by RuBEAM: " \
             "run it with CRuby, or write it for ActiveRecord::Migration[7.1] or later"
         end
 
+        super
+      end
+
+      def compatible_table_definition(t)
         t = t.before_rails_8_1 if self.class <= Compatibility::V8_0 && t.is_a?(ConnectionAdapters::Table)
         t
       end

@@ -297,9 +297,26 @@ defmodule RuBEAM.Native.Thread do
 
   def kill(pid) do
     if pid == self(), do: throw({:rubeam_thread_exit})
-    if alive(pid), do: (Process.exit(pid, :kill); PD.put({:rubeam_thread_outcome, pid}, {:ok, nil}))
+
+    if alive(pid) do
+      Process.exit(pid, :kill)
+      PD.put({:rubeam_thread_outcome, pid}, {:ok, nil})
+      # (a join that timed out left its request)
+      if ref = PD.delete({:rubeam_thread_asked, pid}), do: forget(ref)
+    end
+
     nil
   end
 
   def current, do: self()
+
+  defp forget(ref) do
+    Process.demonitor(ref, [:flush])
+
+    receive do
+      {^ref, _} -> :ok
+    after
+      0 -> :ok
+    end
+  end
 end

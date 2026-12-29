@@ -5,3 +5,5 @@
 ["scheduled", "ShelfGem::Scheduled"]
 ["ShelfGem::Scheduled went", "ShelfGem::Scheduled went"]
 true
+nil
+"shut"

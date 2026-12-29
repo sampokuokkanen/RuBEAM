@@ -1099,7 +1099,7 @@ defmodule RuBEAM.Interpreter do
 
   @doc "a class is a Class and a Module: their reopenings (`class Module; def module_parent`), and an Object"
   def class_object_method(c, name, program, allow_private) do
-    Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && public_method(Map.get(program.classes[k].methods, name), allow_private) end) ||
+    Enum.find_value(["Class", "Module"], fn k -> program.classes[k] && seen_method(program.classes[k], name, allow_private) end) ||
       objects_method(c, name, program, allow_private)
   end
 
@@ -1113,7 +1113,25 @@ defmodule RuBEAM.Interpreter do
           RuBEAM.MethodTables.class?(name) or
             RuBEAM.MethodTables.own?(name, &(&1 == c or Values.subclass?(c, &1, program)))
 
-    if not cores, do: find_in_chain("Object", program, fn k -> public_method(Map.get(k.methods, name), allow_private) end)
+    if not cores, do: find_in_chain("Object", program, &seen_method(&1, name, allow_private))
+  end
+
+  @doc "{:private or :protected, the method} of Object's own that `Foo.send(name)` runs, or nil"
+  def private_object_method(c, name, program) do
+    if not (RuBEAM.MethodTables.class?(name) or RuBEAM.MethodTables.own?(name, &(&1 == c or Values.subclass?(c, &1, program)))) do
+      find_in_chain("Object", program, fn k ->
+        case k.privates && k.privates[name] do
+          v when v in [nil, :public] -> nil
+          v -> with m when m != nil <- Map.get(k.methods, name), do: {v, m}
+        end
+      end)
+    end
+  end
+
+  # (one below `private` is in `privates`; one at the top of the file says so itself)
+  defp seen_method(k, name, allow_private) do
+    if allow_private or k.privates == nil or k.privates[name] in [nil, :public],
+      do: public_method(Map.get(k.methods, name), allow_private)
   end
 
   defp find_instance_method(c, name, program, allow_private) do
@@ -1153,7 +1171,7 @@ defmodule RuBEAM.Interpreter do
   def visibility({:class, c}, name, program) do
     find_in_chain(c, program, fn k ->
       (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public)
-    end) || :public
+    end) || with({v, _} <- private_object_method(c, name, program), do: v) || :public
   end
 
   def visibility(recv, name, program) do

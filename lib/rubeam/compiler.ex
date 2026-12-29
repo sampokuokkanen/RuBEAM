@@ -8840,12 +8840,16 @@ defmodule RuBEAM.Compiler do
   end
 
   # arguments super changed, rebound to the variables passed
-  defp super_outs(n, name, outs, ctx) do
+  # (`some?`: outs may be nil, when nothing was changed)
+  defp super_outs(n, name, outs, ctx, some? \\ false) do
     for {pos, k} <- Enum.with_index((ctx.mut[name] || %{inout: []}).inout),
         %{"type" => "local_variable_read_node", "name" => l} <- [RuBEAM.Mutation.arg_at(n, pos)],
         not MapSet.member?(ctx.captured, l) do
       got = quote(do: RT.unvec(Enum.at(unquote(outs), unquote(k))))
-      quote(do: unquote(v(l)) = unquote(revec(l, got, ctx)))
+
+      if some?,
+        do: quote(do: unquote(v(l)) = if(unquote(outs) == nil, do: unquote(v(l)), else: unquote(revec(l, got, ctx)))),
+        else: quote(do: unquote(v(l)) = unquote(revec(l, got, ctx)))
     end
   end
 
@@ -8880,6 +8884,11 @@ defmodule RuBEAM.Compiler do
           # `def self.new(...) = super.deduplicate`: allocate and initialize
           nil when name == "new" ->
             {quote(do: RuBEAM.Interpreter.construct(elem(rb_self, 1), unquote(aq), unquote(kw), unquote(bq), env())), ctx}
+
+          nil when mut_conv? ->
+            {r, outs} = {tmp(), tmp()}
+            call = quote(do: RT.class_super_mut(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+            {block([quote(do: {unquote(r), unquote(outs)} = unquote(call)), quote(do: _ = unquote(outs))] ++ super_outs(n, name, outs, ctx, true) ++ [r]), ctx}
 
           # into Class/Module's own method (`def self.===(o) = super || …`)
           nil -> {quote(do: RT.class_super(env(), rb_self, unquote(name), unquote(aq), unquote(kw), unquote(bq))), ctx}

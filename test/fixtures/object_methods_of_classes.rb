@@ -41,3 +41,36 @@ begin
 rescue NoMethodError => e
   puts e.message
 end
+
+# what it changes of its arguments is changed for a class' call and its `super` too
+class Object
+  def fill(items)
+    items << :base
+    :ok
+  end
+
+  private
+  def kept_private = :private
+end
+class Filler
+  def self.fill(items)
+    super
+    items << :own
+    items
+  end
+end
+list = [1]
+p Foo.fill(list), list, Filler.fill([]), [Foo, Mod].map { |c| l = []; c.fill(l); l }
+
+# one below `private`
+begin
+  Foo.kept_private
+rescue NoMethodError => e
+  puts e.class
+end
+begin
+  Foo.public_send(:kept_private)
+rescue NoMethodError => e
+  puts e.class
+end
+p Foo.send(:kept_private), Foo.respond_to?(:kept_private), [Foo, Mod].map { |c| c.send(:kept_private) }

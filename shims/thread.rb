@@ -79,7 +79,7 @@ class Queue
   def pop(non_block = false, timeout: nil)
     raise ArgumentError, "can't set a timeout if non_block is enabled" if non_block && timeout
 
-    got = __native__(:ThreadQueue, :pop, @queue, non_block ? true : false, timeout && Float(timeout))
+    got = __native__(:ThreadQueue, :pop, @queue, non_block ? true : false, __seconds(timeout))
     raise ThreadError, "queue empty" if non_block && (got.nil? || got.empty?)
     got && got[0]
   end
@@ -102,6 +102,12 @@ class Queue
 
   def closed? = __native__(:ThreadQueue, :closed, @queue)
   def num_waiting = __native__(:ThreadQueue, :waiting, @queue)
+
+  # (a number, or what is one, as Active Support's 5.seconds. A String isn't)
+  private def __seconds(timeout)
+    raise TypeError, "no implicit conversion to float from string" if timeout.is_a?(String)
+    timeout && Float(timeout)
+  end
 end
 
 class SizedQueue < Queue
@@ -122,7 +128,7 @@ class SizedQueue < Queue
   def push(x, non_block = false, timeout: nil)
     raise ArgumentError, "can't set a timeout if non_block is enabled" if non_block && timeout
 
-    case __native__(:ThreadQueue, :push, @queue, x, non_block ? true : false, timeout && Float(timeout))
+    case __native__(:ThreadQueue, :push, @queue, x, non_block ? true : false, __seconds(timeout))
     when "closed" then raise ClosedQueueError, "queue closed"
     when "full" then non_block ? raise(ThreadError, "queue full") : nil
     else self

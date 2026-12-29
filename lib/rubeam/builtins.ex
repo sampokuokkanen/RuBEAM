@@ -219,7 +219,12 @@ defmodule RuBEAM.Builtins do
   # (until it's killed)
   defp k("sleep", a, _, _) when a in [[], [nil]], do: RuBEAM.Native.Deadline.sleep(:infinity)
   # (ActiveSupport's 5.seconds)
-  defp k("sleep", [%Obj{} = o], blk, env), do: k("sleep", [I.call(o, "to_f", [], nil, nil, env)], blk, env)
+  defp k("sleep", [%Obj{} = o], blk, env) do
+    n = I.user_method(o, "to_f", env.program, false) && I.call(o, "to_f", [], nil, nil, env)
+    if is_number(n), do: k("sleep", [n], blk, env), else: err("TypeError", "can't convert #{o.class} into time interval")
+  end
+
+  defp k("sleep", [s], _, _) when is_binary(s), do: err("TypeError", "can't convert String into time interval")
   defp k("sleep", [n], _, _), do: (RuBEAM.Native.Deadline.sleep(round(n * 1000)); {:ok, round(n)})
   defp k("rand", [], _, _), do: {:ok, :rand.uniform()}
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
