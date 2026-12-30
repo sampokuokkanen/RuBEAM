@@ -449,7 +449,7 @@ defmodule RuBEAM.Desugar do
                       "arguments" => %{"type" => "arguments_node", "arguments" => args ++ [v], "line" => l}} end
 
       case t do
-        "index_or_write_node" -> %{"type" => "or_node", "line" => l, "left" => read, "right" => set.(n["value"])}
+        "index_or_write_node" -> %{"type" => "or_node", "line" => l, "left" => read, "right" => Map.put(set.(n["value"]), "__memo_in", true)}
         "index_and_write_node" -> %{"type" => "and_node", "line" => l, "left" => read, "right" => set.(n["value"])}
         _ ->
           op = n["binary_operator"] || String.trim_trailing(n["operator"] || "", "=")

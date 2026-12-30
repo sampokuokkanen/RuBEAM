@@ -8,6 +8,7 @@ module ActiveRecord
   module Associations
     class Association
       include RuBEAM::Holder
+      include RuBEAM::Kept
     end
   end
 end
@@ -108,6 +109,34 @@ module ActiveRecord
           klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
             owner.strict_loading_mode != klass.strict_loading_mode
         end
+    end
+  end
+end
+
+# RuBEAM: a thread only reads a record that a class keeps (RuBEAM.Kept). What it notes in
+# the record's associations is its own, so the methods that change one ask first, before
+# they change the database: whether the other threads would go on seeing the records as
+# they were, or a key or a counter in the owner would have to change with them.
+module ActiveRecord
+  module Associations
+    class Association
+      # Whether it's kept, and this is the program, which may change it.
+      def __changing(building: false)
+        return __native__(:Kept, :shared?, owner) unless __native__(:Kept, :read_only?, owner)
+
+        in_owner = collection? ? reflection.has_cached_counter? : reflection.belongs_to?
+        __native__(:Kept, :changeable, owner) if in_owner
+        __native__(:Kept, :changeable, self) unless building && __native__(:Kept, :none?, self)
+        through_association.__changing if is_a?(ThroughAssociation)
+        false
+      end
+
+      alias_method :__rails_reload, :reload
+
+      def reload(force = false)
+        __native__(:Kept, :changeable, self) if force
+        __rails_reload(force)
+      end
     end
   end
 end

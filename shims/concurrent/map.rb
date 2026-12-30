@@ -72,13 +72,7 @@ module Concurrent
       __keep(key, :__missing__ == v ? value : yield(v))
     end
 
-    def put_if_absent(key, value)
-      v = __native__(:SharedMap, :get, @map, key)
-      return v unless :__missing__ == v
-
-      __native__(:SharedMap, :put, @map, key, value)
-      nil
-    end
+    def put_if_absent(key, value) = __native__(:SharedMap, :put_if_absent, @map, key, value)
 
     def get_and_set(key, value)
       v = __native__(:SharedMap, :get, @map, key)

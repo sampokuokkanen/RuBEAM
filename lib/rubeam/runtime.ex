@@ -2029,8 +2029,13 @@ defmodule RuBEAM.Runtime do
     key = {:rubeam_civar, main, c, name}
     # (a setting changed for every process: Native.Notify's kept answers may
     # depend on it, as a logger's level)
-    if :persistent_term.get(key, :__unset) !== v,
-      do: (:persistent_term.put(key, RuBEAM.Native.SharedMap.share(v)); RuBEAM.Native.Notify.bump())
+    old = :persistent_term.get(key, :__unset)
+
+    if old !== v do
+      :persistent_term.put(key, RuBEAM.Kept.keep(RuBEAM.Native.SharedMap.share(v)))
+      RuBEAM.Kept.replaced(old)
+      RuBEAM.Native.Notify.bump()
+    end
 
     v
   end
@@ -2310,10 +2315,14 @@ defmodule RuBEAM.Runtime do
   # dropped first, and a read between the two writes scans the pairs)
   @doc "sets a constant, whether or not it has a value"
   def put_const(main, name, v) do
-    v = RuBEAM.Native.SharedMap.share(v)
+    v = RuBEAM.Kept.keep(RuBEAM.Native.SharedMap.share(v))
     ikey = {main, :hidx, name}
     if :persistent_term.get(ikey, nil), do: :persistent_term.erase(ikey)
-    :persistent_term.put({main, String.to_atom(name)}, v)
+    key = {main, String.to_atom(name)}
+    old = :persistent_term.get(key, nil)
+    :persistent_term.put(key, v)
+    # (`ROWS.clear`: the records that were in it may be nobody's)
+    if old != nil, do: RuBEAM.Kept.replaced(old)
     RuBEAM.Native.Notify.bump()
 
     case v do

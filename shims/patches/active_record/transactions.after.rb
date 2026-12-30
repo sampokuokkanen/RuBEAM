@@ -2,10 +2,12 @@
 # RuBEAM: a transaction keeps only the records with transactional callbacks
 # (see ConnectionAdapters::Transaction). Another that began the transaction it's
 # saved in is brought up to date right after; one saved in a
-# `transaction do … end` around it remembers which, and reads the outcome there.
+# `transaction do … end` around it remembers its state, and reads the outcome there.
 module ActiveRecord
   module Transactions
     def with_transaction_returning_status
+      # (one that a class keeps is changed for every thread, at the end, or not at all: RuBEAM.Kept)
+      kept = __native__(:Kept, :hold, self)
       self.class.with_connection do |connection|
         connection.pool.with_pool_transaction_isolation_level(ActiveRecord.default_transaction_isolation_level, connection.transaction_open?) do
           status = nil
@@ -19,7 +21,7 @@ module ActiveRecord
             # (before the save, as in Rails: before the records it saves with it)
             connection.add_transaction_record(self) if callbacks
             remember_transaction_record_state
-            @_start_transaction_state = @_start_transaction_state.merge(transaction: transaction)
+            @_start_transaction_state = @_start_transaction_state.merge(outcome: transaction.state)
 
             status = yield
             # (not `raise Rollback`: what the failed save left here, as its
@@ -44,6 +46,8 @@ module ActiveRecord
           status
         end
       end
+    ensure
+      __native__(:Kept, :settle, self) if kept
     end
 
     def new_record? = (state = rolled_back_record_state) ? state[:new_record] : @new_record
@@ -53,20 +57,48 @@ module ActiveRecord
     private
       def rolled_back_record_state
         state = @_start_transaction_state
-        state if state && state[:transaction]&.state&.rolledback?
+        state if state && state[:outcome]&.rolledback?
       end
 
       # a transaction around an earlier save has ended since
       def settle_transaction_record_state
-        return unless (state = @_start_transaction_state) && state[:transaction]&.state&.settled?
+        return unless (state = @_start_transaction_state) && state[:outcome]&.settled?
 
-        if state[:transaction].state.rolledback?
+        if state[:outcome].rolledback?
           rolledback!(force_restore_state: true, should_run_callbacks: false)
         else
           committed!(should_run_callbacks: false)
         end
         @_start_transaction_state = nil
       end
+  end
+end
+
+# RuBEAM: a record that the transaction stored in a class is everyone's by now
+# (RuBEAM.Kept). How the transaction ended is still written in it, for all, by the
+# thread that ran it.
+module ActiveRecord
+  class Base
+    def before_committed!
+      kept = __native__(:Kept, :hold, self, true)
+      super
+    ensure
+      __native__(:Kept, :settle, self) if kept
+    end
+
+    def committed!(should_run_callbacks: true)
+      kept = __native__(:Kept, :hold, self, true)
+      super
+    ensure
+      __native__(:Kept, :settle, self) if kept
+    end
+
+    def rolledback!(force_restore_state: false, should_run_callbacks: true)
+      kept = __native__(:Kept, :hold, self, true)
+      super
+    ensure
+      __native__(:Kept, :settle, self) if kept
+    end
   end
 end
 

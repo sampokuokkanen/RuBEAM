@@ -30,6 +30,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   returned (`header.get(:x).parameters["a"] = 1`) is lost. With `header[:x]` it raises, unless the class has a `[]=`,
   which then gets the change. Put the first part in a variable (`field = header.get(:x); field.parameters["a"] = 1`):
   the change is in `field`.
+- A block given what a method or a constant gives (`def self.configure = yield(config)`, with `App.configure { |c| c.name = "x" }`)
+  sets it in a copy, and it's lost. Yield the instance variable that keeps it: `@config ||= Config.new; yield(@config)`,
+  in a class method.
+- A method that changes a keyword argument or what's in a splat (`def add(to:) = to << 1`) changes a copy.
 - An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy: what's changed
   in it that way is lost. One whose `initialize` makes a `Mutex` or a `Monitor` is shared instead
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. An
@@ -152,8 +156,11 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
 - A record, a job or a mailer made in one thread can't be used in another: its state stays in the process that made it,
-  and reading, changing or dumping it raises `NotImplementedError`. Give the thread its id or its attributes. One kept on
-  a class (`@default ||= Setting.first`) is the first thread's or request's only: keep its attributes there instead.
+  and reading, changing or dumping it raises `NotImplementedError`. Give the thread its id or its attributes. A
+  record that a class or a constant keeps can be read in every thread, and changed only by the main program: in a thread
+  or a request that raises too ([Rails](rails.md#records-that-a-class-keeps)). An association it hadn't loaded is each
+  thread's own: a record that one builds there isn't in the others'.
+- A thread that still has a record 10-30 minutes after the class that kept it replaced it can't read it any more: it raises.
 - A connection held across `disconnect!` doesn't reconnect: a query on it raises. Lease one again.
 - After a `transaction do … end` around a save rolls back, `changed` on the record is still empty (Rails: what the save
   had written), and a new record keeps the `id` it was given. `new_record?` and `persisted?` are right, and the next
@@ -224,7 +231,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 ## Ruby that doesn't work yet
 
-Most of it gives an error when compiling or running:
+Most of it gives an error when compiling or running (not the flip-flop, `if (x == 2)..(x == 3)`: it's a Range here, so
+always true):
 
 - `case/in` and `value => pattern`.
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant

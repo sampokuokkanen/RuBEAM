@@ -21,7 +21,7 @@ defmodule RuBEAM.Native do
 
   @modules %{"XML" => RuBEAM.Native.XML, "StrScan" => RuBEAM.Native.StrScan, "Time" => RuBEAM.Native.Time,
               "Web" => RuBEAM.Native.Web, "Server" => RuBEAM.Native.Server,
-              "JSON" => RuBEAM.Native.JSON, "Redis" => RuBEAM.Native.Redis, "Digest" => RuBEAM.Native.Digest, "Zlib" => RuBEAM.Native.Zlib,
+              "JSON" => RuBEAM.Native.JSON, "Kept" => RuBEAM.Kept, "Redis" => RuBEAM.Native.Redis, "Digest" => RuBEAM.Native.Digest, "Zlib" => RuBEAM.Native.Zlib,
               "Cell" => RuBEAM.Native.Cell, "SQLite" => RuBEAM.Native.SQLite,
               "Marshal" => RuBEAM.Native.Marshal, "Pool" => RuBEAM.Native.Pool,
               "Thread" => RuBEAM.Native.Thread, "Startup" => RuBEAM.Native.Startup, "Gemfile" => RuBEAM.Gemfile, "Vips" => RuBEAM.Native.Vips, "ThreadPool" => RuBEAM.Native.ThreadPool, "ThreadQueue" => RuBEAM.Native.ThreadQueue, "Deadline" => RuBEAM.Native.Deadline, "BCrypt" => RuBEAM.Native.BCrypt, "Files" => RuBEAM.Native.Files, "Routes" => RuBEAM.Native.Routes,
