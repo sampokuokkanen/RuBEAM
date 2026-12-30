@@ -45,7 +45,7 @@ bad = RedisClient.config(host: "localhost", port: port, ssl: true, timeout: 0.5,
 try("redis, unknown ca") { bad.call("PING") }
 # (its certificate is for localhost only)
 bad = RedisClient.config(url: "rediss://127.0.0.1:#{redis(Certs.context(:rsa))}", ssl_params: { ca_file: CA.path }, timeout: 0.5, reconnect_attempts: 0).new_client
-try("redis, other address") { begin; bad.call("PING"); rescue RedisClient::CannotConnectError => e; e.message[/certificate verify failed|refused/]; end }
+try("redis, other address") { begin; bad.call("PING"); rescue RedisClient::CannotConnectError => e; e.message[/certificate verify failed \(.*?\)/]; end }
 # smtp, with STARTTLS
 ms = TCPServer.new("127.0.0.1", 0)
 SEEN = Queue.new

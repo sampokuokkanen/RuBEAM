@@ -3,6 +3,6 @@ redis, from another thread: [100000, 100001, 100002]
 redis pipeline: ["A", "B"]
 redis timeout: RedisClient::ReadTimeoutError
 redis, unknown ca: RedisClient::CannotConnectError certificate verify failed (unable to get local issuer certificate)
-redis, other address: "certificate verify failed"
+redis, other address: "certificate verify failed (hostname mismatch)"
 smtp: [OpenSSL::SSL::SSLSocket, "Subject: x\r\n\r\nbody\r\n"]
 smtp, unknown ca: OpenSSL::SSL::SSLError certificate verify failed (unable to get local issuer certificate)
