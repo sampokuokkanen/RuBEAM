@@ -69,6 +69,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   `NotImplementedError`; new names are fine. Write `def self.name` in the class's source.
 - An `attr_writer` can't be redefined at run time: after `Point.define_method(:x=) { … }`, `point.x = 1` still does what
   the `attr_writer` did.
+- `X.class_eval { def … }` is compiled as `class X; def …; end`, so a constant in the method is looked up in X first. In
+  Ruby it's looked up where the block is written.
 - `define_method` with a block isn't compiled in `X = Struct.new(…) do … end` (a `def` is), and raises NoMethodError in
   `X.class_eval { … }` at the top level of a file.
 - A constant assigned in `X = Class.new do … end` is X's. In Ruby it's the enclosing class's, or a top-level one.
@@ -245,16 +247,18 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 Most of it gives an error when compiling or running (not the flip-flop, `if (x == 2)..(x == 3)`: it's a Range here, so
 always true):
 
-- `case/in` and `value => pattern`.
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant
-  (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
+  (`K = Class.new(Base) do … end`) or the block is a class's own (`X.class_eval { def … }`, `X.instance_eval { def … }`
+  in a class or module body or at the top level of a file, where X is a constant and the block has no parameters). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
   `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`. Those are one class however often they
   run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar, its own or a
   module's, or `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too. In
   `@x ||= Class.new(Base).name` in a class method, `Base`'s `inherited` hook runs as the program starts.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
   `object.define_singleton_method`) and `refine`.
-- `eval`, `binding`, and globals of your own.
+- `eval`, `binding`, and globals of your own. `$VERBOSE` can be set (`warn` prints nothing while it's nil), for the
+  thread that sets it.
+- PP printers of your own (`class X < PP`) raise. `pp` and `pretty_inspect` print a value in one line.
 - Enumerators are arrays: there's no `next` and no `Enumerator.new`, and a method that yields for ever doesn't return
   from `to_enum`. `xs.sort_by.with_index { … }` and `xs.each_slice(2).with_index { … }` work. An enumerator kept in a
   variable first (`e = xs.each_slice(2)`), or given a block with a `break`, has the block's results as its value where

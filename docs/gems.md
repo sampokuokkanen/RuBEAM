@@ -7,6 +7,8 @@ Gems that run as they are, and the ones with C extensions that are replaced.
 - [Nokogiri](#nokogiri)
 - [Images: ruby-vips](#images-ruby-vips)
 - [bcrypt](#bcrypt)
+- [Gems that only load](#gems-that-only-load)
+- [Faraday](#faraday)
 - [Two real gems: `text` and `diff-lcs`](#two-real-gems-text-and-diff-lcs)
 
 ## Rack and the HTTP server
@@ -124,6 +126,24 @@ gem. Allowing one untrusted format alone raises, and so do the library's other o
 The gem's Ruby runs as it is, on [bcrypt_elixir](https://github.com/riverrun/bcrypt_elixir)'s NIF in place of its C
 extension (`shims/bcrypt_ext.rb`). A password hashed under CRuby is checked here, and the other way round
 (`test/fixtures/bcrypt_engine.rb`). Hashing runs on a dirty scheduler, so other requests don't wait for it.
+
+## Gems that only load
+
+These can be required, so that an app that has them compiles, and raise when they're used:
+
+- `async` (`Async { … }`, `Async::Queue`, `Semaphore`, `Barrier`): it needs CRuby's fiber scheduler. A thread is cheap
+  here: use `Thread.new`.
+- `redcarpet`: `render` raises, as there's no Markdown in RuBEAM yet.
+
+`bootsnap` does nothing: RuBEAM has a cache of its own. `did_you_mean` has its spell checkers, but adds nothing to errors'
+messages.
+
+## Faraday
+
+`Env` and `Response` are holders, as the middleware all change the same ones. A connection is a value: one kept on a
+class (`@client ||= Faraday.new(…)`) serves every request, each with a copy, so `builder.locked?` stays false after a
+request in the copy that's kept. Tested with `faraday-retry` and `net_http`, on 2.16. Its `:test` adapter doesn't work
+yet: its stubs are shared objects.
 
 ## Two real gems: `text` and `diff-lcs`
 
