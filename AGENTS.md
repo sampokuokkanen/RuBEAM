@@ -37,8 +37,8 @@ diff, nothing should be added to them (a line may change its kind). `OUT=<dir>` 
 
 What to run, and when (all the Rails scripts take 19 minutes compiled cold on an M1 Pro, under half of that
 after a change to RuBEAM that leaves most generated code as it was, and 46 s from the cache; CI runs them in 8
-parallel jobs, two scripts at a time, split by the times in `test/rails/seconds.txt`: on `main` compiled cold, 18-35 minutes
-a job; on a pull request with the classes that are as they were taken from main's last run. A newer push stops the older run):
+parallel jobs, two scripts at a time, split by the times in `test/rails/seconds.txt`; a pull request takes the classes that
+are as they were from main's last run. A newer push stops the older run):
 
 - **Before a commit on a branch:** `mix test`, and the Rails scripts closest to the change
   (`zsh test/rails/run.sh ar_basics ar_dirty`).
@@ -53,8 +53,9 @@ Give long runs `</dev/null` so nothing waits on stdin. Set
 `ERL_CRASH_DUMP=/tmp/erl_crash.dump` so crash dumps don't land in the repository.
 
 `run.sh` compiles with `RUBEAM_QUICK_COMPILE=1`, without the passes of the Erlang compiler that only make code
-faster: half the CPU time. CI compiles as programs ship; `RUBEAM_QUICK_COMPILE=0` does here. Never time a
-quick-compiled program. Quick compiles share the classes of Rails and the gems between scripts
+faster: half the CPU time. CI does the same, and compiles 12 of the scripts as programs ship too (the `shipped` jobs):
+for a change to what only those have, the optimisations or slim classes, run more of them here with
+`RUBEAM_QUICK_COMPILE=0`. Never time a quick-compiled program. Quick compiles share the classes of Rails and the gems between scripts
 (`docs/compiler.md`). The scripts have a cache of their own, `~/.cache/rubeam-rails` (1.5 GB a build).
 
 Compiled programs are cached in `~/.cache/rubeam` (`RUBEAM_CACHE_DIR`), keyed by the entry file, the load path

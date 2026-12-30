@@ -287,7 +287,7 @@ defmodule RuBEAM.Compiler do
     # (an error handler isn't loaded by being called)
     Code.ensure_loaded!(RuBEAM.Compiler.NoMacros)
     answers = :ets.new(:rubeam_answers, [:public, read_concurrency: true, write_concurrency: true])
-    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
+    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, used: if(last && !quick?(), do: RuBEAM.Cold.used(ctx.main, own_classes(stmts))), top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
@@ -360,6 +360,24 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # The names of a class's methods that the program's own files define, also in a class of
+  # Rails: a helper, a method added to String
+  defp own_methods({:defmodule, _, [mod | _]}, ctx) do
+    with {_, c} <- Enum.find(ctx.classes, fn {_, c} -> c.mod == mod end) do
+      # (a shim's line has no file, nor has the main file's: what shims define in the class is taken for theirs)
+      shim? = MapSet.member?(Process.get(:rubeam_shim_classes, MapSet.new()), c.name)
+      shims = Process.get(:rubeam_shim_methods, MapSet.new())
+      lines = Enum.concat([for({n, d} <- c.methods, do: {n, d["line"]}), for({n, d} <- c.smethods, do: {"." <> n, d["line"]}), Map.get(c, :attr_lines, %{})])
+
+      for {n, l} <- lines, is_integer(l), not RuBEAM.Loader.library_line?(l),
+          not (shim? and MapSet.member?(shims, {c.name, n}) and match?({nil, _}, RuBEAM.Loader.decode_line(l))),
+          into: MapSet.new(),
+          do: n
+    else
+      _ -> MapSet.new()
+    end
+  end
+
   # The classes only the program's own files define: neither a gem's or Ruby's nor a shim's
   defp own_classes(stmts) do
     shims = Process.get(:rubeam_shim_classes, MapSet.new())
@@ -403,10 +421,15 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  defp compile_unit(m, file, %{last: last}) do
-    unit = RuBEAM.Cache.unit(m, file, @compiler_options)
+  defp compile_unit(m, file, %{last: last, used: used} = p) do
+    slim = RuBEAM.Cold.slim(m, used, own_methods(m, p.ctx))
+    unit = RuBEAM.Cache.unit(if(slim, do: [m, slim], else: m), file, @compiler_options)
+
     # (generating the code cut strings up again)
-    {unit, RuBEAM.Cache.unit_beams(last, unit) || compile_one(RuBEAM.Parser.own_strings(m), file)}
+    {unit,
+     RuBEAM.Cache.unit_beams(last, unit) ||
+       compile_one(RuBEAM.Parser.own_strings(m), file) ++
+         if(slim, do: for({mod, beam} <- compile_one(RuBEAM.Parser.own_strings(slim), file), do: {{:slim, mod}, beam}), else: [])}
   end
 
   @doc false
@@ -848,7 +871,7 @@ defmodule RuBEAM.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
@@ -874,7 +897,7 @@ defmodule RuBEAM.Compiler do
     all = if kind == :accessor, do: names ++ Enum.map(names, &(&1 <> "=")), else: names
     vis = if n["__private"], do: Map.merge(info.vis, Map.new(all, &{&1, n["__private"]})), else: Map.drop(info.vis, all)
     # (in place of a method of that name: an included module's, or one written before)
-    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
+    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), attr_lines: Map.merge(info.attr_lines, Map.new(all, &{&1, n["line"]})), vis: vis}
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)

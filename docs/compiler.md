@@ -184,7 +184,7 @@ compiled class depends on: RuBEAM's structs, the compiler's options, Elixir and 
 (`class_eval` of text) are reused the same way.
 
 **`RUBEAM_QUICK_COMPILE=1`** leaves out the passes of the Erlang compiler that only make code faster, for tests, which
-ask what a program does. It's an entry of its own in the cache. `test/rails/run.sh` sets it, but not in CI.
+ask what a program does. It's an entry of its own in the cache. `test/rails/run.sh` sets it, but for CI's `shipped` jobs.
 `test/rails/ar_basics.rb` (1,424 modules) from scratch, load average 3-6 on an M1 Pro: 54.5-54.6 s as programs ship,
 35.4-36.0 s so.
 
@@ -238,6 +238,28 @@ app's server from the cache, three alternating rounds, load average 7-8 (32 clie
   breaks it.
 - File names on a Mac don't tell case apart (`JSON`, `Json`): the second one's module gets a file of another name, and
   is loaded at the start.
+
+**Slim classes.** Four fifths of a Rails app's compiled methods never run, and a loaded one takes memory for its code, its
+literals and its place in the VM's tables. So each class is compiled twice (`RuBEAM.Cold`): whole, and slim, with only the
+methods that programs are known to use. The slim one is loaded. The first call to a method it leaves out loads the whole
+class in its place, for good, so a wrong guess costs one load and no call is slower after it. The miss is also written to
+the cache, so that the next start loads that class whole, and the next compile keeps the method.
+
+- The list (`lib/rubeam/cold/used.txt`) has the methods of Rails, the gems and the shims that ran in the Rails scripts and the
+  bench app. `zsh bench/used.sh` records it again; run it after moving to another Rails commit. Nothing breaks when it's old:
+  a class that isn't in it stays whole, and a new method of one that is loads the class when it's called.
+- A class of the program's own is never slim, nor is a method that the program adds to one of Rails. A model leaves out
+  what it inherits when the class it's inherited from does.
+- `$handle_undefined_function` is what the VM calls for a function that a module hasn't got, so a call to a method that is
+  there costs nothing extra. Ask `Runtime.exported?` whether a class has a method: it knows those left out.
+- `RUBEAM_USED=<file>` takes another list (an empty file: no slim classes). Quick compiles and programs that aren't cached
+  have none.
+
+It saves 20-30 MB, idle and under load ([measured](performance.md#slim-classes)). Compiling twice takes time: from an empty
+cache the bench app's server was up after 87 s instead of 70, and 93 instead of 75 in a second pair. A class that hasn't
+changed since the last compile costs nothing, as before.
+
+With a list made without it, the bench app met four methods that weren't there, in four small classes.
 
 **What a boot compiles** is kept in the entry as well: methods from source text (`class_eval`), and the module a route
 set compiles to. It's added when the program ends, or when its server starts listening, and what the server's first

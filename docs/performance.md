@@ -576,6 +576,17 @@ An empty program takes 0.20-0.21 s, 0.12 of it a bare `erl` that halts, and 96-9
   Bandit when it's used.
 - **Crypto's NIF** (9 ms to load): the cache's key and the sources' check use the VM's own `md5`.
 
+<a id="slim-classes"></a>**Slim classes.** Most methods of Rails that an app loads never run, so they're left out until one is
+called ([how](compiler.md)). The bench app from the cache, five alternated rounds, load average 5-15, M1 Max (each build's
+first server after a compile left out: it holds more memory):
+
+| | whole | slim |
+|---|---:|---:|
+| memory when ready, MB | 214-225 | 193-201 |
+| memory with 32 clients on `/posts`, median, MB | 259-268 | 231-238 |
+| `/posts`, requests/s | 25,340-26,600 | 25,968-26,819 |
+| `/compute` with 256 clients, requests/s | 6,301-6,486 | 6,189-7,716 |
+
 ## The VM's tables
 
 The BEAM has fixed limits: a million atoms (never freed: past the limit the VM stops), a million processes, a million
