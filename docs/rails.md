@@ -316,7 +316,7 @@ Action Mailer sends with, run as they are (`test/fixtures/tls.rb`, `test/rails/t
 socket does its handshake; the others ask it when that's over, each with its own time limit. A program that names none of
 these classes has none of it compiled in, and `ssl` starts with the first connection (30 ms).
 
-- TLS 1.2 and 1.3. A handshake takes about 6 ms, both ends of it on an M1 Pro (load 28).
+- TLS 1.2 and 1.3. A handshake takes about 4 ms, both ends of it on an M1 Pro (load 3), and 5.5 with the system's certificates.
 - Certificates are checked against the system's (on a Mac the keychain's, not OpenSSL's file), or those of
   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `ca_file`, `ca_path` or a `cert_store`. The name is checked after each handshake with
   `verify_hostname`, which `set_params` turns on: `ssl` itself doesn't for an IP address, nor for a trusted certificate
