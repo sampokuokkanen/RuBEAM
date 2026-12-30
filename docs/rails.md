@@ -320,11 +320,12 @@ these classes has none of it compiled in, and `ssl` starts with the first connec
 - Certificates are checked against the system's (on a Mac the keychain's, not OpenSSL's file), or those of
   `SSL_CERT_FILE`, `SSL_CERT_DIR`, `ca_file`, `ca_path` or a `cert_store`. The name is checked after each handshake with
   `verify_hostname`, which `set_params` turns on: `ssl` itself doesn't for an IP address, nor for a trusted certificate
-  that signed itself. Nor does it ask whether a trusted certificate may sign others, or how long a key is: those checks
-  are OpenSSL's, made here (`test/fixtures/tls_checks.rb`).
+  that signed itself. Nor does it ask of a trusted certificate whether it may sign others, for which names and how far
+  down, or of any how long its key is and with what digest it was signed. So a path that `ssl` accepts is checked once
+  more, from the trusted certificate down, by OpenSSL's rules (`path/3`, `test/fixtures/tls_checks.rb`).
 - Nothing goes through an `SSLSocket` before its handshake is done, or after one that failed: reading and writing raise.
 - What OTP does otherwise raises, saying what to do: `verify_callback=`, `servername_cb=`, `ciphers=` with a group's name
-  (`HIGH`), revocation lists, `Store#time=`, `verify_result` without `VERIFY_PEER`, a context changed after a socket or a
+  (`HIGH`), revocation lists, `Store#time=`, `verify_result` without `VERIFY_PEER`, `close_write`, a context changed after a socket or a
   server got it. A `session_new_cb` is never called.
 
 ## Views: ERB compiled with the program

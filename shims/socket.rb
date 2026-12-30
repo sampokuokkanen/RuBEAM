@@ -37,6 +37,8 @@ class BasicSocket < IO
   # (kept with the handle: it's for every copy, as the one in an SSLSocket)
   def timeout = __native__(:Tcp, :timeout, @tcp)
   def timeout=(seconds)
+    raise TypeError, "can't convert #{seconds.class} into time interval" unless seconds.nil? || seconds.is_a?(Numeric)
+    raise ArgumentError, "time interval must not be negative" if seconds && seconds < 0
     __native__(:Tcp, :set_timeout, @tcp, seconds)
   end
 
@@ -230,7 +232,10 @@ class TCPServer < TCPSocket
   end
 
   def listen(_backlog) = 0
-  def accept = TCPSocket.__open(Socket.__checked(__native__(:Tcp, :accept, @tcp, nil), "accept(2)", "the server"))
+  def accept
+    handle = __native__(:Tcp, :accept, @tcp, __timeout) || raise(IO::TimeoutError, "Blocking operation timed out!")
+    TCPSocket.__open(Socket.__checked(handle, "accept(2)", "the server"))
+  end
 
   def accept_nonblock(exception: true)
     handle = __native__(:Tcp, :accept, @tcp, 0)

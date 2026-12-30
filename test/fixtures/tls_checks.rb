@@ -39,11 +39,15 @@ rescue OpenSSL::SSL::SSLError => e
   puts "#{label}: #{e.message.include?("certificate verify failed") ? "refused" : e.message}"
 end
 
-%i[no_ca no_sign_ca client_ca old_ca].each do |ca|
+%i[no_ca no_sign_ca client_ca old_ca limited_ca any_ca odd_ca short_ca].each do |ca|
   port = serve(Certs.context(:"under_#{ca}"))
   try("under #{ca}") { open(port, cert_store: Certs.trusting(ca)).gets }
 end
 try("trusted itself, for clients") { open(serve(Certs.context(:self_client)), cert_store: Certs.trusting(:self_client)).gets }
+{ below: :last_ca, below_clients: :ca }.each do |n, ca|
+  try("under #{n}, under #{ca}") { open(serve(Certs.context(:"under_#{n}", chain: n)), cert_store: Certs.trusting(ca)).gets }
+end
+try("signed with SHA-1") { open(serve(Certs.context(:sha1)), cert_store: Certs.trusting(:rsa_ca)).gets }
 port = serve(Certs.context(:server))
 both = Certs.context(:server)
 both.verify_mode = OpenSSL::SSL::VERIFY_PEER | OpenSSL::SSL::VERIFY_FAIL_IF_NO_PEER_CERT
@@ -114,6 +118,18 @@ begin
   OpenSSL::SSL::SSLSocket.new(io).connect
 rescue IO::TimeoutError => e
   p e.class
+end
+begin
+  tcp = TCPServer.new("127.0.0.1", 0)
+  tcp.timeout = 0.05
+  tcp.accept
+rescue IO::TimeoutError => e
+  p e.class
+end
+[-1, "x"].each do |t|
+  tcp.timeout = t
+rescue ArgumentError, TypeError => e
+  p e.class, e.message
 end
 silent = serve(Certs.context(:server)) { |c| c.gets; sleep 2 }
 begin

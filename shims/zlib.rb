@@ -103,7 +103,7 @@ module Zlib
       self
     end
 
-    def flush(how = SYNC_FLUSH) = how == NO_FLUSH ? "".b : deflate("", how)
+    def flush(how = SYNC_FLUSH, &) = how == NO_FLUSH ? "".b : deflate("", how, &)
     def finish(&) = deflate("", FINISH, &)
 
     def reset

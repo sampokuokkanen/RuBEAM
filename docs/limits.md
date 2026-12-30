@@ -131,7 +131,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - OpenSSL's keys (`PKey::EC`, `PKey::RSA`) can be read, for a TLS connection. Signing, encrypting and making one raise,
   and so does making a certificate.
 - `Zlib::Inflate` and `Zlib::Deflate` objects have no dictionaries, and no `finished?`. What follows a stream's end counts
-  in `total_in`, and `inflate(buffer:)` raises.
+  in `total_in` and is left out, and `inflate(buffer:)` raises.
 - Of what Ruby 4.1 added, these are missing: `String#bit_*` and `bitwise_*`, `source_range`, `syntax_tree`,
   `Proc#refined`, `autoload_relative`, `Dir.scan`, `recursive:` for `File.delete`, and in `pack` and `unpack` `R`, `r`,
   `^` and a negative `offset:`. `Monitor` is there, by that name only.
@@ -154,6 +154,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   An `X509::Store` is a value: give it its certificates before you assign it to a context or to `net/http`. One that's
   added later isn't trusted, so the connection is refused. `sync_close` is always on: closing an `SSLSocket` closes the
   socket under it. A certificate for `*.test`, with one label after the star, is good for no name.
+  Some more that OpenSSL takes are refused: an address written as a DNS name, a signature with SHA-224, an Ed25519 key
+  in TLS 1.2, and a self-signed certificate that comes with others. With `SSL_CERT_FILE` set, only what's in it and in
+  `SSL_CERT_DIR` is trusted. One side of a connection can't be closed alone (`close_write`).
 
 ## Active Record and SQLite
 

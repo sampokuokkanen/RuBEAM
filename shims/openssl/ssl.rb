@@ -144,7 +144,7 @@ module OpenSSL
       end
 
       def initialize(version = nil)
-        @id = __native__(:Tls, :id)
+        @mark = __native__(:Tls, :mark)
         @options = OP_ALL
         @verify_mode = VERIFY_NONE
         self.ssl_version = version if version
@@ -162,17 +162,17 @@ module OpenSSL
 
       def initialize_copy(_other)
         super
-        @id = __native__(:Tls, :id)
+        @mark = __native__(:Tls, :mark)
       end
 
       # A socket or a server has a copy of it: a change after that would be lost, and with it maybe a check
       # (OpenSSL freezes it when a socket takes it)
       def __open!
-        return unless __native__(:Tls, :taken, @id)
+        return unless __native__(:Tls, :taken, @mark)
         raise FrozenError, "can't modify frozen OpenSSL::SSL::SSLContext: an SSLSocket or SSLServer has it already. Set everything before you give it to one"
       end
 
-      def __take = __native__(:Tls, :take, @id)
+      def __take = __native__(:Tls, :take, @mark)
 
       def add_certificate(cert, key, extra = nil)
         __open!
@@ -195,6 +195,7 @@ module OpenSSL
       end
 
       def ssl_version=(name)
+        __open!
         name = name.to_s.to_sym
         raise ArgumentError, "unknown SSL method `#{name}'" unless METHODS.include?(name)
         @min_version = @max_version = TLS1_2_VERSION if name.start_with?("TLSv1_2")
@@ -212,9 +213,10 @@ module OpenSSL
         define_method(:"#{name}=") { |value| value.nil? ? nil : raise(NotImplementedError, "OpenSSL::SSL::SSLContext##{name}= isn't supported under RuBEAM: #{instead}") }
       end
 
-      def setup = __native__(:Tls, :taken, @id) ? nil : (__take; true)
+      def setup = __native__(:Tls, :taken, @mark) ? nil : (__take; true)
       def freeze = (__take; self)
-      def frozen? = __native__(:Tls, :taken, @id)
+      def inspect = "#<OpenSSL::SSL::SSLContext>"
+      def frozen? = __native__(:Tls, :taken, @mark)
 
       def __version(version)
         return version if version.nil? || version.is_a?(Integer)
@@ -344,6 +346,11 @@ module OpenSSL
       def sysread(max, buffer = nil) = readpartial(max, buffer)
       def sysclose = close
       def stop = close
+
+      # (ssl can't do it: the other side would see an error, or this one no answer)
+      def close_write = raise(NotImplementedError, "RuBEAM can't close one side of a TLS connection: tell the other side where your data ends, or close it")
+      alias close_read close_write
+      def shutdown(_how = nil) = close_write
     end
 
     class SSLServer

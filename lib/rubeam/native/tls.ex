@@ -12,17 +12,21 @@ defmodule RuBEAM.Native.Tls do
   alias RuBEAM.Native.{Deadline, Tcp}
   alias RuBEAM.RubyError
 
+  @basic {2, 5, 29, 19}
+  @usage {2, 5, 29, 15}
+  @purpose {2, 5, 29, 37}
+  # the critical extensions that OpenSSL knows and public_key asks about: what's in them is checked here, or (where to
+  # find revocation lists, a certificate's policies) OpenSSL doesn't check it either unless it's told to
+  @known [@purpose, {2, 5, 29, 17}, {2, 5, 29, 31}, {2, 5, 29, 32}]
+
   @doc "An SSLSocket's handle, on its socket's"
   def handle({:tcp, owner, table}), do: {:tls, owner, table, id()}
   def id, do: :erlang.unique_integer([:positive])
 
-  # The contexts this process gave to a socket, the last 200: where one is set up, it's changed
-  def take(id) do
-    unless taken(id), do: Process.put({__MODULE__, :taken}, [id | Enum.take(Process.get({__MODULE__, :taken}, []), 199)])
-    nil
-  end
-
-  def taken(id), do: id in Process.get({__MODULE__, :taken}, [])
+  # Whether a socket or a server has a context: a mark that all its copies share, those of other threads too
+  def mark, do: :atomics.new(1, [])
+  def take(mark), do: (:atomics.put(mark, 1, 1); nil)
+  def taken(mark), do: :atomics.get(mark, 1) == 1
 
   # Starts a handshake. ca: DERs, and true for the system's; own: [certificate, [its chain], form, key] or nil
   def start({:tls, owner, table, id} = h, {:sym, side}, host, check_name, verify, depth, ca, own, versions, ciphers, alpn) do
@@ -42,7 +46,7 @@ defmodule RuBEAM.Native.Tls do
       [log_level: :none, versions: Enum.map(versions, &String.to_existing_atom/1), verify: if(peer?, do: :verify_peer, else: :verify_none)] ++
         if(ciphers == nil, do: [], else: [ciphers: ciphers(ciphers, versions)]) ++
         if(own == nil, do: [], else: [certs_keys: [own(own)]]) ++
-        if(peer?, do: [cacerts: Enum.flat_map(ca, &elem(trusted(&1, for_), 0)), verify_fun: {&verify/4, {check_name, ca, for_}}] ++ if(depth, do: [depth: depth], else: []), else: [])
+        if(peer?, do: [cacerts: Enum.flat_map(ca, &trusted(&1, for_).fit), verify_fun: {&verify/4, {check_name, ca, for_, []}}] ++ if(depth, do: [depth: depth], else: []), else: [])
 
     shake =
       if side == "connect" do
@@ -86,49 +90,97 @@ defmodule RuBEAM.Native.Tls do
   defp spoken!(side), do: error!("SSL_#{side}: another SSLSocket speaks TLS on this socket already")
 
   # What ssl leaves to this: a certificate that has no name to look at, when names aren't checked;
-  # one that signed itself and is among those trusted (its dates and name come next); and keys as
-  # short as OpenSSL doesn't take. (`for_`: whose certificate it is)
-  defp verify(_, _, {:bad_cert, :hostname_check_failed}, {false, _, _} = state), do: {:valid, state}
+  # one that signed itself and is among those trusted (its dates and name come next); and what OpenSSL
+  # asks of the whole path, once ssl is content with it. (`for_`: whose certificate it is)
+  defp verify(_, _, {:bad_cert, :hostname_check_failed}, {false, _, _, _} = state), do: {:valid, state}
 
-  defp verify(cert, der, {:bad_cert, :selfsigned_peer} = bad, {_, ca, for_} = state) do
-    cond do
-      not Enum.any?(ca, &(der in elem(trusted(&1, for_), 1))) -> {:fail, bad}
-      short?(cert) -> {:fail, {:bad_cert, :key_too_short}}
-      not speaks_for?(cert, for_) -> {:fail, {:bad_cert, :unsuitable_purpose}}
-      true -> {:valid, state}
-    end
+  defp verify(cert, der, {:bad_cert, :selfsigned_peer} = bad, {_, ca, for_, _} = state) do
+    if Enum.any?(ca, &is_map_key(trusted(&1, for_).ders, der)), do: answer(path({:cert, der, cert}, [], for_), state), else: {:fail, bad}
   end
 
   defp verify(_, _, {:bad_cert, _} = bad, _), do: {:fail, bad}
   defp verify(_, _, {:extension, _}, state), do: {:unknown, state}
-  defp verify(cert, _, _, state), do: if(short?(cert), do: {:fail, {:bad_cert, :key_too_short}}, else: {:valid, state})
+  defp verify(cert, der, :valid, {name, ca, for_, path}), do: {:valid, {name, ca, for_, [{:cert, der, cert} | path]}}
 
-  # OpenSSL's security level 2
+  defp verify(cert, der, :valid_peer, {_, ca, for_, path} = state) do
+    # (here, not in the state: that's copied to the process that shakes hands)
+    trusted = Enum.map(ca, &trusted(&1, for_))
+    [top | rest] = all = Enum.reverse([{:cert, der, cert} | path])
+
+    # (ssl doesn't say which of those it trusts signed the first: of two with one name, either may have)
+    roots =
+      if rest != [] and Enum.any?(trusted, &is_map_key(&1.ders, elem(top, 1))),
+        do: [{top, rest}],
+        else: for(t <- trusted, root <- Map.get(t.names, issuer(top), []), do: {root, all})
+
+    answer(Enum.reduce_while(roots, {:bad_cert, :unknown_ca}, fn {root, path}, _ -> with({:bad_cert, _} = bad <- path(root, path, for_), do: {:cont, bad}, else: (_ -> {:halt, :ok})) end), state)
+  end
+
+  defp answer(:ok, state), do: {:valid, state}
+  defp answer(bad, _), do: {:fail, bad}
+
+  # A path by OpenSSL's rules (its security level 2), from what's trusted to the certificate itself.
+  # ssl asks nothing of the trusted one: its limits on names and length, its unknown critical extensions.
+  # So it's checked here as if it were the first below itself.
+  defp path({:cert, trusted, _} = root, below, for_) do
+    all = [root | below]
+    {authorities, [{:cert, _, own}]} = Enum.split(all, -1)
+
+    check = fn
+      _, ^trusted, {:bad_cert, r}, _ when r in [:invalid_issuer, :invalid_signature, :missing_basic_constraint] -> {:valid, nil}
+      _, _, {:bad_cert, _} = bad, _ -> {:fail, bad}
+      _, _, {:extension, {:Extension, id, _, _}}, _ -> if(id in @known, do: {:valid, nil}, else: {:unknown, nil})
+      _, _, _, _ -> {:valid, nil}
+    end
+
+    cond do
+      Enum.any?(all, fn {_, _, c} -> short?(c) end) -> {:bad_cert, :key_too_short}
+      Enum.any?(below, fn {_, _, c} -> weak?(c) end) -> {:bad_cert, :weak_signature}
+      not Enum.all?(authorities, fn {_, _, c} -> purpose?(c, for_) end) or not speaks_for?(own, for_) -> {:bad_cert, :unsuitable_purpose}
+      true -> with({:error, bad} <- :public_key.pkix_path_validation(root, all, verify_fun: {check, nil}), do: bad, else: (_ -> :ok))
+    end
+  end
+
+  defp issuer({:cert, _, {:OTPCertificate, t, _, _}}), do: :public_key.pkix_normalize_name(elem(t, 4))
+  defp subject({:cert, _, {:OTPCertificate, t, _, _}}), do: :public_key.pkix_normalize_name(elem(t, 6))
+
+  # RSA under 2048 bits (OpenSSL takes 2047 too), curves under 224
   defp short?({:OTPCertificate, t, _, _}) do
     case elem(t, 7) do
-      {:OTPSubjectPublicKeyInfo, _, {:RSAPublicKey, n, _}} -> n < Bitwise.bsl(1, 2047)
-      {:OTPSubjectPublicKeyInfo, _, {:ECPoint, point}} -> byte_size(point) < 32
+      {:OTPSubjectPublicKeyInfo, _, {:RSAPublicKey, n, _}} -> n < Bitwise.bsl(1, 2046)
+      {:OTPSubjectPublicKeyInfo, {_, {1, 2, 840, 10045, 2, 1}, _}, {:ECPoint, <<4, xy::binary>>}} -> byte_size(xy) < 56
+      {:OTPSubjectPublicKeyInfo, {_, {1, 2, 840, 10045, 2, 1}, _}, {:ECPoint, <<_, x::binary>>}} -> byte_size(x) < 28
       _ -> false
     end
   end
 
-  @basic {2, 5, 29, 19}
-  @usage {2, 5, 29, 15}
-  @purpose {2, 5, 29, 37}
-  @any {2, 5, 29, 37, 0}
+  @pss {1, 2, 840, 113549, 1, 1, 10}
+  @sha1 {1, 3, 14, 3, 2, 26}
+  defp weak?({:OTPCertificate, _, {:SignatureAlgorithm, @pss, {:"RSASSA-PSS-params", {:HashAlgorithm, hash, _}, _, _, _}}, _}), do: hash == @sha1
+  defp weak?({:OTPCertificate, _, {:SignatureAlgorithm, @pss, _}, _}), do: true
+
+  defp weak?({:OTPCertificate, _, {:SignatureAlgorithm, id, _}, _}) do
+    elem(:public_key.pkix_sign_types(id), 0) in [:md2, :md4, :md5, :sha, :sha1]
+  rescue
+    # (Ed25519 and Ed448 have no digest to choose)
+    _ -> id not in [{1, 3, 101, 112}, {1, 3, 101, 113}]
+  end
+
   defp extension({:OTPCertificate, t, _, _}, id) do
     extensions = elem(t, 10)
     if is_list(extensions), do: Enum.find_value(extensions, fn {:Extension, i, _, v} -> i == id && v end)
   end
 
+  # (OpenSSL doesn't count anyExtendedKeyUsage. The last two are "server gated cryptography")
   defp purpose?(cert, for_) do
     ids = extension(cert, @purpose)
-    ids == nil or @any in ids or if(for_ == :server, do: {1, 3, 6, 1, 5, 5, 7, 3, 1}, else: {1, 3, 6, 1, 5, 5, 7, 3, 2}) in ids
+    ids == nil or Enum.any?(if(for_ == :server, do: [{1, 3, 6, 1, 5, 5, 7, 3, 1}, {1, 3, 6, 1, 4, 1, 311, 10, 3, 3}, {2, 16, 840, 1, 113730, 4, 1}], else: [{1, 3, 6, 1, 5, 5, 7, 3, 2}]), &(&1 in ids))
   end
 
   defp speaks_for?(cert, for_) do
     usage = extension(cert, @usage)
-    purpose?(cert, for_) and (usage == nil or Enum.any?([:digitalSignature, :keyEncipherment, :keyAgreement], &(&1 in usage)))
+    fit = if for_ == :server, do: [:digitalSignature, :keyEncipherment, :keyAgreement], else: [:digitalSignature, :keyAgreement]
+    purpose?(cert, for_) and (usage == nil or Enum.any?(fit, &(&1 in usage)))
   end
 
   # Whether what's trusted may sign others: ssl asks that only of the certificates below it
@@ -201,14 +253,17 @@ defmodule RuBEAM.Native.Tls do
 
     cond do
       ours? and text =~ "hostname_check_failed" -> said(:hostname_mismatch)
+      ours? and text =~ "unknown_critical_extension" -> "certificate verify failed (unhandled critical extension)"
+      ours? and text =~ "invalid_ext_keyusage" -> "certificate verify failed (unsuitable certificate purpose)"
       ours? and text =~ "key_too_short" -> "certificate verify failed (certificate key too weak)"
+      ours? and text =~ "weak_signature" -> "certificate verify failed (signature digest algorithm too weak)"
       ours? and text =~ "unsuitable_purpose" -> "certificate verify failed (unsuitable certificate purpose)"
       ours? and text =~ "invalid_key_usage" -> "certificate verify failed (invalid CA certificate)"
       ours? and text =~ "selfsigned_peer" -> "certificate verify failed (self-signed certificate)"
       ours? and (kind == :unknown_ca or text =~ "unknown_ca") -> "certificate verify failed (unable to get local issuer certificate)"
       ours? and kind == :certificate_expired -> "certificate verify failed (certificate has expired)"
       ours? and (kind == :bad_certificate or text =~ "bad_cert") -> "certificate verify failed (#{detail(text)})"
-      ours? and kind == :unexpected_message -> "wrong version number (the other side doesn't speak TLS)"
+      ours? and kind == :unexpected_message -> "wrong version number (the other side doesn't speak TLS, or TLS 1.3 without its middlebox compatibility)"
       ours? -> "#{words(kind)} (#{detail(text)})"
       true -> "the other side sent the alert #{words(kind)}"
     end
@@ -245,18 +300,27 @@ defmodule RuBEAM.Native.Tls do
 
   # ---- certificates ----
 
-  # {those that may sign others, as ssl takes them; the DERs of all}. The system's are looked at once:
-  # each connection would do it for all of them (5 ms)
+  # What's trusted, for a server's certificate or a client's: `fit`, those that may sign others, as ssl takes
+  # them; `names`, the same by name; `ders`, all. The system's are looked at once: each connection would do it
+  # for all of them (5 ms)
   defp trusted(true, for_) do
     case {System.get_env("SSL_CERT_FILE"), System.get_env("SSL_CERT_DIR")} do
-      {nil, nil} -> cached({for_, :system}, nil, fn -> :public_key.cacerts_get() end)
-      {file, dir} -> cached({for_, file, dir}, {stamp(file), stamp(dir)}, fn -> Enum.flat_map(List.wrap(file) ++ hashed(dir), &certificates_of/1) |> Enum.map(&decoded/1) end)
+      {nil, nil} ->
+        cached({for_, :system}, nil, &:public_key.cacerts_get/0)
+
+      # (as for OpenSSL, a folder is looked at besides the default file, and there may be several)
+      {file, dir} ->
+        cached({for_, file, dir}, {stamp(file), Enum.map(folders(dir), &stamp/1)}, fn ->
+          (if(file, do: [], else: :public_key.cacerts_get()) ++ (Enum.flat_map(List.wrap(file) ++ hashed(dir), &certificates_of/1) |> Enum.map(&decoded/1))) |> Enum.uniq_by(&elem(&1, 1))
+        end)
     end
   end
 
-  defp trusted(der, for_) do
-    certs = [decoded(der)]
-    {for({:cert, _, c} = cert <- certs, authority?(c, for_), do: cert), [der]}
+  defp trusted(der, for_), do: sorted([decoded(der)], for_)
+
+  defp sorted(certs, for_) do
+    fit = for {:cert, _, c} = cert <- certs, authority?(c, for_), do: cert
+    %{fit: fit, names: Enum.group_by(fit, &subject/1), ders: Map.new(certs, &{elem(&1, 1), true})}
   end
 
   defp cached(key, stamp, read) do
@@ -265,8 +329,7 @@ defmodule RuBEAM.Native.Tls do
         found
 
       _ ->
-        certs = read.()
-        found = {for({:cert, _, c} = cert <- certs, authority?(c, elem(key, 0)), do: cert), for({:cert, der, _} <- certs, do: der)}
+        found = sorted(read.(), elem(key, 0))
         :persistent_term.put({__MODULE__, key}, {stamp, found})
         found
     end
@@ -279,7 +342,8 @@ defmodule RuBEAM.Native.Tls do
 
   @doc "The files of a folder of certificates that OpenSSL would look at: they have a hash for a name (c_rehash)"
   def hashed(nil), do: []
-  def hashed(dir), do: for(f <- Enum.sort(with({:ok, l} <- File.ls(dir), do: l, else: (_ -> []))), f =~ ~r/\A[0-9a-f]{8}\.\d+\z/, do: Path.join(dir, f))
+  def hashed(dirs), do: for(dir <- folders(dirs), f <- Enum.sort(with({:ok, l} <- File.ls(dir), do: l, else: (_ -> []))), f =~ ~r/\A[0-9a-f]{8}\.\d+\z/, do: Path.join(dir, f))
+  defp folders(dirs), do: String.split(dirs || "", ":", trim: true)
 
   @doc "The DERs of a text's certificates: PEM, or DER itself"
   def certificates(text) do

@@ -271,7 +271,7 @@ module OpenSSL
         raise NotImplementedError, UNSUPPORTED__ unless text.is_a?(String)
         kind, *key = __native__(:Tls, :read_key, text, password)
         kind, *key = __native__(:Tls, :read_key, text, yield(false)) if kind == "it needs its password" && block_given?
-        raise PKeyError, "Could not parse PKey: #{key.empty? ? kind : "a key of another kind"}" unless is_a?({ "RSA" => RSA, "EC" => EC }.fetch(kind, PKey)) && key.any?
+        raise PKeyError, "Could not parse PKey: #{key.empty? ? kind : "a key of another kind"}" unless key.any? && (instance_of?(PKey) || is_a?({ "RSA" => RSA, "EC" => EC }.fetch(kind, NilClass)))
         __keep(*key)
       end
 

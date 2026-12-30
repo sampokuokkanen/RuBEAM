@@ -56,6 +56,14 @@ defmodule RuBEAM.TlsTest do
   rescue => e
     puts "a context changed late: #{e.class} #{e.message}"
   end
+  given = OpenSSL::SSL::SSLContext.new
+  Thread.new { OpenSSL::SSL::SSLServer.new(TCPServer.new("127.0.0.1", 0), given) }.join
+  %i[verify_mode ssl_version].zip([1, :TLSv1_2]).each do |name, value|
+    given.__send__("#{name}=", value)
+  rescue => e
+    puts "given in another thread: #{e.class}"
+  end
+  p given
   other = taken.dup
   other.verify_mode = OpenSSL::SSL::VERIFY_PEER
   p other.verify_mode, taken.verify_mode
@@ -65,6 +73,15 @@ defmodule RuBEAM.TlsTest do
   try("TLS in TLS") { OpenSSL::SSL::SSLSocket.new(connect.(verify_hostname: false)) }
   twice = TCPSocket.new("127.0.0.1", port)
   OpenSSL::SSL::SSLSocket.new(twice).connect
+  # (OpenSSL's own servers may have such a key at a lower security level; ours takes it at any)
+  short = TCPServer.new("127.0.0.1", 0)
+  Thread.new { begin; OpenSSL::SSL::SSLSocket.new(short.accept, Certs.context(:short)).accept; rescue OpenSSL::SSL::SSLError; nil; end }
+  try("a short key") do
+    c = OpenSSL::SSL::SSLContext.new
+    c.set_params(cert_store: Certs.trusting(:ca), verify_hostname: false)
+    OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", short.addr[1]), c).connect
+  end
+  try("half closed") { connect.(verify_hostname: false).close_write }
   try("two on one socket") { OpenSSL::SSL::SSLSocket.new(twice).connect }
 
   # (their messages are a test's own there: each Ruby words them its way)
@@ -97,12 +114,17 @@ defmodule RuBEAM.TlsTest do
            true
            afterwards: IOError closed stream
            a context changed late: FrozenError can't modify frozen OpenSSL::SSL::SSLContext: an SSLSocket or SSLServer has it already. Set everything before you give it to one
+           given in another thread: FrozenError
+           given in another thread: FrozenError
+           #<OpenSSL::SSL::SSLContext>
            1
            0
            a store's time: NotImplementedError RuBEAM checks certificates' dates against the clock: OpenSSL::X509::Store#time= isn't supported
            a result without a check: NotImplementedError OpenSSL::SSL::SSLSocket#verify_result on RuBEAM needs VERIFY_PEER: without it nothing is checked
            a result: 0
            TLS in TLS: NotImplementedError RuBEAM speaks TLS on a TCPSocket or UNIXSocket, not on a OpenSSL::SSL::SSLSocket
+           a short key: OpenSSL::SSL::SSLError SSL_connect: certificate verify failed (certificate key too weak)
+           half closed: NotImplementedError RuBEAM can't close one side of a TLS connection: tell the other side where your data ends, or close it
            two on one socket: OpenSSL::SSL::SSLError SSL_connect: another SSLSocket speaks TLS on this socket already
            after a failed finish: NotImplementedError RuBEAM's Zlib::Inflate can't go on once finish has raised: reset it
            into a buffer: NotImplementedError Zlib::Inflate#inflate(buffer:) would change a copy of it under RuBEAM: use what inflate returns
