@@ -1,0 +1,28 @@
+1
+2
+undefined method 'column' for class B
+[[3], 1, 4]
+[E::Invalid, E::ServerError, E]
+1
+E
+E::Invalid
+"a"
+[false, true, false]
+6
+"0"
+[2]
+1
+Outer::Far::Mid
+[:a, :b]
+1
+2
+"&lt;a&gt;"
+1
+2
+5
+nil
+[:tries, :base, :retry_if]
+2
+Dad
+"read one"
+5

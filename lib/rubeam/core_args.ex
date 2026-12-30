@@ -133,7 +133,13 @@ defmodule RuBEAM.CoreArgs do
   # (not "yet": there won't be one)
   defp missing(r, "binding", _), do: undefined(r, "binding")
 
+  # (called here without a variable to put the change in: by a Symbol's proc, a Method object)
   defp missing(r, name, args) do
+    if String.ends_with?(name, "!") and RuBEAM.MethodTables.core_bang?(name) do
+      RubyError.raise!("ImmutableError", "#{name} changes the #{Values.class_of(r)} it's called on, which is a copy here: " <>
+        "for the elements of an array use map (`map(&:#{String.trim_trailing(name, "!")})`) or map!, else call it on the variable")
+    end
+
     given = if args == [], do: "", else: " with (#{Enum.map_join(args, ", ", &Values.class_of/1)})"
     RubyError.raise!("NoMethodError", "undefined method '#{name}' for #{Values.describe(r)}: RuBEAM doesn't have #{Values.class_of(r)}##{name}#{given} yet")
   end

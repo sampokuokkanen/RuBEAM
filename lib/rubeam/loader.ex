@@ -44,6 +44,9 @@ defmodule RuBEAM.Loader do
     Process.delete(:rubeam_app_root)
     # (a process may compile several programs, and each reads shims of its own: shim_body/2)
     for k <- [:rubeam_shim_classes, :rubeam_shim_methods], do: Process.delete(k)
+    note_settings(ast["statements"], [])
+    Process.delete(:rubeam_hook_constants)
+    ast = ast |> set_superclasses() |> hook_constants(nil)
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
@@ -51,6 +54,8 @@ defmodule RuBEAM.Loader do
     stmts = stmts |> Enum.reject(&is_map_key(&1, "__file")) |> raise_unloadable()
 
     stmts = core_autoloads(stmts, stmts, file, load_path, seen)
+    # (once every file is there: the hook's may be autoloaded after those that use it)
+    stmts = if Process.get(:rubeam_hook_constants), do: Enum.flat_map(stmts, &with_hook_constant/1), else: stmts
     # (for loaded?: a shim has no path)
     Process.put(:rubeam_files, for("shim:" <> _ = k <- seen, into: files(), do: {k, true}))
     stmts = if MapSet.member?(seen, "rubeam/views"), do: stmts ++ [Process.delete(:rubeam_views_base) | RuBEAM.Views.helpers(stmts)], else: stmts
@@ -227,7 +232,8 @@ defmodule RuBEAM.Loader do
   # a gem's own file, or the one with a / for each -; a gem with neither has
   # nothing to require, as Bundler has it
   # (nor has a web server: RuBEAM's is Bandit)
-  defp gem_requires(gem, _, _) when gem in ~w(puma falcon unicorn thruster), do: []
+  # (servers, and debug, which works through CRuby's own hooks)
+  defp gem_requires(gem, _, _) when gem in ~w(puma falcon unicorn thruster debug), do: []
   defp gem_requires(gem, :default, file), do: [gem, String.replace(gem, "-", "/")] |> Enum.filter(&resolve("require", &1, file, [])) |> Enum.take(1)
   defp gem_requires(_, files, _), do: files
 
@@ -365,6 +371,11 @@ defmodule RuBEAM.Loader do
     if MapSet.member?(seen, path) do
       {[], seen}
     else
+      # RUBEAM_DEBUG_REQUIRE=console/logger: which file made the program load this one
+      chain = Process.get(:rubeam_required_by, [])
+      asked = System.get_env("RUBEAM_DEBUG_REQUIRE")
+      if asked && String.contains?(path, asked), do: IO.puts(:stderr, "[require] " <> Enum.join([path | chain], "\n    from "))
+      Process.put(:rubeam_required_by, [path | chain])
       {replacement, appended} = RuBEAM.Native.patch(path)
       # `#: (Integer) -> String` comments are checked in the program's own code; a
       # library's are documentation (Rails has them, and its tests don't run them)
@@ -376,6 +387,7 @@ defmodule RuBEAM.Loader do
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
       {stmts, seen} = expand_file(stmts, path, load_path, MapSet.put(seen, path))
       # (where the file starts and ends, with what it requires, while autoloads are placed: see move)
+      Process.put(:rubeam_required_by, chain)
       {[file_mark(:from, path) | stmts] ++ [file_mark(:to, path)], seen}
     end
   end
@@ -396,7 +408,9 @@ defmodule RuBEAM.Loader do
           :always -> {loaded, seen}
           {type, pred} ->
             case decided(pred) do
-              nil -> raise Error, message: "#{path}:#{elem(decode_line(st["line"]), 1)}: `return` at the top of a file: whether it returns must be known when compiling (`defined?(X)`, RUBY_VERSION)"
+              nil ->
+                message = "#{path}:#{elem(decode_line(st["line"]), 1)}: `return` at the top of a file: whether it returns must be known when compiling (`defined?(X)`, RUBY_VERSION)"
+                if System.get_env("RUBEAM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[missing] " <> message); {loaded, seen}), else: raise(Error, message: message)
               v when v == (type == "if_node") -> {loaded, seen}
               _ -> (fn {more, seen} -> {loaded ++ more, seen} end).(expand_file(rest, path, load_path, seen))
             end
@@ -1283,6 +1297,11 @@ defmodule RuBEAM.Loader do
   defp definition?(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => t}, "block" => nil, "arguments" => %{"arguments" => args}})
        when n in ["include", "extend", "prepend"] and t in ["constant_read_node", "constant_path_node"],
        do: Enum.all?(args, &(&1["type"] in ["constant_read_node", "constant_path_node"]))
+  # (`I18n::Config.class_eval { def locale = … }`: RuBEAM.Lower makes a class body of it)
+  defp definition?(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => t}, "arguments" => nil,
+                     "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => [_ | _] = body}}})
+       when n in ["class_eval", "module_eval"] and t in ["constant_read_node", "constant_path_node"],
+       do: Enum.all?(body, &(&1["type"] == "def_node"))
   defp definition?(_), do: false
 
   # `Rails.autoloaders.main.on_load("ActiveStorage::DiskController") { |controller| controller.include X }`
@@ -1630,31 +1649,164 @@ defmodule RuBEAM.Loader do
 
   defp means?("", nil, _, _), do: true
   defp means?(owner, nil, lex, anc),
-    do: lex == owner or String.starts_with?(lex, owner <> "::") or (lex != "" and inherits?(String.split(lex, "::"), last_name(owner), anc, MapSet.new()))
+    do: lex == owner or String.starts_with?(lex, owner <> "::") or (lex != "" and inherits?(String.split(lex, "::"), last_name(owner), anc))
 
   defp means?(owner, prefix, _, anc) do
     prefix = String.trim_leading(prefix, "::")
-    owner == prefix or String.ends_with?(owner, "::" <> prefix) or inherits?([last_name(prefix)], last_name(owner), anc, MapSet.new())
+    owner == prefix or String.ends_with?(owner, "::" <> prefix) or inherits?([last_name(prefix)], last_name(owner), anc)
   end
 
-  defp inherits?([], _, _, _), do: false
+  defp inherits?(names, target, anc), do: Enum.any?(names, &is_map_key(ancestors(&1, anc), target))
 
-  defp inherits?([n | rest], target, anc, seen) do
-    if MapSet.member?(seen, n) do
-      inherits?(rest, target, anc, seen)
-    else
-      ups = Map.get(anc, n, MapSet.new())
-      MapSet.member?(ups, target) or inherits?(MapSet.to_list(ups) ++ rest, target, anc, MapSet.put(seen, n))
+  # name -> all it inherits from and includes. Asked of the same few names for every constant
+  # not loaded yet, after every file: kept until a file adds to `anc`
+  defp ancestors(name, anc) do
+    kept =
+      case Process.get(:rubeam_ancestors) do
+        {of, kept} -> if :erts_debug.same(of, anc), do: kept, else: %{}
+        nil -> %{}
+      end
+
+    with nil <- kept[name] do
+      all = ancestors([name], anc, %{}, %{})
+      Process.put(:rubeam_ancestors, {anc, Map.put(kept, name, all)})
+      all
     end
+  end
+
+  defp ancestors([], _, _, all), do: all
+  defp ancestors([n | rest], anc, seen, all) when is_map_key(seen, n), do: ancestors(rest, anc, seen, all)
+
+  defp ancestors([n | rest], anc, seen, all) do
+    ups = MapSet.to_list(Map.get(anc, n, MapSet.new()))
+    ancestors(ups ++ rest, anc, Map.put(seen, n, true), Enum.reduce(ups, all, &Map.put(&2, &1, true)))
   end
 
   defp parse(src, path, opts) do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
+    if src =~ "@@", do: note_settings(ast["statements"], [])
+    ast = if src =~ ".constantize", do: set_superclasses(ast), else: ast
+    ast = hook_constants(ast, src)
     ast = if src =~ "$VERBOSE", do: Map.new(ast, fn {k, v} -> {k, without_verbose(v)} end), else: ast
     if src =~ "cache_store" or src =~ "lookup_store", do: cache_stores(ast), else: ast
   rescue
     e -> if System.get_env("RUBEAM_DEBUG_MISSING"), do: (IO.puts(:stderr, "[unparsed] #{path}: #{Exception.message(e)}"); nil), else: reraise(e, __STACKTRACE__)
+  end
+
+  # `class DeviseController < Devise.parent_controller.constantize`: classes are made when
+  # compiling, so the superclass is the one the module gives the setting itself
+  # (`@@parent_controller = "ApplicationController"`). Another one, set by the program, is an
+  # error when the class is reached.
+  defp note_settings(%{"type" => t, "body" => b} = n, lex) when t in ["module_node", "class_node"],
+    do: note_settings(b, [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) | lex])
+
+  defp note_settings(%{"type" => "statements_node", "body" => b}, lex), do: Enum.each(b, &note_settings(&1, lex))
+
+  defp note_settings(%{"type" => "class_variable_write_node", "name" => "@@" <> name, "value" => %{"type" => "string_node", "unescaped" => s}}, [_ | _] = lex) do
+    if s =~ ~r/\A(::)?[A-Z]\w*(::[A-Z]\w*)*\z/, do: Process.put({:rubeam_setting, lex |> Enum.reverse() |> Enum.join("::"), name}, s)
+  end
+
+  defp note_settings(_, _), do: nil
+
+  defp set_superclasses(ast), do: Map.new(ast, fn {k, v} -> {k, set_superclass(v)} end)
+
+  defp set_superclass(%{"type" => "class_node", "superclass" => %{"type" => "call_node", "name" => "constantize", "receiver" =>
+                          %{"type" => "call_node", "name" => name, "arguments" => nil, "receiver" => %{"type" => t} = mod}} = sup} = n)
+       when t in ["constant_read_node", "constant_path_node"] do
+    owner = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(mod) || "", "::")
+
+    case Process.get({:rubeam_setting, owner, name}) do
+      nil ->
+        n
+
+      s ->
+        l = sup["line"]
+        lit = String.trim_leading(s, "::")
+        path = lit |> String.split("::") |> Enum.reduce(nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
+
+        %{"statements" => %{"body" => [check]}} =
+          Parser.parse_string!("raise NotImplementedError, \"#{owner}.#{name} = \#{#{owner}.#{name}.inspect}: the superclass is fixed when " <>
+                                 "RuBEAM compiles, so it must be #{lit}\" unless #{owner}.#{name}.to_s.delete_prefix(\"::\") == #{inspect(lit)}", "superclass")
+
+        body = n["body"] || %{"type" => "statements_node", "line" => l, "body" => []}
+        %{n | "superclass" => path, "body" => %{body | "body" => [at_line(check, l) | body["body"]]}}
+    end
+  end
+
+  defp set_superclass(%{} = n), do: Map.new(n, fn {k, v} -> {k, set_superclass(v)} end)
+  defp set_superclass(l) when is_list(l), do: Enum.map(l, &set_superclass/1)
+  defp set_superclass(v), do: v
+
+  # `def self.extended(mod) = mod.const_set(:ServiceError, Class.new(ServiceError))` (aws-sdk's
+  # DynamicErrors): the modules that `extend` it have classes under theirs, so theirs is made
+  # when compiling, where they extend it, and the hook leaves it as it is. (src: nil for the program's own file)
+  defp hook_constants(ast, src) do
+    if src == nil or (src =~ "const_set" and src =~ ~r/def self\.(extended|included)/),
+      do: %{ast | "statements" => note_hooks(ast["statements"], [], class_paths(ast["statements"], []))},
+      else: ast
+  end
+
+  defp class_paths(%{"type" => t, "body" => b} = n, lex) when t in ["module_node", "class_node"] do
+    path = lex ++ [String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "", "::")]
+    if(t == "class_node", do: [Enum.join(path, "::")], else: []) ++ class_paths(b, path)
+  end
+
+  defp class_paths(%{"type" => "statements_node", "body" => b}, lex), do: Enum.flat_map(b, &class_paths(&1, lex))
+  defp class_paths(_, _), do: []
+
+  defp note_hooks(%{"type" => t, "body" => b} = n, lex, known) when t in ["module_node", "class_node"],
+    do: %{n | "body" => note_hooks(b, lex ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"])], known)}
+
+  defp note_hooks(%{"type" => "statements_node", "body" => b} = n, lex, known), do: %{n | "body" => Enum.map(b, &note_hooks(&1, lex, known))}
+
+  defp note_hooks(%{"type" => "def_node", "name" => hook, "receiver" => %{"type" => "self_node"}, "parameters" => %{"requireds" => [%{"name" => mod}]},
+                    "body" => %{"type" => "statements_node", "body" => stmts} = b} = d, [_ | _] = lex, known) when hook in ["extended", "included"] do
+    stmts =
+      Enum.map(stmts, fn
+        %{"type" => "call_node", "name" => "const_set", "receiver" => %{"type" => "local_variable_read_node", "name" => ^mod},
+          "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => const},
+            %{"type" => "call_node", "name" => "new", "block" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Class"},
+              "arguments" => %{"arguments" => [%{"type" => st} = sup]}}]}} = set when st in ["constant_read_node", "constant_path_node"] ->
+          name = RuBEAM.Compiler.Namespaces.path_name(sup)
+
+          case Enum.find(for(i <- length(lex)..0//-1, do: Enum.join(Enum.take(lex, i) ++ [name], "::")), &(&1 in known)) do
+            nil ->
+              set
+
+            full ->
+              key = if hook == "extended", do: "extend", else: "include"
+              all = Process.get(:rubeam_hook_constants, %{})
+              Process.put(:rubeam_hook_constants, Map.update(all, {key, Enum.join(lex, "::")}, [{const, full}], &Enum.uniq(&1 ++ [{const, full}])))
+
+              %{"statements" => %{"body" => [%{"statements" => body} = check]}} = Parser.parse_string!("nil unless #{mod}.const_defined?(:#{const}, false)", "hook")
+              check = put_in(check, ["predicate", "receiver"], set["receiver"])
+              at_line(%{check | "statements" => %{body | "body" => [set]}}, set["line"])
+          end
+
+        st ->
+          st
+      end)
+
+    %{d | "body" => %{b | "body" => stmts}}
+  end
+
+  defp note_hooks(n, _, _), do: n
+
+  defp with_hook_constant(%{"type" => t, "body" => %{"type" => "statements_node", "body" => b} = body} = n) when t in ["module_node", "class_node"],
+    do: [%{n | "body" => %{body | "body" => Enum.flat_map(b, &with_hook_constant/1)}}]
+
+  defp with_hook_constant(%{"type" => "call_node", "name" => k, "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => t} = m]}} = c)
+       when k in ["extend", "include"] and t in ["constant_read_node", "constant_path_node"] do
+    made = Process.get(:rubeam_hook_constants)[{k, String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(m), "::")}] || []
+    for({const, sup} <- made, do: subclass_node(const, sup, c["line"])) ++ [c]
+  end
+
+  defp with_hook_constant(n), do: [n]
+
+  defp subclass_node(const, sup, line) do
+    %{"statements" => %{"body" => [c]}} = Parser.parse_string!("class #{const} < ::#{sup}; end", "hook")
+    at_line(c, line)
   end
 
   # `config.cache_store = :redis_cache_store`, `lookup_store(:redis_cache_store, …)`: Rails
@@ -1708,7 +1860,7 @@ defmodule RuBEAM.Loader do
 
   defp without_verbose(x), do: x
 
-  defp names_verbose?(%{"type" => t} = n) when t in ["multi_write_node", "global_variable_write_node"], do: n |> nodes() |> Enum.any?(&(&1["name"] == "$VERBOSE"))
+  defp names_verbose?(%{"type" => t} = n) when t in ["multi_write_node", "global_variable_write_node", "parentheses_node"], do: n |> nodes() |> Enum.any?(&(&1["name"] == "$VERBOSE"))
   defp names_verbose?(_), do: false
 
   # {statement with nested requires replaced by nil, [require nodes]}

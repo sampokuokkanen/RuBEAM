@@ -856,7 +856,9 @@ defmodule RuBEAM.Compiler do
           "SimpleDelegator"
 
         true ->
-          unsupported(n["superclass"], "dynamic superclass")
+          if collect?(),
+            do: (report(%Unsupported{message: "computed superclass (line #{n["line"]})"}); nil),
+            else: unsupported(n["superclass"], "computed superclass: name the class, or make this one with Class.new(superclass) at run time")
       end
 
     cond do
@@ -865,15 +867,17 @@ defmodule RuBEAM.Compiler do
           RuBEAM.Values.builtin_exception?(sup) or
           # `class Duration < Numeric`, `class BasicSocket < IO`: an object class
           # under a builtin one (whose methods it doesn't get as values would)
-          RuBEAM.Values.builtin?(sup) or sup in ["Numeric", "IO", "Comparable"] -> :ok
+          RuBEAM.Values.builtin?(sup) or sup in ["Numeric", "IO", "Comparable", "Struct"] -> :ok
       collect?() -> report(%Unsupported{message: "superclass #{sup} (line #{n["line"]})", line: n["line"]})
       true -> unsupported(n, "superclass #{sup}")
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || [], removed: []}
 
-    Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
+    info = Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
+    for {m, st} <- info.removed, not is_map_key(info.methods, m), do: refused(st, info)
+    Map.delete(info, :removed)
   end
 
   defp class_stmt(%{"type" => "def_node", "receiver" => nil, "name" => m} = d, info),
@@ -921,6 +925,13 @@ defmodule RuBEAM.Compiler do
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => [%{"name" => m}]}}, info)
        when m in ["Comparable", "Enumerable"],
        do: info
+
+  # `remove_method :server_host` ahead of the class's own `def server_host` (without it CRuby warns)
+  defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => "remove_method", "arguments" => %{"arguments" => names}} = n, info) do
+    if Enum.all?(names, &(&1["type"] in ["symbol_node", "string_node"])),
+      do: %{info | methods: Map.drop(info.methods, Enum.map(names, & &1["unescaped"])), removed: Enum.map(names, &{&1["unescaped"], n}) ++ info.removed},
+      else: refused(n, info)
+  end
 
   defp class_stmt(%{"type" => t}, info) when t in ["symbol_node", "string_node"], do: info
 
@@ -4028,6 +4039,8 @@ defmodule RuBEAM.Compiler do
   defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$stdout", "$stderr", "$stdin", "$,", "$/", "$;"],
     do: {Macro.escape(RuBEAM.Values.special_global(g)), ctx}
 
+  defp node("global_variable_read_node", %{"name" => "$VERBOSE"}, ctx), do: {quote(do: Values.special_global("$VERBOSE")), ctx}
+
   # $LOAD_PATH: the directories the program was compiled with. A change
   # (`$LOAD_PATH.unshift(lib)`, Rails::Application) is kept and seen by later
   # reads; the program stays what was compiled, so a `require` of a file it
@@ -4041,6 +4054,11 @@ defmodule RuBEAM.Compiler do
 
   defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$LOAD_PATH", "$:", "$-I"],
     do: {quote(do: :persistent_term.get(:rubeam_load_path, [])), ctx}
+
+  defp node("global_variable_write_node", %{"name" => "$VERBOSE", "value" => v}, ctx) do
+    {q, ctx} = c(v, ctx)
+    {quote(do: Values.set_verbose(unquote(q))), ctx}
+  end
 
   defp node(t, _n, ctx) when t in ~w(global_variable_read_node global_variable_write_node global_variable_operator_write_node),
     do: {quote(do: RT.raise_error("NameError", "global variables don't exist in RuBEAM; pass values explicitly")), ctx}
@@ -7726,6 +7744,11 @@ defmodule RuBEAM.Compiler do
 
       name in ["lambda", "proc"] and match?(%{"type" => "block_node"}, n["block"]) ->
         c_block(Map.put(n["block"], "__proc", true), ctx, name == "lambda")
+
+      # `lambda(&:response)`, `proc(&blk)`: what's passed, as it is
+      name in ["lambda", "proc"] and n["arguments"] == nil ->
+        {q, _, ctx} = if n["block"], do: c_block_arg(n["block"], ctx), else: {nil, nil, ctx}
+        {quote(do: unquote(q) || RT.raise_error("ArgumentError", "tried to create Proc object without a block")), ctx}
 
       # in a class method (boot code): a call on the class (`include Module.new`)
       name in ["include", "private"] and ctx.kind == :class ->

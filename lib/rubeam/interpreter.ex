@@ -570,8 +570,13 @@ defmodule RuBEAM.Interpreter do
   defp node("back_reference_read_node", n, env), do: {RuBEAM.Regexp.last_ref(n["name"]), env}
   defp node("global_variable_read_node", %{"name" => "$~"}, env), do: {RuBEAM.Regexp.last(), env}
 
-  defp node("global_variable_read_node", %{"name" => g}, env) when g in ["$stdout", "$stderr", "$stdin", "$,", "$/", "$;"],
+  defp node("global_variable_read_node", %{"name" => g}, env) when g in ["$stdout", "$stderr", "$stdin", "$,", "$/", "$;", "$VERBOSE"],
     do: {Values.special_global(g), env}
+
+  defp node("global_variable_write_node", %{"name" => "$VERBOSE", "value" => v}, env) do
+    {v, env} = ev(v, env)
+    {Values.set_verbose(v), env}
+  end
 
   defp node(t, _n, _env) do
     cond do
@@ -1378,6 +1383,32 @@ defmodule RuBEAM.Interpreter do
     "Errno::ENOTSUP" => "Operation not supported",
     "Errno::EOPNOTSUPP" => "Operation not supported on socket",
     "Errno::EPROTO" => "Protocol error",
+    "Errno::EALREADY" => "Operation already in progress",
+    "Errno::EAFNOSUPPORT" => "Address family not supported by protocol family",
+    "Errno::EDESTADDRREQ" => "Destination address required",
+    "Errno::EMSGSIZE" => "Message too long",
+    "Errno::ENETRESET" => "Network dropped connection on reset",
+    "Errno::ENOPROTOOPT" => "Protocol not available",
+    "Errno::ENOTSOCK" => "Socket operation on non-socket",
+    "Errno::EPFNOSUPPORT" => "Protocol family not supported",
+    "Errno::EPROTONOSUPPORT" => "Protocol not supported",
+    "Errno::EPROTOTYPE" => "Protocol wrong type for socket",
+    "Errno::ESHUTDOWN" => "Can't send after socket shutdown",
+    "Errno::ESOCKTNOSUPPORT" => "Socket type not supported",
+    "Errno::EBUSY" => "Resource busy",
+    "Errno::ECANCELED" => "Operation canceled",
+    "Errno::EDEADLK" => "Resource deadlock avoided",
+    "Errno::EDOM" => "Numerical argument out of domain",
+    "Errno::ERANGE" => "Result too large",
+    "Errno::EFAULT" => "Bad address",
+    "Errno::EFBIG" => "File too large",
+    "Errno::ENOLCK" => "No locks available",
+    "Errno::ENXIO" => "Device not configured",
+    "Errno::ENOTTY" => "Inappropriate ioctl for device",
+    "Errno::EMLINK" => "Too many links",
+    "Errno::ETXTBSY" => "Text file busy",
+    "Errno::ENODEV" => "Operation not supported by device",
+    "Errno::EBADMSG" => "Bad message",
     "Errno::EROFS" => "Read-only file system",
     "Errno::ESRCH" => "No such process",
     "Errno::EXDEV" => "Cross-device link"
@@ -1410,8 +1441,9 @@ defmodule RuBEAM.Interpreter do
         iv = if length(args) > 1 and Values.is_a?(obj, "NameError", env.program), do: Map.put(iv, :__name, Enum.at(args, 1)), else: iv
         # KeyError.new(message, receiver:, key:)
         iv =
-          if is_list(kw) and Values.is_a?(obj, "KeyError", env.program),
-            do: Enum.reduce(kw, iv, fn {{:sym, "key"}, v}, iv -> Map.put(iv, :__key, v); {{:sym, "receiver"}, v}, iv -> Map.put(iv, :__receiver, v); _, iv -> iv end),
+          if is_list(kw) and (Values.is_a?(obj, "KeyError", env.program) or Values.is_a?(obj, "NoMatchingPatternKeyError", env.program)),
+            do: Enum.reduce(kw, iv, fn {{:sym, "key"}, v}, iv -> Map.put(iv, :__key, v); {{:sym, "receiver"}, v}, iv -> Map.put(iv, :__receiver, v)
+                                       {{:sym, "matchee"}, v}, iv -> Map.put(iv, :__matchee, v); _, iv -> iv end),
             else: iv
 
         %{obj | ivars: iv}

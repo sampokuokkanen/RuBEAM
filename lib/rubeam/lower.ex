@@ -889,6 +889,14 @@ defmodule RuBEAM.Lower do
       (stmts ++ Enum.flat_map(anon, &anonymous_prepend/1))
       |> Enum.map(&nested_reopens(&1, path))
       |> Enum.flat_map(fn
+        %{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "arguments" => nil, "block" => %{}} = c
+        when m in ["class_eval", "module_eval", "instance_eval"] and rt in ["constant_read_node", "constant_path_node"] ->
+          r = if rt == "constant_read_node" and RuBEAM.Values.builtin?(r["name"]), do: rooted_path(r["name"], r["line"]), else: r
+          reopen_loop(%{c | "receiver" => r}, path)
+
+        %{"type" => "constant_write_node", "value" => %{"receiver" => %{"type" => "parentheses_node"}}} = c ->
+          reopen_loop(c, path)
+
         %{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "block" => nil,
           "arguments" => %{"arguments" => [_ | _] = mods}} = c
         when m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] ->
@@ -1019,8 +1027,9 @@ defmodule RuBEAM.Lower do
 
     with true <- Enum.all?(els, &(&1["type"] in ["constant_read_node", "constant_path_node"])),
          [var] <- block_param_names(bp),
-         stmts when is_list(stmts) <- Enum.map(body, &reopen_stmt(&1, var)),
-         true <- Enum.all?(stmts, &is_map/1) do
+         stmts = Enum.map(body, &reopen_stmt(&1, var)),
+         true <- Enum.all?(stmts, &(&1 != nil)) do
+      stmts = List.flatten(stmts)
       names = if each == "reverse_each", do: Enum.reverse(names), else: names
       l = c["line"]
 
@@ -1035,14 +1044,44 @@ defmodule RuBEAM.Lower do
     end
   end
 
-  defp reopen_loop(%{"type" => "constant_write_node"} = w, _path), do: [class_new(w) || w]
+  # `Anchor::BOL.class_eval { def human_name = "…" }`: the class or module, reopened. (A block
+  # without definitions runs as any other, with the class as self)
+  defp reopen_loop(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "arguments" => nil,
+                     "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"type" => "statements_node", "body" => body}}} = c, path)
+       when m in ["class_eval", "module_eval", "instance_eval"] and rt in ["constant_read_node", "constant_path_node"] do
+    # (`instance_eval`'s are methods of the class itself)
+    only_defs = Enum.all?(body, &(&1["type"] == "def_node"))
+    l = c["line"]
+
+    with true <- if(m == "instance_eval", do: only_defs, else: Enum.any?(body, &(&1["type"] == "def_node"))),
+         [%{"body" => %{} = b} = reopened] <-
+           reopen_loop(%{c | "name" => "include", "block" => nil, "arguments" => %{"type" => "arguments_node", "line" => c["line"], "arguments" => [r]}}, path) do
+      body = if m == "instance_eval", do: Enum.map(body, &%{&1 | "receiver" => &1["receiver"] || %{"type" => "self_node", "line" => l}}), else: body
+      [%{reopened | "body" => %{b | "body" => body}}]
+    else
+      _ -> [c]
+    end
+  end
+
+  # `Sitemap = (Config = Class.new do … end).new`
+  defp reopen_loop(%{"type" => "constant_write_node", "value" => %{"type" => "call_node", "receiver" => %{"type" => "parentheses_node", "body" =>
+                       %{"body" => [%{"type" => "constant_write_node", "name" => inner} = cw]}}} = v} = w, _path) do
+    case class_new(cw, nil) do
+      nil -> [w]
+      k -> [k, %{w | "value" => %{v | "receiver" => %{"type" => "constant_read_node", "name" => inner, "line" => cw["line"]}}}]
+    end
+  end
+
+  defp reopen_loop(%{"type" => "constant_write_node"} = w, _path), do: [class_new(w, nil) || w]
   defp reopen_loop(st, _path), do: [st]
 
-  defp class_new(%{"name" => name, "value" => %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Class"}} = v} = w) do
+  defp class_new(%{"name" => name, "value" => %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Class"}} = v} = w, owner) do
     sup =
       case v["arguments"] do
         nil -> nil
         %{"arguments" => [%{"type" => t} = s]} when t in ["constant_read_node", "constant_path_node"] -> s
+        # (`class Error < StandardError; NotFound = Class.new(self)`)
+        %{"arguments" => [%{"type" => "self_node"} = s]} when owner not in [nil, "Object"] -> rooted_path(owner, s["line"])
         _ -> :dynamic
       end
 
@@ -1063,18 +1102,22 @@ defmodule RuBEAM.Lower do
 
   # `ClassHash = Module.new do … end`
   defp class_new(%{"name" => name, "value" => %{"type" => "call_node", "name" => "new", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Module"},
-                                                "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body}}}} = w) do
+                                                "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body}}}} = w, _owner) do
     l = w["line"]
     %{"type" => "module_node", "line" => l, "name" => name, "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
       "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
   end
 
-  defp class_new(_), do: nil
+  defp class_new(_, _), do: nil
 
   # `k.include(M)` -> `include M`; `k.class_eval do … end` -> its body
   defp reopen_stmt(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "local_variable_read_node", "name" => v}} = c, v)
        when m in ["include", "prepend", "extend", "undef_method", "remove_method", "alias_method", "private", "public"],
        do: %{c | "receiver" => nil}
+
+  defp reopen_stmt(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "local_variable_read_node", "name" => v},
+                     "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => body}}}, v) when m in ["class_eval", "module_eval"],
+       do: if(not refs_local?(body, v), do: body)
 
   defp reopen_stmt(_, _), do: nil
 
@@ -2307,7 +2350,7 @@ defmodule RuBEAM.Lower do
 
   # `UnexpectedError = Class.new(Exception) { … }`: `class UnexpectedError < Exception; …; end`
   defp body_stmt2(%{"type" => "constant_write_node"} = w, owner) do
-    case class_new(w) do
+    case class_new(w, owner) do
       nil -> [walk(w, owner)]
       cls -> [walk(cls, owner)]
     end

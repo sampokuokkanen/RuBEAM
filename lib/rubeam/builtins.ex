@@ -157,7 +157,7 @@ defmodule RuBEAM.Builtins do
     prefix = if List.keyfind(opts, {:sym, "uplevel"}, 0, {nil, nil}) |> elem(1), do: "warning: ", else: ""
     category = List.keyfind(opts, {:sym, "category"}, 0, {nil, nil}) |> elem(1) |> warn_category()
 
-    if List.flatten(msgs) != [] and warns?(category, env),
+    if List.flatten(msgs) != [] and Values.special_global("$VERBOSE") != nil and warns?(category, env),
       do: warning(IO.iodata_to_binary([prefix | Enum.map(msgs, &warn_lines(&1, env))]), category, env)
 
     {:ok, nil}
@@ -3379,6 +3379,19 @@ defmodule RuBEAM.Builtins do
   defp within?(p, q), do: Enum.all?(p, fn {k, v} -> Values.h_get(q, k) == {:ok, v} end)
   defp same?(a, b, env), do: Equal.same?(a, b, env)
 
+  # `a <=> b` as -1, 0 or 1; nil when they don't compare (`(1..) === "x"` is false)
+  defp ordered(a, b, _) when is_number(a) and is_number(b), do: if(a < b, do: -1, else: if(a == b, do: 0, else: 1))
+  defp ordered(a, b, _) when is_binary(a) and is_binary(b), do: if(a < b, do: -1, else: if(a == b, do: 0, else: 1))
+
+  defp ordered(a, b, env) do
+    case I.call(a, "<=>", [b], nil, nil, env) do
+      c when is_number(c) and c < 0 -> -1
+      c when is_number(c) and c > 0 -> 1
+      c when is_number(c) -> 0
+      _ -> nil
+    end
+  end
+
   # what a comparing block says of two elements
   defp block_order(blk, x, y, env) do
     case yield2(blk, x, y, env) do
@@ -3599,6 +3612,7 @@ defmodule RuBEAM.Builtins do
 
   defp hsh({:hash, p}, :invert, _, [], _, _), do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [v, k] end))}
   defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, for(k <- Enum.uniq(ks), pair <- [Values.h_find(p, k)], pair != nil, do: pair)}
+  defp hsh(h, :deconstruct_keys, _, [_], _, _), do: h
   defp hsh({:hash, p}, :except, _, ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> Equal.member?(k, ks) end)}
   defp hsh({:hash, p}, :compact, _, [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
   # (the other may have a default, or be an instance of a class that extends Hash)
@@ -3626,13 +3640,6 @@ defmodule RuBEAM.Builtins do
     if RuBEAM.MethodTables.responds?("Enumerable", n) or n in ["each", "step", "reverse_each", "size", "count", "to_a"],
       do: arr(obj_range(a, b, ex, env), n__m, n, args, blk, env),
       else: generic(r, n__m, n, args, blk, env)
-  end
-
-  defp rng({:range, %Obj{}, %Obj{}, _} = r, n__m, _n, [x], _, env) when n__m in [:include?, :member?, :cover?, :"==="] do
-    {:range, a, b, ex} = r
-    lo = I.compare(a, x, env)
-    hi = I.compare(x, b, env)
-    lo != nil and hi != nil and lo <= 0 and (hi < 0 or (hi == 0 and not ex))
   end
 
   # what every object answers is about the range, not a list of it
@@ -3682,8 +3689,7 @@ defmodule RuBEAM.Builtins do
   defp rng({:range, _, _, ex}, :exclude_end?, _, [], _, _), do: ex
 
   defp rng({:range, a, b, ex}, n__m, _n, [x], _, env) when n__m in [:include?, :member?, :cover?, :"==="] do
-    (is_number(x) or is_binary(x)) and (a == nil or I.compare(a, x, env) <= 0) and
-      (b == nil or if(ex, do: I.compare(x, b, env) < 0, else: I.compare(x, b, env) <= 0))
+    (a == nil or ordered(a, x, env) in [-1, 0]) and (b == nil or ordered(x, b, env) in if(ex, do: [-1], else: [-1, 0]))
   end
 
   defp rng({:range, a, b, ex}, n__m, _n, [], nil, _) when n__m in [:size, :count] and is_integer(a) and is_integer(b),
@@ -3883,10 +3889,13 @@ defmodule RuBEAM.Builtins do
     if Values.is_a?(o, "NameError", env.program), do: o.ivars[:__name], else: generic(o, :name, n, [], nil, env)
   end
 
-  defp obj(%Obj{} = o, m, n, [], _, env) when m in [:key, :receiver] do
+  defp obj(%Obj{} = o, m, n, [], _, env) when m in [:key, :receiver, :matchee] do
+    at = %{key: :__key, receiver: :__receiver, matchee: :__matchee}[m]
+
     cond do
-      not Values.is_a?(o, "KeyError", env.program) -> generic(o, m, n, [], nil, env)
-      is_map_key(o.ivars, if(m == :key, do: :__key, else: :__receiver)) -> if(m == :key, do: o.ivars.__key, else: o.ivars.__receiver)
+      not Values.is_a?(o, if(m == :receiver, do: "KeyError", else: "NoMatchingPatternKeyError"), env.program) and
+          not (m == :key and Values.is_a?(o, "KeyError", env.program)) -> generic(o, m, n, [], nil, env)
+      is_map_key(o.ivars, at) -> o.ivars[at]
       true -> err("ArgumentError", "no #{n} is available")
     end
   end

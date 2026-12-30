@@ -328,6 +328,36 @@ defmodule RuBEAM.Desugar do
   def run(%{"type" => "constant_path_write_node", "target" => %{"parent" => %{"type" => "self_node"}, "name" => name}, "value" => v} = n),
     do: run(%{"type" => "constant_write_node", "name" => name, "value" => v, "line" => n["line"]})
 
+  # `for x in xs; break if …; end`: a `while` over the elements (without `break` or `next`
+  # it's a fold, which is faster). Its value is xs, or nil after a break.
+  def run(%{"type" => "for_node", "index" => %{"type" => "local_variable_target_node", "name" => x}, "collection" => coll, "statements" => body, "line" => l} = n) do
+    if jumps?(body) do
+      [all, els, i, done] = for k <- ~w(all els i done), do: "__for_#{k}#{RuBEAM.Fresh.id(l)}"
+
+      %{"statements" => %{"body" => [set | rest]}} =
+        RuBEAM.Parser.parse_string!("""
+        #{all} = nil
+        #{els} = #{all}.to_a
+        #{i} = 0
+        #{done} = false
+        while #{i} < #{els}.length || (#{done} = true; false)
+          #{x} = #{els}[#{i}]
+          #{i} += 1
+        end
+        #{done} ? #{all} : nil
+        """, "for")
+
+      {before, [loop, value]} = Enum.split(rest, -2)
+      loop = put_in(loop, ["statements", "body"], loop["statements"]["body"] ++ body["body"])
+      relined = fn ns -> Enum.map(ns, &at_line(&1, l)) end
+      [set] = relined.([set])
+      stmts = [%{set | "value" => coll}] ++ relined.(before) ++ [%{loop | "line" => l}] ++ relined.([value])
+      run(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}})
+    else
+      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
   # `begin … end while x`: `first = true; while first || x; first = false; …; end`
   # (a `next` in it goes on to x, so x can't be a `break unless x` at the end)
   def run(%{"type" => t, "begin_modifier" => true, "predicate" => pred, "statements" => body, "line" => l} = n) when t in ["while_node", "until_node"] do
@@ -773,6 +803,17 @@ defmodule RuBEAM.Desugar do
 
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
+
+  # a `break` or `next` of this loop's own (not of a loop or a block in it)
+  defp jumps?(%{"type" => t}) when t in ["break_node", "next_node"], do: true
+  defp jumps?(%{"type" => t}) when t in ["while_node", "until_node", "for_node", "block_node", "lambda_node", "def_node", "class_node", "module_node"], do: false
+  defp jumps?(%{} = n), do: n |> Map.values() |> Enum.any?(&jumps?/1)
+  defp jumps?(l) when is_list(l), do: Enum.any?(l, &jumps?/1)
+  defp jumps?(_), do: false
+
+  defp at_line(%{} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, at_line(v, l)} end)
+  defp at_line(xs, l) when is_list(xs), do: Enum.map(xs, &at_line(&1, l))
+  defp at_line(x, _), do: x
 
   defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node"], do: true
   defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true

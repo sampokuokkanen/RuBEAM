@@ -6,6 +6,12 @@ require "cgi/escape"
 require "digest"
 
 class ERB
+  module Escape
+    def self.html_escape(s) = CGI.escapeHTML(s.to_s)
+
+    private def html_escape(s) = CGI.escapeHTML(s.to_s)
+  end
+
   module Util
     def self.html_escape(s) = CGI.escapeHTML(s.to_s)
     def self.h(s) = html_escape(s)

@@ -2466,7 +2466,7 @@ defmodule RuBEAM.Runtime do
 
   defp rescue_name(n) when is_binary(n), do: n
   defp rescue_name({:class, n}), do: n
-  defp rescue_name(other), do: RubyError.raise!("TypeError", "class or module required for rescue clause, got #{inspect(other)}")
+  defp rescue_name(_), do: RubyError.raise!("TypeError", "class or module required for rescue clause")
 
   # ------------------------------------------------------------------
   # Vec-mode locals. The compiler keeps some array locals as vecs: a tuple when

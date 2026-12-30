@@ -9,7 +9,7 @@ defmodule RuBEAM.Parser do
   (globals, class variables, modules, ...) so the interpreter can explain *why*
   instead of failing with a syntax error — the point is easy conversion from Ruby.
   """
-  alias RuBEAM.Lexer
+  alias RuBEAM.{Lexer, Patterns}
 
   defmodule SyntaxError do
     defexception [:message]
@@ -276,13 +276,31 @@ defmodule RuBEAM.Parser do
 
   defp expr_stmt(st) do
     {left, st} = not_expr(st)
+    {left, st} = matched(left, st)
     and_or(left, st)
+  end
+
+  # `x in pattern`, `x => pattern`
+  defp matched(left, st) do
+    case peek(st) do
+      {:kw, "in", l, _} ->
+        {p, st} = pattern_top(skip1(st))
+        {Patterns.predicate(left, p, l), st}
+
+      {:op, "=>", l, _} ->
+        {p, st} = pattern_top(skip1(st))
+        {Patterns.required(left, p, l), st}
+
+      _ ->
+        {left, st}
+    end
   end
 
   defp and_or(left, st) do
     case peek(st) do
       {:kw, kw, _, _} when kw in ["and", "or"] ->
         {right, st} = not_expr(skip_nl(skip1(st)))
+        {right, st} = matched(right, st)
         and_or(node("#{kw}_node", left["line"], %{"left" => left, "right" => right}), st)
 
       _ ->
@@ -411,6 +429,13 @@ defmodule RuBEAM.Parser do
         [{:const, name, l, _}, {:op, o, _, _} | _] when o in [",", "="] ->
           tmp = "__mlhs_#{RuBEAM.Fresh.id(l)}"
           set = node("constant_write_node", l, %{"name" => name, "value" => lvar(tmp, l)})
+          st = declare(skip1(st), tmp)
+          {[node("local_variable_target_node", l, %{"name" => tmp}) | acc], rest, sets ++ [set], st}
+
+        # `@@a, @@b = …`, `old, $VERBOSE = $VERBOSE, nil`: likewise
+        [{t, name, l, _}, {:op, o, _, _} | _] when t in [:gvar, :cvar] and o in [",", "="] ->
+          tmp = "__mlhs_#{RuBEAM.Fresh.id(l)}"
+          set = node(if(t == :gvar, do: "global_variable_write_node", else: "class_variable_write_node"), l, %{"name" => name, "value" => lvar(tmp, l)})
           st = declare(skip1(st), tmp)
           {[node("local_variable_target_node", l, %{"name" => tmp}) | acc], rest, sets ++ [set], st}
 
@@ -639,6 +664,8 @@ defmodule RuBEAM.Parser do
 
       {:op, r, _, _} when r in ["..", "..."] and min < 30 ->
         st = skip1(st)
+        # (as in Ruby, it goes on with what's on the next line)
+        st = if starts_expr?(peek(skip_nl(st))), do: skip_nl(st), else: st
         {right, st} = if starts_expr?(peek(st)), do: expr(st, 30), else: {nil, st}
         n = node("range_node", left["line"], %{"left" => left, "right" => right, "exclude_end" => r == "..."})
         infix(n, st, min)
@@ -749,7 +776,7 @@ defmodule RuBEAM.Parser do
   end
 
   defp starts_expr?({t, _, _, _})
-       when t in [:int, :float, :str, :xstr, :sym, :dsym, :regex, :words, :symbols, :ident, :const, :ivar, :cvar, :gvar],
+       when t in [:int, :float, :rational, :str, :xstr, :sym, :dsym, :regex, :words, :symbols, :ident, :const, :ivar, :cvar, :gvar],
        do: true
 
   defp starts_expr?({:kw, k, _, _}),
@@ -762,7 +789,7 @@ defmodule RuBEAM.Parser do
   defp cmd_start?(st) do
     case st.toks do
       [{t, _, _, true} | _]
-      when t in [:int, :float, :str, :xstr, :sym, :dsym, :regex, :words, :symbols, :ident, :const, :ivar, :cvar, :gvar, :label] ->
+      when t in [:int, :float, :rational, :str, :xstr, :sym, :dsym, :regex, :words, :symbols, :ident, :const, :ivar, :cvar, :gvar, :label] ->
         true
 
       [{:kw, k, _, true} | _] ->
@@ -941,7 +968,7 @@ defmodule RuBEAM.Parser do
 
         case peek(st) do
           {:const, n, _, _} ->
-            if match?({:op, "(", _, false}, peek2(st)) do
+            if match?({:op, "(", _, false}, peek2(st)) or constant_command?(skip1(st)) do
               {c, st} = method_call(e, n, e["line"], false, skip1(st))
               postfix(c, st)
             else
@@ -982,8 +1009,10 @@ defmodule RuBEAM.Parser do
 
   defp block_target?(%{"type" => "call_node", "block" => nil, "name" => n}), do: n not in ["[]" | Map.keys(@binops)]
   defp block_target?(%{"type" => t, "block" => nil}) when t in ["super_node", "forwarding_super_node"], do: true
-  defp block_target?(_), do: false
+  # (`Async do … end`: a method, as a constant takes no block)
+  defp block_target?(%{"type" => t}), do: t == "constant_read_node"
 
+  defp attach_block(%{"type" => "constant_read_node"} = c, blk), do: attach_block(call(nil, c["name"], nil, nil, c["line"]), blk)
   defp attach_block(e, {blk, st}), do: postfix(%{e | "block" => blk}, st)
 
   defp method_call(recv, name, l, safe, st) do
@@ -1128,6 +1157,8 @@ defmodule RuBEAM.Parser do
     case type do
       :int -> {node("integer_node", l, %{"value" => v}), skip1(st)}
       :float -> {node("float_node", l, %{"value" => v}), skip1(st)}
+      # `3r`, `0.1r`
+      :rational -> (fn {n, d} -> {call(nil, "Rational", [node("integer_node", l, %{"value" => n}), node("integer_node", l, %{"value" => d})], nil, l), skip1(st)} end).(v)
       :str -> (fn {v, st} -> string_node(v, l, st) end).(adjacent_strings(v, skip1(st)))
       :xstr ->
         {cmd, st} = string_node({v, true}, l, skip1(st))
@@ -1164,8 +1195,7 @@ defmodule RuBEAM.Parser do
       {args, blk, st} = paren_args(st1)
       {call(nil, name, args, blk, l), st}
     else
-      # `LOG "reading"`, `Integer x`: a call, as nothing else can follow a constant so
-      if match?([{t, _, _, true} | _] when t in [:int, :float, :str, :dsym, :ident, :const, :ivar, :cvar, :gvar], st1.toks) do
+      if constant_command?(st1) do
         {args, blk, st} = command_args(st1)
         {call(nil, name, args, blk, l), st}
       else
@@ -1173,6 +1203,9 @@ defmodule RuBEAM.Parser do
       end
     end
   end
+
+  # `LOG "reading"`, `Integer x`: a call, as nothing else can follow a constant so
+  defp constant_command?(st), do: match?([{t, _, _, true} | _] when t in [:int, :float, :rational, :str, :dsym, :ident, :const, :ivar, :cvar, :gvar], st.toks)
 
   defp identifier(name, l, st) do
     st1 = skip1(st)
@@ -1416,14 +1449,32 @@ defmodule RuBEAM.Parser do
     {node("#{kw}_node", l, %{"predicate" => c, "statements" => stmts(body, l)}), st}
   end
 
+  defp for_targets(st, acc) do
+    {t, st} = mlhs_target(st)
+    {more, st} = accept(st, :op, ",")
+    if more, do: for_targets(st, [t | acc]), else: {Enum.reverse([t | acc]), st}
+  end
+
   defp for_expr(st) do
     l = line(st)
-    {target, st} = mlhs_target(skip1(st))
+    {targets, st} = for_targets(skip1(st), [])
     st = expect(st, :kw, "in")
     {coll, st} = cond_expr(st)
     st = skip_nl(st)
     {_, st} = accept(st, :kw, "do")
     {body, st} = statements(st)
+
+    {target, body} =
+      case targets do
+        [t] ->
+          {t, body}
+
+        # `for a, b in pairs`: each one is taken apart in the body
+        _ ->
+          each = "__for_#{RuBEAM.Fresh.id(l)}"
+          {node("local_variable_target_node", l, %{"name" => each}), [multi_write(l, targets, nil, 0, lvar(each, l)) | body]}
+      end
+
     st = expect(st, :kw, "end")
     {node("for_node", l, %{"index" => target, "collection" => coll, "statements" => stmts(body, l)}), st}
   end
@@ -1431,12 +1482,11 @@ defmodule RuBEAM.Parser do
   defp case_expr(st) do
     l = line(st)
     st = skip1(st)
-    {subject, st} = if match?({:nl, _, _, _}, peek(st)), do: {nil, st}, else: expr_stmt(st)
+    # (not `matched`: the `in` of `case x in 1 then …` is the case's own)
+    {subject, st} = if match?({:nl, _, _, _}, peek(st)), do: {nil, st}, else: not_expr(st)
+    {subject, st} = if subject, do: and_or(subject, st), else: {nil, st}
     st = skip_nl(st)
-
-    if is?(st, :kw, "in"),
-      do: fail(st, "pattern matching (case/in) isn't supported yet; use case/when")
-
+    {ins, st} = ins(st, [])
     {whens, st} = whens(st, [])
 
     {els, st} =
@@ -1450,7 +1500,241 @@ defmodule RuBEAM.Parser do
       end
 
     st = expect(st, :kw, "end")
-    {node("case_node", l, %{"predicate" => subject, "conditions" => whens, "else_clause" => els}), st}
+
+    if ins != [],
+      do: {Patterns.case_in(subject, ins, els, l), st},
+      else: {node("case_node", l, %{"predicate" => subject, "conditions" => whens, "else_clause" => els}), st}
+  end
+
+  defp ins(st, acc) do
+    case peek(st) do
+      {:kw, "in", l, _} ->
+        {p, st} = pattern_top(skip1(st))
+
+        {guard, st} =
+          case peek(st) do
+            {:kw, "if", _, _} -> expr_stmt(skip1(st))
+            {:kw, "unless", _, _} -> (fn {g, st} -> {call(g, "!", nil, nil, l), st} end).(expr_stmt(skip1(st)))
+            _ -> {nil, st}
+          end
+
+        {body, st} = statements(skip_then(st))
+        ins(st, [{p, guard, body, l} | acc])
+
+      _ ->
+        {Enum.reverse(acc), st}
+    end
+  end
+
+  # --- patterns (see RuBEAM.Patterns for what they're read as) ---
+
+  # without its brackets: `in a, *rest`, `in x:, y: 1`
+  defp pattern_top(st) do
+    case peek(st) do
+      {:label, _, _, _} ->
+        hash_pattern(nil, st, nil)
+
+      {:op, "**", _, _} ->
+        hash_pattern(nil, st, nil)
+
+      {:op, "*", _, _} ->
+        array_pattern(nil, st, nil)
+
+      _ ->
+        {p, st2} = pattern(st)
+        if is?(st2, :op, ","), do: array_pattern(nil, st, nil), else: {p, st2}
+    end
+  end
+
+  defp pattern(st) do
+    {p, st} = pattern_primary(st)
+    pattern_more(p, st)
+  end
+
+  defp pattern_more(p, st) do
+    case peek(st) do
+      {:op, "|", _, _} ->
+        {q, st} = pattern_primary(skip_nl(skip1(st)))
+        pattern_more({:alt, p, q}, st)
+
+      {:op, "=>", _, _} ->
+        case peek(skip1(st)) do
+          {:ident, n, _, _} -> pattern_more({:bind, p, n}, declare(skip1(skip1(st)), n))
+          t -> fail(st, "unexpected #{describe(t)} after '=>' in a pattern")
+        end
+
+      _ ->
+        {p, st}
+    end
+  end
+
+  defp pattern_primary(st) do
+    case peek(st) do
+      {:op, "[", _, _} ->
+        array_pattern(nil, skip1(st), "]")
+
+      {:op, "{", _, _} ->
+        hash_pattern(nil, skip1(st), "}")
+
+      {:op, "(", _, _} ->
+        {p, st} = pattern(skip_nl(skip1(st)))
+        {p, expect(skip_nl(st), :op, ")")}
+
+      {:op, "^", _, _} ->
+        case peek(skip1(st)) do
+          {:op, "(", _, _} ->
+            {e, st} = with_do(skip_nl(skip1(skip1(st))), &expr_stmt/1)
+            {{:value, e}, expect(skip_nl(st), :op, ")")}
+
+          {:ident, n, l, _} ->
+            {{:value, lvar(n, l)}, skip1(skip1(st))}
+
+          _ ->
+            {e, st} = primary(skip1(st))
+            {{:value, e}, st}
+        end
+
+      {:ident, n, _, _} ->
+        {{:var, n}, declare(skip1(st), n)}
+
+      {t, _, l, _} = tok when t == :const or tok == {:op, "::", l, true} or tok == {:op, "::", l, false} ->
+        {c, st} = pattern_const(st)
+
+        case peek(st) do
+          {:op, "(", _, false} -> const_pattern(c, skip1(st), ")")
+          {:op, "[", _, false} -> const_pattern(c, skip1(st), "]")
+          _ -> pattern_range(c, st)
+        end
+
+      {:op, r, l, _} when r in ["..", "..."] ->
+        {right, st} = expr(skip1(st), 80)
+        {{:value, node("range_node", l, %{"left" => nil, "right" => right, "exclude_end" => r == "..."})}, st}
+
+      _ ->
+        {e, st} = expr(st, 80)
+        pattern_range(e, st)
+    end
+  end
+
+  defp pattern_range(left, st) do
+    case peek(st) do
+      {:op, r, _, _} when r in ["..", "..."] ->
+        st = skip1(st)
+        {right, st} = if starts_expr?(peek(st)) and not is?(st, :kw, "if") and not is?(st, :kw, "unless"), do: expr(st, 80), else: {nil, st}
+        {{:value, node("range_node", left["line"], %{"left" => left, "right" => right, "exclude_end" => r == "..."})}, st}
+
+      _ ->
+        {{:value, left}, st}
+    end
+  end
+
+  defp pattern_const(st) do
+    case st.toks do
+      [{:op, "::", l, _}, {:const, n, _, _} | rest] -> pattern_const(node("constant_path_node", l, %{"parent" => nil, "name" => n}), %{st | toks: rest})
+      [{:const, n, l, _} | rest] -> pattern_const(node("constant_read_node", l, %{"name" => n}), %{st | toks: rest})
+    end
+  end
+
+  # (`A::B(…)`: the lexer has the last name as a method's)
+  defp pattern_const(c, st) do
+    case st.toks do
+      [{:op, "::", l, _}, {t, n, _, _} | rest] when t in [:const, :ident] -> pattern_const(node("constant_path_node", l, %{"parent" => c, "name" => n}), %{st | toks: rest})
+      _ -> {c, st}
+    end
+  end
+
+  # `Point(x:, y:)`, `Point[x, y]`
+  defp const_pattern(c, st, close) do
+    case peek(skip_nl(st)) do
+      {:label, _, _, _} -> hash_pattern(c, st, close)
+      {:op, "**", _, _} -> hash_pattern(c, st, close)
+      _ -> array_pattern(c, st, close)
+    end
+  end
+
+  # close: the bracket that ends it, or nil at the end of the clause
+  defp array_pattern(const, st, close) do
+    {items, trailing, st} = pattern_items(st, close, [])
+    splats = Enum.count(items, &match?({:rest, _}, &1))
+
+    p =
+      case {splats, items} do
+        # (`in a,` takes the first of any number)
+        {0, _} -> {:array, const, items, if(trailing and items != [], do: {:rest, nil}), []}
+        {1, _} -> (fn {b, [r | a]} -> {:array, const, b, r, a} end).(Enum.split_while(items, &(not match?({:rest, _}, &1))))
+        {2, [{:rest, b} | mid]} -> {:find, const, b, Enum.drop(mid, -1), elem(List.last(mid), 1)}
+        _ -> fail(st, "unexpected * in a pattern")
+      end
+
+    {p, st}
+  end
+
+  defp pattern_items(st, close, acc) do
+    st = if close, do: skip_nl(st), else: st
+
+    if pattern_end?(st, close) do
+      {Enum.reverse(acc), acc != [], if(close, do: skip1(st), else: st)}
+    else
+      {p, st} =
+        case peek(st) do
+          {:op, "*", _, _} ->
+            case peek(skip1(st)) do
+              {:ident, n, _, _} -> {{:rest, n}, declare(skip1(skip1(st)), n)}
+              _ -> {{:rest, nil}, skip1(st)}
+            end
+
+          _ ->
+            pattern(st)
+        end
+
+      {more, st} = accept(if(close, do: skip_nl(st), else: st), :op, ",")
+
+      if more,
+        do: pattern_items(st, close, [p | acc]),
+        else: {Enum.reverse([p | acc]), false, if(close, do: expect(st, :op, close), else: st)}
+    end
+  end
+
+  defp pattern_end?(st, nil), do: match?({:nl, _, _, _}, peek(st)) or match?({:eof, _, _, _}, peek(st)) or match?({:kw, k, _, _} when k in ~w(then if unless and or), peek(st)) or term?(st)
+  defp pattern_end?(st, close), do: is?(st, :op, close)
+
+  defp hash_pattern(const, st, close), do: hash_pattern(const, st, close, [], nil)
+
+  defp hash_pattern(const, st, close, pairs, rest) do
+    st = if close, do: skip_nl(st), else: st
+
+    if pattern_end?(st, close) do
+      {{:hash, const, Enum.reverse(pairs), rest}, if(close, do: skip1(st), else: st)}
+    else
+      {pairs, rest, st} =
+        case peek(st) do
+          {:op, "**", _, _} ->
+            case peek(skip1(st)) do
+              {:kw, "nil", _, _} -> {pairs, :none, skip1(skip1(st))}
+              {:ident, n, _, _} -> {pairs, {:rest, n}, declare(skip1(skip1(st)), n)}
+              t -> fail(st, "unexpected #{describe(t)} after '**' in a pattern")
+            end
+
+          {:label, k, _, _} ->
+            st = skip1(st)
+
+            if is?(st, :op, ",") or pattern_end?(st, close) or pattern_end?(st, nil) do
+              {[{k, nil} | pairs], rest, declare(st, k)}
+            else
+              {p, st} = pattern(st)
+              {[{k, p} | pairs], rest, st}
+            end
+
+          t ->
+            fail(st, "unexpected #{describe(t)} in a hash pattern")
+        end
+
+      {more, st} = accept(if(close, do: skip_nl(st), else: st), :op, ",")
+
+      if more,
+        do: hash_pattern(const, st, close, pairs, rest),
+        else: {{:hash, const, Enum.reverse(pairs), rest}, if(close, do: expect(st, :op, close), else: st)}
+    end
   end
 
   defp whens(st, acc) do
@@ -1559,20 +1843,20 @@ defmodule RuBEAM.Parser do
 
   defp def_name(st) do
     case {peek(st), peek2(st)} do
-      {{t, "self", l, _}, {:op, ".", _, _}} when t in [:ident, :kw] ->
+      {{t, "self", l, _}, {:op, dot, _, _}} when t in [:ident, :kw] and dot in [".", "::"] ->
         st = skip1(skip1(st))
         {_, name, st} = def_name(st)
         {node("self_node", l, %{}), name, st}
 
       # `def XChar.unicode(s)` inside `module XChar`: the idiom for `def self.unicode`
-      {{:const, c, l, _}, {:op, ".", _, _}} ->
+      {{:const, c, l, _}, {:op, dot, _, _}} when dot in [".", "::"] ->
         st = skip1(skip1(st))
         {_, name, st} = def_name(st)
         {node("self_node", l, %{"const" => c}), name, st}
 
       # (read whole, and made a raise where it runs: minitest's `def opts.…`
       # mustn't stop a program that never runs it from compiling)
-      {{:ident, v, l, _}, {:op, ".", _, _}} ->
+      {{t, v, l, _}, {:op, ".", _, _}} when t in [:ident, :ivar] ->
         st = skip1(skip1(st))
         {_, name, st} = def_name(st)
         {node("__value_singleton", l, %{"name" => v}), name, st}
@@ -2027,7 +2311,15 @@ defmodule RuBEAM.Parser do
         _ -> st
       end
 
-    {node("#{kw}_node", l, %{"new_name" => a, "old_name" => b}), st}
+    n = node("#{kw}_node", l, %{"new_name" => a, "old_name" => b})
+
+    # `undef a, b`: one for each
+    if kw == "undef" and is?(st, :op, ",") do
+      {more, st} = alias_expr(kw, st)
+      {Map.put(more, "names", [a | more["names"] || [more["new_name"]]]), st}
+    else
+      {n, st}
+    end
   end
 
   # a method name, including a setter's `=` written against it (`alias x= y=`)
