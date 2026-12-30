@@ -32,6 +32,8 @@ t(23) { Zlib::Inflate.new(99) }
 t(24) { Zlib::Deflate.new(9, 99) }
 t(25) { i = Zlib::Inflate.new; i.inflate(d.byteslice(0, 4) + "\xff".b * 200) }
 t(26) { x = Zlib::Deflate.new; a = x.deflate("abc", Zlib::FINISH); x.reset; [a == x.deflate("abc", Zlib::FINISH), x.total_in] }
+t(27) { x = Zlib::Deflate.new; x << "abc"; a = x.flush(Zlib::NO_FLUSH); [a.bytesize, Zlib.inflate(a + x.finish)] }
+t(28) { x = Zlib::Deflate.new; x.close; x.flush(Zlib::NO_FLUSH) }
 
 require "net/http"
 require "socket"

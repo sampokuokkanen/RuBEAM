@@ -217,6 +217,8 @@ defmodule RuBEAM.Native.Tls do
     end
   end
 
+  def failed?(h), do: not Tcp.closed(h) and :ets.lookup(elem(h, 2), :failed) != []
+
   @doc "How far the handshake is: nil when none was started, false until it's over, true; raises when it failed"
   def done({:tls, _, table, id} = h, {:sym, side}) do
     case {:ets.lookup(table, :claimed), Tcp.socket(h)} do
@@ -337,7 +339,12 @@ defmodule RuBEAM.Native.Tls do
 
   defp stamp(nil), do: nil
   defp stamp(path), do: with({:ok, s} <- File.stat(path), do: {s.mtime, s.size})
-  defp decoded(der), do: {:cert, der, :public_key.pkix_decode_cert(der, :otp)}
+  defp decoded(der) do
+    {:cert, der, :public_key.pkix_decode_cert(der, :otp)}
+  rescue
+    _ -> error!("a trusted certificate can't be read")
+  end
+
   defp certificates_of(file), do: with({:ok, text} <- File.read(file), do: certificates(text), else: (_ -> []))
 
   @doc "The files of a folder of certificates that OpenSSL would look at: they have a hash for a name (c_rehash)"
@@ -388,7 +395,10 @@ defmodule RuBEAM.Native.Tls do
 
   @doc "A name's value as OpenSSL writes it: in its old form, or in RFC 2253's"
   def escape(v, {:sym, "old"}), do: for(<<c <- v>>, into: "", do: if(c in 0x20..0x7E, do: <<c>>, else: "\\x" <> Base.encode16(<<c>>)))
-  def escape(v, _), do: v |> String.replace(~r/([,+"\\<>;])/, "\\\\\\1") |> String.replace(~r/\A([# ])|( )\z/, "\\\\\\1\\2")
+  def escape(v, _) do
+    v = v |> String.replace(~r/([,+"\\<>;])/, "\\\\\\1") |> String.replace(~r/\A([# ])|( )\z/, "\\\\\\1\\2")
+    String.replace(v, ~r/[\x00-\x1f\x7f]/, &("\\" <> Base.encode16(&1)))
+  end
 
   defp text({:asn1_OPENTYPE, <<_, n, v::binary-size(n)>>}) when n < 128, do: v
   defp text({:asn1_OPENTYPE, <<_, 0x81, n, v::binary-size(n)>>}), do: v

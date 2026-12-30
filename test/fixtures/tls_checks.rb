@@ -1,6 +1,8 @@
 # TLS: what must not be trusted or sent, and sockets that several threads or a timeout are at
 require "net/http"
 require "openssl"
+require "tempfile"
+require "timeout"
 require "tmpdir"
 require_relative "tls/certs"
 
@@ -65,8 +67,14 @@ begin
 rescue => e
   p e.class
 end
+broken = Tempfile.new("ca").tap { |f| f.write("-----BEGIN CERTIFICATE-----\nMAA=\n-----END CERTIFICATE-----\n"); f.flush }
+["/none", broken.path].each do |file|
+  OpenSSL::X509::Store.new.add_file(file)
+rescue => e
+  p e.class
+end
 begin
-  OpenSSL::X509::Store.new.add_file("/none")
+  open(port, ca_file: broken.path)
 rescue => e
   p e.class
 end
@@ -100,6 +108,21 @@ server.start_immediately = false
 client = TCPSocket.new("127.0.0.1", tcp.addr[1])
 client.write("clear\n")
 try("a server that hasn't accepted") { server.accept.gets }
+
+# a server that stops waiting for a handshake closes the connection
+quiet = TCPSocket.new("127.0.0.1", tcp.addr[1])
+server.start_immediately = true
+begin
+  Timeout.timeout(0.1) { server.accept }
+rescue Timeout::Error => e
+  p e.class
+end
+quiet.timeout = 5
+# (OTP says goodbye first, OpenSSL just closes)
+quiet.read
+p :closed
+some = open(serve(Certs.context(:server)) { |s| s.write("abc"); s.gets }, cert_store: Certs.trusting(:ca))
+p some.pending, some.sysread(1), some.pending
 
 # readers
 slow = serve(Certs.context(:server)) { |s| 2.times { |i| sleep 0.3; s.write("#{i}\n") }; sleep 2 }

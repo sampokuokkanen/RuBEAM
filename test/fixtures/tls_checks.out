@@ -15,12 +15,19 @@ a name with its last dot: "hi\n"
 a folder without hashes for names: refused
 OpenSSL::SSL::SSLError
 OpenSSL::X509::StoreError
+OpenSSL::X509::StoreError
+OpenSSL::SSL::SSLError
 TLS 1.3 only: "TLSv1.3"
 a write before connect: SSL session is not started yet
 a read: SSL session is not started yet
 nil
 nothing after a refusal
 a server that hasn't accepted: SSL session is not started yet
+Timeout::Error
+:closed
+0
+"a"
+2
 ["0\n", "1\n"]
 [IO::TimeoutError, 0.05]
 IO::TimeoutError

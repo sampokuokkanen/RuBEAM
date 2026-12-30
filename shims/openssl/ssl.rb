@@ -82,7 +82,7 @@ module OpenSSL
 
       def add_file(path)
         ders = File.file?(path) ? __native__(:Tls, :certificates, File.binread(path)) : []
-        raise StoreError, "X509_LOOKUP_load_file: no certificate in #{path}" if ders.empty?
+        raise StoreError, "X509_LOOKUP_load_file: no certificate in #{path}" if ders.empty? || ders.any? { |der| __native__(:Tls, :certificate, der).nil? }
         @trusted += ders
         self
       end
@@ -329,8 +329,9 @@ module OpenSSL
       def alpn_protocol = __info[3]
       def __info = __native__(:Tls, :info, @tcp) || raise(SSLError, "the handshake isn't done")
       def state = closed? ? "SSLERR" : "SSLOK "
-      # (V_OK: a certificate that isn't fine ends the handshake)
+      # (V_OK: a certificate that isn't fine ends the handshake, and connect says why)
       def verify_result
+        raise NotImplementedError, "OpenSSL::SSL::SSLSocket#verify_result on RuBEAM has no number for what failed: the message of the error that connect or accept raised says it" if __native__(:Tls, :failed?, @tcp)
         return 0 if ((@context.verify_mode || VERIFY_NONE) & VERIFY_PEER) != 0
         raise NotImplementedError, "OpenSSL::SSL::SSLSocket#verify_result on RuBEAM needs VERIFY_PEER: without it nothing is checked"
       end
@@ -340,7 +341,7 @@ module OpenSSL
       def session=(_)
       end
 
-      def pending = 0
+      def pending = __native__(:Tcp, :pending, @tcp)
       def addr = @io.addr
       def peeraddr(*) = @io.peeraddr
       def sysread(max, buffer = nil) = readpartial(max, buffer)
@@ -365,15 +366,17 @@ module OpenSSL
       end
 
       def accept
-        s = SSLSocket.new(@to_io.accept, @context)
-        s.sync_close = true
+        io = @to_io.accept
         begin
+          s = SSLSocket.new(io, @context)
+          s.sync_close = true
           s.accept if @start_immediately
-        rescue SSLError
-          s.close
+          s
+        # (a Timeout's too: nobody else has the socket)
+        rescue Exception
+          io.close
           raise
         end
-        s
       end
 
       def addr = @to_io.addr

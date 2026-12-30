@@ -325,7 +325,7 @@ these classes has none of it compiled in, and `ssl` starts with the first connec
   more, from the trusted certificate down, by OpenSSL's rules (`path/3`, `test/fixtures/tls_checks.rb`).
 - Nothing goes through an `SSLSocket` before its handshake is done, or after one that failed: reading and writing raise.
 - What OTP does otherwise raises, saying what to do: `verify_callback=`, `servername_cb=`, `ciphers=` with a group's name
-  (`HIGH`), revocation lists, `Store#time=`, `verify_result` without `VERIFY_PEER`, `close_write`, a context changed after a socket or a
+  (`HIGH`), revocation lists, `Store#time=`, `verify_result` without `VERIFY_PEER` or after a failed handshake, `close_write`, a context changed after a socket or a
   server got it. A `session_new_cb` is never called.
 
 ## Views: ERB compiled with the program

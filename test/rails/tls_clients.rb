@@ -11,10 +11,14 @@ rescue => e
   puts "#{label}: #{e.class} #{e.message[/certificate verify failed \(.*?\)/] || e.message}"
 end
 # redis
-rs = TCPServer.new("127.0.0.1", 0)
-Thread.new do
+def redis(context)
+  rs = TCPServer.new("127.0.0.1", 0)
+  Thread.new { answer(rs, context) }
+  rs.addr[1]
+end
+def answer(rs, context)
   loop do
-    s = OpenSSL::SSL::SSLSocket.new(rs.accept, CTX)
+    s = OpenSSL::SSL::SSLSocket.new(rs.accept, context)
     Thread.new(s) do |s|
       s.accept
       while (n = s.gets)
@@ -31,7 +35,7 @@ Thread.new do
     end
   end
 end
-port = rs.addr[1]
+port = redis(CTX)
 r = RedisClient.config(host: "localhost", port: port, ssl: true, ssl_params: { ca_file: CA.path }, timeout: 0.5, reconnect_attempts: 0).new_pool(size: 2)
 try("redis") { r.call("SET", "a", 1) }
 try("redis, from another thread") { 3.times.map { |i| Thread.new { r.call("ECHO", "x" * 100_000).size + i }.value } }
@@ -39,8 +43,9 @@ try("redis pipeline") { r.pipelined { |p| p.call("A"); p.call("B") } }
 try("redis timeout") { begin; r.call("SLOW"); rescue RedisClient::ReadTimeoutError => e; e.class; end }
 bad = RedisClient.config(host: "localhost", port: port, ssl: true, timeout: 0.5, reconnect_attempts: 0).new_client
 try("redis, unknown ca") { bad.call("PING") }
-bad = RedisClient.config(url: "rediss://127.0.0.2:#{port}", ssl_params: { ca_file: CA.path }, timeout: 0.5, reconnect_attempts: 0).new_client
-try("redis, other address") { begin; bad.call("PING"); rescue RedisClient::CannotConnectError; :cannot; end }
+# (its certificate is for localhost only)
+bad = RedisClient.config(url: "rediss://127.0.0.1:#{redis(Certs.context(:rsa))}", ssl_params: { ca_file: CA.path }, timeout: 0.5, reconnect_attempts: 0).new_client
+try("redis, other address") { begin; bad.call("PING"); rescue RedisClient::CannotConnectError => e; e.message[/certificate verify failed|refused/]; end }
 # smtp, with STARTTLS
 ms = TCPServer.new("127.0.0.1", 0)
 SEEN = Queue.new

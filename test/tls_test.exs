@@ -76,11 +76,11 @@ defmodule RuBEAM.TlsTest do
   # (OpenSSL's own servers may have such a key at a lower security level; ours takes it at any)
   short = TCPServer.new("127.0.0.1", 0)
   Thread.new { begin; OpenSSL::SSL::SSLSocket.new(short.accept, Certs.context(:short)).accept; rescue OpenSSL::SSL::SSLError; nil; end }
-  try("a short key") do
-    c = OpenSSL::SSL::SSLContext.new
-    c.set_params(cert_store: Certs.trusting(:ca), verify_hostname: false)
-    OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", short.addr[1]), c).connect
-  end
+  c = OpenSSL::SSL::SSLContext.new
+  c.set_params(cert_store: Certs.trusting(:ca), verify_hostname: false)
+  refused = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", short.addr[1]), c)
+  try("a short key") { refused.connect }
+  try("its result") { refused.verify_result }
   try("half closed") { connect.(verify_hostname: false).close_write }
   try("two on one socket") { OpenSSL::SSL::SSLSocket.new(twice).connect }
 
@@ -91,6 +91,21 @@ defmodule RuBEAM.TlsTest do
   try("after a failed finish") { odd.inflate("x") }
   try("into a buffer") { Zlib::Inflate.new.inflate("x", buffer: +"") }
   """
+
+  test "closing again leaves nothing in the mailbox, nor waits for a handshake that starts meanwhile" do
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false])
+    {:ok, port} = :inet.port(listen)
+    connect = fn -> RuBEAM.Native.Tcp.connect("127.0.0.1", port, nil, nil, 1.0) end
+    h = connect.()
+    for _ <- 1..3, do: assert(RuBEAM.Native.Tcp.close(h) == nil)
+
+    {:tcp, owner, table} = h = connect.()
+    # (the owner is held up as in a handshake, whose mark comes only after close has looked)
+    send(owner, {:handshake, fn _ -> Process.sleep(:infinity) end})
+    spawn(fn -> (Process.sleep(50); :ets.insert(table, {:socket, :handshake})) end)
+    assert Task.await(Task.async(fn -> RuBEAM.Native.Tcp.close(h) end), 5000) == nil
+    refute_received _
+  end
 
   test "says so when it can't, and takes no less care than CRuby" do
     file = Path.join(System.tmp_dir!(), "rubeam_tls_#{System.unique_integer([:positive])}.rb")
@@ -124,6 +139,7 @@ defmodule RuBEAM.TlsTest do
            a result: 0
            TLS in TLS: NotImplementedError RuBEAM speaks TLS on a TCPSocket or UNIXSocket, not on a OpenSSL::SSL::SSLSocket
            a short key: OpenSSL::SSL::SSLError SSL_connect: certificate verify failed (certificate key too weak)
+           its result: NotImplementedError OpenSSL::SSL::SSLSocket#verify_result on RuBEAM has no number for what failed: the message of the error that connect or accept raised says it
            half closed: NotImplementedError RuBEAM can't close one side of a TLS connection: tell the other side where your data ends, or close it
            two on one socket: OpenSSL::SSL::SSLError SSL_connect: another SSLSocket speaks TLS on this socket already
            after a failed finish: NotImplementedError RuBEAM's Zlib::Inflate can't go on once finish has raised: reset it

@@ -160,21 +160,30 @@ defmodule RuBEAM.Native.Tcp do
   end
 
   def close(h) do
-    owner = elem(h, 1)
-    ref = Process.monitor(owner)
-
-    # (in a handshake it hears nothing until that's over)
-    if :ets.lookup_element(elem(h, 2), :socket, 2, nil) == :handshake, do: Process.exit(owner, :kill), else: send(owner, {:close, ref, self()})
-
-    receive do
-      {:closed, ^ref} -> Process.demonitor(ref, [:flush])
-      {:DOWN, ^ref, _, _, _} -> nil
+    if not closed(h) do
+      owner = elem(h, 1)
+      ref = Process.monitor(owner)
+      send(owner, {:close, ref, self()})
+      closing(h, owner, ref, 0)
     end
+  end
 
-    nil
+  # (in a handshake it hears nothing until that's over: one that another thread started just now, too)
+  defp closing(h, owner, ref, wait) do
+    receive do
+      {:closed, ^ref} -> (Process.demonitor(ref, [:flush]); nil)
+      {:DOWN, ^ref, _, _, _} -> nil
+    after
+      wait ->
+        if handshake?(h), do: Process.exit(owner, :kill)
+        closing(h, owner, ref, 100)
+    end
+  end
+
+  defp handshake?(h) do
+    :ets.lookup_element(elem(h, 2), :socket, 2, nil) == :handshake
   rescue
-    # (another process closed it already)
-    ArgumentError -> nil
+    ArgumentError -> false
   end
 
   def timeout(h), do: if(not closed(h), do: :ets.lookup_element(elem(h, 2), :timeout, 2, nil))
@@ -283,6 +292,9 @@ defmodule RuBEAM.Native.Tcp do
     started!(h)
     element(elem(h, 2), :buffer)
   end
+
+  @doc "How much of what came is still here"
+  def pending(h), do: if(tls?(socket(h)), do: byte_size(buffer(h)), else: 0)
 
   def socket(h), do: element(elem(h, 2), :socket)
 
