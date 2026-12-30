@@ -447,7 +447,7 @@ defmodule RuBEAM.Runtime do
 
   def call(env, %Obj{mod: m} = r, ma, name, args, kw, blk) when m != nil and is_atom(ma) and ma != nil and is_map_key(env.program, :main) do
     case cached_method({:rubeam_dm_obj, m, ma}, fn -> I.user_method(r, name, env.program, false) end) do
-      nil -> I.no_user_method(r, name, args, kw, blk, env)
+      nil -> no_user_builtin(env, r, ma, name, args, kw, blk)
       found -> I.invoke_value(found, r, args, kw, blk, env)
     end
   end
@@ -473,6 +473,9 @@ defmodule RuBEAM.Runtime do
   them all: Compiler.ext_names), so there's no extension to look for
   """
   def call_plain(env, %Obj{mod: m} = r, _ma, name, args, kw, blk) when m != nil, do: I.call(r, name, args, kw, blk, env)
+  # (sealed, as in call/7)
+  def call_plain(_env, {:hash, p}, :"[]", _name, [k], nil, nil), do: (case Values.h_find(p, k) do {_, v} -> v; nil -> nil end)
+  def call_plain(_env, {:mhash, _, _} = r, :"[]", _name, [k], nil, nil), do: (case Values.mh_get(r, k) do {:ok, v} -> v; _ -> nil end)
   def call_plain(env, {:class, _} = r, _ma, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 
   def call_plain(env, r, ma, name, args, kw, blk) do
@@ -571,6 +574,7 @@ defmodule RuBEAM.Runtime do
 
   def op(_env, "==", {:class, _} = a, b), do: a == b
   def op(_env, "!=", {:class, _} = a, b), do: a != b
+  def op(env, "==", %Obj{mod: m} = a, b) when m != nil, do: call(env, a, :==, "==", [b], nil, nil)
   def op(env, op, a, b), do: call(env, a, op, [b], nil, nil)
 
   @doc "String#%'s argument: an Array is the list of values, anything else the one value"
@@ -2584,7 +2588,9 @@ defmodule RuBEAM.Runtime do
     if i >= 0 and i < n, do: PVec.get(a, i), else: nil
   end
 
-  def vget(env, a, i), do: call(env, unvec(a), "[]", [i], nil, nil)
+  # (sealed: RuBEAM.Sealed)
+  def vget(_env, {:hash, p}, k), do: (case Values.h_find(p, k) do {_, v} -> v; nil -> nil end)
+  def vget(env, a, i), do: call(env, unvec(a), :"[]", "[]", [i], nil, nil)
 
   # -> {assigned_value, new_var_value}
   def vset(env, {:vt, t} = a, i, v) when is_integer(i) do

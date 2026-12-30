@@ -1073,6 +1073,9 @@ defmodule RuBEAM.Interpreter do
 
   def user_method({:class, c}, name, program, allow_private), do: find_class_method(c, name, program, allow_private)
 
+  def user_method(%Obj{mod: m, class: c}, name, %{main: _} = program, allow_private) when m != nil,
+    do: MethodCache.instance(program, m, c, name, allow_private, fn -> find_instance_method(c, name, program, allow_private) end)
+
   def user_method(recv, name, %{main: _} = program, allow_private) do
     c = Values.class_of(recv)
     MethodCache.method(program, {:instance, c, name, allow_private}, name, fn -> find_instance_method(c, name, program, allow_private) end)

@@ -4739,7 +4739,7 @@ defmodule RuBEAM.Compiler do
 
     {quote do
        rb_yargs = unquote(aq)
-       Process.delete(:rubeam_yb)
+       :erlang.erase(:rubeam_yb)
 
        rb_yres =
          case rb_blk do
@@ -4747,10 +4747,11 @@ defmodule RuBEAM.Compiler do
            b -> RT.yield_block(env(), b, rb_yargs)
          end
 
-       case Process.delete(:rubeam_yb) do
-         {a, vals} when a === rb_yargs -> Process.put({:rubeam_ybv, unquote(id)}, vals)
-         _ -> Process.delete({:rubeam_ybv, unquote(id)})
-       end
+       unquote(ybv(id)) =
+         case :erlang.erase(:rubeam_yb) do
+           {a, vals} when a === rb_yargs -> vals
+           _ -> nil
+         end
 
        rb_yres
      end, ctx}
@@ -4777,11 +4778,15 @@ defmodule RuBEAM.Compiler do
   defp node("__yb_pick", %{"id" => id, "i" => i, "cur" => cur}, ctx) do
     {q, ctx} = c(cur, ctx)
 
+    # (a block taking fewer parameters than it's given (`yield(v, klass)`
+    # to `do |v|`) hands back only those: the others are as they were)
+    v = tmp()
+    [last | before] = [quote(do: [unquote(v) | _]) | List.duplicate(quote(do: _), i)]
+    vals = Enum.reduce(before, last, fn w, rest -> [{:|, [], [w, rest]}] end)
+
     {quote do
-       # (a block taking fewer parameters than it's given (`yield(v, klass)`
-       # to `do |v|`) hands back only those: the others are as they were)
-       case Process.get({:rubeam_ybv, unquote(id)}) do
-         vals when is_list(vals) and length(vals) > unquote(i) -> Enum.at(vals, unquote(i))
+       case unquote(ybv(id)) do
+         unquote(vals) -> unquote(v)
          _ -> unquote(q)
        end
      end, ctx}
@@ -6303,6 +6308,10 @@ defmodule RuBEAM.Compiler do
     self? = MapSet.member?(written, "__self__") and ctx.kind == :instance and (ctx.mut? or ctx.init?)
     Enum.sort(locals) ++ if(self?, do: ["__self__"], else: [])
   end
+
+  # what the block handed back: read by the writes that follow the yield (__yb_pick),
+  # in the same block of statements
+  defp ybv(id), do: Macro.var(:"rb_ybv#{id}", nil)
 
   defp yb_put(names), do: quote(do: Process.put(:rubeam_yb, {unquote(Macro.var(:args, nil)), unquote(Enum.map(names, &v/1))}))
 

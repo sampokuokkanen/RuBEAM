@@ -143,7 +143,7 @@ eval'd at run time (`class_eval` strings, `define_method`) lives in `Eval<hash>`
   directly, by the object's class; other objects call their class module's function (~13 ns more: an export lookup, and
   the arguments in a list). Class receivers and methods defined at run time go through
   `MethodCache` (shared ETS table, versioned, published as a `persistent_term` snapshot that a
-  lookup reads first; a lookup is ~140 ns, nearly all of it the snapshot's map lookup).
+  lookup reads first; a lookup is ~95 ns, 45 for an object of a compiled class).
 - **Sealed methods** (`lib/rubeam/sealed.ex`): core methods compiled inline, which a program can't
   redefine. Adding to the list is how a core read gets a fast path. Rails must not redefine them.
 - **exqlite calls run on dirty schedulers** (about 1.6 µs per call, 5-20 when one has to wake): batch them.

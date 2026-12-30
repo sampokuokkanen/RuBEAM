@@ -1338,6 +1338,10 @@ defmodule RuBEAM.Builtins do
 
   def ma(n), do: n
 
+  # (the walk of the ancestors is most of an `allocate`)
+  defp holder?(c, %{main: _} = program), do: RuBEAM.MethodCache.static(program, {:holder?, c}, fn -> "RuBEAM::Holder" in Values.ancestors(c, program) end)
+  defp holder?(c, program), do: "RuBEAM::Holder" in Values.ancestors(c, program)
+
   # a Hash method's hash arguments (`h == other`, `h.merge(other)`) as pairs
   defp mh_args([]), do: []
   defp mh_args([a]) when not is_tuple(a) or tuple_size(a) != 3 or elem(a, 0) != :mhash, do: [a]
@@ -1582,8 +1586,8 @@ defmodule RuBEAM.Builtins do
 
   # an object without initialize
   defp klass(c, :allocate, _, [], nil, env) when is_map_key(env.program.classes, c) do
-    ivars = if "RuBEAM::Holder" in Values.ancestors(c, env.program), do: RuBEAM.Holder.new(), else: %{}
-    %Obj{class: c, mod: env.program.classes[c].mod, ivars: ivars}
+    ivars = if holder?(c, env.program), do: RuBEAM.Holder.new(), else: %{}
+    %Obj{class: c, mod: :erlang.map_get(c, env.program.classes).mod, ivars: ivars}
   end
 
   # only methods made at run time (a model's generated attribute methods):

@@ -129,8 +129,8 @@ Redis between them:
 
 One request alone still takes 1.1-1.2 times as long as on YJIT: 0.17 ms for the list, against 0.16.
 
-In small benchmarks against CRuby 4.0, not counting startup, integer loops take 0.6 times as long as on YJIT, calls, objects and
-collections 1.1-1.2 times, and strings 1.3. [Performance](docs/performance.md) has the benchmarks and
+In small benchmarks against CRuby 4.1, not counting startup, integer loops take 0.6 times as long as on YJIT, collections as long,
+strings 1.3 times, calls 1.4 and objects 1.6. [Performance](docs/performance.md) has the benchmarks and
 what makes it fast.
 
 ## Rails

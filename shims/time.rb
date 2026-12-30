@@ -12,10 +12,6 @@ class Time
       @__ns = __native__(:Time, :now_ns)
       @__off = __native__(:Time, :local_offset, @__ns / 1_000_000_000)
       @__utc = false
-    elsif args.size == 3 && args[2] == :__raw
-      @__ns = args[0]
-      @__off = args[1].nil? ? 0 : args[1]
-      @__utc = args[1].nil?
     else
       if args.size == 1 && args[0].is_a?(String)
         # (what a database column holds: no zone, every field in range)
@@ -70,7 +66,8 @@ class Time
     [m[1].to_i, mo, d, h, mi, s, m[8], true]
   end
 
-  def self.__raw(ns, off) = new(ns, off, :__raw)
+  # (made whole, as Time.at and Time.now make one: without `initialize`)
+  def self.__raw(ns, off) = __native__(:Time, :build, @__blank ||= allocate, ns, off)
 
   def self.__local(ns) = __raw(ns, __native__(:Time, :local_offset, ns.div(1_000_000_000)))
 
