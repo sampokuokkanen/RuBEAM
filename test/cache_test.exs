@@ -299,9 +299,62 @@ defmodule RuBEAM.CacheTest do
     {_, entry} = run(dir)
     pid = RuBEAM.Cache.store_served(entry.main, 20)
     mod = RuBEAM.Native.Routes.compile([[["GET"], [["/"], ["lit", "served_test"]], true]])
-    Process.sleep(300)
+    evals = fn -> dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values() end
+    Enum.any?(1..100, fn _ -> Process.sleep(20); evals.() != [] end)
     Process.exit(pid, :kill)
-    assert [%{mods: [{^mod, _}]}] = dir |> last() |> entry() |> Map.fetch!(:evals) |> Map.values()
+    assert [%{mods: [{^mod, _}]}] = evals.()
+  end
+
+  test "a server lets go of the compile context, and reads it again for a later compile", %{dir: dir} do
+    write(dir, %{"main.rb" => "class Kept\n  def a = 1\nend\nKept.class_eval \"def b = a + 1\"\np Kept.new.b\n"})
+    {out, entry} = run(dir)
+    assert out == "2\n"
+    ctx = fn -> :persistent_term.get({:rubeam_ctx, entry.main}, nil) end
+    kept = ctx.()
+    assert is_map_key(kept.classes, "Kept")
+    pid = RuBEAM.Cache.store_served(entry.main, 20)
+    assert Enum.any?(1..100, fn _ -> Process.sleep(20); ctx.() == nil end)
+    assert RuBEAM.Cache.ctx(entry.main) == kept
+    Process.exit(pid, :kill)
+  end
+
+  test "the compile context stays while something is compiled with it", %{dir: dir} do
+    write(dir, %{"main.rb" => "class Used\n  def a = 1\nend\nUsed.class_eval \"def b = a + 1\"\np Used.new.b\n"})
+    {_, entry} = run(dir)
+    gone? = fn -> :persistent_term.get({:rubeam_ctx, entry.main}, nil) == nil end
+    me = self()
+
+    compiling =
+      for _ <- 1..2 do
+        spawn(fn -> RuBEAM.Cache.with_ctx(entry.main, fn ctx -> (send(me, {:has, is_map_key(ctx.classes, "Used")}); receive do: (:done -> :ok)) end) end)
+      end
+
+    for _ <- compiling, do: assert_receive({:has, true}, 5000)
+    pid = RuBEAM.Cache.store_served(entry.main, 10)
+    Process.sleep(300)
+    refute gone?.()
+    # one ends, the other is killed as it compiles
+    send(hd(compiling), :done)
+    Process.sleep(200)
+    refute gone?.()
+    # (and a thread that has compiled lives on)
+    thread = spawn(fn -> (RuBEAM.Cache.with_ctx(entry.main, &is_map/1); send(me, :compiled); receive do: (:done -> :ok)) end)
+    assert_receive :compiled, 5000
+    Process.exit(List.last(compiling), :kill)
+    assert Enum.any?(1..100, fn _ -> Process.sleep(20); gone?.() end)
+    assert Process.alive?(thread)
+    send(thread, :done)
+
+    # a request that has compiled, and goes on: it would be killed
+    limit = [max_heap_size: %{size: 1_000_000, kill: true, error_logger: false}]
+    {request, _} = :erlang.spawn_opt(fn -> (RuBEAM.Cache.with_ctx(entry.main, &is_map/1); send(me, :compiled); receive do: (:done -> :ok)) end, [:monitor | limit])
+    assert_receive :compiled, 5000
+    Process.sleep(300)
+    refute gone?.()
+    send(request, :done)
+    assert Enum.any?(1..100, fn _ -> Process.sleep(20); gone?.() end)
+    assert_receive {:DOWN, _, :process, ^request, :normal}
+    Process.exit(pid, :kill)
   end
 
   # as another VM: none of the program's modules loaded

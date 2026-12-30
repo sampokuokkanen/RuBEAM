@@ -15,8 +15,11 @@ defmodule RuBEAM.MixProject do
       # +MMmcs 5: at most 5 freed memory segments kept for reuse. A request that
       # computes has a heap in a segment of its own: with none kept, a third of a
       # millisecond of each went to the system, and with the VM's 10, boot's large
-      # ones have kept an idle server at 790 MB instead of 220)
-      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 5"],
+      # ones have kept an idle server at 790 MB instead of 220.
+      # +MIsbct 1024: a literal over 1 MB gets a carrier of its own, which goes with it.
+      # The VM's default puts small ones that come later in what's left of a large
+      # one's, and so kept the 150 MB of a compile context that had been let go)
+      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 5 +MIsbct 1024"],
       deps: deps()
     ]
   end
