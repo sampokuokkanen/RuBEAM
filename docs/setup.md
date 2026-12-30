@@ -1,7 +1,8 @@
 # Setting up and testing
 
 Versions, the test suites and what each needs. [Installing](install.md) has the steps from a fresh clone, and
-[AGENTS.md](../AGENTS.md) the daily commands.
+[AGENTS.md](../AGENTS.md) the daily commands. The suites hold RuBEAM to two oracles: CRuby, for what a program prints, and
+Rails, for what has to work.
 
 - **Elixir master** (built from source, as the code uses compiler APIs newer than any release) on **OTP 29**, native (arm64
   on Apple silicon: an x86 Erlang under Rosetta segfaults). CI and development use Elixir `a736d85e6` and OTP 29.2.1.

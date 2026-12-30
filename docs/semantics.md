@@ -3,6 +3,10 @@
 The specification: what Ruby code means on RuBEAM, where that differs from CRuby or needs saying. The
 README has the short version, and [Not yet](limits.md) lists what doesn't work.
 
+Two oracles stand behind it. CRuby decides what a program prints, wherever the rules below don't say otherwise.
+Rails decides which rules can stay: each has to hold up with Rails master run as it is, but for the patches in
+`shims/patches/`.
+
 - [The rules](#the-rules)
 - [Mutation: Swift-style value semantics](#mutation-swift-style-value-semantics)
 - [Hashes: pairs, and a map once large](#hashes-pairs-and-a-map-once-large)
