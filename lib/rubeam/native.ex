@@ -29,7 +29,7 @@ defmodule RuBEAM.Native do
               "Memo" => RuBEAM.Native.Memo, "Facts" => RuBEAM.Native.Facts, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record, "Response" => RuBEAM.Native.Response, "Params" => RuBEAM.Native.Params,
               "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
                "LogFile" => RuBEAM.Native.LogFile, "Lock" => RuBEAM.Native.Lock, "SharedTable" => RuBEAM.Native.SharedTable, "Notify" => RuBEAM.Native.Notify,
-              "Cable" => RuBEAM.Native.Cable, "Tcp" => RuBEAM.Native.Tcp}
+              "Cable" => RuBEAM.Native.Cable, "Tcp" => RuBEAM.Native.Tcp, "Tls" => RuBEAM.Native.Tls}
 
   @shim_dir Path.expand("../../shims", __DIR__)
   # shims/cgi/escape.rb answers `require "cgi/escape"`

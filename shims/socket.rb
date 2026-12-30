@@ -19,7 +19,7 @@ class IO
 end
 
 class BasicSocket < IO
-  attr_accessor :sync, :timeout
+  attr_accessor :sync
 
   def self.__open(handle)
     s = allocate
@@ -32,6 +32,17 @@ class BasicSocket < IO
     @sync = true
   end
 
+  def __tcp = @tcp
+
+  # (kept with the handle: it's for every copy, as the one in an SSLSocket)
+  def timeout = __native__(:Tcp, :timeout, @tcp)
+  def timeout=(seconds)
+    raise TypeError, "can't convert #{seconds.class} into time interval" unless seconds.nil? || seconds.is_a?(Numeric)
+    raise ArgumentError, "time interval must not be negative" if seconds && seconds < 0
+    __native__(:Tcp, :set_timeout, @tcp, seconds)
+  end
+
+  def inspect = "#<#{self.class}:#{closed? ? "(closed)" : "fd #{fileno}"}>"
   def to_io = self
   def fileno = object_id
   def closed? = __native__(:Tcp, :closed, @tcp)
@@ -97,7 +108,7 @@ class BasicSocket < IO
   def recv(max, _flags = 0) = __some(max)
 
   # (seconds, or what counts them, like ActiveSupport's 5.seconds)
-  def __timeout = @timeout && Float(@timeout)
+  def __timeout = (t = timeout) && Float(t)
 
   def __some(max)
     data = __native__(:Tcp, :read_some, @tcp, max, __timeout)
@@ -221,7 +232,10 @@ class TCPServer < TCPSocket
   end
 
   def listen(_backlog) = 0
-  def accept = TCPSocket.__open(Socket.__checked(__native__(:Tcp, :accept, @tcp, nil), "accept(2)", "the server"))
+  def accept
+    handle = __native__(:Tcp, :accept, @tcp, __timeout) || raise(IO::TimeoutError, "Blocking operation timed out!")
+    TCPSocket.__open(Socket.__checked(handle, "accept(2)", "the server"))
+  end
 
   def accept_nonblock(exception: true)
     handle = __native__(:Tcp, :accept, @tcp, 0)

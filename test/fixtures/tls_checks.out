@@ -1,0 +1,44 @@
+under no_ca: refused
+under no_sign_ca: refused
+under client_ca: refused
+under old_ca: refused
+under limited_ca: refused
+under any_ca: refused
+under odd_ca: refused
+under short_ca: refused
+trusted itself, for clients: refused
+under below, under last_ca: refused
+under below_clients, under ca: refused
+signed with SHA-1: refused
+a client that's trusted itself: "in /O=RuBEAM tests/CN=localhost\n"
+a name with its last dot: "hi\n"
+a folder without hashes for names: refused
+OpenSSL::SSL::SSLError
+OpenSSL::X509::StoreError
+OpenSSL::X509::StoreError
+OpenSSL::SSL::SSLError
+TLS 1.3 only: "TLSv1.3"
+a write before connect: SSL session is not started yet
+a read: SSL session is not started yet
+nil
+nothing after a refusal
+a server that hasn't accepted: SSL session is not started yet
+Timeout::Error
+:closed
+0
+"a"
+2
+["0\n", "1\n"]
+[IO::TimeoutError, 0.05]
+IO::TimeoutError
+IO::TimeoutError
+ArgumentError
+"time interval must not be negative"
+TypeError
+"can't convert String into time interval"
+Net::ReadTimeout
+nil
+[["C", 19], ["postalCode", 12], ["jurisdictionC", 12], ["O", 12], ["CN", 30], ["emailAddress", 22], ["dnQualifier", 19]]
+"/C=FI/postalCode=00100/jurisdictionC=FI/O=\\xC3\\x85, \"b\"/CN=\\x00\\xE9/emailAddress=a@b/dnQualifier=q"
+"-----BEGIN EC PRIVATE KEY-----\n"
+"-----BEGIN RSA PRIVATE KEY-----\n"

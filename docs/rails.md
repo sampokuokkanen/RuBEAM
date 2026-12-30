@@ -151,7 +151,7 @@ Stdlib pieces that are C in CRuby are shims:
   anchors, aliases and `<<` merges, `permitted_classes`/`aliases:` checks, `!ruby/object:` tags, and Psych's emitter
   layout. libyaml's event API — `Psych::Handler`, `TreeBuilder`, `Nodes`, `Psych.parse` and `parse_stream` — raises
   NotImplementedError, naming `YAML.load`/`safe_load`: there are no events to stream here, only the loaded objects.
-- `openssl`: digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`.
+- `openssl`: digests, HMAC, PBKDF2 and AES-128/192/256 in GCM and CBC, on `:crypto`; [TLS](#tls).
 - `erb`: a template becomes Ruby, compiled as a method when it's first run and kept in the cache for the next boot
   (`test/fixtures/erb_templates.rb`).
 - `socket`: [below](#sockets-and-redis).
@@ -306,7 +306,27 @@ Reading waits in the VM, not in a thread.
 - **`RedisCacheStore`** gives CRuby's results (`redis_cache`). The file of a store named by a symbol
   (`config.cache_store = :redis_cache_store`) is loaded when compiling; a name computed at run time raises.
 - **`net/http`** runs as it is, with its connection, response and buffer as holders (`shims/patches/net/`,
-  `test/fixtures/net_http.rb`). `https:` raises: there's no TLS for Ruby's sockets yet.
+  `test/fixtures/net_http.rb`), `https:` and compressed bodies included.
+
+### TLS
+
+`OpenSSL::SSL::SSLSocket`, `SSLServer` and `SSLContext` (`shims/openssl/ssl.rb`) are on OTP's `ssl` application
+(`RuBEAM.Native.Tls`), so `net/http` with `https:`, `redis-client` with `rediss:` and `net/smtp` with STARTTLS, which
+Action Mailer sends with, run as they are (`test/fixtures/tls.rb`, `test/rails/tls_clients.rb`). The process that owns a
+socket does its handshake; the others ask it when that's over, each with its own time limit. A program that names none of
+these classes has none of it compiled in, and `ssl` starts with the first connection (30 ms).
+
+- TLS 1.2 and 1.3. A handshake takes about 4 ms, both ends of it on an M1 Pro (load 3), and 5.5 with the system's certificates.
+- Certificates are checked against the system's (on a Mac the keychain's, not OpenSSL's file), or those of
+  `SSL_CERT_FILE`, `SSL_CERT_DIR`, `ca_file`, `ca_path` or a `cert_store`. The name is checked after each handshake with
+  `verify_hostname`, which `set_params` turns on: `ssl` itself doesn't for an IP address, nor for a trusted certificate
+  that signed itself. Nor does it ask of a trusted certificate whether it may sign others, for which names and how far
+  down, or of any how long its key is and with what digest it was signed. So a path that `ssl` accepts is checked once
+  more, from the trusted certificate down, by OpenSSL's rules (`path/3`, `test/fixtures/tls_checks.rb`).
+- Nothing goes through an `SSLSocket` before its handshake is done, or after one that failed: reading and writing raise.
+- What OTP does otherwise raises, saying what to do: `verify_callback=`, `servername_cb=`, `ciphers=` with a group's name
+  (`HIGH`), revocation lists, `Store#time=`, `verify_result` without `VERIFY_PEER` or after a failed handshake, `close_write`, a context changed after a socket or a
+  server got it. A `session_new_cb` is never called.
 
 ## Views: ERB compiled with the program
 

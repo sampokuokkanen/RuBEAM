@@ -1,5 +1,5 @@
 # Zlib (a C extension in CRuby), on OTP's :zlib: one-shot deflate/inflate,
-# gzip/gunzip and the checksums; gzip files written piece by piece.
+# gzip/gunzip and the checksums; streams and gzip files written piece by piece.
 require "rubeam/holder"
 require "stringio"
 
@@ -8,6 +8,7 @@ module Zlib
   class DataError < Error; end
   class BufError < Error; end
   class StreamError < Error; end
+  class NeedDict < Error; end
 
   NO_COMPRESSION = 0
   BEST_SPEED = 1
@@ -28,16 +29,151 @@ module Zlib
   FILTERED = 1
   HUFFMAN_ONLY = 2
 
-  STREAMS__ = "Zlib::Deflate and Zlib::Inflate objects (compressing piece by piece) aren't supported under RuBEAM yet: use Zlib.deflate and Zlib.inflate"
+  # Compresses or expands piece by piece. Belongs to the thread that made it.
+  class ZStream
+    include RuBEAM::Holder
 
-  class Deflate
-    def self.deflate(data, level = DEFAULT_COMPRESSION) = __native__(:Zlib, :deflate, data.to_s, level)
-    def initialize(*) = raise(NotImplementedError, STREAMS__)
+    attr_reader :total_in, :total_out
+
+    def closed? = @stream.nil?
+    alias ended? closed?
+
+    def close
+      ready!
+      __native__(:Zlib, :close_stream, @stream)
+      @stream = nil
+    end
+    alias end close
+
+    %i[finished? stream_end? avail_in avail_out avail_out= flush_next_in flush_next_out adler data_type set_dictionary params sync sync_point?].each do |name|
+      define_method(name) { |*| raise NotImplementedError, "Zlib::ZStream##{name} isn't supported under RuBEAM yet" }
+    end
+
+    private
+      def start(stream)
+        @stream = stream
+        @done = false
+        @total_in = @total_out = 0
+        @waiting = "".b
+      end
+
+      def ready! = @stream || raise(Error, "stream is not ready")
+
+      def string(data)
+        return data if data.is_a?(String)
+        raise TypeError, "no implicit conversion of #{data.class} into String" unless data.respond_to?(:to_str)
+        data.to_str
+      end
+
+      # what << left, and this
+      def given(out)
+        @total_out += out.bytesize
+        out = @waiting + out
+        @waiting = "".b
+        out
+      end
   end
 
-  class Inflate
+  class Deflate < ZStream
+    def self.deflate(data, level = DEFAULT_COMPRESSION) = __native__(:Zlib, :deflate, data.to_s, level)
+
+    def initialize(level = nil, wbits = nil, mem_level = nil, strategy = nil)
+      raise NotImplementedError, "RuBEAM's Zlib::Deflate has the default strategy only" unless strategy.nil? || strategy == DEFAULT_STRATEGY
+      @how = [level, wbits || MAX_WBITS, mem_level || DEF_MEM_LEVEL]
+      raise StreamError, "stream error" unless level.nil? || (level >= -1 && level <= 9)
+      start(__native__(:Zlib, :open_deflate, *@how))
+    end
+
+    # (nil is the end of it)
+    def deflate(data, flush = NO_FLUSH)
+      ready!
+      flush = FINISH if data.nil?
+      data = data.nil? ? "" : string(data)
+      raise StreamError, "stream error" if @done && !data.empty?
+      @total_in += data.bytesize
+      out = given(@done ? "".b : __native__(:Zlib, :deflate_part, @stream, data, flush))
+      @done = true if flush == FINISH
+      return out unless block_given?
+      yield out unless out.empty?
+      nil
+    end
+
+    def <<(data)
+      @waiting = deflate(data)
+      self
+    end
+
+    def flush(how = SYNC_FLUSH, &) = deflate("", how, &)
+    def finish(&) = deflate("", FINISH, &)
+
+    def reset
+      ready!
+      __native__(:Zlib, :close_stream, @stream)
+      start(__native__(:Zlib, :open_deflate, *@how))
+      nil
+    end
+  end
+
+  class Inflate < ZStream
     def self.inflate(data) = __native__(:Zlib, :inflate, data.to_s)
-    def initialize(*) = raise(NotImplementedError, STREAMS__)
+
+    def initialize(wbits = nil)
+      @wbits = wbits || MAX_WBITS
+      start(__native__(:Zlib, :open_inflate, @wbits))
+    end
+
+    # (with a block, in pieces: what a few bytes expand to needn't fit in memory)
+    # What follows the stream's end counts in total_in, and is left out.
+    def inflate(data, buffer: nil)
+      ready!
+      raise NotImplementedError, "Zlib::Inflate#inflate(buffer:) would change a copy of it under RuBEAM: use what inflate returns" if buffer
+      raise NotImplementedError, "RuBEAM's Zlib::Inflate can't go on once finish has raised: reset it" if @stopped && data && !data.empty?
+      last = data.nil?
+      data = last ? "" : string(data)
+      first = @total_in == 0
+      @total_in += data.bytesize
+      out = "".b
+      loop do
+        break if @done
+        part, more = __native__(:Zlib, :inflate_part, @stream, data, first)
+        part = given(part)
+        if block_given?
+          yield part unless part.empty?
+        else
+          out << part
+        end
+        break unless more
+        data = ""
+      end
+      finish if last
+      block_given? ? nil : out
+    end
+
+    def <<(data)
+      @waiting = inflate(data)
+      self
+    end
+
+    def finish
+      ready!
+      unless @done
+        @done = !@stopped && __native__(:Zlib, :inflated, @stream)
+        @stopped = !@done
+        raise BufError, "buffer error" if @stopped
+      end
+      out = given("".b)
+      return out unless block_given?
+      yield out unless out.empty?
+      nil
+    end
+
+    def reset
+      ready!
+      __native__(:Zlib, :close_stream, @stream)
+      start(__native__(:Zlib, :open_inflate, @wbits))
+      @stopped = false
+      nil
+    end
   end
 
   class GzipFile
@@ -87,7 +223,7 @@ module Zlib
     def initialize(io, level = nil, _strategy = nil, **_options)
       @io = io
       @level = level || DEFAULT_COMPRESSION
-      @stream = __native__(:Zlib, :open_deflate, @level)
+      @stream = __native__(:Zlib, :open_deflate, @level, -MAX_WBITS, DEF_MEM_LEVEL)
       @crc = 0
       @size = 0
     end

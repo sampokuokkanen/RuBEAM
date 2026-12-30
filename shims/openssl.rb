@@ -1,5 +1,6 @@
 # `require "openssl"` for RuBEAM: digests, HMAC and PBKDF2 on OTP's :crypto.
-# (Keys and certificates aren't supported yet: PKey's classes raise.)
+# TLS and certificates are in shims/openssl/ssl.rb. (A key can be read, for a TLS connection;
+# signing with one isn't supported yet.)
 require "digest"
 
 module OpenSSL
@@ -22,13 +23,44 @@ module OpenSSL
     def self.bytes(n) = random_bytes(n)
   end
 
-  # What libraries name when they rescue and configure; there are no TLS sockets yet
+  VERSION = "4.1.0"
+  OPENSSL_VERSION = "OpenSSL-compatible, on Erlang/OTP"
+  OPENSSL_LIBRARY_VERSION = OPENSSL_VERSION
+
+  # What libraries name when they rescue and configure. The rest comes with the program that names it
   module SSL
     VERIFY_NONE = 0
     VERIFY_PEER = 1
+    VERIFY_FAIL_IF_NO_PEER_CERT = 2
+    VERIFY_CLIENT_ONCE = 4
+    SSL3_VERSION = 0x300
+    TLS1_VERSION = 0x301
+    TLS1_1_VERSION = 0x302
+    TLS1_2_VERSION = 0x303
+    TLS1_3_VERSION = 0x304
+    OP_ALL = 0x80000050
+    OP_NO_COMPRESSION = 0x20000
+    OP_NO_SSLv2 = 0
+    OP_NO_SSLv3 = 0x2000000
+    OP_NO_TLSv1 = 0x4000000
+    OP_NO_TLSv1_1 = 0x10000000
+    OP_NO_TLSv1_2 = 0x8000000
+    OP_NO_TLSv1_3 = 0x20000000
+    OP_CIPHER_SERVER_PREFERENCE = 0x400000
+    OP_IGNORE_UNEXPECTED_EOF = 0x80
+    OP_NO_TICKET = 0x4000
+    OP_NO_RENEGOTIATION = 0x40000000
 
     class SSLError < OpenSSLError; end
+
+    autoload :SSLContext, "openssl/ssl"
+    autoload :SSLSocket, "openssl/ssl"
+    autoload :SSLServer, "openssl/ssl"
+    autoload :SSLErrorWaitReadable, "openssl/ssl"
+    autoload :SSLErrorWaitWritable, "openssl/ssl"
   end
+
+  autoload :X509, "openssl/ssl"
 
   class Digest
     def self.algo = @algo || raise(OpenSSLError, "abstract digest")
@@ -215,20 +247,52 @@ module OpenSSL
     def self.pbkdf2_hmac(pass, salt:, iterations:, length:, hash:) = OpenSSL::PKCS5.pbkdf2_hmac(pass, salt, iterations, length, hash)
   end
 
-  # The classes, which libraries name as they load (jwt's lists of key types).
-  # Keys themselves aren't supported yet.
+  # Keys, as text: a TLS connection's certificate has one. Signing, encrypting and making one
+  # aren't supported yet.
   module PKey
-    UNSUPPORTED__ = "OpenSSL keys (EC, RSA) aren't supported under RuBEAM yet"
+    UNSUPPORTED__ = "signing, encrypting and making keys (EC, RSA) aren't supported under RuBEAM yet"
 
     class PKeyError < OpenSSLError; end
     class ECError < PKeyError; end
     class RSAError < PKeyError; end
 
-    def self.read(*) = raise(NotImplementedError, UNSUPPORTED__)
+    def self.read(text, password = nil)
+      text = text.respond_to?(:read) ? text.read : text.to_s
+      kind, *key = __native__(:Tls, :read_key, text, password)
+      kind, *key = __native__(:Tls, :read_key, text, yield(false)) if kind == "it needs its password" && block_given?
+      raise PKeyError, "Could not parse PKey: #{kind}" if key.empty?
+      { "RSA" => RSA, "EC" => EC }.fetch(kind, PKey).allocate.__keep(*key)
+    end
 
     class PKey
       def self.generate(*) = raise(NotImplementedError, UNSUPPORTED__)
-      def initialize(*) = raise(NotImplementedError, UNSUPPORTED__)
+
+      def initialize(text = nil, password = nil)
+        raise NotImplementedError, UNSUPPORTED__ unless text.is_a?(String)
+        kind, *key = __native__(:Tls, :read_key, text, password)
+        kind, *key = __native__(:Tls, :read_key, text, yield(false)) if kind == "it needs its password" && block_given?
+        raise PKeyError, "Could not parse PKey: #{key.empty? ? kind : "a key of another kind"}" unless key.any? && (instance_of?(PKey) || is_a?({ "RSA" => RSA, "EC" => EC }.fetch(kind, NilClass)))
+        __keep(*key)
+      end
+
+      def __keep(private, form, der)
+        @private = private
+        @form = form
+        @der = der
+        self
+      end
+
+      def private? = @private
+      def public? = true
+      def __form = @form
+      def to_der = @der
+      def to_pem = __native__(:Tls, :key_pem, @form, @der)
+      def inspect = "#<#{self.class}>"
+
+      %i[sign verify sign_raw verify_raw derive encrypt decrypt private_encrypt public_encrypt private_decrypt public_decrypt sign_pss verify_pss
+         dsa_sign_asn1 dsa_verify_asn1 dh_compute_key public_key public_to_pem public_to_der private_to_pem private_to_der].each do |name|
+        define_method(name) { |*| raise NotImplementedError, "OpenSSL::PKey##{name}: #{UNSUPPORTED__}" }
+      end
     end
 
     class RSA < PKey; end

@@ -28,6 +28,12 @@ module Net
   end
 
   class BufferedIO
+    # what there is, or comes next (EOFError at the end): for a compressed body
+    def __some(max)
+      rbuf_fill if rbuf_size == 0
+      rbuf_consume([max, rbuf_size].min)
+    end
+
     private
 
     # without giving read_nonblock the buffer under a second name (`tmp = @rbuf`)
