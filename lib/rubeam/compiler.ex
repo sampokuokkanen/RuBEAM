@@ -287,7 +287,7 @@ defmodule RuBEAM.Compiler do
     # (an error handler isn't loaded by being called)
     Code.ensure_loaded!(RuBEAM.Compiler.NoMacros)
     answers = :ets.new(:rubeam_answers, [:public, read_concurrency: true, write_concurrency: true])
-    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
+    :persistent_term.put(key, %{own: if(quick?(), do: own_classes(stmts)), stmts: stmts, ctx: ctx, env: env, last: last, used: if(last && !quick?(), do: RuBEAM.Cold.used(ctx.main, own_classes(stmts))), top: top, dict: [{:rubeam_answers, answers} | Process.get()]})
 
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
@@ -360,6 +360,24 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # The names of a class's methods that the program's own files define, also in a class of
+  # Rails: a helper, a method added to String
+  defp own_methods({:defmodule, _, [mod | _]}, ctx) do
+    with {_, c} <- Enum.find(ctx.classes, fn {_, c} -> c.mod == mod end) do
+      # (a shim's line has no file, nor has the main file's: what shims define in the class is taken for theirs)
+      shim? = MapSet.member?(Process.get(:rubeam_shim_classes, MapSet.new()), c.name)
+      shims = Process.get(:rubeam_shim_methods, MapSet.new())
+      lines = Enum.concat([for({n, d} <- c.methods, do: {n, d["line"]}), for({n, d} <- c.smethods, do: {"." <> n, d["line"]}), Map.get(c, :attr_lines, %{})])
+
+      for {n, l} <- lines, is_integer(l), not RuBEAM.Loader.library_line?(l),
+          not (shim? and MapSet.member?(shims, {c.name, n}) and match?({nil, _}, RuBEAM.Loader.decode_line(l))),
+          into: MapSet.new(),
+          do: n
+    else
+      _ -> MapSet.new()
+    end
+  end
+
   # The classes only the program's own files define: neither a gem's or Ruby's nor a shim's
   defp own_classes(stmts) do
     shims = Process.get(:rubeam_shim_classes, MapSet.new())
@@ -403,10 +421,15 @@ defmodule RuBEAM.Compiler do
     end
   end
 
-  defp compile_unit(m, file, %{last: last}) do
-    unit = RuBEAM.Cache.unit(m, file, @compiler_options)
+  defp compile_unit(m, file, %{last: last, used: used} = p) do
+    slim = RuBEAM.Cold.slim(m, used, own_methods(m, p.ctx))
+    unit = RuBEAM.Cache.unit(if(slim, do: [m, slim], else: m), file, @compiler_options)
+
     # (generating the code cut strings up again)
-    {unit, RuBEAM.Cache.unit_beams(last, unit) || compile_one(RuBEAM.Parser.own_strings(m), file)}
+    {unit,
+     RuBEAM.Cache.unit_beams(last, unit) ||
+       compile_one(RuBEAM.Parser.own_strings(m), file) ++
+         if(slim, do: for({mod, beam} <- compile_one(RuBEAM.Parser.own_strings(slim), file), do: {{:slim, mod}, beam}), else: [])}
   end
 
   @doc false
@@ -848,7 +871,7 @@ defmodule RuBEAM.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || []}
 
     Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
   end
@@ -874,7 +897,7 @@ defmodule RuBEAM.Compiler do
     all = if kind == :accessor, do: names ++ Enum.map(names, &(&1 <> "=")), else: names
     vis = if n["__private"], do: Map.merge(info.vis, Map.new(all, &{&1, n["__private"]})), else: Map.drop(info.vis, all)
     # (in place of a method of that name: an included module's, or one written before)
-    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), vis: vis}
+    %{info | methods: Map.drop(info.methods, all), attrs: info.attrs ++ Enum.map(names, &{&1, kind}), attr_lines: Map.merge(info.attr_lines, Map.new(all, &{&1, n["line"]})), vis: vis}
   end
 
   defp class_stmt(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => args}, info)
@@ -2050,6 +2073,58 @@ defmodule RuBEAM.Compiler do
       end
   end
 
+  # `return @x if defined?(@x); @x = …`, `@x = … if @x.nil?`: a method that asks whether
+  # @x is there writes it as `@x ||= …` does (Holder.memo). Not a writer, nor a method
+  # that says it changes something.
+  defp mark_memos(%{"name" => name, "body" => body} = d) do
+    asked = if String.ends_with?(name, ["=", "!"]), do: [], else: body |> asked_ivars([]) |> Enum.uniq()
+    if asked == [], do: d, else: %{d | "body" => mark_memos(body, asked)}
+  end
+
+  defp mark_memos(l, asked) when is_list(l), do: Enum.map(l, &mark_memos(&1, asked))
+
+  defp mark_memos(%{} = n, asked) do
+    n = Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: mark_memos(v, asked), else: v)} end)
+    if n["type"] == "instance_variable_write_node" and n["name"] in asked and works_out?(n["value"], n["name"]), do: Map.put(n, "__memo", true), else: n
+  end
+
+  defp mark_memos(x, _), do: x
+
+  # Not `@n = (@n || 0) + 1`, a change of what's there, nor `@done = true`, which says
+  # that something was done.
+  defp works_out?(%{"type" => t}, _) when t in ~w(true_node false_node integer_node), do: false
+  defp works_out?(v, ivar), do: not reads_ivar?(v, ivar, String.trim_leading(ivar, "@"))
+
+  defp reads_ivar?(l, ivar, reader) when is_list(l), do: Enum.any?(l, &reads_ivar?(&1, ivar, reader))
+  defp reads_ivar?(%{"type" => "instance_variable_read_node", "name" => ivar}, ivar, _), do: true
+  defp reads_ivar?(%{"type" => "call_node", "receiver" => nil, "name" => reader, "arguments" => nil}, _, reader), do: true
+  defp reads_ivar?(%{} = n, ivar, reader), do: Enum.any?(n, fn {_, v} -> (is_map(v) or is_list(v)) and reads_ivar?(v, ivar, reader) end)
+  defp reads_ivar?(_, _, _), do: false
+
+  defp asked_ivars(l, acc) when is_list(l), do: Enum.reduce(l, acc, &asked_ivars/2)
+
+  defp asked_ivars(%{} = n, acc) do
+    asked =
+      case n do
+        %{"type" => "defined_node", "value" => v} -> v
+        %{"type" => "call_node", "name" => "nil?", "receiver" => v} -> v
+        %{"type" => "call_node", "name" => "instance_variable_defined?", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => v}]}} -> %{"type" => "instance_variable_read_node", "name" => v}
+        %{"type" => t, "predicate" => v} when t in ["if_node", "unless_node"] -> v
+        %{"type" => "or_node", "left" => v} -> v
+        _ -> nil
+      end
+
+    acc = if ivar = ivar_read_name(asked), do: [ivar | acc], else: acc
+    Enum.reduce(n, acc, fn {_, v}, acc -> if is_map(v) or is_list(v), do: asked_ivars(v, acc), else: acc end)
+  end
+
+  defp asked_ivars(_, acc), do: acc
+
+  defp ivar_read_name(%{"type" => "instance_variable_read_node", "name" => n}), do: n
+  defp ivar_read_name(%{"type" => "parentheses_node", "body" => %{"body" => [n]}}), do: ivar_read_name(n)
+  defp ivar_read_name(%{"type" => "call_node", "name" => "!", "receiver" => n}), do: ivar_read_name(n)
+  defp ivar_read_name(_), do: nil
+
   # a holder's method that writes its state, though its caller needn't know (Mutation)
   defp holder_writer?(d, %{ityping: %{effects: %{writers: ws}}} = ctx), do: MapSet.member?(ws, RuBEAM.Mutation.def_key(d, ctx.class))
   defp holder_writer?(_, _), do: false
@@ -2068,6 +2143,7 @@ defmodule RuBEAM.Compiler do
       |> Map.new(fn {p, t} -> {p, Types.scalar(t)} end)
 
     {d, shares?} = if ctx.kind == :instance, do: share_self(d, ctx), else: {d, false}
+    d = if ctx.kind == :instance and not ctx.init? and RuBEAM.Holder.mode(), do: mark_memos(d), else: d
     body_stmts = body_list(d["body"])
     types = Types.infer(body_stmts, param_types, ctx.rets)
     all_params = ps.req ++ Enum.map(ps.opt, &elem(&1, 0)) ++ List.wrap(ps.rest) ++ Enum.map(ps.kw, &elem(&1, 0)) ++ List.wrap(ps.kwrest) ++ List.wrap(ps.block)
@@ -3847,6 +3923,11 @@ defmodule RuBEAM.Compiler do
       else: {quote(do: RT.civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)))), ctx}
   end
 
+  defp node("instance_variable_write_node", %{"__memo" => true} = n, ctx) do
+    {q, ctx} = c(n["value"], ctx)
+    memo(fn -> set_ivar(n["name"], q, ctx) end)
+  end
+
   defp node("instance_variable_write_node", n, ctx) do
     {q, ctx} = c(n["value"], ctx)
     {w, ctx} = set_ivar(n["name"], q, ctx)
@@ -3882,7 +3963,7 @@ defmodule RuBEAM.Compiler do
     {cur, ctx} = node("instance_variable_read_node", n, ctx)
     {q, ctx} = c(n["value"], ctx)
     # (a holder keeps it)
-    {quote(do: unquote(cur) || unquote(ivar_put_or(n["name"], q, q))), ctx}
+    {quote(do: unquote(cur) || unquote(memo(fn -> ivar_put_or(n["name"], q, q) end))), ctx}
   end
 
   # `@x ||= v` is `@x || (@x = v)`, as in Ruby: no write when @x is set (a
@@ -3895,7 +3976,7 @@ defmodule RuBEAM.Compiler do
     if MapSet.member?(assigned(n["value"]), "__self__") do
       l = n["line"]
       read = %{"type" => "instance_variable_read_node", "name" => n["name"], "line" => l}
-      write = %{"type" => "instance_variable_write_node", "name" => n["name"], "value" => n["value"], "line" => l}
+      write = %{"type" => "instance_variable_write_node", "name" => n["name"], "value" => n["value"], "line" => l, "__memo" => true}
       paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
       c(%{"type" => "or_node", "left" => read, "right" => paren, "line" => l}, ctx)
     else
@@ -3905,7 +3986,7 @@ defmodule RuBEAM.Compiler do
       # self is carried out of its branch.
       {cur, ctx} = node("instance_variable_read_node", n, ctx)
       {q, ctx} = c(n["value"], ctx)
-      {set, ctx} = set_ivar(n["name"], q, ctx)
+      {set, ctx} = memo(fn -> set_ivar(n["name"], q, ctx) end)
       {x, r} = {tmp(), tmp()}
 
       q =
@@ -4771,7 +4852,7 @@ defmodule RuBEAM.Compiler do
        when rt in ["local_variable_read_node", "instance_variable_read_node"] and not is_map_key(n, "__value_kept") do
     if Enum.all?(ks, &steady_key?/1) and changes_receiver?(%{"receiver" => r, "name" => "[]="}, [v]) do
       call = %{"type" => "call_node", "receiver" => r, "block" => nil, "line" => l}
-      set = Map.merge(call, %{"name" => "[]=", "arguments" => %{args | "arguments" => ks ++ [v]}})
+      set = Map.merge(call, %{"name" => "[]=", "arguments" => %{args | "arguments" => ks ++ [v]}, "__memo_in" => true})
       paren = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [set]}}
       c(%{"type" => "or_node", "left" => Map.merge(call, %{"name" => "[]", "arguments" => args}), "right" => paren, "line" => l}, ctx)
     else
@@ -4793,7 +4874,7 @@ defmodule RuBEAM.Compiler do
     store =
       quote do
         {_, unquote(h2), _} = RT.mutating(env(), unquote(h), "[]=", unquote(idx) ++ [unquote(v)], nil, nil)
-        RuBEAM.Holder.put(rb_self, unquote(String.to_atom(iv)), unquote(h2))
+        RuBEAM.Holder.memo_in(rb_self, unquote(String.to_atom(iv)), unquote(h2))
         unquote(v)
       end
 
@@ -5146,6 +5227,10 @@ defmodule RuBEAM.Compiler do
 
   # an escaping block holds a copy of self: there's no variable to rebind
   # A class's (or module's) instance variables: shared state, like Ruby's
+  # the ivar a call changed (`@x[k] ||= v`, compiled as `@x[k] || (@x[k] = v)`: Holder.memo_in)
+  defp set_receiver_ivar(%{"__memo_in" => true}, name, q, ctx), do: memo(fn -> set_ivar(name, q, ctx) end, :memo_in)
+  defp set_receiver_ivar(_, name, q, ctx), do: set_ivar(name, q, ctx)
+
   defp set_ivar(name, q, %{kind: kind} = ctx) when kind != :instance,
     do: {quote(do: RT.set_civar(unquote(ctx.main), rb_self, unquote(String.to_atom(name)), unquote(q))), ctx}
 
@@ -7015,10 +7100,10 @@ defmodule RuBEAM.Compiler do
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [unless_holder(new, given || cur, elem(set_ivar(iv, new, ctx), 0))]
+              [unless_holder(new, given || cur, elem(set_receiver_ivar(n, iv, new, ctx), 0))]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(given || cur), do: unquote(elem(set_ivar(iv, new, ctx), 0))))]
+              [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(given || cur), do: unquote(elem(set_receiver_ivar(n, iv, new, ctx), 0))))]
             end
 
           r when r == nil or :erlang.map_get("type", r) == "self_node" ->
@@ -7735,10 +7820,20 @@ defmodule RuBEAM.Compiler do
     {:case, [], [ivars_q, [do: hit ++ miss]]}
   end
 
+  # the write of `@x ||= v` (Holder.memo), or of `@x[k] ||= v` (memo_in)
+  defp memo(fun, put \\ :memo) do
+    Process.put({__MODULE__, :holder_put}, put)
+    fun.()
+  after
+    Process.delete({__MODULE__, :holder_put})
+  end
+
+  defp holder_put, do: Process.get({__MODULE__, :holder_put}, :put)
+
   # rb_self with an ivar set
   defp ivar_put(key, val_q) do
     if RuBEAM.Holder.mode(),
-      do: quote(do: RuBEAM.Holder.put(rb_self, unquote(key), unquote(val_q))),
+      do: quote(do: RuBEAM.Holder.unquote(holder_put())(rb_self, unquote(key), unquote(val_q))),
       else: quote(do: %{rb_self | ivars: Map.put(rb_self.ivars, unquote(key), unquote(val_q))})
   end
 
@@ -7748,7 +7843,7 @@ defmodule RuBEAM.Compiler do
     if RuBEAM.Holder.mode() do
       quote do
         if RuBEAM.Holder.holder?(rb_self),
-          do: (t = unquote(val_q); RuBEAM.Holder.put(rb_self, unquote(String.to_atom(name)), t); t),
+          do: (t = unquote(val_q); RuBEAM.Holder.unquote(holder_put())(rb_self, unquote(String.to_atom(name)), t); t),
           else: unquote(error_q)
       end
     else
@@ -8634,7 +8729,16 @@ defmodule RuBEAM.Compiler do
       else: call
   end
 
-  defp rebind_receiver(recv, name, mut, n, ctx, ret \\ Macro.var(:_, nil)) do
+  defp rebind_receiver(recv, name, mut, n, ctx, ret \\ Macro.var(:_, nil))
+
+  # (`@x[k] ||= v`, as `@x[k] || (@x[k] = v)`; not `@x[a][b] ||= v`, which changes a hash in @x's)
+  defp rebind_receiver(%{"type" => "call_node", "name" => "[]"} = recv, name, mut, %{"__memo_in" => true} = n, ctx, ret),
+    do: rebind_receiver(recv, name, mut, Map.delete(n, "__memo_in"), ctx, ret)
+
+  defp rebind_receiver(recv, name, mut, %{"__memo_in" => true} = n, ctx, ret),
+    do: memo(fn -> rebind_receiver(recv, name, mut, Map.delete(n, "__memo_in"), ctx, ret) end, :memo_in)
+
+  defp rebind_receiver(recv, name, mut, n, ctx, ret) do
     new = tmp()
     kind = tmp()
     head = quote(do: {unquote(ret), unquote(new), unquote(kind)} = unquote(mut))
@@ -8946,7 +9050,8 @@ defmodule RuBEAM.Compiler do
       end
 
     mut = quote(do: RT.mutating(env(), unquote(r), "[]=", unquote(idx) ++ [unquote(val)], nil, nil))
-    {upd, ctx} = rebind_receiver(n["receiver"], "[]=", mut, n, ctx)
+    rebind = fn -> rebind_receiver(n["receiver"], "[]=", mut, n, ctx) end
+    {upd, ctx} = if op == :or, do: memo(rebind, :memo_in), else: rebind.()
 
     {block([
        quote(do: unquote(idx) = unquote(aq)),

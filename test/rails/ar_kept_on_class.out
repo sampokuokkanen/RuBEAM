@@ -1,0 +1,127 @@
+["a", 1, Time, true]
+["of a"]
+[["a", true, [["of a", "a"]]], ["b", true, [["of b", "b"]]], ["c", true, [["of c", "c"]]]]
+["a", "b", "c"]
+["b", "c", nil]
+[["a", "b", "c"], "b"]
+[["id", "name", "n", "created_at", "updated_at"], false, true]
+["a", 1, Time, true]
+["of a"]
+[["a", true, [["of a", "a"]]], ["b", true, [["of b", "b"]]], ["c", true, [["of c", "c"]]]]
+["a", "b", "c"]
+["b", "c", nil]
+[["a", "b", "c"], "b"]
+[["id", "name", "n", "created_at", "updated_at"], false, true]
+1
+["changed", true, {"name" => ["a", "changed"]}, "a"]
+["changed", false, "changed", true]
+false
+[["Name can't be blank"], ""]
+"changed"
+[false, true]
+"changed"
+[2, ["of a", "new"]]
+1
+[true, false]
+"no"
+["raises", true]
+["called back", 100, {"n" => [1, 100]}]
+[["stored"], [1]]
+["stored", "b"]
+[true, true, {"name" => [nil, "draft"]}, []]
+[true, "draft"]
+[1, 7]
+[["of a", "new"], "STORED", true, 5]
+["copy", "stored"]
+["m", "stored"]
+[3, 7]
+1
+[2, "of a"]
+name=: every thread reads the same one
+extra=: every thread reads the same one
+name_will_change!: every thread reads the same one
+clear_changes: every thread reads the same one
+update!: every thread reads the same one
+save: every thread reads the same one
+touch: every thread reads the same one
+update_columns: every thread reads the same one
+increment!: every thread reads the same one
+reload: every thread reads the same one
+destroy: every thread reads the same one
+delete: every thread reads the same one
+with_lock: every thread reads the same one
+create_parent!: every thread reads the same one
+tags <<: every thread reads the same one
+tags.build: every thread reads the same one
+tags.create!: every thread reads the same one
+tags.delete: every thread reads the same one
+tags.delete_all: every thread reads the same one
+tags.destroy_all: every thread reads the same one
+tags.reload: every thread reads the same one
+tag.text=: every thread reads the same one
+create_info!: every thread reads the same one
+its own: every thread reads the same one
+["b", "draft", "stored"]
+["new", "of a", "of b", "of c"]
+true
+["by callback", "after", false, false, true, true]
+"another"
+["in one", true, false, false]
+nil
+[false, true, false]
+["stored 1", "stored 2", "stored 1", 2, 3, nil, nil, 6, ["stored"], ["stored"]]
+["stored 1", "stored 2", "stored 1", 2, 3, nil, nil, 6, ["stored"], ["stored"]]
++= 1: every thread reads the same one
+<<: every thread reads the same one
+(@x || 0) + 1: every thread reads the same one
+@x ? false : true: every thread reads the same one
+@done = true: every thread reads the same one
+[["g"], 1, [1], "g", true, "bob", true, false]
+[["g"], 1, "g", 1, "bob", false]
+[["g"], 1, [1], "g", true, "bob", true, false]
+[["g"], 1, "g", 1, "bob", false]
+["none yet", "none yet"]
+[1, 1, 1]
+posts.clear: every thread reads the same one
+posts.create!: every thread reads the same one
+Post.create!: every thread reads the same one
+groups <<: every thread reads the same one
+groups.delete: every thread reads the same one
+groups=: every thread reads the same one
+[1, 1, 1]
+true
+["g", "i"]
+"ann"
+true
+"other"
+["committed", true, false]
+"in one"
+[true, false, ["id", "name"]]
+"outer"
+[false, false, true]
+[["ann", 1], false, [], "bob", 1, true]
+[["anne", 1], true, ["name"], "bob", 1, true]
+[["anne", 1], false, [], "bob", 1, true]
+[["anne", 7], false, [], "outer", 1, true]
+[["anne", 7], false, [], "outer", 2, true]
+[["anne", 7], false, [], "outer", 1, true]
+4
+7
+99
+7
+7
+["slow", true, 1]
+[true]
+["slow", false, [true]]
+["heard", 1]
+[:me, :me]
+["outer", true]
+asker: true
+asked_by: true
+["a", [:a]]
+nested ||=: every thread reads the same one
+nested ||=, by its keys: every thread reads the same one
+true
+state=: every thread reads the same one
+"stored"
+"stored"

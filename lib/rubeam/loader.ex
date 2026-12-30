@@ -42,6 +42,8 @@ defmodule RuBEAM.Loader do
   defp do_expand(ast, file, load_path) do
     Process.put(:rubeam_load_path, load_path)
     Process.delete(:rubeam_app_root)
+    # (a process may compile several programs, and each reads shims of its own: shim_body/2)
+    for k <- [:rubeam_shim_classes, :rubeam_shim_methods], do: Process.delete(k)
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
@@ -412,7 +414,30 @@ defmodule RuBEAM.Loader do
   defp shim_body(src, name) do
     stmts = body(Parser.parse_string!(src, "shim:" <> name))
     Process.put(:rubeam_shim_classes, class_names(stmts, "", Process.get(:rubeam_shim_classes, MapSet.new())))
+    Process.put(:rubeam_shim_methods, shim_methods(stmts, "", Process.get(:rubeam_shim_methods, MapSet.new())))
     stmts
+  end
+
+  # {class, name} of each method it defines, ".x" for a class's own: any other one of a shim's class
+  # is the main file's, whose lines have no file either (Compiler.own_methods)
+  defp shim_methods(nodes, in_, acc) when is_list(nodes), do: Enum.reduce(nodes, acc, &shim_methods(&1, in_, &2))
+
+  defp shim_methods(%{"type" => t, "constant_path" => p} = n, in_, acc) when t in ["class_node", "module_node"],
+    do: shim_methods(n["body"], in_ <> (RuBEAM.Compiler.Namespaces.path_name(p) || "?") <> "::", acc)
+
+  defp shim_methods(%{"type" => "def_node", "name" => n}, in_, acc), do: shim_names([n, "." <> n], in_, acc)
+
+  defp shim_methods(%{"type" => "call_node", "name" => k, "arguments" => %{"arguments" => args}}, in_, acc)
+       when k in ~w[attr attr_reader attr_writer attr_accessor alias_method define_method],
+       do: for(%{"type" => "symbol_node", "unescaped" => n} <- args, m <- [n, n <> "=", "." <> n, "." <> n <> "="], do: m) |> shim_names(in_, acc)
+
+  defp shim_methods(%{"type" => "alias_method_node", "new_name" => %{"unescaped" => n}}, in_, acc), do: shim_names([n, "." <> n], in_, acc)
+  defp shim_methods(%{} = n, in_, acc), do: n |> Map.values() |> shim_methods(in_, acc)
+  defp shim_methods(_, _, acc), do: acc
+
+  defp shim_names(names, in_, acc) do
+    c = if in_ == "", do: "Object", else: String.replace_suffix(in_, "::", "")
+    for n <- names, into: acc, do: {c, n}
   end
 
   defp class_names(stmts, in_, acc) do

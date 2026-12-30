@@ -180,7 +180,44 @@ request that's killed), its connection is closed, its place is free, and the nex
 **Records are holders** (`shims/patches/active_record/base.after.rb`), as are associations and preloaders: a record's
 associations keep it as their owner, so `post.author = a` writes `author_id` into the post, and a new record given to a
 `belongs_to` is saved with its owner. A record's state lives in the process that made it, so another thread can't read
-it: pass its id.
+it: pass its id. One that a class keeps can be read by all:
+
+#### Records that a class keeps
+
+`@default ||= Setting.first` in a class method, `@@by_name[name] ||= …`, a `class_attribute`, a constant or a
+`Concurrent::Map` keeps a record for every thread and request, with the associations it has loaded (`RuBEAM.Kept`,
+`ar_kept_on_class`). It's found in Arrays, Hashes, objects and lambdas kept there too.
+
+**It's for reading.** A thread or a request that changes it, saves it, deletes it or loads it again gets a
+`NotImplementedError`, the one that stored it too, so what the second request can't do the first can't either. Load one to
+change, and store it in its place:
+
+```ruby
+setting = Setting.find(Setting.default.id)
+setting.update!(name: "new")
+Setting.default = setting
+```
+
+The main program can change one, for every thread: a script, an initializer, a test. A `transaction do … end` that
+stored one says how it ended.
+
+What a thread works out by reading it is its own, so the next request works it out again: `errors`, an association that
+wasn't loaded, and what a method keeps (`@x ||= …`, `@h[k] ||= …`, `return @x if defined?(@x)`, `@x = … if @x.nil?`; not
+`@h[a][b] ||= …`, `@h[k] = …`, `@n = (@n || 0) + 1` or `@done = true`, which raise). It goes when the main program sets
+that variable. Load what they need before it's stored:
+`@default ||= Setting.includes(:tags).first`.
+
+An association that wasn't loaded can get a record in a thread (`Account.default.users.create!`): the others load it
+later. One that was loaded can't, nor one that changes the record itself (`counter_cache`, `touch`), as the others would
+go on reading the old ones. The database stays as it was.
+
+What it costs, load average 5-10: reading an attribute costs 0.1 µs more than reading the request's own record, and
+nothing is copied. The main program's change takes about 0.6 ms, as the VM looks through every process, and its
+`update!` 5 ms (0.25 for an ordinary one). Keeping 5,000 records takes about 60 ms, once. Requests that keep none
+cost what they did. Records that the class has replaced are freed 10-30 minutes later; until then an old one can still
+be read.
+
+A connection, a job or a mailer kept on a class stays in the thread that made it, and raises in the others.
 
 **First use.** A model's attribute methods are defined when it's first used, for every process. Rails does that in a
 `Monitor`, which locks nothing here, so requests that arrive together would all define them. `RuBEAM::GlobalLock` is a

@@ -387,7 +387,21 @@ defmodule RuBEAM.Runtime do
   """
   def exported?(m, fun) do
     :erlang.function_exported(m, fun, 4) or
-      (not :erlang.module_loaded(m) and Code.ensure_loaded?(m) and :erlang.function_exported(m, fun, 4))
+      (not :erlang.module_loaded(m) and Code.ensure_loaded?(m) and :erlang.function_exported(m, fun, 4)) or
+      left_out?(m, fun) or
+      # (the whole class has taken a slim one's place since the first question)
+      :erlang.function_exported(m, fun, 4)
+  end
+
+  # by a slim class (RuBEAM.Cold)
+  defp left_out?(m, fun) do
+    :erlang.function_exported(m, :__left_out__, 1) and
+      try do
+        m.__left_out__(fun)
+      rescue
+        # (the whole one has none)
+        UndefinedFunctionError -> false
+      end
   end
 
   @doc "one Object has too (`==`, `is_a?`, `class`): most classes don't define it"
@@ -1265,10 +1279,20 @@ defmodule RuBEAM.Runtime do
     run_missing(how, env, mod, fun, args, s, a, k, b)
   end
 
-  def missing_method(_env, mod, fun, args, _mut), do: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+  def missing_method(_env, mod, fun, args, _mut) do
+    if :erlang.function_exported(mod, fun, length(args)),
+      do: apply(mod, fun, args),
+      else: :erlang.raise(:error, :undef, [{mod, fun, args, []}])
+  end
 
   defp missing_how(env, mod, fun, s, mut) do
-    case Atom.to_string(fun) do
+    # (the module has it: the VM asked a slim class for the function, and this of the
+    # whole one, which took its place in between: RuBEAM.Cold)
+    if :erlang.function_exported(mod, fun, 4), do: {:apply, mod, fun}, else: missing_how(env, mod, fun, Atom.to_string(fun), s, mut)
+  end
+
+  defp missing_how(env, mod, _fun, name, s, mut) do
+    case name do
       "rb_" <> rest ->
         {name, plain?} =
           if String.ends_with?(rest, "__plain"),
@@ -2005,8 +2029,13 @@ defmodule RuBEAM.Runtime do
     key = {:rubeam_civar, main, c, name}
     # (a setting changed for every process: Native.Notify's kept answers may
     # depend on it, as a logger's level)
-    if :persistent_term.get(key, :__unset) !== v,
-      do: (:persistent_term.put(key, RuBEAM.Native.SharedMap.share(v)); RuBEAM.Native.Notify.bump())
+    old = :persistent_term.get(key, :__unset)
+
+    if old !== v do
+      :persistent_term.put(key, RuBEAM.Kept.keep(RuBEAM.Native.SharedMap.share(v)))
+      RuBEAM.Kept.replaced(old)
+      RuBEAM.Native.Notify.bump()
+    end
 
     v
   end
@@ -2286,10 +2315,14 @@ defmodule RuBEAM.Runtime do
   # dropped first, and a read between the two writes scans the pairs)
   @doc "sets a constant, whether or not it has a value"
   def put_const(main, name, v) do
-    v = RuBEAM.Native.SharedMap.share(v)
+    v = RuBEAM.Kept.keep(RuBEAM.Native.SharedMap.share(v))
     ikey = {main, :hidx, name}
     if :persistent_term.get(ikey, nil), do: :persistent_term.erase(ikey)
-    :persistent_term.put({main, String.to_atom(name)}, v)
+    key = {main, String.to_atom(name)}
+    old = :persistent_term.get(key, nil)
+    :persistent_term.put(key, v)
+    # (`ROWS.clear`: the records that were in it may be nobody's)
+    if old != nil, do: RuBEAM.Kept.replaced(old)
     RuBEAM.Native.Notify.bump()
 
     case v do

@@ -18,7 +18,7 @@ defmodule RuBEAM.Native.Record do
 
   @doc "keeps `record`'s state as its class's template for `key`; returns the record"
   def keep(%Obj{class: c, ivars: %{__holder__: _} = iv} = record, key) do
-    st = Map.delete(Holder.state(iv), :"@attributes")
+    st = Map.drop(Holder.state(iv), [:"@attributes", :__kept__])
     # (only plain values: the template is copied into other records, and read
     # by every process)
     # (kept already by a request that was first: replacing it would make the VM
@@ -221,8 +221,8 @@ defmodule RuBEAM.Native.Record do
 
   def unregister_columns(_), do: nil
 
-  # (the program a class module belongs to: its env holds the class table)
-  defp env_of(mod) do
+  @doc "the env of the program a class module belongs to, which holds the class table"
+  def env_of(mod) do
     [main | _] = String.split(Atom.to_string(mod), ".C_")
     Module.concat([main, "Env__"]).__env__()
   end

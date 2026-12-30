@@ -40,16 +40,17 @@ defmodule RuBEAM.Native.SharedMap do
   def put({:shared_map, id}, k, v) do
     case PD.get({__MODULE__, id}) do
       nil ->
-        share(v)
-        share(k)
+        RuBEAM.Kept.keep(share(v))
+        RuBEAM.Kept.keep(share(k))
         key = {__MODULE__, id, k}
 
         case :persistent_term.get(key, nil) do
           {_, ^v} ->
             :ok
 
-          {n, _} ->
+          {n, old} ->
             :persistent_term.put(key, {n, v})
+            RuBEAM.Kept.replaced(old)
 
           nil ->
             n = order()
@@ -73,23 +74,49 @@ defmodule RuBEAM.Native.SharedMap do
   end
 
   @doc "put unless there is one; the value that's there (another process may have been first)"
-  def put_new({:shared_map, id} = m, k, v) do
+  def put_new(m, k, v), do: m |> put_first(k, v) |> elem(1)
+
+  @doc "put unless there is one: the one that's there, or nil when there was none"
+  def put_if_absent(m, k, v) do
+    case put_first(m, k, v) do
+      {true, _} -> nil
+      {false, there} -> there
+    end
+  end
+
+  # {whether it's this one, the value that's there}
+  defp put_first({:shared_map, id} = m, k, v) do
     case get(m, k) do
       @missing ->
-        if PD.get({__MODULE__, id}) == nil do
-          share(v)
-          share(k)
-          n = order()
-          {there, v} = RuBEAM.Once.put({__MODULE__, id, k}, {n, v})
-          if there == n, do: :ets.insert(table(), {{id, n}, k})
-          v
-        else
-          put(m, k, v)
+        cond do
+          PD.get({__MODULE__, id}) != nil ->
+            {true, put(m, k, v)}
+
+          # (a record of a process that isn't first stays its own to change: RuBEAM.Kept)
+          RuBEAM.Kept.moves?([k, v]) ->
+            RuBEAM.Native.Lock.with_lock({__MODULE__, id, k}, fn ->
+              case get(m, k) do
+                @missing -> add(id, k, v)
+                there -> {false, there}
+              end
+            end)
+
+          true ->
+            add(id, k, v)
         end
 
-      old ->
-        old
+      there ->
+        {false, there}
     end
+  end
+
+  defp add(id, k, v) do
+    RuBEAM.Kept.keep(share(v))
+    RuBEAM.Kept.keep(share(k))
+    n = order()
+    {there, v} = RuBEAM.Once.put({__MODULE__, id, k}, {n, v})
+    if there == n, do: :ets.insert(table(), {{id, n}, k})
+    {there == n, v}
   end
 
   @doc "remove a key; its value, or nil"
@@ -105,6 +132,7 @@ defmodule RuBEAM.Native.SharedMap do
               {n, _} ->
                 :persistent_term.erase({__MODULE__, id, k})
                 :ets.delete(table(), {id, n})
+                RuBEAM.Kept.replaced([k, v])
 
               nil ->
                 :ok
@@ -160,7 +188,7 @@ defmodule RuBEAM.Native.SharedMap do
         # (it's shared from here on: an entry that refers back to it ends there)
         Enum.reduce(m, seen, fn {k, {n, v}}, seen ->
           seen = walk(v, walk(k, seen))
-          :persistent_term.put({__MODULE__, id, k}, {n, v})
+          :persistent_term.put({__MODULE__, id, RuBEAM.Kept.keep(k)}, {n, RuBEAM.Kept.keep(v)})
           :ets.insert(table(), {{id, n}, k})
           seen
         end)

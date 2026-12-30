@@ -5,4 +5,9 @@
 module RuBEAM
   module Holder
   end
+
+  # Included as well: one that a class or a constant keeps is every thread's
+  # (see RuBEAM.Kept)
+  module Kept
+  end
 end

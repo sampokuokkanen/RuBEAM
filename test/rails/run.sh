@@ -14,7 +14,8 @@ OUT=$(mktemp -d)
 # A cache of their own, with room for every script twice (two builds, see RuBEAM.Cache)
 # and more: with less than all of them, each run pushes out what the next needs.
 export RUBEAM_CACHE_DIR=${RUBEAM_CACHE_DIR:-~/.cache/rubeam-rails} RUBEAM_CACHE_KEEP=${RUBEAM_CACHE_KEEP:-$(( 3 * $(ls test/rails/*.rb | wc -l) ))}
-# Half the time to compile. CI sets it to 0: there the scripts run as programs ship.
+# Half the time to compile, or less. CI's `shipped` jobs set it to 0, for some of the
+# scripts: there they run as programs ship.
 export RUBEAM_QUICK_COMPILE=${RUBEAM_QUICK_COMPILE:-1}
 names=($@)
 if [ $#names -eq 0 ]; then

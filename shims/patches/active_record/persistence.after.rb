@@ -66,3 +66,24 @@ module ActiveRecord
     end
   end
 end
+
+# RuBEAM: a record that a class keeps can't be changed by a thread (RuBEAM.Kept), which
+# would show in `delete` once its row is gone
+module ActiveRecord
+  module Persistence
+    alias_method :__rails_delete, :delete
+
+    def delete
+      __native__(:Kept, :changeable, self)
+      __rails_delete
+    end
+
+    alias_method :__rails_reload, :reload
+
+    # (also when it would load what's there)
+    def reload(options = nil)
+      __native__(:Kept, :changeable, self)
+      __rails_reload(options)
+    end
+  end
+end

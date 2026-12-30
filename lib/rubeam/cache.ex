@@ -21,7 +21,8 @@ defmodule RuBEAM.Cache do
   (RuBEAM.Fresh).
 
   An entry is an index, `<program>-<build>.cache`, and a directory of its
-  modules, `<program>-<build>.<unique>.d`, a compressed `.beam` file for each.
+  modules, `<program>-<build>.<unique>.d`, a compressed `.beam` file for each. (Of a
+  class with a slim version, that's the `.beam`, and `.whole` has all of it: RuBEAM.Cold.)
   The directory is on the code path, so the VM loads a module when something
   first calls it: a Rails app calls 270 of its 2,000 modules in a boot and two
   pages. RUBEAM_EAGER_LOAD=1 loads them all before the program starts.
@@ -43,7 +44,7 @@ defmodule RuBEAM.Cache do
   see `shared/1`).
   """
 
-  @version 6
+  @version 7
   # the compile context's file, in an entry's directory
   @ctx "ctx"
 
@@ -58,7 +59,7 @@ defmodule RuBEAM.Cache do
 
   @doc "Cache key of a program: its entry (file path or -e source), load path and Gemfile.lock"
   def key(entry, load_path) do
-    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE")} |> then(&if(RuBEAM.Compiler.quick?(), do: {&1, :quick}, else: &1))) <> "-" <> short(build_id())
+    short({@version, entry, Enum.map(load_path, &Path.expand/1), System.get_env("GEM_PATH"), RuBEAM.Gemfile.digest(), RuBEAM.Gemfile.env(), System.get_env("RUBEAM_SCHEMA_CACHE"), RuBEAM.Cold.chosen()} |> then(&if(RuBEAM.Compiler.quick?(), do: {&1, :quick}, else: &1))) <> "-" <> short(build_id())
   end
 
   # (md5, built in: crypto's NIF took 9 ms to load, for a program that may need
@@ -280,11 +281,26 @@ defmodule RuBEAM.Cache do
   # earlier run's in this VM.
   defp now(mods) do
     all? = eager?()
-    Enum.filter(mods, fn {m, file} -> all? or file != file_name(m) or :erlang.module_loaded(m) end)
+    # (a class whose slim or whole version has a file of another name is loaded whole:
+    # neither the VM nor whole/2 would find it, but maybe another class's)
+    odd = for {k, file} <- mods, m = with({:slim, m} <- k, do: m), file != file_name(m) and file != whole_name(m), into: MapSet.new(), do: m
+    # (the profiler counts the calls of the modules that are loaded: the whole ones)
+    slim = if all? and not profiled?(), do: for({{:slim, m}, _} <- mods, m not in odd, into: MapSet.new(), do: m), else: MapSet.new()
+
+    Enum.flat_map(mods, fn
+      {{:slim, m}, file} -> if m in slim and not :erlang.module_loaded(m), do: [{m, file}], else: []
+      {m, _} = x ->
+        cond do
+          :erlang.module_loaded(m) -> [x]
+          m in slim -> []
+          all? or m in odd -> [x]
+          true -> []
+        end
+    end)
   end
 
-  # (the profiler counts the calls of the modules that are loaded)
-  defp eager?, do: System.get_env("RUBEAM_EAGER_LOAD") not in [nil, "", "0"] or System.get_env("RUBEAM_PROFILE") != nil
+  defp eager?, do: System.get_env("RUBEAM_EAGER_LOAD") not in [nil, "", "0"] or profiled?()
+  defp profiled?, do: System.get_env("RUBEAM_PROFILE") != nil
 
   # (this VM's last run of the program had another directory)
   defp on_path(main, d) do
@@ -327,17 +343,51 @@ defmodule RuBEAM.Cache do
     if nil not in beams, do: beams
   end
 
+  # A class with a slim version (RuBEAM.Cold) has that under its own name, for the VM
+  # to find, and the whole one beside it.
+  defp file_name({:slim, m}), do: file_name(m)
   defp file_name(m), do: "#{m}.beam"
+  defp whole_name(m), do: "#{m}.whole"
+
+  @doc "The whole of a class whose slim version is loaded"
+  def whole(main, mod) do
+    with d when d != nil <- :persistent_term.get({:rubeam_code_dir, main}, nil),
+         {:ok, bin} <- File.read(Path.join(d, whole_name(mod))),
+         do: {:ok, :zlib.gunzip(bin)}
+  end
+
+  @doc """
+  A slim class had to be loaded whole, for a method it was compiled without: the
+  program's next runs load it whole, and its next compile knows of the method.
+  """
+  def missed(main, mod, method) do
+    d = :persistent_term.get({:rubeam_code_dir, main})
+    tmp = Path.join(d, "tmp-#{System.pid()}-#{System.unique_integer([:positive])}")
+    with :ok <- File.ln(Path.join(d, whole_name(mod)), tmp), do: File.rename(tmp, Path.join(d, file_name(mod)))
+    _ = File.write(misses_path(main), "#{RuBEAM.Cold.class(mod)} #{method}\n", [:append])
+    :ok
+  end
+
+  @doc "What missed/3 wrote"
+  def misses(main) do
+    case File.read(misses_path(main)) do
+      {:ok, text} -> text
+      _ -> ""
+    end
+  end
+
+  defp misses_path(main), do: Path.join(dir(), "#{main |> Atom.to_string() |> String.split(".") |> List.last()}.used")
 
   # Writes modules to a directory; [{module, its file}]. The VM looks for one in
   # `<name>.beam`: a name that can't be a file's, or is another's but for its
   # case (the same file on a Mac), gets a file of another name.
   defp write_beams(d, beams) do
     there = for f <- File.ls!(d), into: MapSet.new(), do: String.downcase(f)
+    slim = for {{:slim, m}, _} <- beams, into: MapSet.new(), do: m
 
     {named, _} =
       Enum.map_reduce(beams, there, fn {m, b}, there ->
-        name = file_name(m)
+        name = if m in slim, do: whole_name(m), else: file_name(m)
         low = String.downcase(name)
         ok? = byte_size(name) <= 255 and not String.contains?(name, ["/", "\0"]) and low not in there
         file = if ok?, do: name, else: "other-" <> (:crypto.hash(:sha256, name) |> Base.encode16(case: :lower) |> binary_part(0, 32))
@@ -427,8 +477,9 @@ defmodule RuBEAM.Cache do
 
   @doc """
   The program's compile context, or nil. Only code compiled at run time needs
-  it, and a boot whose module_evals are all in the entry compiles none: tens of
-  megabytes, so it's read when it's asked for.
+  it, and a boot whose module_evals are all in the entry compiles none: over a
+  hundred megabytes, so it's read when it's asked for, and a server lets go of it
+  again (forget_ctx/4).
   """
   def ctx(main) do
     with nil <- :persistent_term.get({:rubeam_ctx, main}, nil),
@@ -440,6 +491,34 @@ defmodule RuBEAM.Cache do
     end
   end
 
+  @doc """
+  `fun` with the compile context, which stays while it runs, and in a request
+  until that ends. (When a persistent term goes, a process that refers to any part
+  of it, a name even, gets room for all of it on its heap. 150 MB is more than
+  a request may have, so it would be killed.)
+  """
+  def with_ctx(main, fun) do
+    ctx =
+      RuBEAM.Native.Lock.with_lock(:rubeam_ctx, fn ->
+        :ets.insert(table(:rubeam_ctx_users), {self()})
+        ctx(main)
+      end)
+
+    try do
+      fun.(ctx)
+    after
+      if not heap_limit?(), do: :ets.delete(table(:rubeam_ctx_users), self())
+    end
+  end
+
+  defp heap_limit?, do: match?({_, %{size: n}} when n > 0, Process.info(self(), :max_heap_size))
+
+  defp ctx_used? do
+    users = table(:rubeam_ctx_users)
+    for {pid} <- :ets.tab2list(users), not Process.alive?(pid), do: :ets.delete(users, pid)
+    :ets.info(users, :size) > 0
+  end
+
   # Preparing a module (the costly part of loading) runs in parallel, then a
   # batch is committed at once: ~5x faster than load_binary one by one through
   # the code server. (Not all in one batch: what preparing takes is freed, but
@@ -449,6 +528,7 @@ defmodule RuBEAM.Cache do
   @low_memory {8, 4}
 
   def load_beams(beams) do
+    beams = Enum.reject(beams, &match?({{:slim, _}, _}, &1))
     {batch, loaders} = if System.get_env("RUBEAM_LOW_MEMORY") in [nil, "", "0"], do: {@batch, System.schedulers_online()}, else: @low_memory
     beams |> Enum.chunk_every(batch) |> Enum.each(&load_batch(&1, loaders))
   end
@@ -500,6 +580,7 @@ defmodule RuBEAM.Cache do
       File.rename!(new, d)
       mods = write_beams(d, beams)
       put_file(Path.join(d, @ctx), :erlang.term_to_binary(:persistent_term.get({:rubeam_ctx, main}), compressed: 1))
+      :persistent_term.put({:rubeam_ctx_packed, main}, Path.join(d, @ctx))
       write(key, Map.merge(e, %{dir: name, mods: mods}))
       on_path(main, d)
       prune(key, name)
@@ -541,7 +622,15 @@ defmodule RuBEAM.Cache do
   compiled for a while, so that the next server's first request finds them.
   """
   def store_served(main, every \\ 2000) do
-    if key = Process.get({__MODULE__, :entry}), do: spawn(fn -> store_served(main, key, every, 0, 0) end)
+    if key = Process.get({__MODULE__, :entry}) do
+      # (made here: of two processes that make a table at once, one waits up to 250 ms)
+      for t <- [:rubeam_eval_run, :rubeam_ctx_users], do: table(t)
+
+      spawn(fn ->
+        spawn_link(fn -> forget_ctx(main, every, 0, nil) end)
+        store_served(main, key, every, 0, 0)
+      end)
+    end
   end
 
   defp store_served(main, key, every, last, stored) do
@@ -553,6 +642,32 @@ defmodule RuBEAM.Cache do
       stored + n > @most_served -> :ok
       true -> (store_evals(main, key); store_served(main, key, every, 0, stored + n))
     end
+  end
+
+  # The context those were compiled with (ctx/1) is 150 MB for a Rails app, and most
+  # servers never need it again: it goes once nothing has been compiled for five
+  # rounds, and no request that compiled is still running. A later compile reads it back from the
+  # entry. (The VM can give the memory back because +MIsbct, in mix.exs, has it in
+  # a carrier of its own.)
+  @quiet_rounds 5
+
+  defp forget_ctx(main, every, quiet, last) do
+    Process.sleep(every)
+    ran = :ets.info(run_table(), :size)
+
+    cond do
+      ran != last or not ctx?(main) or ctx_used?() -> forget_ctx(main, every, 0, ran)
+      quiet + 1 < @quiet_rounds -> forget_ctx(main, every, quiet + 1, ran)
+      true ->
+        RuBEAM.Native.Lock.with_lock(:rubeam_ctx, fn -> if not ctx_used?(), do: :persistent_term.erase({:rubeam_ctx, main}) end)
+        forget_ctx(main, every, 0, ran)
+    end
+  end
+
+  # in memory, and on disk to be read again
+  defp ctx?(main) do
+    packed = :persistent_term.get({:rubeam_ctx_packed, main}, nil)
+    :persistent_term.get({:rubeam_ctx, main}, nil) != nil and packed != nil and File.exists?(packed)
   end
 
   @doc "A module_eval compiled at an earlier boot: {mod, entries} or nil"
@@ -572,23 +687,25 @@ defmodule RuBEAM.Cache do
 
   # (a table, not a persistent_term: Rails boots by eval'ing thousands of
   # strings, and each put of a persistent_term makes the VM scan every process)
-  defp run_table do
-    case :persistent_term.get(:rubeam_eval_run, nil) do
-      nil -> :global.trans({:rubeam_eval_run, self()}, fn -> :persistent_term.get(:rubeam_eval_run, nil) || start_run_table() end)
+  defp run_table, do: table(:rubeam_eval_run)
+
+  defp table(name) do
+    case :persistent_term.get(name, nil) do
+      nil -> :global.trans({name, self()}, fn -> :persistent_term.get(name, nil) || start_table(name) end)
       t -> t
     end
   end
 
-  defp start_run_table do
+  defp start_table(name) do
     me = self()
 
     spawn(fn ->
-      send(me, {:rubeam_eval_run, :ets.new(:rubeam_eval_run, [:set, :public, read_concurrency: true])})
+      send(me, {name, :ets.new(name, [:set, :public, read_concurrency: true])})
       receive do: (:never -> :ok)
     end)
 
-    t = receive do: ({:rubeam_eval_run, t} -> t)
-    :persistent_term.put(:rubeam_eval_run, t)
+    t = receive do: ({^name, t} -> t)
+    :persistent_term.put(name, t)
     t
   end
 
@@ -632,6 +749,9 @@ defmodule RuBEAM.Cache do
     new = path(key)
     old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
     Enum.each(old ++ Enum.drop(entries("") -- [new | old], keep() - 1), &File.rm/1)
+
+    # (what a program's slim classes missed goes with its last index)
+    for f <- ls(dir()), String.ends_with?(f, ".used"), "C" <> p = Path.rootname(f), entries(p) == [], do: File.rm(Path.join(dir(), f))
 
     # the directories of no index, and the ones this program's index had before
     # (one another process is writing is marked by it)
