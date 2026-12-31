@@ -59,7 +59,8 @@ and [others](rails.md#activesupport-and-compile-time-lowering).
 
 A gem file that leans on aliasing can be patched without editing the gem: `shims/patches/<gem>/<file>.rb` replaces the
 file whose path ends in `lib/<gem>/<file>.rb`, and `<file>.after.rb` is appended to it (as a file of its own,
-`<path> (rubeam patch)`, in errors and for its RBS comments).
+`<path> (rubeam patch)`, in errors and for its RBS comments). A patch that starts with `# gem: <name>` is only for that gem,
+told by its gemspec or folder: slim-i18n has i18n's files, and runs as it is.
 
 ## Nokogiri
 

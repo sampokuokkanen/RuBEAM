@@ -1,3 +1,4 @@
+# gem: i18n
 
 # rubeam: hashes are values, so a translation table is read, merged and
 # written back (CRuby merges into the shared hash `translations[locale]`)
