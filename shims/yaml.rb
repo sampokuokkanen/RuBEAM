@@ -635,7 +635,7 @@ module Psych
     @dump_tags = h
   end
 
-  def self.load(yaml, permitted_classes: [], permitted_symbols: [], aliases: false, filename: nil, fallback: nil,
+  def self.load(yaml, permitted_classes: [Symbol], permitted_symbols: [], aliases: false, filename: nil, fallback: nil,
                 symbolize_names: false, freeze: false, strict_integer: false)
     yaml = yaml.read if yaml.respond_to?(:read)
     docs = Parser.new(yaml, symbolize_names: symbolize_names, aliases: aliases, permitted_classes: permitted_classes,
@@ -656,7 +656,7 @@ module Psych
   end
 
   def self.load_stream(yaml, filename: nil, fallback: [])
-    docs = Parser.new(yaml, aliases: true, permitted_classes: [], filename: filename).documents
+    docs = Parser.new(yaml, aliases: true, filename: filename).documents
     return docs.each { |d| yield d } if block_given?
 
     docs
