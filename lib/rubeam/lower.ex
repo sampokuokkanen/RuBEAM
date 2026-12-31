@@ -1754,16 +1754,24 @@ defmodule RuBEAM.Lower do
     do: if(c in seen, do: descend(below, rest, seen), else: descend(below, Map.get(below, c, []) ++ rest, MapSet.put(seen, c)))
 
   defp reader_defs(%{"type" => "def_node", "receiver" => nil} = d, inst, _sing), do: %{d | "body" => mut_recv(d["body"], inst)}
-  defp reader_defs(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d, _inst, sing), do: %{d | "body" => mut_recv(d["body"], sing)}
+  defp reader_defs(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d, _inst, sing), do: class_level(fn -> %{d | "body" => mut_recv(d["body"], sing)} end)
 
   defp reader_defs(%{"type" => "singleton_class_node", "body" => %{"body" => sb} = body} = sc, _inst, sing) when is_list(sb),
-    do: %{sc | "body" => %{body | "body" => Enum.map(sb, &reader_defs(&1, sing, sing))}}
+    do: class_level(fn -> %{sc | "body" => %{body | "body" => Enum.map(sb, &reader_defs(&1, sing, sing))}} end)
 
   defp reader_defs(%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]} = a} = c, inst, sing)
        when v in ~w(private protected public),
        do: %{c | "arguments" => %{a | "arguments" => [reader_defs(d, inst, sing)]}}
 
   defp reader_defs(st, _, _), do: st
+
+  # (in a class method, `styles[k] = v` is the class's own `styles`, not the instances' `@styles ||= …`)
+  defp class_level(f) do
+    memo = Process.put({__MODULE__, :memo_readers}, %{})
+    r = f.()
+    Process.put({__MODULE__, :memo_readers}, memo)
+    r
+  end
 
   @index_writes ~w(index_or_write_node index_and_write_node index_operator_write_node)
 
