@@ -151,6 +151,12 @@ defmodule RuBEAMTest do
       assert err =~ "can't change 'x' in a block that runs after the call"
     end
 
+    test "break out of a core method that changes its receiver says what would be lost" do
+      code = "def run\n  list = [1, 2, 3]\n  list.delete_if { |x| break x if x == 2; true }\n  p list\nend\nrun\n"
+      err = capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+      assert err =~ "can't break out of delete_if's block here"
+    end
+
     test "classes can be reopened; a later definition replaces an earlier one, aliases keep the old" do
       assert run(@point <> "class Point\n  def sum = x + y\nend\np Point.new(1, 2).sum") == "3\n"
 

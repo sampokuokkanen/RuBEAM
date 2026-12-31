@@ -1987,6 +1987,17 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  @doc "`break` out of a core method that changes its receiver: what it had changed by then isn't known here"
+  def broke_off(%Obj{ivars: iv} = o, _name, val) when not is_map_key(iv, :__value__), do: {val, o, :same}
+
+  def broke_off(_, name, _) do
+    RubyError.raise!(
+      "NotImplementedError",
+      "can't break out of #{name}'s block here: what #{name} changed before it would be lost. " <>
+        "Find where to stop first (`list.index { … }`), or build a new value"
+    )
+  end
+
   defp kept_error("__self__"), do: kept_error("self")
 
   defp kept_error(name) do

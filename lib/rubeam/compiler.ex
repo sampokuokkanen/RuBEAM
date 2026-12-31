@@ -6943,13 +6943,14 @@ defmodule RuBEAM.Compiler do
     # and a break gives them back as they were (Ruby keeps what the callee
     # changed before the break; here those changes are lost: a holder's aren't)
     {broke_pre, rq, aq, kw, bq, broke} =
-      if tag != nil and flag?({:break, tag}) and is_list(aq) and
-           Enum.all?(m.inout, &(&1 >= -length(aq) and &1 < length(aq))) do
+      if tag != nil and flag?({:break, tag}) do
         rt = tmp()
         # (not the block, which a break doesn't need: it may refer to the slot
         # of the variables it changes, made right before the call)
         {pre, aq, kw, _} = once(aq, kw, nil)
-        {[quote(do: unquote(rt) = unquote(rq)) | pre], rt, aq, kw, bq, {rt, Enum.map(m.inout, &Enum.at(aq, &1))}}
+        # (nil for a position past the arguments: the name's method that changes it takes more of them)
+        outs = Enum.map(m.inout, &if(is_list(aq), do: Enum.at(aq, &1), else: quote(do: Enum.at(unquote(aq), unquote(&1)))))
+        {[quote(do: unquote(rt) = unquote(rq)) | pre], rt, aq, kw, bq, {rt, outs}}
       else
         {[], rq, aq, kw, bq, nil}
       end
@@ -8645,6 +8646,10 @@ defmodule RuBEAM.Compiler do
         {pre ++ [quote(do: unquote(o) = unquote(rq)) | pre2], o, aq, kw, bq, blk_pre}
       end
 
+    # (`list.delete_if { break }`: Ruby keeps what was deleted by then)
+    {pre, rq} = if tag != nil and flag?({:break, tag}) and not var_q?(rq), do: (o = tmp(); {pre ++ [quote(do: unquote(o) = unquote(rq))], o}), else: {pre, rq}
+    broke = fn val -> quote(do: RT.broke_off(unquote(rq), unquote(n["name"]), unquote(val))) end
+
     mut =
       case {aq, kw, bq, listed(ctx, accessor_classes(ctx, n["name"]) -- apart)} do
         # `o.y = v` where `y=` is an attr_accessor's: the ivar written here,
@@ -8668,7 +8673,7 @@ defmodule RuBEAM.Compiler do
 
         _ ->
           q = quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq)))
-          if apart == [], do: with_break(q, tag), else: q
+          if apart == [], do: with_break(q, tag, broke), else: q
       end
 
     mut =
@@ -8676,7 +8681,7 @@ defmodule RuBEAM.Compiler do
         mut
       else
         turned = fn q -> quote(do: {unquote(setter_value(n["name"], aq, q)), unquote(rq), :same}) end
-        with_break(block(blk_pre ++ [guard_hidden(rq, mut, ctx, n["name"], aq, kw, bq, turned)]), tag)
+        with_break(block(blk_pre ++ [guard_hidden(rq, mut, ctx, n["name"], aq, kw, bq, turned)]), tag, broke)
       end
 
     ret = tmp()
