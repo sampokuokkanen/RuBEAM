@@ -161,6 +161,13 @@ class (`@client ||= Faraday.new(…)`) serves every request, each with a copy, s
 request in the copy that's kept. Tested with `faraday-retry` and `net_http`, on 2.16. Its `:test` adapter doesn't work
 yet: its stubs are shared objects.
 
+## Noticed
+
+Notifiers run from the installed gem (2.9, `test/rails/railtie_noticed.rb`), stored or ephemeral. The gem makes a class
+for each notifier's notifications with `Class.new`; here `class Notification` is written into the notifier's body as it's
+compiled, with the methods of `notification_methods do … end` (`RuBEAM.Noticed`). So that call has to stand in the
+notifier's body: elsewhere it raises.
+
 ## FriendlyId
 
 `extend FriendlyId` and `friendly_id :title, use: [:slugged, :history]` run from the installed gem

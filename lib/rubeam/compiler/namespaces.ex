@@ -328,7 +328,10 @@ defmodule RuBEAM.Compiler.Namespaces do
               # (in `class << self` too)
               kept = for d <- new, {_, o} <- [alias_names(d)], do: {d["__singleton"] == true, o}
               patched = MapSet.new(for %{"type" => "def_node", "__patch" => true} = d <- new, do: key.(d)) |> MapSet.difference(MapSet.new(kept))
-              old = Enum.reject(old, &(match?(%{"type" => "def_node"}, &1) and MapSet.member?(patched, key.(&1))))
+              {dropped, old} = Enum.split_with(old, &(match?(%{"type" => "def_node"}, &1) and MapSet.member?(patched, key.(&1))))
+              # (what its super is stays: see aliases/3)
+              below = for %{"__below" => b} = d <- dropped, into: %{}, do: {key.(d), b}
+              new = Enum.map(new, &if(match?(%{"type" => "def_node"}, &1) and is_map_key(below, key.(&1)), do: Map.put(&1, "__replaced", %{"__below" => below[key.(&1)]}), else: &1))
 
               # redefinitions: the later one wins, in body order (see aliases/1)
               _ = defs
@@ -2029,6 +2032,20 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp pin_super(l, name) when is_list(l), do: Enum.map(l, &pin_super(&1, name))
   defp pin_super(x, _name), do: x
 
+  # of a chain of kept versions, the one whose super has none yet
+  defp lowest_version(defs, hidden, name) do
+    case Enum.find(defs, &(&1["type"] == "def_node" and &1["name"] == hidden)) do
+      nil -> nil
+      d -> if name in pinned_supers(d["body"]), do: d, else: Enum.find_value(hidden_calls(d["body"]), &lowest_version(defs, &1, name))
+    end
+  end
+
+  defp rewrite_pinned(%{"type" => t, "__super_name" => n} = node, n, target, fwd) when t in ["super_node", "forwarding_super_node"], do: rewrite_super(node, target, fwd)
+  defp rewrite_pinned(%{"type" => t} = node, _, _, _) when t in ~w(def_node class_node module_node), do: node
+  defp rewrite_pinned(%{} = node, n, target, fwd), do: Map.new(node, fn {k, v} -> {k, rewrite_pinned(v, n, target, fwd)} end)
+  defp rewrite_pinned(list, n, target, fwd) when is_list(list), do: Enum.map(list, &rewrite_pinned(&1, n, target, fwd))
+  defp rewrite_pinned(other, _, _, _), do: other
+
   defp final_aliases(nodes) do
     Enum.map(nodes, fn
       %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) ->
@@ -2073,7 +2090,30 @@ defmodule RuBEAM.Compiler.Namespaces do
           # `AttributeRegistration#attribute`): the earlier one stays as a
           # hidden method, which the super calls
           {%{"type" => "def_node"} = d, _} ->
-            case cur[key.(d)] do
+            case cur[key.(d)] || d["__replaced"] do
+              # one more module's, after the class's own: it goes between that and the module's before it
+              %{"__below" => {below}} = prev when is_map_key(d, "__mixin_cm") and not is_map_key(prev, "__mixin_cm") ->
+                name = &"__super_#{&1["name"]}_#{RuBEAM.Fresh.id(&1["line"])}"
+                args = forwarded_args(d["parameters"])
+
+                cond do
+                  is_binary(below) ->
+                    # (the name that the class's own calls goes to the new one)
+                    lower = name.(d)
+                    out = Enum.map(out, &if(&1["type"] == "def_node" and &1["name"] == below, do: %{&1 | "name" => lower}, else: &1))
+                    d2 = %{d | "name" => below, "body" => d["body"] |> rewrite_super(lower, args) |> pin_super(d["name"])}
+                    {[d2 | out], cur |> Map.put(key.(d2), d2) |> Map.put({true, lower}, %{cur[key.(d2)] | "name" => lower})}
+
+                  calls_super?(d["body"]) ->
+                    lower = %{below | "name" => name.(d), "body" => pin_super(below["body"], d["name"])}
+                    prev2 = Map.put(prev, "__below", {%{d | "body" => rewrite_super(d["body"], lower["name"], args)}})
+                    {[lower | Enum.map(out, &if(&1 === prev, do: prev2, else: &1))], cur |> Map.put(key.(d), prev2) |> Map.put(key.(lower), lower)}
+
+                  true ->
+                    prev2 = Map.put(prev, "__below", {d})
+                    {Enum.map(out, &if(&1 === prev, do: prev2, else: &1)), Map.put(cur, key.(d), prev2)}
+                end
+
               # the class's own (`def self.x`, or one a concern's `included` block
               # defines: _helpers in AbstractController::Helpers) comes before a
               # module's it's extended with, whichever is first in the body; its
@@ -2082,22 +2122,70 @@ defmodule RuBEAM.Compiler.Namespaces do
                 if calls_super?(prev["body"]) do
                   hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
                   d2 = %{d | "name" => hidden, "body" => pin_super(d["body"], d["name"])}
-                  prev2 = %{prev | "body" => rewrite_super(prev["body"], hidden, forwarded_args(prev["parameters"]))}
+                  prev2 = %{prev | "body" => rewrite_super(prev["body"], hidden, forwarded_args(prev["parameters"]))} |> Map.put("__below", {hidden})
                   out = Enum.map(out, &if(&1 === prev, do: prev2, else: &1))
                   {[d2 | out], cur |> Map.put(key.(d), prev2) |> Map.put(key.(d2), d2)}
                 else
-                  {out, cur}
+                  prev2 = Map.put(prev, "__below", {d})
+                  {Enum.map(out, &if(&1 === prev, do: prev2, else: &1)), Map.put(cur, key.(d), prev2)}
                 end
+
+              # the class's own, written a second time: its super is what the first one's was
+              # ("__below": the module's method that's kept hidden, or itself while nothing calls it)
+              %{"__below" => {below}} when not is_map_key(d, "__mixin_cm") and not is_map_key(d, "__below") ->
+                rest = drop.(out, key.(d))
+
+                cond do
+                  not calls_super?(d["body"]) ->
+                    d2 = Map.put(d, "__below", {below})
+                    {[d2 | rest], Map.put(cur, key.(d), d2)}
+
+                  is_binary(below) ->
+                    d2 = %{d | "body" => rewrite_super(d["body"], below, forwarded_args(d["parameters"]))} |> Map.put("__below", {below})
+                    {[d2 | rest], Map.put(cur, key.(d), d2)}
+
+                  true ->
+                    hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
+                    kept = %{below | "name" => hidden, "body" => pin_super(below["body"], d["name"])}
+                    d2 = %{d | "body" => rewrite_super(d["body"], hidden, forwarded_args(d["parameters"]))} |> Map.put("__below", {hidden})
+                    {[d2, kept | rest], cur |> Map.put(key.(d), d2) |> Map.put(key.(kept), kept)}
+                end
+
+              # both have modules' methods below: those of the second are over the first's
+              %{"__below" => {below}} when is_map_key(d, "__below") and not is_map_key(d, "__mixin_cm") ->
+                {over} = d["__below"]
+                rest = drop.(out, key.(d))
+                lowest = if is_binary(over), do: lowest_version(rest, over, d["name"])
+                open? = if is_binary(over), do: lowest != nil, else: calls_super?(over["body"])
+
+                {lower, kept} =
+                  if is_binary(below) or not open? do
+                    {below, []}
+                  else
+                    hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
+                    {hidden, [%{below | "name" => hidden, "body" => pin_super(below["body"], d["name"])}]}
+                  end
+
+                {d2, rest} =
+                  cond do
+                    not open? -> {d, rest}
+                    is_binary(over) -> {d, Enum.map(rest, &if(&1 === lowest, do: %{&1 | "body" => rewrite_pinned(&1["body"], d["name"], lower, forwarded_args(&1["parameters"]))}, else: &1))}
+                    true -> {Map.put(d, "__below", {%{over | "body" => rewrite_super(over["body"], lower, forwarded_args(over["parameters"]))}}), rest}
+                  end
+
+                {[d2 | kept ++ rest], Enum.reduce(kept, Map.put(cur, key.(d), d2), &Map.put(&2, key.(&1), &1))}
 
               %{"__mixin_cm" => true} = prev when d != prev ->
                 if calls_super?(d["body"]) do
                   hidden = "__super_#{d["name"]}_#{RuBEAM.Fresh.id(d["line"])}"
                   prev2 = %{prev | "name" => hidden, "body" => pin_super(prev["body"], prev["name"])}
                   d2 = %{d | "body" => rewrite_super(d["body"], hidden, forwarded_args(d["parameters"]))}
+                  d2 = if is_map_key(d, "__mixin_cm"), do: d2, else: Map.put(d2, "__below", {hidden})
                   out = Enum.map(out, &if(&1 === prev, do: prev2, else: &1))
                   {[d2 | out], cur |> Map.put(key.(d), d2) |> Map.put(key.(prev2), prev2)}
                 else
-                  {[d | drop.(out, key.(d))], Map.put(cur, key.(d), d)}
+                  d2 = if is_map_key(d, "__mixin_cm") or is_map_key(d, "__below"), do: d, else: Map.put(d, "__below", {prev})
+                  {[d2 | drop.(out, key.(d))], Map.put(cur, key.(d), d2)}
                 end
 
               _ ->

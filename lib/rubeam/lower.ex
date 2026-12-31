@@ -1518,7 +1518,7 @@ defmodule RuBEAM.Lower do
     end)
   end
 
-  # module full name -> bodies of its `module ClassMethods` (every reopening, in order)
+  # module full name -> bodies of its `module ClassMethods` and `class_methods do` (every reopening, in order)
   defp class_methods_bodies(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
     full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
     stmts = (n["body"] && n["body"]["body"]) || []
@@ -1527,6 +1527,11 @@ defmodule RuBEAM.Lower do
       Enum.reduce(stmts, acc, fn
         %{"type" => "module_node", "constant_path" => %{"type" => "constant_read_node", "name" => "ClassMethods"}} = m, acc ->
           Map.update(acc, full, [(m["body"] && m["body"]["body"]) || []], &(&1 ++ [(m["body"] && m["body"]["body"]) || []]))
+
+        # (its constants are looked up from the concern, not from ClassMethods)
+        %{"type" => "call_node", "receiver" => nil, "name" => "class_methods", "block" => %{"type" => "block_node"} = b}, acc ->
+          block = {:block, (b["body"] && b["body"]["body"]) || []}
+          Map.update(acc, full, [block], &(&1 ++ [block]))
 
         _, acc ->
           acc
@@ -1612,35 +1617,51 @@ defmodule RuBEAM.Lower do
     # `module ClassMethods` in every reopening of the concern (validates.rb
     # reopens Validations::ClassMethods): its methods resolve constants in
     # ClassMethods; nested classes and constants stay defined there, once
-    module_cms =
-      for body <- Map.get(Process.get({__MODULE__, :class_methods}, %{}), full, []),
-          st <- own_visibility(body), st["type"] not in ["class_node", "module_node", "constant_write_node"],
-          do: st |> tag_clex(full <> "::ClassMethods") |> mark_cm()
+    cms =
+      Enum.flat_map(Map.get(Process.get({__MODULE__, :class_methods}, %{}), full, []), fn
+        {:block, body} ->
+          body |> own_visibility() |> Enum.map(&mark_cm/1)
 
-    {incl, cms, deps} =
-      Enum.reduce(stmts, {[], module_cms, []}, fn
-        %{"type" => "call_node", "receiver" => nil, "name" => "included", "arguments" => nil, "block" => %{"type" => "block_node"}} = c, {i, cm, d} ->
-          {i ++ own_visibility(block_body.(c)), cm, d}
+        body ->
+          for st <- own_visibility(body), st["type"] not in ["class_node", "module_node", "constant_write_node"],
+              do: st |> tag_clex(full <> "::ClassMethods") |> mark_cm()
+      end)
 
-        %{"type" => "call_node", "receiver" => nil, "name" => "class_methods", "block" => %{"type" => "block_node"}} = c, {i, cm, d} ->
-          {i, cm ++ (c |> block_body.() |> own_visibility() |> Enum.map(&mark_cm/1)), d}
+    {incl, deps} =
+      Enum.reduce(stmts, {[], []}, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => "included", "arguments" => nil, "block" => %{"type" => "block_node"}} = c, {i, d} ->
+          {i ++ own_visibility(block_body.(c)), d}
 
-        # its methods resolve constants in ClassMethods (nested classes and
-        # constants stay defined there, once)
-
-        %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}}, {i, cm, d} ->
-          {i, cm, d ++ Enum.reverse(mods)}
+        %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}}, {i, d} ->
+          {i, d ++ Enum.reverse(mods)}
 
         _, acc ->
           acc
       end)
 
     l = 0
-    stmts = if(cms == [], do: [], else: [sclass.(cms, l)]) ++ incl
+    stmts = if(cms == [], do: [], else: [sclass.(redefined(cms), l)]) ++ incl
     entry = %{"concern" => true, "included_deps" => deps}
     entry = if stmts == [], do: entry, else: Map.put(entry, "included", stmts)
     Map.update(acc, full, entry, &Map.merge(&1, entry))
   end
+
+  # `def x` twice in the one ClassMethods: the second takes the first's place, and its `super` is
+  # what's above the module. (But for one that an alias in between keeps)
+  defp redefined([%{"type" => "def_node", "name" => n} = d | rest]) do
+    case Enum.split_while(rest, &(not match?(%{"type" => "def_node", "name" => ^n}, &1))) do
+      {_, []} -> [d | redefined(rest)]
+      {between, _} -> if Enum.any?(between, &aliases?(&1, n)), do: [d | redefined(rest)], else: redefined(rest)
+    end
+  end
+
+  defp redefined([st | rest]), do: [st | redefined(rest)]
+  defp redefined([]), do: []
+
+  defp aliases?(%{"type" => "call_node", "name" => a, "arguments" => %{"arguments" => [_, old]}}, n) when a in ["alias_method", "alias_method_chain"], do: old["unescaped"] == n
+  defp aliases?(%{"type" => "alias_method_node"} = st, n), do: inspect(st["old_name"]) =~ inspect(n)
+  defp aliases?(%{"type" => "def_node"}, _), do: false
+  defp aliases?(_, _), do: false
 
   # statements of a module's hook spliced into an including class keep the
   # module's lexical scope for constants ("__clex"; defs: "__lex")
@@ -2623,7 +2644,9 @@ defmodule RuBEAM.Lower do
   defp body_stmt_plain(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}, "name" => h} = d, owner)
        when h in ~w(append_features included extended inherited prepended extend_object) do
     name = if h == "append_features", do: "included", else: h
-    stmts = Enum.reject((d["body"] && d["body"]["body"]) || [], &(&1["type"] in ["super_node", "forwarding_super_node"]))
+    # (but above an `inherited` there may be the superclass's, or a module's the class extends)
+    stmts = (d["body"] && d["body"]["body"]) || []
+    stmts = if h == "inherited", do: stmts, else: Enum.reject(stmts, &(&1["type"] in ["super_node", "forwarding_super_node"]))
     def_ = &walk(%{d | "name" => &1, "body" => %{"type" => "statements_node", "body" => &2, "line" => d["line"]}}, owner)
 
     rest =

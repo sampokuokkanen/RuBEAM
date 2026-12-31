@@ -1,0 +1,2 @@
+class PlainNotifier < ApplicationNotifier
+end
