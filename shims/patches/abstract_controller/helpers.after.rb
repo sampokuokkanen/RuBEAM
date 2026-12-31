@@ -18,6 +18,23 @@ module AbstractController
     end
 
     module ClassMethods
+      # Jbuilder includes this module in ActionController::API once that's loaded.
+      # A class has all its methods from the start here, so API's caching module
+      # found a helper_method to call, before there was a set to put it in.
+      def respond_to?(name, all = false)
+        return false if name == :helper_method && !helpers_set_up?
+        super
+      end
+
+      def helpers_set_up? # :nodoc:
+        k = self
+        while k
+          return true if k.instance_variable_get(:@_helpers)
+          k = k.superclass
+        end
+        false
+      end
+
       def helper_method(*methods)
         names = methods.flatten.map(&:to_sym)
         self._helper_methods = (_helper_methods + names).freeze

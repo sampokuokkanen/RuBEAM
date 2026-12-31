@@ -1,0 +1,4 @@
+true
+[:combined_fragment_cache_key, :view_cache_dependencies]
+200 NOTES! [:combined_fragment_cache_key, :view_cache_dependencies, :shout]
+200 [:combined_fragment_cache_key, :view_cache_dependencies]
