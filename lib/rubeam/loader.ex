@@ -2190,8 +2190,21 @@ defmodule RuBEAM.Loader do
 
   # `defined?(ERB::Escape) && …`: constants are known once their files load
   # (everything loaded so far, plus builtins); nil when it depends on more
-  defp static_defined_test(%{"type" => "and_node", "left" => l}) do
-    if static_defined_test(l) == false, do: false
+  defp static_defined_test(%{"type" => "and_node", "left" => l, "right" => r}) do
+    # (`if defined?(Rails) && defined?(ActionMailer)`)
+    case decided(l) do
+      false -> false
+      true -> decided(r)
+      nil -> nil
+    end
+  end
+
+  defp static_defined_test(%{"type" => "or_node", "left" => l, "right" => r}) do
+    case decided(l) do
+      true -> true
+      false -> decided(r)
+      nil -> nil
+    end
   end
 
   defp static_defined_test(%{"type" => "defined_node", "value" => v}) do
