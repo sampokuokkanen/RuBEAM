@@ -4,7 +4,7 @@ module Gem
   # no gem directories: programs are compiled from their load path
   def self.path = []
   def self.default_dir = ""
-  def self.loaded_specs = {}
+  def self.loaded_specs = Specification.to_h { |spec| [spec.name, spec] }
   def self.win_platform? = false
   def self.ruby_version = Version.new(RUBY_VERSION)
 
@@ -142,6 +142,12 @@ module Gem
     end
 
     def full_name = "#{@name}-#{@version}"
+
+    # where the program runs, not where it was compiled
+    def full_gem_path
+      __native__(:Gemfile, :directory_of, @name) || raise(MissingSpecError, "Could not find the files of '#{@name}' (#{@version}) in the gem directories")
+    end
+    alias gem_dir full_gem_path
   end
 
   # `extend Gem::Deprecate; deprecate :old, "new", 2026, 1`: the warning that a

@@ -125,6 +125,11 @@ defmodule RuBEAM.Gemfile do
     if Enum.any?(libs(gem_dirs) || [], &match?({_, _, nil}, &1)), do: with([] <- bundle_dirs(Path.dirname(lock_path())), do: gem_dirs), else: []
   end
 
+  @doc "Where a gem of the lock is installed, or nil (Gem::Specification#full_gem_path)"
+  def directory_of(name) do
+    Enum.find_value(libs(RuBEAM.Loader.gem_dirs()) || [], fn {n, _, lib} -> if n == name and lib != nil, do: Path.dirname(lib) end)
+  end
+
   @doc "[[name, version]] of the lock's gems, for Gem::Specification; none without a lock"
   def locked do
     if p = lock_path() do
