@@ -12,9 +12,9 @@ module I18n
 
       def self.from(backend)
         copy = new
-        backend.instance_variables.each { |name| copy.instance_variable_set(name, backend.instance_variable_get(name)) }
-        # (slim-i18n: the texts it has worked out for a backend without fallbacks)
-        I18n::Held.outdated! if defined?(I18n::Held)
+        # (those of a copy: what a backend has worked out without fallbacks isn't this one's)
+        given = backend.dup
+        given.instance_variables.each { |name| copy.instance_variable_set(name, given.instance_variable_get(name)) }
         copy
       end
     end

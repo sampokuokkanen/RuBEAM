@@ -27,16 +27,42 @@ module ActiveSupport
         # {format, negative_format, unit, precision, separator, delimiter} as an Array, or false
         def __format
           backend = I18n.backend
-          return unless backend.instance_of?(I18n::Backend::Simple) && version = backend.translations_version
+          return unless __known_backend?(backend) && version = backend.translations_version
 
           locale = opts[:locale] || I18n.locale
           key = [namespace, self.class.name, version, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
           kept = KEPT_FORMATS[key]
           return kept unless kept.nil?
 
-          # (old translations' go, and those of a program that makes up options)
-          KEPT_FORMATS.clear if KEPT_FORMATS.size >= KEPT_FORMATS_LIMIT
-          KEPT_FORMATS[key] = __plain_format
+          return unless __plain_translations?(backend, locale)
+          format = __plain_format
+          __keep_format(key, format, version)
+          format
+        end
+
+        # (config.i18n.fallbacks = true gives the second)
+        def __known_backend?(backend)
+          backend.instance_of?(I18n::Backend::Simple) ||
+            (defined?(I18n::Backend::SimpleWithFallbacks) && backend.instance_of?(I18n::Backend::SimpleWithFallbacks))
+        end
+
+        # When there are too many, those of old translations go. A program that makes up options has its
+        # first ones kept, until the translations change: taking one out makes the VM scan every process.
+        def __keep_format(key, format, version)
+          return if KEPT_FORMATS[:full] == version
+          return KEPT_FORMATS[key] = format if KEPT_FORMATS.size < KEPT_FORMATS_LIMIT
+
+          old = KEPT_FORMATS.keys.reject { |k| k == :full || k[2] == version }
+          old.each { |k| KEPT_FORMATS.delete(k) }
+          KEPT_FORMATS[:full] = version if old.empty?
+        end
+
+        # Hashes, or not there: a Proc may answer something else each time, and a Symbol lead to one
+        def __plain_translations?(backend, locale)
+          locales = I18n.respond_to?(:fallbacks) ? I18n.fallbacks[locale] : [locale]
+          keys = [:"number.format", :"number.precision.format"]
+          keys << :"number.#{namespace}.format" if namespace
+          locales.all? { |l| keys.all? { |k| (found = backend.send(:lookup, l, k)).nil? || found.is_a?(Hash) } }
         end
 
         def __plain_format

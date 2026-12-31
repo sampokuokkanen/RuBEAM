@@ -192,7 +192,8 @@ module ActiveRecord
         end
 
         def __make_inverse_to(record)
-          return unless foreign_key_for?(record) && inverse = inverse_reflection_for(record)
+          # (whether this record was loaded with the key is asked of each: __note_inverse)
+          return unless inverse = inverse_reflection_for(record)
           return unless inverse.association_class.equal?(BelongsToAssociation)
           return unless record.class._reflect_on_association(inverse.name).equal?(inverse)
 

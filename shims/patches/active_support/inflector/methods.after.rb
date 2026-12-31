@@ -16,7 +16,10 @@ module ActiveSupport
       key = [plural, word]
       words[key] || begin
         result = __rails_apply_inflections(word, rules, locale)
-        words[key] = result if words.size < 2000
+        # (counting them goes through them all: once it's full, that's noted)
+        unless words[:full]
+          words.size < 2000 ? words[key] = result : words[:full] = true
+        end
         result
       end
     end

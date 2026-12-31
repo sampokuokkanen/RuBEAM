@@ -17,6 +17,8 @@ module ActiveSupport
       # the copy it was asked of, and make it again for each word, 30 us)
       def __ready
         @uncountables.__ready
+        # (a map every process sees stays in memory until it's emptied)
+        @__words&.clear
         @__words = Concurrent::Map.new
       end
 

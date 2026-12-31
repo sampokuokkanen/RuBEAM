@@ -174,25 +174,12 @@ module I18n
       # config for another fiber's)
       value.owner = Fiber.current if value.respond_to?(:owner=) && !value.frozen?
       self.__rails_config = value
-      ActionView::LookupContext.following&.__locale_changed
+      I18n.locale_changed
     end
   end
-end
 
-# (slim-i18n: the locale is the shared configuration's, kept for each fiber)
-if defined?(I18n::Config::Shared)
-  module I18n
-    class Config
-      class Shared
-        alias_method :__rails_fiber_locale=, :fiber_locale=
-
-        def fiber_locale=(value)
-          self.__rails_fiber_locale = value
-          ActionView::LookupContext.following&.__locale_changed
-        end
-      end
-    end
-  end
+  # (an I18n whose configuration isn't stored again for each locale calls it itself)
+  def self.locale_changed = ActionView::LookupContext.following&.__locale_changed
 end
 
 # RuBEAM: a request looks up the same few templates every time (its view, each
