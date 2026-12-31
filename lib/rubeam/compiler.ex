@@ -5143,12 +5143,28 @@ defmodule RuBEAM.Compiler do
     mutated = for %{"type" => "__const_mutate", "const" => c} <- stmts, into: MapSet.new(), do: c
     counts = Enum.frequencies_by(writes, &elem(&1, 0))
 
-    for {c, v} <- writes,
-        counts[c] == 1 and not MapSet.member?(mutated, c),
-        {:ok, lit} <- [literal(v)],
-        into: %{},
-        do: {c, lit}
+    lits =
+      for {c, v} <- writes,
+          counts[c] == 1 and not MapSet.member?(mutated, c),
+          {:ok, lit} <- [literal(v)],
+          into: %{},
+          do: {c, lit}
+
+    # (`ALL << x` in a method, whichever ALL it means: read and written back as the program runs)
+    open = for {c, %{"type" => t}} when t in ["array_node", "string_node"] <- writes, is_map_key(lits, c), into: MapSet.new(), do: c |> String.split("::") |> List.last()
+    changed = if MapSet.size(open) == 0, do: open, else: changed_consts(stmts, open, MapSet.new())
+    if MapSet.size(changed) == 0, do: lits, else: Map.reject(lits, fn {c, _} -> MapSet.member?(changed, c |> String.split("::") |> List.last()) end)
   end
+
+  defp changed_consts(%{"receiver" => %{"type" => t, "name" => c}, "type" => type} = n, open, acc) when t in ["constant_read_node", "constant_path_node"] do
+    changed? = MapSet.member?(open, c) and (type != "call_node" or RuBEAM.Mutation.mutator?(n["name"]))
+    acc = if changed?, do: MapSet.put(acc, c), else: acc
+    changed_consts([n["receiver"]["parent"], n["arguments"], n["block"], n["value"]], open, acc)
+  end
+
+  defp changed_consts(%{} = n, open, acc), do: :maps.fold(fn _, v, acc -> if(is_map(v) or is_list(v), do: changed_consts(v, open, acc), else: acc) end, acc, n)
+  defp changed_consts(l, open, acc) when is_list(l), do: Enum.reduce(l, acc, &changed_consts(&1, open, &2))
+  defp changed_consts(_, _, acc), do: acc
 
   defp literal(%{"type" => "call_node", "name" => "freeze", "receiver" => r, "arguments" => nil, "block" => nil}), do: literal(r)
 

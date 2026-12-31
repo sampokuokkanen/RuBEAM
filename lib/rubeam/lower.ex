@@ -1832,7 +1832,8 @@ defmodule RuBEAM.Lower do
     # `LOGGER_METHODS = %w[…]` (optionally .freeze): known to the unroller below
     lits =
       for %{"type" => "constant_write_node", "name" => c, "value" => v} <- stmts,
-          els = literal_array(v), els != nil, into: %{}, do: {c, els}
+          # (an empty one is there to be filled)
+          els = literal_array(v), els not in [nil, []], into: %{}, do: {c, els}
 
     Process.put({__MODULE__, :lits, owner}, Map.merge(Process.get({__MODULE__, :lits, owner}, %{}), lits))
     stmts = mark_private(stmts)
