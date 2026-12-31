@@ -194,13 +194,19 @@ defmodule RuBEAM.Native.Record do
     if :persistent_term.get({:rubeam_columns, mod}, nil) != t, do: :persistent_term.put({:rubeam_columns, mod}, t)
   end
 
-  @doc "a method `name` was defined at run time (Runtime.put_dyn): readers registered before it call it"
-  def method_defined(main, name) do
+  @doc "CodeGenerator's methods: [[name, instance_method(x)]], defined in `owner` together"
+  def define_methods(%Obj{mod: mod}, owner, methods), do: RuBEAM.Builtins.define_methods(owner, methods, env_of(mod))
+
+  @doc "methods of these names were defined at run time (Runtime.put_dyns): readers registered before them call them"
+  def methods_defined(main, new) do
+    new = MapSet.new(new)
+
     for {c, {mod, names, generated}} <- :persistent_term.get({:rubeam_column_classes, main}, %{}),
-        i = Enum.find_index(names, &(&1 == name)),
-        cols = :persistent_term.get({:rubeam_columns, mod}, nil),
-        owner = defined(mod, c, generated)[name],
-        do: put_columns(mod, cols |> put_elem(i, {:defined, owner, name}) |> Tuple.to_list())
+        Enum.any?(names, &(&1 in new)),
+        cols = :persistent_term.get({:rubeam_columns, mod}, nil) do
+      owners = defined(mod, c, generated)
+      put_columns(mod, for({name, col} <- Enum.zip(names, Tuple.to_list(cols)), do: if(name in new and owners[name] != nil, do: {:defined, owners[name], name}, else: col)))
+    end
 
     :ok
   end

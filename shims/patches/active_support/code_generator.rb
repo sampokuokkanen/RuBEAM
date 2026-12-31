@@ -76,17 +76,18 @@ module ActiveSupport
     end
 
     def execute
-      __native__(:Cell, :get, @namespaces).each do |namespace, set|
+      methods = __native__(:Cell, :get, @namespaces).flat_map do |namespace, set|
         cache = CodeGenerator.method_cache(namespace)
         sources = __native__(:Cell, :get, set[:sources])
         unless sources.empty?
           cache.module_eval("# frozen_string_literal: true\n" + sources.join(";"), @path, @line - 1)
         end
 
-        set[:methods].each do |as, canonical_name|
-          @owner.define_method(as, cache.instance_method(canonical_name))
-        end
+        set[:methods].map { |as, canonical_name| [as, cache.instance_method(canonical_name)] }
       end
+
+      # (together: each write of a class's methods copies them all)
+      __native__(:Record, :define_methods, self, @owner, methods)
 
       sources = __native__(:Cell, :get, @sources)
       unless sources.empty?
