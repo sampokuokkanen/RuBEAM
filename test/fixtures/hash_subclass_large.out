@@ -99,6 +99,98 @@ Names
 5
 5
 5
+[Noted]
+[0]
+[0, 0, 1, 0, 1, 0]
+1
+:x
+false
+nil
+false
+nil
+nil
+nil
+:no
+2
+true
+Noted
+0
+0
+[Noted]
+[3]
+[3, 3, 4, 3, 3, 3]
+1
+[[1, :x], 1]
+false
+[0, 0]
+true
+nil
+2
+2
+:no
+2
+true
+Noted
+3
+3
+[Noted]
+[24]
+[24, 24, 25, 24, 24, 24]
+1
+[[1, :x], 1]
+false
+[0, 0]
+true
+nil
+23
+23
+:no
+2
+true
+Noted
+24
+24
+[Noted]
+[25]
+[25, 25, 26, 25, 25, 25]
+1
+[[1, :x], 1]
+false
+[0, 0]
+true
+nil
+24
+24
+:no
+2
+true
+Noted
+25
+25
+[Noted]
+[60]
+[60, 60, 61, 60, 60, 60]
+1
+[[1, :x], 1]
+false
+[0, 0]
+true
+nil
+59
+59
+:no
+2
+true
+Noted
+60
+60
+"no implicit conversion of Integer into Hash"
+21
+1
+:float
+:float
+1
+20
 7
 "no none"
 true

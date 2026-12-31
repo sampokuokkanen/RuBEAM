@@ -39,3 +39,5 @@ p reader.each_line { |x| break x }, reader.each_line { |x| break }
 sep = +"s"
 p reader.each_line(sep) { |x| x }, sep, reader.sep
 p [1, 2, 3].each { |x| break x * 2 if x == 2 }
+list, hash, string = [1, 2], { a: 1 }, +"abc"
+p list.delete(9) { break 3 }, hash.delete(:q) { break 4 }, string.gsub!(/b/) { break 5 }, list, hash, string

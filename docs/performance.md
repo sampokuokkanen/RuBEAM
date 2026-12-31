@@ -590,6 +590,8 @@ On a line of 46 characters, ns, load average 2.3-6.6:
   (YJIT 62). A large default heap hid it.
 - **A large instance of a Hash subclass is a map**, as a large Hash is: with 4,000 keys, `h[k] = v` takes 0.5 µs where
   it took 360 (load average 4). `fast_gettext` keeps a file's 5,000 texts in one: 0.7 s to read, from 3.8.
+  `each` looks each key up: 60 ns a pair where a list took 19, as in any large Hash. What needs the pairs (`select`,
+  `map`, `sort_by`) makes them first.
 - **`split` on whitespace** is a byte loop: 0.2 µs for `"alpha beta 7"` (YJIT 0.3).
 - **`tally` counts in the process dictionary**, as a small map copies its values at every write: 600,000 strings into 21
   keys, 46-55 ms (YJIT 29). Elements that may have an `eql?` of their own are counted in a map.

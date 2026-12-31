@@ -1990,6 +1990,9 @@ defmodule RuBEAM.Runtime do
   @doc "`break` out of a core method that changes its receiver: what it had changed by then isn't known here"
   def broke_off(%Obj{ivars: iv} = o, _name, val) when not is_map_key(iv, :__value__), do: {val, o, :same}
 
+  # (nothing is changed before these call their block, or until it's done)
+  def broke_off(o, name, val) when name in ["delete", "gsub!", "sub!"], do: {val, o, :same}
+
   def broke_off(_, name, _) do
     RubyError.raise!(
       "NotImplementedError",
