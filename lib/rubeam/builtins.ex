@@ -1875,8 +1875,9 @@ defmodule RuBEAM.Builtins do
 
   # `attr_accessor :x` at run time (`app.reloader.singleton_class.attr_accessor
   # :routes_reloader` in Rails' Finisher): done already if the class has the
-  # methods, declared in its body (a patch, for a library); else defined now
-  defp klass(c, n__m, n, [_ | _] = names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
+  # methods, declared in its body (a patch, for a library); else defined now. (Of no
+  # names too: `klass.attr_reader(*missing)`, ConfirmationValidator's when none is)
+  defp klass(c, n__m, n, names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
     wanted =
       for x <- names, x = RuBEAM.Runtime.method_name(x, env), m <- (if n != "attr_writer", do: [x], else: []) ++ (if n != "attr_reader", do: [x <> "="], else: []), do: m
 
@@ -1884,7 +1885,7 @@ defmodule RuBEAM.Builtins do
 
     case Enum.reject(wanted, has?) do
       [] ->
-        nil
+        Enum.map(wanted, &{:sym, &1})
 
       new ->
         src = Enum.map_join(new, "\n", fn m -> if String.ends_with?(m, "="), do: "def #{m}(v)\n@#{String.trim_trailing(m, "=")} = v\nend", else: "def #{m}\n@#{m}\nend" end)
