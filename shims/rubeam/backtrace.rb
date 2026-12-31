@@ -27,9 +27,11 @@ class Thread
 end
 
 def caller_locations(start = 1, length = nil)
+  start, length = start.begin, (start.size if start.end) if start.is_a?(Range)
   __native__(:Thread, :caller_locations, start, length).map { |(path, line, label)| Thread::Backtrace::Location.new(path, line, label) }
 end
 
 def caller(start = 1, length = nil)
+  start, length = start.begin, (start.size if start.end) if start.is_a?(Range)
   __native__(:Thread, :caller_locations, start, length).map { |(path, line, label)| "#{path}:#{line}:in '#{label}'" }
 end

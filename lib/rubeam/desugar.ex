@@ -864,6 +864,10 @@ defmodule RuBEAM.Desugar do
 
   # (`M[:a]` of `(M[:a][k] ||= []) << x`)
   defp indexed?(%{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => %{"arguments" => [k]}}), do: RuBEAM.Mutation.plain_key?(k) and indexed?(r)
+  # (a reader's: `(counts[k] ||= []) << x`, `self.counts`, `box.counts`)
+  defp indexed?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => nil, "block" => nil}) when r == nil or :erlang.map_get("type", r) in ["self_node", "local_variable_read_node", "instance_variable_read_node"],
+    do: n =~ ~r/\A[a-z_]\w*\z/ and n not in ~w(pop shift next succ dup clone new)
+
   defp indexed?(r), do: index_root?(r)
 
   # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;

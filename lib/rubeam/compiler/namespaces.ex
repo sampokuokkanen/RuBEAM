@@ -1730,12 +1730,34 @@ defmodule RuBEAM.Compiler.Namespaces do
         }
       }
 
-      [%{cw | "value" => value} | fold_const_builds(others)]
+      # (`TABLE = {}`, `keys = %w(a b)`, `keys.each { |k| TABLE[k] = 1 }`: what the
+      # statements read of the body's locals is written first)
+      {first, others} = locals_for(others, builders, c)
+      first ++ [%{cw | "value" => value} | fold_const_builds(others)]
     end
   end
 
   defp fold_const_builds([st | rest]), do: [st | fold_const_builds(rest)]
   defp fold_const_builds([]), do: []
+
+  defp locals_for(others, readers, c) do
+    writes = for %{"type" => "local_variable_write_node", "name" => n} = w <- others, not reads?(w["value"], "constant_read_node", c), do: {n, w}
+    needed = Enum.filter(writes, fn {n, _} -> reads?(readers, "local_variable_read_node", n) end) |> Enum.map(&elem(&1, 1))
+
+    case needed do
+      [] ->
+        {[], others}
+
+      _ ->
+        {before, others} = locals_for(others -- needed, needed, c)
+        {before ++ needed, others}
+    end
+  end
+
+  defp reads?(%{"type" => t, "name" => n}, t, n), do: true
+  defp reads?(%{} = m, t, n), do: Enum.any?(Map.values(m), &reads?(&1, t, n))
+  defp reads?(l, t, n) when is_list(l), do: Enum.any?(l, &reads?(&1, t, n))
+  defp reads?(_, _, _), do: false
 
   defp definition_like?(%{"type" => t}), do: t in ~w(def_node class_node module_node singleton_class_node constant_write_node)
 

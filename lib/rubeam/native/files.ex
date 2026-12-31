@@ -330,6 +330,7 @@ defmodule RuBEAM.Native.Files do
   defp file_call("Dir", "glob", [pat, flags | o]) when is_integer(flags), do: globs(List.wrap(pat), flags, o)
   defp file_call("Dir", "glob", [pat | o]), do: globs(List.wrap(pat), 0, o)
   defp file_call("Dir", "tmpdir", []), do: System.tmp_dir!()
+  defp file_call("Dir", "home", []), do: System.user_home!()
 
   defp file_call(c, name, _args), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for class #{c}")
 

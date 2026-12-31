@@ -4248,10 +4248,7 @@ defmodule RuBEAM.Compiler do
       {parent, name} ->
         # `Type::Binary::Data` where `Binary = ActiveModel::Type::Binary`: a
         # constant holding a class, whose constants are looked up in that class
-        via = parent && const_path(parent, ctx)
-        alias? = via != nil and not Map.has_key?(ctx.classes, via) and MapSet.member?(ctx.consts, via)
-
-        case if(alias?, do: nil, else: const_path(n, ctx)) do
+        case if(through_alias?(parent, ctx), do: nil, else: const_path(n, ctx)) do
           # `self.class::LOCK_CLAUSES`: looked up at run time, in the class and its ancestors
           nil when parent != nil ->
             {pq, ctx} = c(parent, ctx)
@@ -5292,6 +5289,16 @@ defmodule RuBEAM.Compiler do
   end
 
   defp rescue_class(node, _ctx), do: unsupported(node, "dynamic rescue class")
+
+  # `F` where `F = Google::Apis::FcmV1`, and what's in it: `F::Message`
+  defp through_alias?(nil, _), do: false
+
+  defp through_alias?(n, ctx) do
+    via = const_path(n, ctx)
+
+    (via != nil and not Map.has_key?(ctx.classes, via) and MapSet.member?(ctx.consts, via)) or
+      (n["type"] == "constant_path_node" and not Map.has_key?(ctx.classes, via) and through_alias?(n["parent"], ctx))
+  end
 
   # `Err = Other::Error` then `rescue Err`: a constant holding a class
   defp const_alias?(node, ctx) do
@@ -8085,7 +8092,7 @@ defmodule RuBEAM.Compiler do
         {quote(do: unquote(q) || RT.raise_error("ArgumentError", "tried to create Proc object without a block")), ctx}
 
       # in a class method (boot code): a call on the class (`include Module.new`)
-      name in ["include", "private"] and ctx.kind == :class ->
+      name in ["include", "private", "attr_reader", "attr_accessor", "attr_writer"] and ctx.kind == :class ->
         c(%{n | "receiver" => %{"type" => "self_node", "line" => n["line"]}}, ctx)
 
       # in a block, whose self is known only when it runs (`ActiveSupport.on_load(:action_controller)

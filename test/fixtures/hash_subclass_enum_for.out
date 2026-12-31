@@ -1,0 +1,13 @@
+"#1"
+nil
+["color: #1", "bold", "a"]
+.x {
+  color: #1;
+  bold;
+  a;
+}
+.y {
+  color: #1;
+  bold;
+  a;
+}

@@ -1794,16 +1794,22 @@ defmodule RuBEAM.Builtins do
 
   # `attr_accessor :x` at run time (`app.reloader.singleton_class.attr_accessor
   # :routes_reloader` in Rails' Finisher): done already if the class has the
-  # methods, declared in its body (a patch, for a library)
+  # methods, declared in its body (a patch, for a library); else defined now
   defp klass(c, n__m, n, [_ | _] = names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
     wanted =
       for x <- names, x = RuBEAM.Runtime.method_name(x, env), m <- (if n != "attr_writer", do: [x], else: []) ++ (if n != "attr_reader", do: [x <> "="], else: []), do: m
 
     has? = fn m -> I.user_method({:class, c}, m, env.program, true) != nil or I.user_method(%Obj{class: c}, m, env.program, true) != nil end
 
-    if Enum.all?(wanted, has?),
-      do: nil,
-      else: err("NotImplementedError", "#{n} at run time (#{c}: #{Enum.join(wanted, ", ")}): declare it in the class's body (a patch, for a library)")
+    case Enum.reject(wanted, has?) do
+      [] ->
+        nil
+
+      new ->
+        src = Enum.map_join(new, "\n", fn m -> if String.ends_with?(m, "="), do: "def #{m}(v)\n@#{String.trim_trailing(m, "=")} = v\nend", else: "def #{m}\n@#{m}\nend" end)
+        RuBEAM.Eval.module_eval(env, c, src, "(#{n})", 1)
+        Enum.map(wanted, &{:sym, &1})
+    end
   end
 
   # `prepend M` at run time: nothing to do for a module without methods (a patch
