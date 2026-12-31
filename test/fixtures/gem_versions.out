@@ -1,0 +1,30 @@
+false
+[3, 2, 9]
+true
+true
+#<Gem::Version "3.2.9">
+["5.4", "6", "2", "3"]
+true
+false
+"1.4"
+"0"
+#<Gem::Version "0">
+[ArgumentError, "Malformed version number string junk"]
+["1.2", "1.9.a", "1.9", "1.10", "2"]
+[["~> 3.1"], "~> 3.1", true, false, false, false]
+[[">= 1", "< 3"], ">= 1, < 3", false, false, false, false]
+[["~> 3.2.0"], "~> 3.2.0", true, false, false, false]
+[["= 3.2.9"], "= 3.2.9", true, false, true, false]
+[["!= 3.2.9"], "!= 3.2.9", false, false, false, false]
+[["> 3.2.9.a"], "> 3.2.9.a", true, false, false, true]
+[["~> 4"], "~> 4", false, false, false, false]
+[[">= 0"], ">= 0", true, true, false, false]
+[["<= 3.2.9"], "<= 3.2.9", true, false, false, false]
+[["~> 3.2.10"], "~> 3.2.10", false, false, false, false]
+true
+"= 3.2.9"
+">= 0"
+true
+true
+[Gem::Requirement::BadRequirementError, "Illformed requirement [\"about 3\"]"]
+[ArgumentError, "Need a Gem::Version: \"2\""]
