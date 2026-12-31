@@ -109,8 +109,10 @@ module ActionDispatch
               end
               script_name ||= routes.relative_url_root || ""
 
-              path = __native__(:Routes, :path, script_name, parts, args)
-              return path if path || args.empty?
+              if routes.__plain_params?
+                path = __native__(:Routes, :path, script_name, parts, args)
+                return path if path || args.empty?
+              end
 
               # (a Hash at the end is options)
               last = args.last
@@ -166,6 +168,8 @@ module ActionDispatch
       alias_method :__rails_call, :call
 
       def call(env)
+        # (a request class of one's own may read its path in another way)
+        return __rails_call(env) unless request_class.equal?(ActionDispatch::Request)
         route, parameters = @set.enter(env)
         return __rails_call(env) unless route
 
@@ -177,11 +181,15 @@ module ActionDispatch
         @router.__serve_matched(make_request(matched), route, {})
       end
 
+      # Are a number and a string their own parameters (no `Integer#to_param` in the program)?
+      def __plain_params? = @plain_params
+
       def finalize!
         return if @finalized
         @append.each { |blk| eval_block(blk) }
         @finalized = true
         @set.matcher
+        @plain_params = [1, ""].all? { |x| x.method(:to_param).owner.equal?(Object) }
         @formatter.eager_load!
         __native__(:Holder, :publish, self)
         nil

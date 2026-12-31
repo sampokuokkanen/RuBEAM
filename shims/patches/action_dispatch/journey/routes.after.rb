@@ -33,7 +33,7 @@ module ActionDispatch
         unless @matcher
           @names_head = routes.any? { |r| r.via_verbs&.include?("HEAD") }
           @table = __native__(:Routes, :table, routes)
-          @entries = __native__(:Routes, :entries, routes.map { |r| r.__plain? ? [r, r.defaults] : nil })
+          @entries = __native__(:Routes, :entries, routes.map { |r| r.__plain? && __native__(:View, :all_valid, r.defaults) ? [r, r.defaults] : nil })
           @matcher = __native__(:Routes, :compile, clause_specs)
         end
         @matcher

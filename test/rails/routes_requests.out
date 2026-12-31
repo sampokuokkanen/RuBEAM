@@ -69,3 +69,12 @@ ActionController::UrlGenerationError
 /sub/shops/1/books/a%20b
 /sub/shops/1?a=2
 /own/shops/1
+/fine: 200 GET /fine {"id" => 5, "kind" => :x, "controller" => "pages", "action" => "show"} {id: 5, kind: :x, controller: "pages", action: "show"} /shops/5
+/fine: 200 GET /fine {"id" => 5, "kind" => :x, "controller" => "pages", "action" => "show"} {id: 5, kind: :x, controller: "pages", action: "show"} /shops/5
+/fine: 200 GET /fine {"id" => 5, "kind" => :x, "controller" => "pages", "action" => "show"} {id: 5, kind: :x, controller: "pages", action: "show"} /shops/5
+/odd: ActionController::BadRequest
+/odd: ActionController::BadRequest
+/odd: ActionController::BadRequest
+/a: 200 GET /b {"kind" => "b", "controller" => "pages", "action" => "show"} {kind: "b", controller: "pages", action: "show"} /
+/a: 200 GET /b {"kind" => "b", "controller" => "pages", "action" => "show"} {kind: "b", controller: "pages", action: "show"} /
+/a: 200 GET /b {"kind" => "b", "controller" => "pages", "action" => "show"} {kind: "b", controller: "pages", action: "show"} /

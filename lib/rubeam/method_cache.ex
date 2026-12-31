@@ -202,6 +202,8 @@ defmodule RuBEAM.MethodCache do
   defp start do
     me = self()
     c = :counters.new(3, [])
+    # (version 0 is of static/3's rows alone, which every version takes over)
+    :counters.put(c, 1, 1)
 
     spawn(fn ->
       t = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])

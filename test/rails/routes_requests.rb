@@ -97,3 +97,24 @@ under = ActionDispatch::Routing::RouteSet.new(ActionDispatch::Routing::RouteSet:
 under.draw { resources(:shops, controller: "pages") { resources :books, controller: "pages" } }
 UNDER = under.url_helpers
 puts UNDER.shops_path, UNDER.shop_path(1), UNDER.shop_book_path(1, "a b"), UNDER.shop_path(1, a: 2), UNDER.shop_path(1, script_name: "/own")
+
+# defaults that aren't valid text, and a request class with a path of its own: Rails' way for both
+odd = ActionDispatch::Routing::RouteSet.new
+odd.draw { get("/odd", to: "pages#show", defaults: { id: "\xFF" }); get("/fine", to: "pages#show", defaults: { id: 5, kind: :x }) }
+class Elsewhere < ActionDispatch::Request
+  def path_info = "/b"
+end
+class Moved < ActionDispatch::Routing::RouteSet
+  def request_class = Elsewhere
+end
+moved = Moved.new
+moved.draw { get("/a", to: "pages#show", kind: "a"); get("/b", to: "pages#show", kind: "b") }
+def answer_of(set, path)
+  status, _, body = set.call(Rack::MockRequest.env_for(path))
+  text = ""
+  body.each { |part| text += part }
+  "#{status} #{text}"
+rescue => e
+  e.class
+end
+[[odd, "/fine"], [odd, "/odd"], [moved, "/a"]].each { |set, path| 3.times { puts "#{path}: #{answer_of(set, path)}" } }
