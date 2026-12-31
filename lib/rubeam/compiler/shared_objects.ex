@@ -16,6 +16,10 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   Both are needed: an object in a constant without a lock is a value as ever, and
   one with a lock made anywhere else keeps its state in its own process.
+
+  What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as
+  well, so a lock kept there is a real one too: `LOCK = Mutex.new`, `@lock = Mutex.new` in
+  the class's body or a method of the class, `@@lock = Mutex.new` anywhere.
   """
   alias RuBEAM.Compiler.Namespaces
 
@@ -23,6 +27,7 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   @doc "The flattened statements (full names), with such classes and constants marked"
   def run(stmts) do
+    stmts = Enum.map(stmts, &class_locks/1)
     classes = for %{"type" => "class_node", "name" => c} <- stmts, into: MapSet.new(), do: c
 
     sups = for %{"type" => "class_node", "name" => c, "superclass" => %{} = s} <- stmts, name = made_of(s, [c], classes), into: %{}, do: {c, name}
@@ -46,6 +51,39 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
     if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, kept, shared, locks)
   end
+
+  @class_writes ~w(constant_write_node constant_or_write_node __cvar_set)
+  @ivar_writes ~w(instance_variable_write_node instance_variable_or_write_node)
+
+  defp class_locks(%{"type" => t, "body" => %{"body" => body} = b} = n) when t in ["class_node", "module_node"] and is_list(body) do
+    # (`extend self`, `module_function`: the module's methods are its own)
+    own = if Enum.any?(body, &extends_self?/1), do: :self, else: :object
+    %{n | "body" => %{b | "body" => Enum.map(body, &kept_locks(&1, own, :self))}}
+  end
+
+  # (an empty body)
+  defp class_locks(%{"type" => t} = n) when t in ["class_node", "module_node"], do: n
+  defp class_locks(n), do: kept_locks(n, :object, :object)
+
+  # defs: whose instance variables a `def` here writes; at: whose this code writes
+  defp kept_locks(%{"type" => t, "value" => %{} = v} = n, defs, at) when t in @class_writes or (t in @ivar_writes and at == :self),
+    do: %{n | "value" => if(lock_new(v), do: locks(v), else: kept_locks(v, defs, at))}
+
+  defp kept_locks(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = n, _, _), do: inside(n, :object, :self)
+  defp kept_locks(%{"type" => "def_node"} = n, defs, _), do: inside(n, :object, defs)
+  # (a statement of a class's body, which runs as the class)
+  defp kept_locks(%{"type" => "__module_stmt"} = n, _, _), do: inside(n, :object, :self)
+  defp kept_locks(%{"type" => "singleton_class_node"} = n, _, _), do: inside(n, :self, :object)
+  defp kept_locks(%{"type" => t} = n, _, _) when t in ["class_node", "module_node"], do: class_locks(n)
+  defp kept_locks(%{} = n, defs, at), do: inside(n, defs, at)
+  defp kept_locks(l, defs, at) when is_list(l), do: Enum.map(l, &kept_locks(&1, defs, at))
+  defp kept_locks(x, _, _), do: x
+
+  defp inside(n, defs, at), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: kept_locks(v, defs, at), else: v)} end)
+
+  defp extends_self?(%{"type" => "call_node", "name" => "extend", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "self_node"}]}}), do: true
+  defp extends_self?(%{"type" => "call_node", "name" => "module_function", "receiver" => nil}), do: true
+  defp extends_self?(_), do: false
 
   defp makes_lock?(%{"type" => "def_node", "receiver" => nil, "name" => "initialize", "body" => body}), do: lock_ivar?(body)
   # (one that a prepended module's comes before)

@@ -23,6 +23,7 @@ module RuBEAM
   # (as SharedMutex, and a thread may take one it has)
   class SharedMonitor < ::Monitor
     def initialize = @key = __native__(:Lock, :key)
+    def inspect = "#<Thread::Monitor:0x#{object_id.to_s(16).rjust(16, "0")}>"
     def enter = __native__(:Lock, :acquire, @key)
     def mon_enter = enter
     def try_enter = __native__(:Lock, :acquire, @key, 0)

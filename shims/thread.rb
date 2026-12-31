@@ -24,6 +24,7 @@ require "rubeam/holder"
 module RuBEAM
   class SharedMutex < ::Mutex
     def initialize = @key = __native__(:Lock, :key)
+    def inspect = "#<Thread::Mutex:0x#{object_id.to_s(16).rjust(16, "0")}>"
 
     def lock
       raise ThreadError, "deadlock; recursive locking" if owned?
@@ -55,7 +56,20 @@ module RuBEAM
 end
 
 class ConditionVariable
-  def wait(_mutex, _timeout = nil) = self
+  # (nobody is told of a signal: a waiter lets go of a lock that's real for a moment, and looks
+  # again, as code that waits must in Ruby too, where it can be woken for nothing)
+  def wait(mutex, timeout = nil)
+    return self unless mutex.is_a?(RuBEAM::SharedMutex)
+
+    mutex.unlock
+    begin
+      sleep(timeout && timeout < 0.002 ? timeout : 0.002)
+    ensure
+      mutex.lock
+    end
+    self
+  end
+
   def signal = self
   def broadcast = self
 end
