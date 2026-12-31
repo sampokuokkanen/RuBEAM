@@ -328,7 +328,7 @@ defmodule RuBEAM.Compiler do
                   # (what's missing is known by now: nothing will be run)
                   {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p) end)
                   if System.get_env("RUBEAM_TIME_MODS") && gen + us > 500_000,
-                    do: IO.puts(:stderr, "[time]   #{if is_binary(item), do: item, else: inspect(item)}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
+                    do: IO.puts(:stderr, "[time]   #{if is_binary(item), do: item, else: inspect(item)}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s#{if us > 5_000_000, do: biggest(m)}")
                   {:beams, unit, beams, if(keep? or dump != nil, do: m)}
                 rescue
                   e -> {:error, e, __STACKTRACE__}
@@ -417,6 +417,17 @@ defmodule RuBEAM.Compiler do
   # code: most of an edited program is as it was, and most of any program when
   # it's RuBEAM that changed. See RuBEAM.Cache.unit for what else a module
   # depends on. -> {its code's hash, beams}
+  # (RUBEAM_TIME_MODS: of a slow module, its biggest functions, in words, and where each starts)
+  defp biggest(m) do
+    {_, defs} = Macro.prewalk(m, [], fn {d, _, [{name, _, _} | _]} = q, acc when d in [:def, :defp] -> {nil, [{:erts_debug.flat_size(q), name, first_line(q)} | acc]}; q, acc -> {q, acc} end)
+    defs |> Enum.sort(:desc) |> Enum.take(4) |> Enum.map_join(fn {n, name, at} -> "\n[time]       #{Macro.to_string(name)} #{n} #{at}" end)
+  end
+
+  defp first_line(q) do
+    {_, l} = Macro.prewalk(q, nil, fn {{:., _, [Process, :put]}, _, [:rubeam_line, l]} = x, nil when is_integer(l) -> {x, l}; x, acc -> {x, acc} end)
+    l && RuBEAM.Loader.location("line", l)
+  end
+
   defp compile_unit(m, file, %{last: nil}), do: {nil, compile_one(RuBEAM.Parser.own_strings(m), file)}
 
   # (a library's class, in a quick compile: whichever program compiled it)
