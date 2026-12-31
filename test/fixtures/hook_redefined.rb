@@ -6,9 +6,17 @@ module Late
   end
 end
 
+module First
+  def from = "the first"
+end
+
+module Second
+  def from = "the second"
+end
+
 module Changed
   def self.included(base)
-    base.class_eval { def from = "the first" }
+    base.include(First)
   end
 end
 
@@ -21,7 +29,7 @@ end
 
 module Changed
   def self.included(base)
-    base.class_eval { def from = "the second" }
+    base.include(Second)
   end
 end
 
