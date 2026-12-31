@@ -76,3 +76,19 @@ Plan.class_eval("def self.twice = @@#{name} * 2")
 big = Big.new
 big.grow
 p big.size, Plan.size, Plan.twice
+
+# set only by methods made from text, compiled in either order
+class EvalBase; end
+class EvalChild < EvalBase
+  def self.compiled = @@value
+end
+EvalChild.class_eval("def self.value; @@value; end\ndef self.put(n); @@value = n; end")
+EvalBase.class_eval("def self.store(n); @@value = n; end\ndef self.value; @@value; end")
+EvalBase.store(7)
+p EvalChild.value, EvalChild.compiled
+EvalChild.put(8)
+p EvalBase.value, EvalChild.value
+
+class Object; @@everywhere = 1; end
+class Plain; def self.everywhere = @@everywhere; end
+p Plain.everywhere

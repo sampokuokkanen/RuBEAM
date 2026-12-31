@@ -2069,6 +2069,10 @@ defmodule RuBEAM.Runtime do
   def civar(_main, %Obj{ivars: iv}, name), do: RuBEAM.Holder.get(iv, name)
   def civar(_main, _, _), do: nil
 
+  @doc "the class of `line` (a class, then what it includes and inherits from) that has the class variable, the furthest; the class itself when none has"
+  def cvar_class(main, [own | _] = line, name),
+    do: {:class, line |> Enum.reverse() |> Enum.find(own, &(:persistent_term.get({:rubeam_civar, main, &1, name}, :__unset) != :__unset))}
+
   @doc "whether it was set, to nil too (`return @x if defined?(@x)`)"
   def civar?(main, {:class, c}, name), do: :persistent_term.get({:rubeam_civar, main, c, name}, :__unset) != :__unset
   def civar?(_main, %Obj{ivars: iv}, name), do: RuBEAM.Holder.key?(iv, name)

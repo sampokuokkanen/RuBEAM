@@ -80,7 +80,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   `is_a?` and `===` say false, and `instance_method(:x).owner` names the class.
 - Which class an `@@x` belongs to is settled when the program is compiled (see [semantics](semantics.md)): Ruby's
   "class variable @@x of A is overtaken by B" isn't raised, and a class doesn't share the `@@x` of a module it prepends,
-  or of a reopened `Object` or `Kernel`. One that isn't set reads as `nil`, with no NameError.
+  or of a reopened `Kernel`, nor a core class's subclass (`class Tags < Hash`) that of a reopened `Object`. One that
+  isn't set reads as `nil`, with no NameError.
 - In a module, a method with a `super` that is replaced and kept under another name (`alias_method :old_x, :x`, then a new
   `x`) raises NoMethodError when the old one gets to its `super`. Write the old body out in the new method.
 - A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and

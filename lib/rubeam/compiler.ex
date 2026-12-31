@@ -42,7 +42,7 @@ defmodule RuBEAM.Compiler do
               # in a library's class, of a quick compile: the program's own classes, which
               # its code doesn't list (listed/2). nil: code lists every class
               own: nil,
-              # {class, "@@x"} => :body or :method, where the class sets it (cvar_owner/3)
+              # {class, "@@x"} => :body or :method, where the class sets it (cvar_class/3)
               cvars: %{},
               module: nil,
               class: nil,
@@ -4057,11 +4057,11 @@ defmodule RuBEAM.Compiler do
 
   # class-level state (`@@x`, mattr_accessor: see RuBEAM.Lower)
   defp node("__cvar_get", %{"owner" => o, "name" => v}, ctx),
-    do: {quote(do: RT.civar(unquote(ctx.main), {:class, unquote(cvar_owner(o, v, ctx))}, unquote(String.to_atom(v)))), ctx}
+    do: {quote(do: RT.civar(unquote(ctx.main), unquote(cvar_class(o, v, ctx)), unquote(String.to_atom(v)))), ctx}
 
   defp node("__cvar_set", %{"owner" => o, "name" => v, "value" => val}, ctx) do
     {q, ctx} = c(val, ctx)
-    {quote(do: RT.set_civar(unquote(ctx.main), {:class, unquote(cvar_owner(o, v, ctx))}, unquote(String.to_atom(v)), unquote(q))), ctx}
+    {quote(do: RT.set_civar(unquote(ctx.main), unquote(cvar_class(o, v, ctx)), unquote(String.to_atom(v)), unquote(q))), ctx}
   end
 
   defp node("__tvar_get", %{"owner" => o, "name" => v}, ctx),
@@ -5081,12 +5081,18 @@ defmodule RuBEAM.Compiler do
   # Ruby, where a class can't have another by then. (Lower knows only the class it's written in.)
   # What a class's body sets is there when the program has started. What only a method of the
   # superclass sets may never be, so a class whose own body sets one keeps that.
-  defp cvar_owner(o, "@@__thread_default_" <> _, _), do: o
+  # One that nothing in the program sets may be set by a method made later (`class_eval` with a text),
+  # so whose it is gets asked each time.
+  defp cvar_class(o, "@@__thread_default_" <> _, _), do: {:class, o}
 
-  defp cvar_owner(o, v, ctx) do
+  defp cvar_class(o, v, ctx) do
     line = cvar_line(o, ctx.classes, [])
     furthest = fn how -> line |> Enum.filter(&(ctx.cvars[{&1, v}] == how)) |> List.last() end
-    furthest.(:body) || furthest.(:method) || o
+
+    case furthest.(:body) || furthest.(:method) do
+      nil when tl(line) != [] -> quote(do: RT.cvar_class(unquote(ctx.main), unquote(line), unquote(String.to_atom(v))))
+      c -> {:class, c || o}
+    end
   end
 
   defp cvar_line(nil, _, seen), do: Enum.reverse(seen)
@@ -5099,6 +5105,8 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # (what a change to a reader's value is stored through: made for each reader, it sets nothing of its own)
+  defp cvar_sets(%{"type" => "def_node", "name" => "__back_" <> _}, _, acc), do: acc
   defp cvar_sets(%{"type" => "def_node"} = n, _, acc), do: cvar_sets(Map.delete(n, "type"), :method, acc)
 
   defp cvar_sets(%{"type" => "__cvar_set", "__declared" => true} = n, _, acc), do: cvar_sets(Map.delete(n, "__declared"), :body, acc)
