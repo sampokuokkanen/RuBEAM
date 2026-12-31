@@ -722,7 +722,8 @@ In-program time in seconds (median of 5; excludes VM boot and compilation):
 - Loop benchmarks put the hot loop in a method called 100 times: YJIT has no on-stack replacement, so a single top-level
   loop would never be JIT-compiled.
 - **Arrays in loops.** An array is an immutable linked list, good for pipelines and bad for `a[i]` (O(n)) and `a << x`
-  (a copy). Two patterns are compiled otherwise. An array only appended to in a loop is built in reverse and turned
-  round at the end. A local indexed in a loop (`a[i]`, `a[i] = v`, `a.pop`) is a [persistent
+  (a copy). Two patterns are compiled otherwise. An array only appended to in a loop (`while`, or the block of `each`, `times` and
+  the like, also one inside another) is built in reverse and turned round at the end: 20,000 appends in an `each` take 0.1 ms,
+  not 500. An instance variable isn't (`@list << x`): build it in a local. A local indexed in a loop (`a[i]`, `a[i] = v`, `a.pop`) is a [persistent
   vector](compiler.md#the-compiler) for that scope, also when it's passed on to a function or a method of self that
   indexes it. Calls on other receivers (`obj.m(a)`) convert it back to a list, as they may reach builtins.

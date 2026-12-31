@@ -39,9 +39,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A method that changes a keyword argument or what's in a splat (`def add(to:) = to << 1`) changes a copy.
 - An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy: what's changed
   in it that way is lost. One whose `initialize` makes a `Mutex` or a `Monitor` is shared instead
-  ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. An
-  object that isn't made in a constant (`@instance ||= new`) is a copy even with a lock: `require "rubeam/shared"` and
-  `include RuBEAM::Shared` in its class share it.
+  ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. So
+  is one with a lock that a class keeps itself (`def self.instance = @instance ||= new`). An object with a lock made
+  anywhere else is a copy: `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
 - `instance` of a class with `include Singleton` is a new object at each call, so what a method changes
   (`Conf.instance.add(1)`) is lost, and `Conf.instance.v = 1` raises. Write `def self.instance = @instance ||= new`, in
   a class that includes `RuBEAM::Shared`.

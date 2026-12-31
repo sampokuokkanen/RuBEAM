@@ -195,8 +195,8 @@ class PageCache
 end
 ```
 
-An object a constant holds, of a class whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole
-program, as in Ruby: every thread and every request reads and changes the same one, and the class's locks do lock. No
+An object a constant holds, or a class in a variable of its own (`def self.cache = @cache ||= PageCache.new`), of a class
+whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole program, as in Ruby: every thread and every request reads and changes the same one, and the class's locks do lock. No
 other object is: the lock is how a Ruby class says that threads share it (`Compiler.SharedObjects`).
 
 What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as well, so a lock it keeps is a real one

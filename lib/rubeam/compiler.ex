@@ -3041,7 +3041,8 @@ defmodule RuBEAM.Compiler do
   # Iterator blocks may compile to loops that rebind outer locals (see c_iter).
   defp assigned(%{"type" => "call_node", "name" => n, "block" => %{"type" => "block_node", "body" => body}} = node)
        when n in ["times", "upto", "downto", "each", "each_with_index", "each_char", "each_index", "reverse_each", "each_key", "each_value", "each_pair"],
-       do: MapSet.union(assigned_children(Map.delete(node, "block")), MapSet.difference(assigned(body), MapSet.new(node["block"]["own"] || [])))
+       do: node["block"]["own"] |> List.wrap() |> MapSet.new() |> then(&MapSet.difference(assigned(body), &1)) |> MapSet.union(assigned_children(Map.delete(node, "block"))) |> loop_receiver(node)
+
   # `proc { x = 1 }`: made here, run elsewhere, as a lambda
   defp assigned(%{"type" => "call_node", "name" => n, "receiver" => r, "block" => %{"type" => "block_node"}} = node)
        when (n in ["proc", "lambda"] and r == nil) or (n == "new" and is_map(r) and :erlang.map_get("type", r) == "constant_read_node" and :erlang.map_get("name", r) == "Proc"),
@@ -3090,6 +3091,14 @@ defmodule RuBEAM.Compiler do
   defp assigned(%{"type" => _} = node), do: assigned_children(node)
   defp assigned(list) when is_list(list), do: Enum.reduce(list, MapSet.new(), &MapSet.union(assigned(&1), &2))
   defp assigned(_), do: MapSet.new()
+
+  # (an object whose own `each` changes it: see held_receiver)
+  defp loop_receiver(s, %{"name" => name, "receiver" => r}) do
+    case Process.get(:rubeam_mut, %{}) do
+      %{^name => %{self: true}} -> receiver_assigned(r, s)
+      _ -> s
+    end
+  end
 
   defp assigned_mut(node, m) do
     s = assigned_children(node)
@@ -4567,6 +4576,12 @@ defmodule RuBEAM.Compiler do
     end
   end
 
+  # an object that the class keeps, for every thread (Compiler.SharedObjects)
+  defp node("call_node", %{"__shared" => c} = n, ctx) do
+    {q, after_it} = c(Map.delete(n, "__shared"), ctx)
+    {quote(do: RuBEAM.Holder.sharing(unquote(c), fn -> unquote(q) end)), %{ctx | vars: after_it.vars}}
+  end
+
   defp node("call_node", %{"name" => n, "block" => nil} = c, %{quiet: true} = ctx) when n in ["=~", "!~", "===", "match"] and not is_map_key(c, "__loud") do
     case quiet_match(c, ctx) do
       {side, _} -> c_quiet(c, side, false, ctx)
@@ -5840,15 +5855,21 @@ defmodule RuBEAM.Compiler do
   # in the loop body (`return x if c`) exit through the loop function's result
   # ({:__rb_ret, value}) instead of a throw, and `rest` runs in the other branch.
   defp c_while(n, ctx, negate, early \\ nil) do
+    before = Process.put(:rubeam_rev_blocks, 0)
+    done = c_while(n, ctx, negate, early, true)
+    # (as in c_iter_body)
+    if Process.put(:rubeam_rev_blocks, before) == 0, do: done, else: c_while(n, ctx, negate, early, false)
+  end
+
+  defp c_while(n, ctx, negate, early, rev?) do
     names = threadable(MapSet.union(assigned(n["predicate"]), assigned(n["statements"])), ctx)
     {pre, ctx} = prebind(names, ctx)
     tag = RuBEAM.Fresh.tag("loop")
     # Append-only accumulators (`a << x` and nothing else touches `a` in the loop)
     # are built by prepending and reversed once on exit: O(1) per append.
-    rev = Enum.filter(names, &(MapSet.member?(ctx.vars, &1) and not MapSet.member?(ctx.vecs, &1) and append_only?(n, &1)))
-    rev_q = fn x -> quote(do: unquote(x) = if(is_list(unquote(x)), do: :lists.reverse(unquote(x)), else: unquote(x))) end
-    pre = pre ++ Enum.map(rev, &rev_q.(v(&1)))
-    lctx = %{ctx | loop: %{tag: tag, names: names}, rev: MapSet.new(rev)}
+    rev = if rev?, do: rev_names(n, names, ctx), else: []
+    pre = pre ++ Enum.map(rev, &rev_q/1)
+    lctx = %{ctx | loop: %{tag: tag, names: names}, rev: MapSet.union(ctx.rev, MapSet.new(rev))}
 
     {pq, _} = c(n["predicate"], lctx)
     vars = Enum.map(names, &v/1)
@@ -5915,7 +5936,7 @@ defmodule RuBEAM.Compiler do
       end
 
     t = tmp()
-    post = Enum.map(rev, &rev_q.(v(&1)))
+    post = Enum.map(rev, &rev_q/1)
 
     case {early, requested} do
       {nil, nil} ->
@@ -5978,11 +5999,19 @@ defmodule RuBEAM.Compiler do
   # True if every read of `name` in the loop is the receiver of a statement-level
   # `name << x` / `name.push(x)` (whose argument doesn't mention `name`), and
   # nothing else assigns it. Then nobody can observe the reversed order mid-loop.
-  defp append_only?(loop, name) do
+  # (In a loop inside this one too. One already built in reverse by an outer loop stays so. A `rescue` around the loop
+  # sees the array as far as it got.)
+  defp rev_names(loop, names, ctx) do
+    seen = Enum.flat_map(ctx.rbox, &elem(&1, 1))
+    Enum.filter(names, &(MapSet.member?(ctx.vars, &1) and not MapSet.member?(ctx.vecs, &1) and not MapSet.member?(ctx.rev, &1) and &1 not in seen and append_only?(loop, &1, ctx)))
+  end
+
+  defp rev_q(name), do: quote(do: unquote(v(name)) = if(is_list(unquote(v(name))), do: :lists.reverse(unquote(v(name))), else: unquote(v(name))))
+
+  defp append_only?(loop, name, ctx) do
     nodes = [loop["predicate"], loop["statements"]]
-    reads = Enum.sum(Enum.map(nodes, &count_reads(&1, name)))
-    appends = stmt_appends(loop["statements"], name)
-    appends > 0 and reads == appends and not Enum.any?(nodes, &writes?(&1, name))
+    appends = stmt_appends(loop["statements"], name, ctx)
+    appends > 0 and Enum.sum(Enum.map(nodes, &count_reads(&1, name))) == appends and not Enum.any?(nodes, &writes?(&1, name))
   end
 
   defp count_reads(%{"type" => "local_variable_read_node", "name" => n}, name) when n == name, do: 1
@@ -5998,18 +6027,19 @@ defmodule RuBEAM.Compiler do
   defp writes?(%{} = node, name), do: node |> Types.children() |> Enum.any?(&writes?(&1, name))
   defp writes?(_, _), do: false
 
-  defp stmt_appends(nil, _), do: 0
-  defp stmt_appends(%{"type" => "statements_node", "body" => b}, name), do: Enum.sum(Enum.map(b, &stmt_appends(&1, name)))
-  defp stmt_appends(%{"type" => "else_node"} = n, name), do: stmt_appends(n["statements"], name)
-  defp stmt_appends(%{"type" => "if_node"} = n, name), do: stmt_appends(n["statements"], name) + stmt_appends(n["subsequent"], name)
-  defp stmt_appends(%{"type" => "unless_node"} = n, name), do: stmt_appends(n["statements"], name) + stmt_appends(n["else_clause"], name)
+  defp stmt_appends(nil, _, _), do: 0
+  defp stmt_appends(%{"type" => "statements_node", "body" => b}, name, ctx), do: Enum.sum(Enum.map(b, &stmt_appends(&1, name, ctx)))
+  defp stmt_appends(%{"type" => t} = n, name, ctx) when t in ["else_node", "while_node", "until_node"], do: stmt_appends(n["statements"], name, ctx)
+  defp stmt_appends(%{"type" => "if_node"} = n, name, ctx), do: stmt_appends(n["statements"], name, ctx) + stmt_appends(n["subsequent"], name, ctx)
+  defp stmt_appends(%{"type" => "unless_node"} = n, name, ctx), do: stmt_appends(n["statements"], name, ctx) + stmt_appends(n["else_clause"], name, ctx)
 
-  defp stmt_appends(%{"type" => "case_node"} = n, name),
-    do: Enum.sum(Enum.map(n["conditions"], &stmt_appends(&1["statements"], name))) + stmt_appends(n["else_clause"], name)
+  defp stmt_appends(%{"type" => "case_node"} = n, name, ctx),
+    do: Enum.sum(Enum.map(n["conditions"], &stmt_appends(&1["statements"], name, ctx))) + stmt_appends(n["else_clause"], name, ctx)
 
-  defp stmt_appends(n, name) do
-    if rev_append?(n, MapSet.new([name])), do: 1, else: 0
-  end
+  defp stmt_appends(%{"type" => "call_node", "block" => %{"type" => "block_node"} = b} = n, name, ctx),
+    do: if(iter_loop?(n, ctx), do: stmt_appends(b["body"], name, ctx), else: 0)
+
+  defp stmt_appends(n, name, _), do: if(rev_append?(n, MapSet.new([name])), do: 1, else: 0)
 
   defp rev_append?(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => %{"type" => "local_variable_read_node", "name" => r}} = n, rev)
        when m in ["<<", "push"] do
@@ -7137,6 +7167,7 @@ defmodule RuBEAM.Compiler do
 
     {box, ctx} = {ctx.box, %{ctx | box: nil}}
     boxed = if box, do: elem(box, 1), else: []
+    if ctx.rev != %MapSet{} and not MapSet.disjoint?(ctx.rev, assigned(b["body"])), do: Process.put(:rubeam_rev_blocks, 1)
 
     bctx = %{
       ctx
@@ -8580,10 +8611,11 @@ defmodule RuBEAM.Compiler do
         vars: MapSet.union(ctx.vars, MapSet.new(pnames)),
         types: Map.merge(ctx.types, btypes),
         vecs: MapSet.difference(ctx.vecs, MapSet.new(pnames)),
-        rev: MapSet.new()
+        rev: MapSet.difference(ctx.rev, MapSet.new(pnames))
     }
 
-    {bq, _} = c_seq(b["body"], lctx, :discard)
+    # (append-only arrays: see c_while)
+    {bq, rev} = c_iter_body(b, rev_names(%{"statements" => b["body"]}, names, ctx), lctx)
 
     vars = Enum.map(names, &v/1)
     tv = tup_vars(names)
@@ -8690,18 +8722,52 @@ defmodule RuBEAM.Compiler do
     }
 
     # (the call first: its block may rebind the variables returned next to its value)
-    {fb, _} = c_send(fallback_node, %{ctx | noloop: true})
+    fctx = %{ctx | noloop: true, rev: MapSet.new()}
+    held = held_receiver(n, ctx)
+    # an `each` that changes its object: called on the variable that holds it, which gets the change
+    {fb, _} = if held, do: c(Map.delete(%{fallback_node | "receiver" => n["receiver"]}, "__builtin_recv"), fctx), else: c_send(fallback_node, fctx)
+    outs = vars ++ (List.wrap(held) -- names |> Enum.map(&v/1))
     t = tmp()
+    fb = block([quote(do: unquote(t) = unquote(fb))])
+    # (a block of its own sees an array that an outer loop builds as it is)
+    turned = for x <- names, MapSet.member?(ctx.rev, x), do: rev_q(x)
+    fb = block(turned ++ [fb] ++ turned)
+    loop_q = if rev == [], do: loop_q, else: block(Enum.map(rev, &rev_q/1) ++ [quote(do: unquote(tup([t | vars])) = unquote(loop_q))] ++ Enum.map(rev, &rev_q/1) ++ [tup([t | vars])])
+    loop_q = if outs == vars, do: loop_q, else: block([quote(do: unquote(tup([t | vars])) = unquote(loop_q)), tup([t | outs])])
 
     pre = [quote(do: unquote(r) = unquote(rq))] ++ if(aq != [], do: [quote(do: unquote(lim) = unquote(hd(aq)))], else: [])
 
     {block(pre ++ [
        quote do
-         unquote(tup([t | vars])) =
-           if unquote(guard), do: unquote(loop_q), else: unquote(block([quote(do: unquote(t) = unquote(fb)), tup([t | vars])]))
+         unquote(tup([t | outs])) =
+           if unquote(guard), do: unquote(loop_q), else: unquote(block([fb, tup([t | outs])]))
        end,
        t
      ]), ctx}
+  end
+
+  # the variable that a loop's receiver is in, when a method of the loop's name may change it
+  defp held_receiver(%{"name" => name, "receiver" => r}, ctx) when is_map_key(ctx.mut, name) do
+    held =
+      case r do
+        %{"type" => "local_variable_read_node", "name" => l} -> if(MapSet.member?(ctx.vars, l), do: l)
+        %{"type" => t} when t in ["instance_variable_read_node", "self_node"] and ctx.kind == :instance -> "__self__"
+        _ -> nil
+      end
+
+    if held != nil and threadable(MapSet.new([held]), ctx) != [], do: held
+  end
+
+  defp held_receiver(_, _), do: nil
+
+  # The body with the arrays that can be built in reverse; without them when a block in it was compiled as a function
+  # after all, whose value could be the array.
+  defp c_iter_body(b, [], ctx), do: {elem(c_seq(b["body"], ctx, :discard), 0), []}
+
+  defp c_iter_body(b, rev, ctx) do
+    before = Process.put(:rubeam_rev_blocks, 0)
+    {q, _} = c_seq(b["body"], %{ctx | rev: MapSet.union(ctx.rev, MapSet.new(rev))}, :discard)
+    if Process.put(:rubeam_rev_blocks, before) == 0, do: {q, rev}, else: c_iter_body(b, [], ctx)
   end
 
   # a reopened builtin (`class Hash; include M; end`) is still built by the core

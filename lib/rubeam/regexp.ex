@@ -549,8 +549,8 @@ defmodule RuBEAM.Regexp do
   end
 
   def str(s, "!~", [re], blk, env), do: str(s, "=~", [re], blk, env) == nil
-  def str(s, "match", [re], _, _), do: set_last(match(re, s))
-  def str(s, "match", [re, pos], _, _), do: set_last(match(re, s, pos))
+  def str(s, "match", [re], blk, env), do: re |> match(s) |> set_last() |> matched(blk, env)
+  def str(s, "match", [re, pos], blk, env), do: re |> match(s, pos) |> set_last() |> matched(blk, env)
   def str(s, "match?", [re | rest], _, _), do: match(re, s, List.first(rest) || 0) != nil
 
   def str(s, n, [re], _, _) when n in ["[]", "slice"] do
@@ -716,6 +716,10 @@ defmodule RuBEAM.Regexp do
   # Regexp and MatchData methods
   # ------------------------------------------------------------------
 
+  # `match` with a block: what the block gives for the match, and nil without one
+  defp matched(m, blk, _env) when m == nil or blk == nil, do: m
+  defp matched(m, blk, env), do: Interpreter.call_block(blk, [m], env)
+
   # a Symbol matches as its name
   def re(re, n, [{:sym, s} | rest], blk, env) when n in ["=~", "!~", "match", "match?", "==="],
     do: re(re, n, [s | rest], blk, env)
@@ -728,7 +732,7 @@ defmodule RuBEAM.Regexp do
   def re(_re, "=~", [nil], _, _), do: set_last(nil)
   def re(_re, "=~", [x], _, _), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(x)} into String")
   def re(re, "!~", [s], blk, env), do: re(re, "=~", [s], blk, env) == nil
-  def re(re, "match", [s | rest], _, _) when is_binary(s), do: set_last(match(re, s, List.first(rest) || 0))
+  def re(re, "match", [s | rest], blk, env) when is_binary(s), do: re |> match(s, List.first(rest) || 0) |> set_last() |> matched(blk, env)
   def re(_re, "match", [nil], _, _), do: set_last(nil)
   def re(re, "match?", [s | rest], _, _) when is_binary(s), do: match(re, s, List.first(rest) || 0) != nil
   def re(_re, "match", [x | _], _, _), do: RubyError.raise!("TypeError", "no implicit conversion of #{Values.class_of(x)} into String")

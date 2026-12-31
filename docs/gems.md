@@ -211,6 +211,11 @@ What a component's digest depends on (for `cache` blocks) is found in the text o
 component named in a comment counts too, which only makes the digest change more often. The files must be there at run
 time for that, as in Rails.
 
+## DeviceDetector
+
+1.1 answers as on CRuby. Its 18,000 regexps are parsed once, at the first question (1.3 s, in a process of its own), and
+read by every request where they are; a user agent seen before takes 0.3 ms.
+
 ## Two real gems: `text` and `diff-lcs`
 
 Both run from unmodified source, and the test suite checks their output against CRuby's:

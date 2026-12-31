@@ -43,15 +43,17 @@ module Psych
       @aliases = aliases
       @filename = filename
       @anchors = {}
-      @lines = []
-      src.to_s.each_line.with_index(1) do |raw, num|
-        text = strip_comment(raw.chomp)
-        next if text.strip.empty? && !@in_block
-
-        @lines << Line.new(text.length - text.lstrip.length, text.rstrip, num)
-      end
       @raw = src.to_s.lines.map(&:chomp)
-      @pos = 0
+      # (in a local first, which is built in linear time: an Array is a list here)
+      lines = []
+      @raw.each_with_index do |raw, i|
+        text = strip_comment(raw)
+        next if text.strip.empty?
+
+        lines << Line.new(text.length - text.lstrip.length, text.rstrip, i + 1)
+      end
+      @lines = lines
+      @last = 0
     end
 
     def documents
@@ -60,28 +62,32 @@ module Psych
       marked = false
       # (`--- !ruby/object:X`: the document is an X)
       tags = {}
-      @lines.each do |l|
-        if l.indent == 0 && (l.text == "---" || l.text.start_with?("--- "))
-          docs << current if !current.empty? || marked
-          marked = true
-          current = []
-          rest = l.text.sub(/\A---\s*/, "")
-          if rest.start_with?("!ruby/object:") && !rest.include?(" ")
-            tags[docs.size] = rest
-          else
-            current << Line.new(0, rest, l.num) unless rest.empty?
-          end
-        elsif l.indent == 0 && l.text == "..."
+      left = @lines
+      loop do
+        body = left.take_while { |l| l.indent != 0 || !(l.text == "---" || l.text == "..." || l.text.start_with?("--- ")) }
+        current += body
+        mark, *left = left.drop(body.size)
+        break if mark.nil?
+
+        if mark.text == "..."
           docs << current
           current = []
+          marked = false
+          next
+        end
+        docs << current if !current.empty? || marked
+        marked = true
+        current = []
+        rest = mark.text.sub(/\A---\s*/, "")
+        if rest.start_with?("!ruby/object:") && !rest.include?(" ")
+          tags[docs.size] = rest
         else
-          current << l
+          current << Line.new(0, rest, mark.num) unless rest.empty?
         end
       end
-      docs << current
+      docs << current if marked || !current.empty? || docs.empty?
       docs.each_with_index.map do |lines, i|
         @lines = lines
-        @pos = 0
         doc = lines.empty? ? nil : parse_node(lines.first.indent)
         tags[i] ? revive(tags[i], doc) : doc
       end
@@ -90,15 +96,17 @@ module Psych
     private
 
     def strip_comment(s)
+      return s unless s.include?("#")
       return "" if s.lstrip.start_with?("#")
 
       quote = nil
+      closed = nil
       s.each_char.with_index do |c, i|
         if quote
-          quote = nil if c == quote
+          (quote = nil; closed = i) if c == quote
         elsif c == '"' || c == "'"
           quote = c if i == 0 || s[i - 1] =~ /[\s\[{,:-]/
-        elsif c == "#" && i > 0 && s[i - 1] =~ /\s/
+        elsif c == "#" && i > 0 && (s[i - 1] =~ /\s/ || closed == i - 1) # ('a'# comment)
           return s[0...i]
         end
       end
@@ -106,10 +114,15 @@ module Psych
     end
 
     def error(msg, line = nil)
-      raise SyntaxError.new(@filename, line || (@lines[@pos]&.num || 0), 1, 0, msg, "while parsing")
+      raise SyntaxError.new(@filename, line || peek&.num || 0, 1, 0, msg, "while parsing")
     end
 
-    def peek = @lines[@pos]
+    # The lines still to be read: taken from the front, as reaching into a long list walks it.
+    def peek = @lines.first
+
+    def advance
+      @last = @lines.shift.num
+    end
 
     def parse_node(indent)
       l = peek
@@ -121,7 +134,7 @@ module Psych
       elsif mapping_line?(t)
         parse_map(l.indent)
       else
-        @pos += 1
+        advance
         scalar_or_flow(t, l.indent)
       end
     end
@@ -156,14 +169,15 @@ module Psych
       while (l = peek) && l.indent == indent && (l.text.strip == "-" || l.text.strip.start_with?("- "))
         rest = l.text.strip == "-" ? "" : l.text.strip[2..].strip
         if rest.empty?
-          @pos += 1
+          advance
           out << (peek && peek.indent > indent ? parse_node(peek.indent) : nil)
         elsif rest == "-" || rest.start_with?("- ") || mapping_line?(rest)
           # an inline nested node: reparse the remainder as if on its own line
-          @lines[@pos] = Line.new(indent + 2, " " * (indent + 2) + rest, l.num)
+          @lines.shift
+          @lines.unshift(Line.new(indent + 2, " " * (indent + 2) + rest, l.num))
           out << parse_node(indent + 2)
         else
-          @pos += 1
+          advance
           out << value_of(rest, indent)
         end
       end
@@ -178,7 +192,7 @@ module Psych
 
         pair = key_split(t)
         error("could not find expected ':'") if pair.nil?
-        @pos += 1
+        advance
         k, v = pair
         key = map_key(k)
         val =
@@ -249,14 +263,14 @@ module Psych
         # a flow collection may continue on following lines
         while unbalanced?(text) && peek
           text += " " + peek.text.strip
-          @pos += 1
+          advance
         end
         return flow(text, 0).first
       end
       if (v.start_with?('"') && !closed_quote?(v, '"')) || (v.start_with?("'") && !closed_quote?(v, "'"))
         while peek
           v += "\n" + peek.text.strip
-          @pos += 1
+          advance
           break if closed_quote?(v, v[0])
         end
         return scalar(v.gsub(/\n/, " "))
@@ -264,7 +278,7 @@ module Psych
       # a plain scalar continued on more-indented lines
       while peek && peek.indent > indent && !mapping_line?(peek.text.strip) && !peek.text.strip.start_with?("- ")
         v += " " + peek.text.strip
-        @pos += 1
+        advance
       end
       scalar(v)
     end
@@ -306,13 +320,11 @@ module Psych
     def block_scalar(head, indent)
       folded = head.start_with?(">")
       chomp = head.include?("-") ? :strip : (head.include?("+") ? :keep : :clip)
-      start = @lines[@pos - 1].num
       body = []
       # block scalars keep blank lines and comments: read the raw source
-      i = start
+      i = @last
       block_indent = nil
-      while i < @raw.length
-        line = @raw[i]
+      @raw.drop(i).each do |line|
         if line.strip.empty?
           body << ""
           i += 1
@@ -327,7 +339,7 @@ module Psych
         body << line[block_indent..]
         i += 1
       end
-      @pos += 1 while peek && peek.num <= i
+      advance while peek && peek.num <= i
       trailing = body.reverse.take_while(&:empty?).size
       body = body[0...(body.size - trailing)]
       text =
