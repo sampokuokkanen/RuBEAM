@@ -1,0 +1,34 @@
+relation: ["one", "one", "one", "one"] (1)
+loaded: [["Product", true, true], ["Product", true, true], ["Product", true, true], ["Special", true, true]] (1)
+relation: ["one", "one", "one", "one"] (1)
+loaded: [["Product", true, true], ["Product", true, true], ["Product", true, true], ["Special", true, true]] (0)
+first: "one" (0)
+find_by: "one" (1)
+without the key: [false, false, false, false] (1)
+preloaded: [["p0", "one"], ["p1", "one"], ["p2", "one"], ["s", "one"], ["elsewhere", "two"]] (2)
+eager: [["p0", "one"], ["p1", "one"], ["p2", "one"], ["s", "one"], ["elsewhere", "two"]] (1)
+has_one: [true, true] (3)
+reviews: [["p0", "one"]] (2)
+true
+false
+another key: "two" (1)
+another key and back: "one" (0)
+another owner: ["two", 2, ["shop_id"]] (0)
+reloaded: false (1)
+asked again: "one" (1)
+dup: [false, "one"] (1)
+clone: "one" (0)
+becomes: "one" (1)
+saved: ["one", {"name" => ["p0", "changed"]}] (3)
+reset: "one" (1)
+reload_shop: "one" (1)
+destroyed: ["one", 3] (5)
+the owner's change: "renamed" (0)
+built: [true, 1] (0)
+after_find: "renamed" (1)
+"found: true"
+0
+`Product` is marked for strict_loading. The Review association named `:reviews` cannot be lazily loaded.
+[false, false, false]
+"renamed"
+"#<Product id: 2, shop_id: 1, name: \"found\", type: nil>"

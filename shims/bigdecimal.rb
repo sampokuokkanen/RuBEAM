@@ -71,7 +71,13 @@ class BigDecimal < Numeric
     when Float
       return __make(0, 0, :nan) if v.nan?
       return __make(0, 0, v > 0 ? :inf : :ninf) if v.infinite?
-      __parse(prec > 0 ? format("%.#{prec}g", v) : v.to_s)
+      return __parse(format("%.#{prec}g", v)) if prec > 0
+      # (without a precision, the first 16 digits of its text: BigDecimal(0.1 + 0.2) is 0.3)
+      d = __parse(v.to_s)
+      more = d.__c.abs.to_s.size - 16
+      return d if more <= 0
+      c = d.__c.abs / 10**more
+      __make(d.__c < 0 ? -c : c, d.__e + more)
     when String then __parse(v)
     else
       if v.respond_to?(:numerator) && v.respond_to?(:denominator)

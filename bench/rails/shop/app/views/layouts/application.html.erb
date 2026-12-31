@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html lang="<%= @locale %>">
+  <head><meta charset="utf-8"><title><%= content_for(:title) || "Shops" %></title><%= csrf_meta_tags %></head>
+  <body>
+    <nav><%= link_to "Home", root_path %> <%= link_to "Shops", shops_path %> <%= link_to "About", about_path, class: "about" %></nav>
+    <main><%= yield %></main>
+    <footer>Visit <%= visits %></footer>
+  </body>
+</html>
