@@ -1,0 +1,26 @@
+{0 => 40, 1 => 40, 2 => 40, 3 => 40, 4 => 40}
+200
+200
+200
+200
+deadlock; recursive locking
+false
+true
+true
+false
+true
+false
+"in it"
+false
+5
+"#<Thread::Mutex:"
+true
+"#<Thread::Monitor:"
+{a: 20, b: 20}
+"app's"
+"app's"
+1
+true
+true
+true
+true

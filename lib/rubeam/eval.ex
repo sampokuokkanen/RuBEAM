@@ -172,11 +172,11 @@ defmodule RuBEAM.Eval do
     nil
   end
 
-  # the methods, then which of them are private
+  # the methods, then how visible they are
   defp install(main, owner, entries) do
     for {k, name, e} <- entries do
       if k == :visibility,
-        do: Runtime.put_dyn_visibility(main, owner, name, if(e == :private, do: :private)),
+        do: Runtime.put_dyn_visibility(main, owner, name, if(e in [:private, :protected], do: e)),
         else: Runtime.put_dyn(main, entry_owner(k, owner), name, e)
     end
 
@@ -184,8 +184,7 @@ defmodule RuBEAM.Eval do
   end
 
   # The text's defs, the visibility it gives them ({:visibility, name, :private |
-  # :public}, protected counting as private, as in the compiled program), and the
-  # statements that are neither. `private` alone is for the defs after it,
+  # :protected | :public}), and the statements that are neither. `private` alone is for the defs after it,
   # `private def x` and `private :x` for those they name. CRuby's hints
   # (`ruby2_keywords def x`) leave just the def.
   defp declarations(stmts) do
@@ -246,8 +245,7 @@ defmodule RuBEAM.Eval do
   defp at_line(list, l) when is_list(list), do: Enum.map(list, &at_line(&1, l))
   defp at_line(x, _), do: x
 
-  defp visibility("public"), do: :public
-  defp visibility(_), do: :private
+  defp visibility(n), do: String.to_existing_atom(n)
 
   defp entry_owner(:owner, owner), do: owner
   defp entry_owner(:singleton, owner), do: Runtime.singleton_key(owner)

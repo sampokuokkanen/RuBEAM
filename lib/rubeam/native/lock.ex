@@ -14,8 +14,11 @@ defmodule RuBEAM.Native.Lock do
   died, so the first to wait finds out.
   """
   use GenServer
+  alias RuBEAM.Native.Deadline
 
   @table __MODULE__
+  # those waiting for a condition, in the order they came: `{{condition, number}, process}`
+  @waiters RuBEAM.Native.Lock.Waiters
 
   def with_lock(key, fun) do
     acquire(key)
@@ -59,6 +62,63 @@ defmodule RuBEAM.Native.Lock do
     nil
   end
 
+  @doc """
+  Lets go of the lock until somebody signals the condition, or for so many seconds
+  (nil: however long it takes). Whether it was signalled; the lock is held again.
+  """
+  def wait(condition, key, seconds) do
+    held = Process.get({__MODULE__, key}, 0)
+    me = {condition, :erlang.unique_integer([:monotonic, :positive])}
+    # (before the lock is let go: a signal from the next to have it isn't missed)
+    :ets.insert(@waiters, {me, self()})
+    Process.put({__MODULE__, key}, 1)
+    release(key)
+
+    try do
+      receive do
+        {:rubeam_signal, ^me} -> true
+      after
+        Deadline.clip(ms(seconds)) ->
+          # (not there: a signal is on its way)
+          if :ets.take(@waiters, me) == [] do
+            receive do
+              {:rubeam_signal, ^me} -> true
+            end
+          else
+            Deadline.check!()
+            false
+          end
+      end
+    after
+      :ets.delete(@waiters, me)
+      acquire(key)
+      Process.put({__MODULE__, key}, held)
+    end
+  end
+
+  @doc "Sleeps for so many seconds (nil: until it's killed)"
+  def nap(seconds), do: (Deadline.sleep(ms(seconds)); nil)
+
+  defp ms(nil), do: :infinity
+  # (a receive waits for 2^32 ms at most, 49 days)
+  defp ms(seconds), do: seconds |> Kernel.*(1000) |> round() |> max(0) |> min(0xFFFFFFFF)
+
+  @doc "Wakes the first that waits for the condition"
+  def signal(condition), do: (wake(condition); nil)
+
+  def broadcast(condition), do: if(wake(condition), do: broadcast(condition))
+
+  defp wake(condition) do
+    with true <- :ets.whereis(@waiters) != :undefined, {^condition, _} = first <- :ets.next(@waiters, {condition, 0}) do
+      case :ets.take(@waiters, first) do
+        [{_, pid}] -> if Process.alive?(pid), do: (send(pid, {:rubeam_signal, first}); true), else: wake(condition)
+        [] -> wake(condition)
+      end
+    else
+      _ -> false
+    end
+  end
+
   defp take(key, pid) do
     :ets.insert_new(@table, {key, pid, false})
   rescue
@@ -73,6 +133,7 @@ defmodule RuBEAM.Native.Lock do
   # Of the locks waited for: key => {the holder, its monitor, those waiting}
   @impl true
   def init(_) do
+    :ets.new(@waiters, [:named_table, :public, :ordered_set])
     :ets.new(@table, [:named_table, :public, write_concurrency: true])
     {:ok, %{}}
   end
