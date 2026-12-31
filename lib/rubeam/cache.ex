@@ -584,6 +584,8 @@ defmodule RuBEAM.Cache do
       write(key, Map.merge(e, %{dir: name, mods: mods}))
       on_path(main, d)
       prune(key, name)
+      # (as when it's started from the cache: those the VM wouldn't find by their name)
+      if Process.get(:rubeam_unloaded), do: d |> read(now(mods)) |> load_beams()
       Process.delete(:rubeam_unloaded)
     rescue
       _ ->
