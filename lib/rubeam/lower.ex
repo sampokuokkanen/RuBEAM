@@ -2054,6 +2054,15 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  # `undef_method(:to_json) if method_defined?(:to_json)`
+  defp body_stmt_plain(%{"type" => "if_node", "subsequent" => nil, "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "method_defined?"},
+                         "statements" => %{"body" => [%{"type" => "call_node", "receiver" => nil, "name" => "undef_method"} = c]} = b} = n, owner) do
+    case body_stmt_plain(c, owner) do
+      [%{"type" => "undef_node"} = u] -> [%{n | "statements" => %{b | "body" => [u]}}]
+      _ -> [walk(n, owner)]
+    end
+  end
+
   # `undef_method :a, :b` is `undef a, b`
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "undef_method"} = c, owner) do
     case macro_args(c, true) do

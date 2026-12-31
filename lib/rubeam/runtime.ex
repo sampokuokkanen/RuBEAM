@@ -1614,7 +1614,7 @@ defmodule RuBEAM.Runtime do
         call(env, recv, "method_missing", [{:sym, name} | args], kw, blk)
 
       true ->
-        RuBEAM.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' called for #{Values.describe(recv)}")
+        RuBEAM.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' #{if vis != :undefined, do: "called "}for #{Values.describe(recv)}")
     end
   end
 

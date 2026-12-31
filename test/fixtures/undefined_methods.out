@@ -1,0 +1,21 @@
+"no"
+"no"
+"thing"
+raised
+NoMethodError
+undefined method 'to_thing' for an instance of S
+false
+"raised"
+false
+true
+true
+false
+3
+[:b]
+[:a]
+[:a]
+3
+"none"
+"none"
+2
+"missing to_thing"

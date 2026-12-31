@@ -1913,6 +1913,8 @@ defmodule RuBEAM.Compiler.Namespaces do
             "name" => n,
             "line" => u["line"],
             "receiver" => nil,
+            # (nobody has it: `respond_to?` and the like go by this)
+            "__private" => :undefined,
             "parameters" => %{"type" => "parameters_node", "requireds" => [], "optionals" => [], "rest" => %{"type" => "rest_parameter_node", "name" => "_"}, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil},
             "body" => %{"type" => "statements_node", "line" => u["line"], "body" => [
               %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => u["line"],
@@ -2145,11 +2147,12 @@ defmodule RuBEAM.Compiler.Namespaces do
   # condition still decides at runtime wherever it's used as a value.
   defp unfold_defs(stmts) do
     stmts
-    # `undef to_yaml if method_defined?(:to_yaml)`: clears an inherited method
-    # RuBEAM's classes don't get (dropped)
-    |> Enum.reject(&match?(%{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "method_defined?"},
-                             "statements" => %{"body" => [%{"type" => "undef_node"}]}}, &1))
     |> Enum.map(fn
+      # `undef to_yaml if method_defined?(:to_yaml)`: the same without the question, but for a
+      # method that nothing in the program has
+      %{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "method_defined?"},
+        "statements" => %{"body" => [%{"type" => "undef_node"} = u]}} -> u
+
       %{"type" => "begin_node"} = n -> begin_const(n)
       %{"predicate" => %{"type" => "call_node", "name" => "const_defined?"} = p} = n ->
         case static_defined(p) do
