@@ -22,13 +22,14 @@ defmodule RuBEAM.Native.Number do
     end
   end
 
-  @doc "an Integer with a delimiter every three digits"
+  @doc "an Integer with a delimiter every three digits, or nil for what only says it's one (a Duration)"
+  def delimit(n, _) when not is_integer(n), do: nil
   def delimit(n, delimiter) when n < 0, do: "-" <> delimit(-n, delimiter)
   def delimit(n, delimiter), do: delimited(Integer.to_string(n), delimiter)
 
   @doc "a format's %n and %u filled in; nil for a text that gsub would read as more (`\\\\1`)"
   def fill(format, number, unit) do
-    if :binary.match(unit, "\\") == :nomatch,
+    if :binary.match(unit, "\\") == :nomatch and :binary.match(number, "\\") == :nomatch,
       do: format |> :binary.replace("%n", number, [:global]) |> :binary.replace("%u", unit, [:global])
   end
 

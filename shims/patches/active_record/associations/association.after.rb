@@ -104,10 +104,11 @@ module ActiveRecord
           end
         end
 
-        # whether set_strict_loading would change a record just loaded
+        # whether set_strict_loading would change a record just loaded (a subclass, by its
+        # row's type, may have settings of its own)
         public def __marks_strict_loading?
           klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
-            owner.strict_loading_mode != klass.strict_loading_mode
+            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column)
         end
     end
   end
@@ -208,7 +209,8 @@ module ActiveRecord
 
   module Associations
     def __note_inverse(name, owner, key) # :nodoc:
-      return false if association_cached?(name)
+      # (one note a record: its other owners' associations are made as Rails does)
+      return false if @__inverse || association_cached?(name)
       @__inverse = [name, owner, key]
       true
     end

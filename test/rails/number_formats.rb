@@ -57,3 +57,11 @@ puts 1234567.to_fs(:delimited), 1234.5.to_fs(:currency), 12.to_fs(:percentage), 
 puts Thread.new { PAGE.number_to_currency(9) }.value
 600.times { |i| PAGE.number_to_currency(1, unit: "u#{i}") }
 puts PAGE.number_to_currency(7, unit: "u5")
+
+# what only says it's an Integer, and texts that gsub reads as more
+require "active_support/core_ext/numeric/time"
+puts shown { PAGE.number_with_delimiter(1500.seconds) }, shown { ActiveSupport::NumberHelper.number_to_delimited(2.hours) }, shown { PAGE.number_to_currency(1500.seconds) }
+N = ActiveSupport::NumberHelper
+puts N.number_to_currency(1234.5, delimiter: "\\0"), N.number_to_currency(1234.5, separator: "\\\\"), N.number_to_percentage(1234.5, separator: "\\0")
+puts N.number_to_currency(1234.5, unit: "%n", format: "%u%n"), N.number_to_currency(1234.5, separator: "%u")
+puts PAGE.number_to_currency(1234.5, unit: "<b>", separator: "&", delimiter: "<", format: "%n %u"), N.number_to_currency(1234.5, unit: "€").class

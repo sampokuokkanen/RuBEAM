@@ -43,14 +43,18 @@ module ActiveSupport
           own = options
           rounded = instance_of?(NumberToRoundedConverter) ? own : NumberToRoundedConverter.new(0, own, resolved: true).send(:options)
           precision, separator, delimiter = rounded.values_at(:precision, :separator, :delimiter)
+          separator, delimiter = __plain_text(separator), __plain_text(delimiter)
           return false unless Integer === precision && precision.between?(0, 100) && separator.instance_of?(String)
           return false unless delimiter.nil? || delimiter.instance_of?(String)
           return false if rounded[:significant] || rounded[:strip_insignificant_zeros] || rounded[:delimiter_pattern]
           # (Rails' own locale file says "default")
           return false unless [:default, "default"].include?(rounded.fetch(:round_mode, :default))
 
-          [own[:format], own[:negative_format], own[:unit], precision, separator, delimiter]
+          [__plain_text(own[:format]), __plain_text(own[:negative_format]), __plain_text(own[:unit]), precision, separator, delimiter]
         end
+
+        # (the views' helpers escape the texts they're given, into SafeBuffers; what's made of them is a String)
+        def __plain_text(text) = text.instance_of?(SafeBuffer) ? text.to_str : text
     end
   end
 end
