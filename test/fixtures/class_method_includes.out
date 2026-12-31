@@ -1,0 +1,18 @@
+"position/3"
+"11!"
+[:a, :b]
+["loud", "plain"]
+"order/3"
+"2!"
+:extra
+"found by Album"
+["loud"]
+"night/3"
+:extra
+"found by Live"
+true
+true
+false
+false
+false
+["Listing::Loud", "Listing::Placed", "Record::Tagged", "Song"]

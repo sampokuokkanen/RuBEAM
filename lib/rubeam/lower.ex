@@ -38,6 +38,7 @@ defmodule RuBEAM.Lower do
     Process.put({__MODULE__, :def_macros}, def_macros(ast, "Object", %{}))
     Process.put({__MODULE__, :included_defs}, included_defs(ast, "Object", MapSet.new()))
     Process.put({__MODULE__, :included}, %{})
+    Process.put({__MODULE__, :mixing}, mixing(ast))
     ast = walk(ast, "Object")
 
     # hidden methods of computed-name define_methods (see walk/2): on Object, so
@@ -2256,7 +2257,10 @@ defmodule RuBEAM.Lower do
     macros = Process.get({__MODULE__, :def_macros}, %{})
     made = Enum.find_value([owner | superclass_line(owner)], &(macros[&1] || %{})[name])
 
-    case made do
+    case if(is_tuple(made), do: made, else: mixed_in(name, owner)) do
+      [_ | _] = mixins ->
+        Enum.flat_map(mixins, &body_stmt(&1, owner)) ++ body_stmt_plain(c, owner)
+
       {var, body} ->
         if Enum.all?(args, &(&1["type"] == "symbol_node")),
           do: args |> unroll(var, body) |> Enum.flat_map(&body_stmt(&1, owner)),
@@ -2267,7 +2271,140 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => name} = c, owner) do
+    case mixed_in(name, owner) do
+      [_ | _] = mixins -> Enum.flat_map(mixins, &body_stmt(&1, owner)) ++ body_stmt_plain(c, owner)
+      _ -> body_stmt_plain(c, owner)
+    end
+  end
+
   defp body_stmt(c, owner), do: body_stmt_plain(c, owner)
+
+  # `acts_as_list` in a class, where a class method `def acts_as_list; include Listed; … end` is given to
+  # it by a gem: Ruby includes the module as the method runs, which is too late for a compiled class. So
+  # its modules are included by the class's body, just before the call, which finds them there.
+  # {methods: %{name => [{the class or module, :own | :instance, its mixins}]}, extended: %{class or module => [modules]}}
+  defp mixing(ast) do
+    methods = ast |> class_side_defs("Object", :instance, []) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    methods = Map.filter(methods, fn {_, defs} -> Enum.any?(defs, &(elem(&1, 2) not in [[], :unclear])) end)
+    %{methods: methods, extended: if(methods == %{}, do: %{}, else: given_to(ast, "Object", %{}))}
+  end
+
+  # every method a class may have as a class method: its own, and those of modules
+  defp class_side_defs(%{"type" => t} = n, owner, _, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    class_side_defs((n["body"] && n["body"]["body"]) || [], full, if(t == "module_node", do: :instance, else: :none), acc)
+  end
+
+  defp class_side_defs(%{"type" => "singleton_class_node", "body" => %{"body" => b}}, owner, _, acc), do: class_side_defs(b, owner, :own, acc)
+
+  defp class_side_defs(%{"type" => "call_node", "name" => "class_methods", "receiver" => nil, "block" => %{"body" => %{"body" => b}}}, owner, _, acc),
+    do: class_side_defs(b, owner, :instance, acc)
+
+  defp class_side_defs(%{"type" => "def_node", "name" => name} = d, owner, kind, acc) do
+    kind = if match?(%{"type" => "self_node"}, d["receiver"]), do: :own, else: if(d["receiver"] == nil, do: kind, else: :none)
+    if kind == :none, do: acc, else: [{name, owner, kind, its_mixins(d, owner)} | acc]
+  end
+
+  defp class_side_defs(l, owner, kind, acc) when is_list(l), do: Enum.reduce(l, acc, &class_side_defs(&1, owner, kind, &2))
+  defp class_side_defs(%{"type" => "statements_node", "body" => b}, owner, kind, acc), do: class_side_defs(b, owner, kind, acc)
+  defp class_side_defs(%{"statements" => %{} = s}, owner, kind, acc), do: class_side_defs(s, owner, kind, acc)
+  defp class_side_defs(_, _, _, acc), do: acc
+
+  # The modules a method always mixes in, by name. What it does before that a module's hook could ask for
+  # (`@options = options; include Listed`) makes them :unclear, unless the hooks only mix in and define
+  defp its_mixins(%{"body" => %{"type" => "statements_node", "body" => stmts}}, owner) do
+    {_, found} = Enum.reduce(stmts, {[], []}, fn st, {before, found} ->
+      case mixins_of(st) do
+        [] -> {[st | before], found}
+        ms -> {before, found ++ Enum.map(ms, &{tag_clex(&1, owner), before})}
+      end
+    end)
+
+    clear? = fn {m, before} -> Enum.all?(before, &(&1["type"] == "local_variable_write_node")) or quiet_hook?(m, owner) end
+    if Enum.all?(found, clear?), do: Enum.map(found, &elem(&1, 0)), else: :unclear
+  end
+
+  defp its_mixins(_, _), do: []
+
+  defp mixins_of(%{"type" => "call_node", "name" => k, "block" => nil, "arguments" => %{"arguments" => [_ | _] = mods}} = c) when k in ["include", "extend"] do
+    if (c["receiver"] == nil or c["receiver"]["type"] == "self_node") and Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"])),
+      do: [%{c | "receiver" => nil}],
+      else: []
+  end
+
+  # `include Listed unless include?(Listed)`, `… included_modules.include?(Listed)`
+  defp mixins_of(%{"type" => "unless_node", "predicate" => %{"type" => "call_node", "name" => "include?", "receiver" => r, "arguments" => %{"arguments" => [m]}}, "statements" => %{"body" => stmts}}) do
+    if r == nil or r["type"] == "self_node" or r["name"] == "included_modules",
+      do: Enum.flat_map(stmts, &mixins_of/1) |> Enum.filter(&match?([one] when one != nil, for(a <- &1["arguments"]["arguments"], do: RuBEAM.Compiler.Namespaces.path_name(a) == RuBEAM.Compiler.Namespaces.path_name(m) || nil))),
+      else: []
+  end
+
+  defp mixins_of(_), do: []
+
+  defp quiet_hook?(%{"name" => k, "arguments" => %{"arguments" => mods}} = c, owner) do
+    table = Process.get({__MODULE__, :hooks}, %{})
+
+    Enum.all?(mods, fn m ->
+      hook = get_in(table, [mixin_name(m, owner, c["__clex"] || []) || "", if(k == "extend", do: "extended", else: "included")]) || []
+      Enum.all?(hook, &(&1["type"] in ["def_node", "alias_method_node"] or match?(%{"type" => "call_node", "name" => n, "receiver" => nil} when n in ~w(include extend), &1)))
+    end)
+  end
+
+  # what each class and module extends itself with, and includes
+  defp given_to(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = List.wrap((n["body"] && n["body"]["body"]) || [])
+
+    acc =
+      Enum.reduce(stmts, acc, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, acc when k in ["include", "extend"] ->
+          names = for m <- mods, name = mixin_name(m, full, c["__clex"] || []), do: name
+          Map.update(acc, {full, k}, names, &(Enum.reverse(names) ++ &1))
+
+        _, acc ->
+          acc
+      end)
+
+    given_to(stmts, full, acc)
+  end
+
+  defp given_to(l, owner, acc) when is_list(l), do: Enum.reduce(l, acc, &given_to(&1, owner, &2))
+  defp given_to(%{"type" => "def_node"}, _, acc), do: acc
+  defp given_to(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &given_to(&1, owner, &2))
+  defp given_to(_, _, acc), do: acc
+
+  # the mixins of the class method `name` as owner has it, that it hasn't yet; nil when it isn't one, or it
+  # can't be told which of several it is
+  defp mixed_in(name, owner) do
+    %{methods: methods, extended: extended} = Process.get({__MODULE__, :mixing}, %{methods: %{}, extended: %{}})
+
+    with [_ | _] = defs <- methods[name] do
+      line = [owner | superclass_line(owner)]
+      own = fn c -> Enum.find_value(defs, fn {^c, :own, ms} -> ms; _ -> nil end) end
+      extends = fn c -> Enum.find_value(extended[{c, "extend"}] || [], &instance_def(&1, defs, extended, [])) end
+
+      mixins =
+        Enum.find_value(line, &(own.(&1) || extends.(&1))) ||
+          case defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() do
+            [one] -> one
+            _ -> :unclear
+          end
+
+      if is_list(mixins) do
+        had = Process.get({__MODULE__, :included}, %{})
+
+        Enum.reject(mixins, fn %{"name" => k, "arguments" => %{"arguments" => mods}} = c ->
+          k == "include" and Enum.all?(mods, fn m -> (full = mixin_name(m, owner, c["__clex"] || [])) && Enum.any?(line, &includes?(&1, full, had, [])) end)
+        end)
+      end
+    end
+  end
+
+  defp instance_def(m, defs, extended, seen) do
+    if m not in seen,
+      do: Enum.find_value(defs, fn {^m, :instance, ms} -> ms; _ -> nil end) || Enum.find_value(extended[{m, "include"}] || [], &instance_def(&1, defs, extended, [m | seen]))
+  end
 
   # each class's own class methods: {variable, body} for one that only defines a method for each name it's given
   defp def_macros(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do

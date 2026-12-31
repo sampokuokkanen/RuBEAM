@@ -174,6 +174,12 @@ what they do on CRuby. What differs:
   `:reserved` may be named there.
 - A setting of a module that isn't in use can be set, where the gem has no such method.
 
+## Geocoder
+
+`geocoded_by` and `reverse_geocoded_by` in a model of Active Record's give what they do on CRuby, with `near`,
+`nearbys`, `within_bounding_box`, distances and bearings. The gem's methods are Active Record's from the start, not from
+when a railtie's hook runs. MongoDB's ORMs aren't tried.
+
 ## Sentry
 
 Patches (`shims/patches/sentry*`) prepend and include at compile time what `Sentry.init` would at run time, and make the
