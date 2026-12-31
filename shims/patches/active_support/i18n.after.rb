@@ -10,8 +10,8 @@ module I18n
 
       protected
         def load_rb(filename)
-          data = I18n::Backend::Base.compiled_translations[filename.to_s]
-          raise I18n::InvalidLocaleData.new(filename, "RuBEAM can't eval a .rb file of translations: write it as YAML") unless data
+          data = I18n::Backend::Base.compiled_translations[filename.to_s] || __native__(:Startup, :block, filename.to_s)&.call
+          raise I18n::InvalidLocaleData.new(filename, "RuBEAM can't eval a .rb file of translations: write it as YAML, or have it in the application's config/locales, which is compiled in") unless data
           [data, false]
         end
     end

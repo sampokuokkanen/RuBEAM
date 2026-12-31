@@ -1,7 +1,7 @@
 defmodule RuBEAM.Native.Startup do
   @moduledoc """
   The files Rails loads by their paths as it boots (config/initializers,
-  config/environments, config/routes.rb): a block each, defined before
+  config/environments, config/routes.rb, locale files written in Ruby): a block each, defined before
   `initialize!` (RuBEAM.Loader.startup_files) and called by Rails' `load` or
   `require` of the path.
   """
@@ -21,6 +21,9 @@ defmodule RuBEAM.Native.Startup do
       block -> {path, block}
     end
   end
+
+  @doc "the block of a file compiled in, or nil (translations written in Ruby: what it ends with is asked for)"
+  def block(path), do: with({_, block} <- file(path), do: block)
 
   @doc "`load` runs it each time, `require` once: false then, as in Ruby"
   def run(how, {path, block}, env) do

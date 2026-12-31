@@ -1319,7 +1319,7 @@ defmodule RuBEAM.Loader do
   end
 
   # The files Rails loads by their paths as it boots: the environment's, the
-  # initializers and the routes, of the engines and the application. Each is a
+  # initializers, the routes and the locales written in Ruby, of the engines and the application. Each is a
   # block kept under its path (RuBEAM.Native.Startup), which Rails' `load` or
   # `require` of that path calls: they run when and in the order Rails has them.
   # What can't be in a block goes before it: the files it requires, its classes,
@@ -1330,9 +1330,17 @@ defmodule RuBEAM.Loader do
 
     paths =
       for root <- roots,
-          pattern <- if(root == app_root, do: ["config/environments/#{env}.rb"], else: []) ++ ["config/initializers/**/*.rb", "config/routes.rb"],
+          pattern <- if(root == app_root, do: ["config/environments/#{env}.rb"], else: []) ++ ["config/initializers/**/*.rb", "config/routes.rb", "config/locales/**/*.rb"],
           path <- root |> Path.join(pattern) |> RuBEAM.Cache.glob() |> Enum.sort(),
           do: path
+
+    # (rails-i18n has its locales' plural rules in Ruby, in a folder of its own)
+    rules =
+      for file <- seen, is_binary(file), String.ends_with?(file, "/lib/rails_i18n/railtie.rb"),
+          path <- file |> String.replace_suffix("/lib/rails_i18n/railtie.rb", "/rails/*/*.rb") |> RuBEAM.Cache.glob() |> Enum.sort(),
+          do: path
+
+    paths = rules ++ paths
 
     Enum.reduce(paths, {[], [], seen}, fn path, {done, reopened, seen} ->
       {replacement, appended} = RuBEAM.Native.patch(path)

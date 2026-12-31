@@ -34,6 +34,8 @@ one cut to a single file).
   modules, methods, `X.prepend M` and required files can't be in a block, so they're defined before the application
   boots. A loop that requires a folder's files (`Dir["#{Rails.root}/lib/ext/*"].each { |f| require … }`) is followed
   when its paths can be worked out at compile time. Not yet: route files drawn by name (`draw(:admin)`).
+  Locale files written in Ruby (`config/locales/**/*.rb`, and rails-i18n's plural rules) are blocks too, called when
+  I18n loads them.
 - **An engine's `app/`** (`class Engine < Rails::Engine` in a gem's `lib`): each file under `app/*` and `app/*/concerns`
   declares the constant its path names, and is compiled when something names it. One that can't load (its gem isn't
   installed) is left out, and naming its constant raises its LoadError. An engine's controllers are loaded when a route

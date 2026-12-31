@@ -56,7 +56,7 @@ run_one() {
     railtie_engine_helpers) I="-I test/rails/helpers_engine/lib $AP -I $V/railties/lib" ;;
     railtie_responses) I="-I $V/actioncable/lib $AP -I $V/railties/lib" ;;
     railtie_mailer) I="-I $V/activejob/lib -I $V/actionmailer/lib $AP -I $V/railties/lib" ;;
-    railtie_jobs|railtie_signed_ids|railtie_solid_queue|railtie_api_only) I="-I $V/activerecord/lib -I $V/activejob/lib $AP -I $V/railties/lib" ;;
+    railtie_job_hook|railtie_jobs|railtie_signed_ids|railtie_solid_queue|railtie_api_only) I="-I $V/activerecord/lib -I $V/activejob/lib $AP -I $V/railties/lib" ;;
     railtie_*) I="$AP -I $V/railties/lib" ;;
     gem_views) I="-I test/rails/gem_views_gem/lib $AP" ;;
     *) I=$AP ;;
