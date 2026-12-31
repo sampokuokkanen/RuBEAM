@@ -155,9 +155,9 @@ defmodule RuBEAM.Native.SharedMap do
     end
   end
 
-  def size({:shared_map, id} = sm) do
+  def size({:shared_map, id}) do
     case PD.get({__MODULE__, id}) do
-      nil -> length(keys(sm))
+      nil -> :ets.select_count(table(), [{{{id, :_}, :_}, [], [true]}])
       m -> map_size(m)
     end
   end

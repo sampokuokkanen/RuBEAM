@@ -149,6 +149,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - Of what Ruby 4.1 added, these are missing: `String#bit_*` and `bitwise_*`, `source_range`, `syntax_tree`,
   `Proc#refined`, `autoload_relative`, `Dir.scan`, `recursive:` for `File.delete`, and in `pack` and `unpack` `R`, `r`,
   `^` and a negative `offset:`. `Monitor` is there, by that name only.
+- **A negative zero is lost in `BigDecimal`**: `number_to_currency(-0.0, precision: nil)` is `$0.0`, where CRuby writes `$-0.0`.
 
 ## Threads, processes and sockets
 

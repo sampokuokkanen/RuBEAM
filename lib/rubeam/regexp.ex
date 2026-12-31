@@ -740,6 +740,8 @@ defmodule RuBEAM.Regexp do
   def klass("compile", args), do: klass("new", args)
   def klass(n, [s]) when n in ["escape", "quote"], do: escape(s)
 
+  # (of nothing: matches nothing)
+  def klass("union", none) when none in [[], [[]]], do: klass("new", ["(?!)"])
   def klass("union", [{:regex, _, _} = r]), do: r
   def klass("union", [[{:regex, _, _} = r]]), do: r
 
