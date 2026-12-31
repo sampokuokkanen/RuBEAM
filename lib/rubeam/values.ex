@@ -234,7 +234,7 @@ defmodule RuBEAM.Values do
     {"Errno::ESRCH", "SystemCallError"},
     {"Errno::EXDEV", "SystemCallError"},
     {"FrozenError", "RuntimeError"},
-    {"Math::DomainError", "ArgumentError"},
+    {"Math::DomainError", "StandardError"},
     {"EncodingError", "StandardError"},
     {"Encoding::UndefinedConversionError", "EncodingError"},
     {"Encoding::InvalidByteSequenceError", "EncodingError"},

@@ -2231,22 +2231,12 @@ defmodule RuBEAM.Builtins do
       I.user_method({:class, c}, "each", env.program, false) != nil
   end
 
-  defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity], do: x
+  defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity, {:nan}], do: x
   defp math_float(nil, _env), do: err("TypeError", "can't convert nil into Float")
   defp math_float(x, _env) when is_binary(x), do: err("TypeError", "can't convert String into Float")
   defp math_float(x, env), do: I.call(x, "to_f", [], nil, nil, env)
 
-  defp math("sqrt", [x], _, _), do: :math.sqrt(x)
-  defp math("cbrt", [x], _, _), do: if(x < 0, do: -:math.pow(-x, 1 / 3), else: :math.pow(x, 1 / 3))
-  defp math("log", [x], _, _), do: :math.log(x)
-  defp math("log", [x, b], _, _), do: :math.log(x) / :math.log(b)
-  defp math("log2", [x], _, _), do: :math.log2(x)
-  defp math("log10", [x], _, _), do: :math.log10(x)
-  defp math("hypot", [a, b], _, _), do: :math.sqrt(a * a + b * b)
-
-  defp math(f, [x], _, _) when f in ~w(sin cos tan atan exp),
-    do: apply(:math, String.to_existing_atom(f), [x])
-  defp math(f, args, blk, env), do: generic({:class, "Math"}, f, args, blk, env)
+  defp math(f, args, blk, env), do: RuBEAM.MathFunctions.call(f, args) || generic({:class, "Math"}, f, args, blk, env)
 
   # --- Numbers -----------------------------------------------------------
   defp num(r, n, args, blk, env), do: num(r, ma(n), n, args, blk, env)
