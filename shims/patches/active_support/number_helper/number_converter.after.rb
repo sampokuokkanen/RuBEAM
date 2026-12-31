@@ -29,6 +29,8 @@ module ActiveSupport
           return unless __known_backend?(backend) && version = backend.translations_version
 
           locale = opts[:locale] || I18n.locale
+          # (which locales are available can change without a new translation)
+          I18n.enforce_available_locales!(locale)
           key = [namespace, self.class.name, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
           kept = __native__(:Memo, :get_few, :number_format, version, key)
           return kept unless kept == :__missing__
@@ -43,12 +45,23 @@ module ActiveSupport
             (defined?(I18n::Backend::SimpleWithFallbacks) && backend.instance_of?(I18n::Backend::SimpleWithFallbacks))
         end
 
-        # Hashes, or not there: a Proc may answer something else each time, and a Symbol lead to one
+        # Whether the formats are Hashes, or not there. As they're stored: a Proc may answer something else each
+        # time, and a Symbol lead to one.
         def __plain_translations?(backend, locale)
           locales = I18n.respond_to?(:fallbacks) ? I18n.fallbacks[locale] : [locale]
-          keys = [:"number.format", :"number.precision.format"]
-          keys << :"number.#{namespace}.format" if namespace
-          locales.all? { |l| keys.all? { |k| (found = backend.send(:lookup, l, k)).nil? || found.is_a?(Hash) } }
+          stored = backend.translations
+          paths = [[:number, :format], [:number, :precision, :format]]
+          paths << [:number, namespace, :format] if namespace
+          locales.all? { |l| paths.all? { |path| __plain_at?(stored[l.to_sym], path) } }
+        end
+
+        def __plain_at?(found, path)
+          path.each do |name|
+            return true if found.nil?
+            return false unless found.is_a?(Hash)
+            found = found[name]
+          end
+          found.nil? || found.is_a?(Hash)
         end
 
         def __plain_format
