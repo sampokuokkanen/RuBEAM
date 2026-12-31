@@ -50,3 +50,29 @@ module Outer
 end
 Outer::Sub.add(1)
 p Outer::Base.w
+
+# what only a method of the superclass sets isn't shared by classes whose own bodies set one
+class Counts; def self.reset! = @@count = 0; def self.kept = @@kept ||= []; end
+class Hits < Counts; @@count = 0; @@kept = [:h]; def self.hit = @@count += 1; def self.all = [@@count, @@kept]; end
+class Misses < Counts; @@count = 0; @@kept = [:m]; def self.hit = @@count += 1; def self.all = [@@count, @@kept]; end
+Hits.hit; Hits.hit; Misses.hit
+p Hits.all, Misses.all
+class Lazy; def self.start = @@at = 1; def self.at = @@at; end
+class Later < Lazy; def self.move = @@at += 1; end
+Lazy.start; Later.move
+p Lazy.at
+
+class Table; @@__rows = [1]; def self.rows = @@__rows; end
+class Wide < Table; def self.add = @@__rows << 2; end
+Wide.add
+p Table.rows
+
+# in code made when the program runs
+class Plan; @@size = 1; def self.size = @@size; end
+class Big < Plan; end
+name = ["si", "ze"].join
+Big.class_eval("def size = @@#{name}\ndef grow = @@#{name} += 1")
+Plan.class_eval("def self.twice = @@#{name} * 2")
+big = Big.new
+big.grow
+p big.size, Plan.size, Plan.twice
