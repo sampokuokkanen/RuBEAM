@@ -14,3 +14,4 @@ class PagesController < ActionController::Base
   p acts_as_chat
 end
 p LLM::Acts.store
+p LLM::Box.new.boxed, LLM::Box.new.name, LLM::Shop.new.boxed

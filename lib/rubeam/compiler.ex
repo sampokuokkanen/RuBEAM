@@ -1921,12 +1921,15 @@ defmodule RuBEAM.Compiler do
 
   # (by_file?: also cut where the file changes)
   defp run_chunks(stmts, by_file?) do
-    infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_locals(st)} end)
+    # (what a statement gives to later ones is what it assigns, but in its blocks: a block's
+    # parameter is its own. The shims' files count as one, so a parameter's name in two of
+    # them kept all between them together, a function that took 8 minutes to compile)
+    infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_written(st)} end)
     # locals mentioned at or after each statement
     {after_sets, _} =
-      infos
+      stmts
       |> Enum.reverse()
-      |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> then(MapSet.union(acc, ls), &{&1, &1}) end)
+      |> Enum.map_reduce(MapSet.new(), fn st, acc -> then(MapSet.union(acc, stmt_locals(st)), &{&1, &1}) end)
 
     later = after_sets |> Enum.reverse() |> Enum.drop(1) |> Kernel.++([MapSet.new()])
     files = if by_file?, do: Enum.map(stmts, &top_file/1), else: Enum.map(stmts, fn _ -> nil end)
@@ -1956,6 +1959,12 @@ defmodule RuBEAM.Compiler do
   # {file, name} of every local a statement mentions (not inside method bodies)
   defp stmt_locals(%{"line" => line} = st) when is_integer(line), do: locals_in(st, div(line, 1_000_000), MapSet.new())
   defp stmt_locals(st), do: locals_in(st, nil, MapSet.new())
+
+  # {file, name} of those it assigns itself
+  defp stmt_written(st) do
+    f = if is_integer(st["line"]), do: div(st["line"], 1_000_000)
+    MapSet.new(Locals.written(st), &{f, &1})
+  end
 
   defp locals_in(%{"type" => "def_node"}, _f, acc), do: acc
   defp locals_in(%{"type" => "__q__"}, _f, acc), do: acc

@@ -7,6 +7,11 @@ if defined?(Rails::Railtie)
           include LLM::ChatHelper
         end
       end
+      initializer "llm.boxes", after: :initialize do
+        LLM::Box.include(LLM::Boxed)
+        LLM::Box.prepend LLM::Loud
+        LLM::Shelf.include(LLM::Boxed)
+      end
       initializer "llm.controller" do
         ActiveSupport.on_load :action_controller_base do
           require_relative "acts"

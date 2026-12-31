@@ -578,11 +578,12 @@ defmodule RuBEAM.Lower do
         Process.put({__MODULE__, :defined_by_now}, &(is_map_key(first, &1) and first[&1] < i))
         {st, found} = take_hooks(st, [], sites)
         {defined, found} = Enum.split_with(found, &(elem(&1, 0) == :defined))
+        {placed, found} = Enum.split_with(found, &(elem(&1, 0) == :placed))
         {given, found} = Enum.split_with(found, &(elem(&1, 0) == :visibility))
         Process.put({__MODULE__, :visibility}, Process.get({__MODULE__, :visibility}, []) ++ Enum.map(given, &elem(&1, 1)))
         # ({hook, class}: only when that's the class it runs on)
         new = for {hook, reopen} <- found, {c, at} <- hook_classes(sites, hook), node = reopen.(c), uniq: true, do: {max(i, at), node}
-        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ new
+        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ Enum.map(placed, fn {_, names, node} -> {names |> Enum.map(&Map.get(first, &1, i)) |> Enum.max() |> max(i), node} end) ++ new
         {st, moved ++ new}
       end)
 
@@ -691,8 +692,13 @@ defmodule RuBEAM.Lower do
         %{"type" => t, "constant_path" => %{"type" => "constant_path_node", "parent" => nil}} = st, acc when t in ["class_node", "module_node"] ->
           {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{:defined, st}]}
 
+        # `Turbo::Broadcastable.include(TurboPower::Broadcastable)` (an engine's), of classes and
+        # modules of the program: X with it in its body
         st, acc ->
-          {st, acc}
+          case initializer_mixin(st, path) do
+            nil -> {st, acc}
+            placed -> {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [placed]}
+          end
       end)
 
     {%{n | "block" => %{blk | "body" => %{b | "body" => stmts}}}, found}
@@ -827,6 +833,26 @@ defmodule RuBEAM.Lower do
   end
 
   defp direct_mixin(c), do: c
+
+  # -> {:placed, the names that must be defined first, X reopened}
+  defp initializer_mixin(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => t} = on, "block" => nil, "arguments" => %{"arguments" => [_ | _]}, "line" => l} = c, path)
+       when m in ["include", "prepend", "extend"] and t in ["constant_read_node", "constant_path_node"] do
+    classes = Process.get({__MODULE__, :hook_classes})
+    full = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on) || "", "::")
+
+    with true <- named_mixin?(%{c | "receiver" => nil}), type when type != nil <- classes[full],
+         %{"arguments" => %{"arguments" => mods}} = mixin = rooted_mixin(%{c | "receiver" => nil}, path),
+         names = Enum.map(mods, &String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(&1) || "", "::")),
+         true <- Enum.all?(names, &is_map_key(classes, &1)) do
+      {:placed, [full | names],
+       %{"type" => type, "line" => l, "name" => full |> String.split("::") |> List.last(), "superclass" => nil, "constant_path" => rooted_path(full, l),
+         "body" => %{"type" => "statements_node", "line" => l, "body" => [mixin]}}}
+    else
+      _ -> nil
+    end
+  end
+
+  defp initializer_mixin(_, _), do: nil
 
   # `X.singleton_class.prepend(M)` in an initializer's `config.to_prepare`
   # (Lexxy's), which always runs: X with `class << self; prepend M; end`
