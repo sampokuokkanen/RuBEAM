@@ -98,7 +98,7 @@ defmodule RuBEAM.Native.Params do
   def indifferent(%Obj{class: @hwia, ivars: %{__value__: {:hash, []}} = iv} = empty, {:hash, pairs}) do
     case strings(pairs, []) do
       nil -> @missing
-      pairs -> %{empty | ivars: %{iv | __value__: {:hash, pairs}}}
+      pairs -> %{empty | ivars: %{iv | __value__: Values.mh({:hash, pairs})}}
     end
   end
 

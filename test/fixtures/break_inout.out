@@ -1,0 +1,19 @@
+[1, "a\nb\nc\n"]
+"b\n"
+[2, "a\nb\nc\n", ["a\n", "b\n"]]
+["a\n", "a\n", ["a\n"]]
+"a\n"
+1
+"a\nb"
+"from a reader"
+nil
+"from a reader"
+"s!"
+nil
+4
+3
+4
+5
+[1, 2]
+{a: 1}
+"abc"

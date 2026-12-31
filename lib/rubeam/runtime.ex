@@ -1164,6 +1164,13 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  def obj_builtin(env, %Obj{ivars: %{__value__: {:mhash, _, _} = h}} = r, "[]", [k], nil, _blk) do
+    case Values.mh_get(h, k) do
+      {:ok, v} -> v
+      _ -> hash_default(env, r, k)
+    end
+  end
+
   def obj_builtin(_env, %Obj{ivars: %{__value__: {:dhash, p, _}}}, name, [k], nil, _blk) when name in ["key?", "has_key?", "include?", "member?"],
     do: Values.h_key?(p, k)
 
@@ -1207,6 +1214,17 @@ defmodule RuBEAM.Runtime do
 
       _ ->
         value_super_general(env, s, name, args, nil, blk)
+    end
+  end
+
+  # (a large one)
+  def value_super(env, %Obj{ivars: %{__value__: {:mhash, _, _} = h}} = s, name, [k], nil, blk)
+      when name in ["[]", "key?", "has_key?", "include?", "member?"] or (name == "fetch" and blk == nil) do
+    case Values.mh_get(h, k) do
+      {:ok, v} -> {if(name in ["[]", "fetch"], do: v, else: true), s}
+      _ when name == "[]" -> {hash_default(env, s, k), s}
+      _ when name == "fetch" -> {obj_builtin(env, s, name, [k], nil, blk), s}
+      _ -> {false, s}
     end
   end
 
@@ -2060,6 +2078,20 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  @doc "`break` out of a core method that changes its receiver: what it had changed by then isn't known here"
+  def broke_off(%Obj{ivars: iv} = o, _name, val) when not is_map_key(iv, :__value__), do: {val, o, :same}
+
+  # (nothing is changed before these call their block, or until it's done)
+  def broke_off(o, name, val) when name in ["delete", "gsub!", "sub!"], do: {val, o, :same}
+
+  def broke_off(_, name, _) do
+    RubyError.raise!(
+      "NotImplementedError",
+      "can't break out of #{name}'s block here: what #{name} changed before it would be lost. " <>
+        "Find where to stop first (`list.index { … }`), or build a new value"
+    )
+  end
+
   defp kept_error("__self__"), do: kept_error("self")
 
   defp kept_error(name) do
@@ -2144,8 +2176,8 @@ defmodule RuBEAM.Runtime do
   @doc "a value-class instance (`class X < String`) built from new's arguments, as the builtin new would"
   def value_init(_env, obj, _base, [], nil, nil), do: obj
 
-  def value_init(env, %Obj{ivars: iv} = obj, base, args, kw, blk),
-    do: %{obj | ivars: Map.put(iv, :__value__, RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env))}
+  def value_init(env, %Obj{} = obj, base, args, kw, blk),
+    do: RuBEAM.Builtins.put_value(obj, RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env))
 
   def kw_uniq(pairs), do: Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)
 
@@ -2346,26 +2378,26 @@ defmodule RuBEAM.Runtime do
   # `super() { |h, k| @parent[k] }` in a Hash subclass's initialize
   # (ActiveSupport::InheritableOptions): the block is the hash's default, and
   # what the hash holds already stays
-  def super_default_init(env, %Obj{ivars: %{__value__: v} = iv} = self, sup, args, kw, blk) do
+  def super_default_init(env, %Obj{ivars: %{__value__: v}} = self, sup, args, kw, blk) do
     base = RuBEAM.Values.value_base(sup, env.program) || RuBEAM.Values.class_of(v)
 
     new =
-      case {RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env), v} do
+      case {RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env), Values.hn(v)} do
         {{:dhash, [], d}, {:hash, p}} -> {:dhash, p, d}
         {{:dhash, [], d}, {:dhash, p, _}} -> {:dhash, p, d}
         {n, _} -> n
       end
 
-    %{self | ivars: Map.put(iv, :__value__, new)}
+    RuBEAM.Builtins.put_value(self, new)
   end
 
   def super_default_init(env, self, sup, args, kw, _blk), do: super_default_init(env, self, sup, args, kw)
 
   # `super(str)` from a String/Array/Hash subclass's initialize: the builtin
   # initialize sets the wrapped value
-  def super_default_init(env, %Obj{ivars: %{__value__: v} = iv} = self, sup, args, kw) when args != [] or kw not in [nil, []] do
+  def super_default_init(env, %Obj{ivars: %{__value__: v}} = self, sup, args, kw) when args != [] or kw not in [nil, []] do
     base = RuBEAM.Values.value_base(sup, env.program) || RuBEAM.Values.class_of(v)
-    %{self | ivars: Map.put(iv, :__value__, RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), nil, env))}
+    RuBEAM.Builtins.put_value(self, RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), nil, env))
   end
 
   # (`super()` in a Hash or Array subclass's initialize, as HashWithIndifferentAccess

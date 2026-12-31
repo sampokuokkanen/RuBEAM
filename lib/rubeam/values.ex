@@ -466,6 +466,9 @@ defmodule RuBEAM.Values do
   def hn({:mhash, m, rev}), do: {:hash, mh_pairs(m, rev)}
   def hn(h), do: h
 
+  def mh_keys({:mhash, _, {:id, rev}}), do: :lists.reverse(rev)
+  def mh_keys({:mhash, _, rev}), do: :lists.reverse(rev)
+
   def mh_pairs(m, rev), do: List.foldl(rev, [], fn k, acc -> [{k, :erlang.map_get(k, m)} | acc] end)
 
   @doc "pairs past @big as a large hash; others as they are"
@@ -474,6 +477,12 @@ defmodule RuBEAM.Values do
   end
 
   def mh(h), do: h
+
+  @doc "a Hash in the form its size asks for, also one that has lost keys"
+  def sized({:hash, _} = h), do: mh(h)
+  # (with 1 and 1.0 both, which are one key in pairs, it stays a map)
+  def sized({:mhash, m, rev} = h) when is_list(rev) and map_size(m) <= @big, do: if(Enum.any?(rev, &is_float/1), do: h, else: hn(h))
+  def sized(v), do: v
 
   def identity({:hash, p}) do
     {:mhash, m, rev} = mh_from(p)

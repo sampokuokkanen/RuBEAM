@@ -20,6 +20,7 @@ defmodule RuBEAM.Builtins do
       {:hash, _} = h -> h
       {:dhash, q, _} -> {:hash, q}
       %Obj{ivars: %{__value__: {:hash, _} = h}} -> h
+      %Obj{ivars: %{__value__: {:mhash, _, _} = h}} -> Values.hn(h)
       %Obj{ivars: %{__value__: {:dhash, q, _}}} -> {:hash, q}
       _ -> no_hash(o)
     end
@@ -27,6 +28,13 @@ defmodule RuBEAM.Builtins do
 
   def as_hash(other, _env), do: no_hash(other)
   defp no_hash(o), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into Hash")
+
+  # (a Hash subclass instance, HashWithIndifferentAccess; a default isn't merged, only the entries)
+  defp merged_pairs({:hash, q}, _), do: q
+  defp merged_pairs({:dhash, q, _}, _), do: q
+  defp merged_pairs({:mhash, _, _} = h, _), do: elem(Values.hn(h), 1)
+  defp merged_pairs(%Obj{ivars: %{__value__: h}}, env) when is_tuple(h), do: merged_pairs(h, env)
+  defp merged_pairs(other, env), do: elem(as_hash(other, env), 1)
 
   defp err(c, m), do: RubyError.raise!(c, m)
   defp t?(v), do: Values.truthy(v)
@@ -1295,9 +1303,15 @@ defmodule RuBEAM.Builtins do
     out
   end
 
-  # (an instance of a Hash subclass keeps pairs: the matches on its value,
-  # `%Obj{ivars: %{__value__: {:hash, p}}}`, don't take a large hash)
-  def put_value(%Obj{ivars: iv} = o, v), do: %{o | ivars: Map.put(iv, :__value__, Values.hn(v))}
+  # what a large hash answers without its pairs (the clauses for {:mhash, …}, and dup's: the same value)
+  defp on_map?({:mhash, _, _}, n, _, _) when n in [:key?, :has_key?, :include?, :member?, :fetch, :compare_by_identity, :compare_by_identity?], do: true
+  defp on_map?({:mhash, _, _}, n, [], nil) when n in [:count, :dup, :clone, :keys, :values, :first, :any?, :default, :default_proc], do: true
+  defp on_map?({:mhash, _, _}, n, [], blk) when n in [:each, :each_pair] and blk != nil, do: true
+  defp on_map?({:mhash, _, rev}, :merge, _, nil) when is_list(rev), do: true
+  defp on_map?(_, _, _, _), do: false
+
+  # (a Hash's form goes by its size: two objects with the same pairs in the same order are the same term)
+  def put_value(%Obj{ivars: iv} = o, v), do: %{o | ivars: Map.put(iv, :__value__, Values.sized(v))}
 
   # a method returning its receiver (each, merge!, ...) returns the object. The
   # others return a plain Array, Hash or String, also when it's equal to what
@@ -1308,9 +1322,12 @@ defmodule RuBEAM.Builtins do
                    << push append unshift prepend concat replace clear insert fill store update delete_if keep_if setbyte bytesplice
                    append_as_bytes rehash)
   defp value_result(o, v, name, ret) when ret === v,
-    do: if(name in @returns_self or String.ends_with?(name, "!"), do: o, else: if(name in ~w(dup clone merge), do: put_value(o, ret), else: ret))
+    do: if(name in @returns_self or String.ends_with?(name, "!"), do: o, else: if(name in ~w(dup clone merge) or (name == "compact" and is_tuple(v)), do: put_value(o, ret), else: ret))
 
   defp value_result(o, _v, name, ret) when name in ~w(dup clone), do: put_value(o, ret)
+  # (a Hash subclass's merge and compact give its own class, with its default)
+  defp value_result(o, {:dhash, _, d}, name, {:hash, p}) when name in ~w(merge compact), do: put_value(o, {:dhash, p, d})
+  defp value_result(o, v, name, ret) when name in ~w(merge compact) and is_tuple(v), do: put_value(o, ret)
   defp value_result(_o, _v, _name, ret), do: ret
 
   defp value_copied(%Obj{} = copy, o, "dup", env), do: RuBEAM.Runtime.copied(env, copy, o, "initialize_dup")
@@ -1360,8 +1377,30 @@ defmodule RuBEAM.Builtins do
   def call({:mhash, _, _} = h, :fetch, _, [k] = args, blk, env) do
     case Values.mh_get(h, k) do
       {:ok, v} -> v
+      _ when blk != nil -> yield1(blk, k, env)
       _ -> call(Values.hn(h), :fetch, "fetch", args, blk, env)
     end
+  end
+
+  def call({:mhash, _, _} = h, :fetch, _, [k, default], nil, _), do: (case Values.mh_get(h, k) do {:ok, v} -> v; _ -> default end)
+  def call({:mhash, _, _} = h, n__m, _, [], nil, _) when n__m in [:dup, :clone], do: h
+  def call({:mhash, _, _}, n__m, _, [], nil, _) when n__m in [:default, :default_proc], do: nil
+  def call({:mhash, m, _}, :any?, _, [], nil, _), do: map_size(m) > 0
+  def call({:mhash, _, _} = h, :keys, _, [], nil, _), do: Values.mh_keys(h)
+  def call({:mhash, m, _} = h, :values, _, [], nil, _), do: Enum.map(Values.mh_keys(h), &:erlang.map_get(&1, m))
+
+  def call({:mhash, m, _} = h, :first, _, [], nil, _) when map_size(m) > 0 do
+    k = hd(Values.mh_keys(h))
+    [k, :erlang.map_get(k, m)]
+  end
+
+  def call({:mhash, m, _} = h, n__m, _, [], blk, env) when n__m in [:each, :each_pair] and blk != nil,
+    do: (Enum.each(Values.mh_keys(h), &I.call_block(blk, [[&1, :erlang.map_get(&1, m)]], env)); h)
+
+  def call({:mhash, _, rev} = h, :merge, _, others, nil, env) when is_list(rev) do
+    Enum.reduce(others, h, fn other, h ->
+      Enum.reduce(merged_pairs(other, env), h, fn {k, v}, h -> Values.mh_put(h, k, v) end)
+    end)
   end
 
   def call({:mhash, _, _} = h, name__m, name, args, blk, env), do: call(Values.hn(h), name__m, name, args, blk, env)
@@ -1375,6 +1414,8 @@ defmodule RuBEAM.Builtins do
   def call(%Obj{ivars: %{__value__: {:hash, p}}}, :empty?, _, [], _, _), do: p == []
   def call(%Obj{ivars: %{__value__: {:dhash, p, _}}}, :empty?, _, [], _, _) when is_list(p), do: p == []
   def call(%Obj{ivars: %{__value__: {:hash, p}}}, n__m, _n, [], _, _) when n__m in [:size, :length], do: length(p)
+  def call(%Obj{ivars: %{__value__: {:mhash, m, _}}}, :empty?, _, [], _, _), do: map_size(m) == 0
+  def call(%Obj{ivars: %{__value__: {:mhash, m, _}}}, n__m, _n, [], _, _) when n__m in [:size, :length], do: map_size(m)
   def call(r, :nil?, _, [], _, _) when not is_struct(r, Obj), do: r == nil
   def call(%Obj{ivars: iv} = r, :nil?, _, [], _, _) when not is_map_key(iv, :__value__), do: (_ = r; false)
   def call(%Obj{ivars: iv} = r, :class, _, [], _, _) when not is_map_key(iv, :__value__), do: {:class, Values.shown_class(Values.class_of(r))}
@@ -1482,8 +1523,15 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  def call(%Obj{ivars: %{__value__: {:mhash, _, _} = h}} = r, :"[]", _, [k], _, env) do
+    case Values.mh_get(h, k) do
+      {:ok, v} -> v
+      _ -> RuBEAM.Runtime.hash_default(env, r, k)
+    end
+  end
+
   def call(%Obj{ivars: %{__value__: h}} = r, name__m, _, args, nil, env)
-      when is_tuple(h) and elem(h, 0) in [:hash, :dhash] and (name__m == :values_at or (name__m == :dig and args != []) or (name__m == :to_proc and args == [])),
+      when is_tuple(h) and elem(h, 0) in [:hash, :dhash, :mhash] and (name__m == :values_at or (name__m == :dig and args != []) or (name__m == :to_proc and args == [])),
       do: read_keys(r, name__m, args, env)
 
   def call({:dhash, _, _} = r, name__m, _, args, nil, env) when name__m == :values_at or (name__m == :dig and args != []) or (name__m == :to_proc and args == []),
@@ -1513,13 +1561,24 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  def call({:dhash, p, _}, name__m, name, args, blk, env), do: hsh({:hash, p}, name__m, name, args, blk, env)
+  @each_methods [:each, :each_pair, :each_key, :each_value, :each_with_index, :each_slice, :each_cons, :each_entry, :reverse_each]
+
+  def call({:dhash, p, _} = r, name__m, name, args, blk, env) do
+    case hsh({:hash, p}, name__m, name, args, blk, env) do
+      # (`each { }` gives its receiver, with the default)
+      {:hash, ^p} when blk != nil and name__m in @each_methods -> r
+      ret -> ret
+    end
+  end
   def call({:range, _, _, _} = r, name__m, name, args, blk, env), do: checked(rng(r, name__m, name, args, blk, env))
   def call({:future, _} = r, name__m, name, args, blk, env), do: future(r, name__m, name, args, blk, env)
   # (the class may have its own ==)
   def call(%Obj{ivars: %{__value__: _}} = r, :"!=", _, [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
 
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
+    # (a large hash's other methods work on its pairs, and `each` returns those: the object)
+    v = if on_map?(v, name__m, args, blk), do: v, else: Values.hn(v)
+
     # a method the value doesn't have goes to the class's method_missing
     # (StringInquirer#ab?), when it defines one
     # (what the lookup found is called: I.call would look it up again)
@@ -2019,6 +2078,7 @@ defmodule RuBEAM.Builtins do
   defp klass("Hash", :"[]", _, [{:dhash, p, _}], _, _), do: {:hash, p}
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {tag, p, _}}}], _, _) when tag == :dhash, do: {:hash, p}
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:hash, _} = h}}], _, _), do: h
+  defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:mhash, _, _} = h}}], _, _), do: h |> Values.hn() |> Values.mh()
   defp klass("Hash", :"[]", _, [%Obj{ivars: %{__value__: {:dhash, p, _}}}], _, _), do: {:hash, p}
   defp klass("Hash", :"[]", _, [l], _, _) when is_list(l), do: {:hash, l |> plain_rows() |> Enum.map(fn [k, v] -> {k, v}; [k] -> {k, nil} end) |> dedup_pairs()}
   defp klass("Hash", :"[]", _, kvs, _, _) when rem(length(kvs), 2) == 0,
@@ -2031,7 +2091,7 @@ defmodule RuBEAM.Builtins do
   defp klass(c, :"[]", n, args, blk, env) when is_map_key(env.program.classes, c) do
     case Values.value_base(c, env.program) do
       base when base in ["Array", "Hash"] ->
-        %Obj{class: c, mod: env.program.classes[c].mod, ivars: %{__value__: klass(base, :"[]", n, args, blk, env)}}
+        %Obj{class: c, mod: env.program.classes[c].mod, ivars: %{__value__: Values.sized(klass(base, :"[]", n, args, blk, env))}}
 
       _ ->
         generic({:class, c}, :"[]", n, args, blk, env)
@@ -3568,16 +3628,7 @@ defmodule RuBEAM.Builtins do
   defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =
       Enum.reduce(others, p, fn other, acc ->
-        {:hash, q} =
-          case other do
-            # a Hash subclass instance (HashWithIndifferentAccess); a default
-            # isn't merged, only the entries
-            %Obj{ivars: %{__value__: {:hash, _} = v}} -> v
-            %Obj{ivars: %{__value__: {:dhash, q, _}}} -> {:hash, q}
-            {:hash, _} -> other
-            {:dhash, q, _} -> {:hash, q}
-            _ -> as_hash(other, env)
-          end
+        q = merged_pairs(other, env)
 
         Enum.reduce(q, acc, fn {k, v}, acc ->
           case {Values.h_get(acc, k), blk} do
@@ -3620,6 +3671,10 @@ defmodule RuBEAM.Builtins do
 
     "{" <> inner <> "}"
   end
+
+  # (these give their receiver)
+  defp hsh(h, n__m, n, args, blk, env) when blk != nil and n__m in [:each_with_index, :each_slice, :each_cons, :each_entry, :reverse_each],
+    do: (arr(Values.to_list(h), n__m, n, args, blk, env); h)
 
   defp hsh(h, n__m, n, args, blk, env) when n in @hash_enum, do: arr(Values.to_list(h), n__m, n, args, blk, env)
   defp hsh(h, n__m, n, args, blk, env), do: generic(h, n__m, n, args, blk, env)

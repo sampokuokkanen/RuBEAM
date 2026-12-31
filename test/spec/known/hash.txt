@@ -115,7 +115,6 @@ design	hash/lte	Hash#<= (:<=) converts the right operand to a hash before compar
 fails	hash/member	Hash#member? is an alias of Hash#include?
 design	hash/merge	Hash#merge accepts zero arguments and returns a copy of self
 fails	hash/merge	Hash#merge retains compare_by_identity flag
-fails	hash/merge	Hash#merge returns subclass instance for subclasses
 fails	hash/merge	Hash#merge tries to convert the passed argument to a hash using #to_hash
 design	hash/merge	Hash#merge! checks frozen status before coercing an object with #to_hash
 fails	hash/merge	Hash#merge! raises a FrozenError on a frozen instance that is modified

@@ -105,8 +105,9 @@ insertion order (`Values.mh`). Reads and writes by key (`[]`, `[]=`, `fetch`, `k
 (`Values.hn`), and a write through one of them makes it a large hash again. Keys compare as
 `eql?`, so `1` and `1.0` are two keys (in a pair list they are still one).
 
-A hash with a default (`Hash.new(0)`) and an instance of a Hash subclass (`HashWithIndifferentAccess`)
-stay pairs at any size, so reading a large one by key is slow. Native functions take a large hash where
+An instance of a Hash subclass (`HashWithIndifferentAccess`) holds its Hash in either form, by its size alone
+(`Values.sized`: also when it has lost keys), so that two with the same pairs are the same term. A hash with a
+default (`Hash.new(0)`) stays pairs at any size, so reading a large one by key is slow. Native functions take a large hash where
 they take hashes at all: converting every argument to pairs at the boundary cost 55 µs a page.
 
 ## Core methods and their arguments
