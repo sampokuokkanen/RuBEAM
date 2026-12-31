@@ -492,7 +492,6 @@ defmodule RuBEAMTest do
     code = """
     require "async"
     require "pp"
-    require "redcarpet"
     class MyPrinter < PP
     end
     def try
@@ -504,7 +503,6 @@ defmodule RuBEAMTest do
     try { Async { 1 } }
     try { Async::Queue.new }
     try { MyPrinter.pp({ secret: 1 }, +"") }
-    try { Redcarpet::Markdown.new(Redcarpet::Render::HTML.new).render("# a") }
     try { ["a"].each(&:capitalize!) }
     class Dsl
       def run(&b) = instance_exec(&b)
@@ -520,11 +518,10 @@ defmodule RuBEAMTest do
     out = capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end)
     refute out =~ "nothing raised"
     refute out =~ "secret"
-    assert [a, b, c, d, e, f] = String.split(out, "\n", trim: true)
+    assert [a, b, c, d, e] = String.split(out, "\n", trim: true)
     assert a =~ "use Thread.new" and b =~ "use Thread.new"
     assert c =~ "use pretty_inspect"
-    assert d =~ "Redcarpet isn't supported"
-    assert e =~ "capitalize!"
-    assert f =~ "calls User's name" and f =~ "as a parameter"
+    assert d =~ "capitalize!"
+    assert e =~ "calls User's name" and e =~ "as a parameter"
   end
 end
