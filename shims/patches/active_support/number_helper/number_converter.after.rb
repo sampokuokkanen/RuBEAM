@@ -7,8 +7,7 @@ module ActiveSupport
   module NumberHelper
     class NumberConverter
       # what isn't the converter's own way of writing it
-      KEPT_FORMATS = Concurrent::Map.new
-      KEPT_FORMATS_LIMIT = 500
+      KEPT_FORMATS = 500
 
       alias_method :__rails_execute, :execute
 
@@ -30,31 +29,18 @@ module ActiveSupport
           return unless __known_backend?(backend) && version = backend.translations_version
 
           locale = opts[:locale] || I18n.locale
-          key = [namespace, self.class.name, version, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
-          kept = KEPT_FORMATS[key]
-          return kept unless kept.nil?
+          key = [namespace, self.class.name, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
+          kept = __native__(:Memo, :get_few, :number_format, version, key)
+          return kept unless kept == :__missing__
 
           return unless __plain_translations?(backend, locale)
-          format = __plain_format
-          __keep_format(key, format, version)
-          format
+          __native__(:Memo, :put_few, :number_format, version, key, __plain_format, KEPT_FORMATS)
         end
 
         # (config.i18n.fallbacks = true gives the second)
         def __known_backend?(backend)
           backend.instance_of?(I18n::Backend::Simple) ||
             (defined?(I18n::Backend::SimpleWithFallbacks) && backend.instance_of?(I18n::Backend::SimpleWithFallbacks))
-        end
-
-        # When there are too many, those of old translations go. A program that makes up options has its
-        # first ones kept, until the translations change: taking one out makes the VM scan every process.
-        def __keep_format(key, format, version)
-          return if KEPT_FORMATS[:full] == version
-          return KEPT_FORMATS[key] = format if KEPT_FORMATS.size < KEPT_FORMATS_LIMIT
-
-          old = KEPT_FORMATS.keys.reject { |k| k == :full || k[2] == version }
-          old.each { |k| KEPT_FORMATS.delete(k) }
-          KEPT_FORMATS[:full] = version if old.empty?
         end
 
         # Hashes, or not there: a Proc may answer something else each time, and a Symbol lead to one

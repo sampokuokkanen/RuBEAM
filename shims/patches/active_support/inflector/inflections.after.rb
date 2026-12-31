@@ -17,13 +17,11 @@ module ActiveSupport
       # the copy it was asked of, and make it again for each word, 30 us)
       def __ready
         @uncountables.__ready
-        # (a map every process sees stays in memory until it's emptied)
-        @__words&.clear
-        @__words = Concurrent::Map.new
+        @__version = Object.new.object_id
       end
 
-      # words already made plural or singular, until the inflections change
-      attr_reader :__words
+      # another number once the inflections change: words already made plural or singular are kept by it
+      attr_reader :__version
 
       def self.__store(locale, inst)
         inst.__ready
