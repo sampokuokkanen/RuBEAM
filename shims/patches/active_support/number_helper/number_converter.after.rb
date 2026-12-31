@@ -46,7 +46,8 @@ module ActiveSupport
           return false unless Integer === precision && precision.between?(0, 100) && separator.instance_of?(String)
           return false unless delimiter.nil? || delimiter.instance_of?(String)
           return false if rounded[:significant] || rounded[:strip_insignificant_zeros] || rounded[:delimiter_pattern]
-          return false if rounded.key?(:round_mode) && rounded[:round_mode] != :default
+          # (Rails' own locale file says "default")
+          return false unless [:default, "default"].include?(rounded.fetch(:round_mode, :default))
 
           [own[:format], own[:negative_format], own[:unit], precision, separator, delimiter]
         end

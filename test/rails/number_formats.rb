@@ -16,7 +16,7 @@ NUMBERS = [0, 1, -1, 5, 101, 999, 1000, -1000, 123456, 1234567, 10**20, 0.0, -0.
            "12", "12.345", "abc", "1,2", "", nil, Rational(1, 3), true].freeze
 OPTIONS = [{}, { precision: 0 }, { precision: 1 }, { precision: 5 }, { precision: nil }, { delimiter: "." , separator: "," }, { delimiter: "" }, { delimiter: nil }, { unit: "¥", precision: 0 },
            { unit: "&", format: "%n %u" }, { format: "%n<%u>" }, { negative_format: "(%u%n)" }, { unit: '\1' }, { strip_insignificant_zeros: true },
-           { significant: true, precision: 3 }, { round_mode: :up }, { round_mode: :half_even }, { round_mode: :default }, { locale: :fr }, { locale: "fr" },
+           { significant: true, precision: 3 }, { round_mode: :up }, { round_mode: :half_even }, { round_mode: :default }, { round_mode: "default" }, { round_mode: "up" }, { locale: :fr }, { locale: "fr" },
            { delimiter_pattern: /(\d+?)(?=(\d\d)+(\d)(?!\d))/ }, { separator: " <b> " }, { raise: false }].freeze
 
 def shown
@@ -39,7 +39,10 @@ def all(title)
 end
 
 all("defaults")
-all("again") if ENV["TWICE"]
+# (as every Rails application has them)
+I18n.load_path << File.join($LOAD_PATH.find { |dir| File.exist?(File.join(dir, "active_support/locale/en.yml")) }, "active_support/locale/en.yml")
+I18n.backend.reload!
+all("Rails' locale file")
 I18n.backend.store_translations(:fr, number: { format: { separator: ",", delimiter: " " }, currency: { format: { unit: "€", format: "%n %u" } }, percentage: { format: { delimiter: "" } } })
 puts shown { PAGE.number_to_currency(1234.5, locale: :fr) }, shown { PAGE.number_to_percentage(1234.5, locale: :fr) }
 I18n.backend.store_translations(:fr, number: { currency: { format: { unit: "F", precision: 3 } } })
