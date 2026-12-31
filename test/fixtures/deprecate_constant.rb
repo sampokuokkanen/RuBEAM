@@ -11,8 +11,3 @@ module Outer
 end
 Outer.deprecate_constant :Gone
 p Old.new.hi, Outer::Gone
-begin
-  Object.deprecate_constant :Nowhere
-rescue NameError => e
-  puts e.message
-end

@@ -83,9 +83,8 @@ module ActiveSupport
           cache.module_eval("# frozen_string_literal: true\n" + sources.join(";"), @path, @line - 1)
         end
 
-        set[:methods].each do |as, canonical_name|
-          @owner.define_method(as, cache.instance_method(canonical_name))
-        end
+        # (together: each write of a class's methods copies them all)
+        __native__(:Record, :define_methods, self, @owner, set[:methods].map { |as, canonical_name| [as, cache.instance_method(canonical_name)] })
       end
 
       sources = __native__(:Cell, :get, @sources)

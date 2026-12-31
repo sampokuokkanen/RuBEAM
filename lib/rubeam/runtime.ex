@@ -922,19 +922,34 @@ defmodule RuBEAM.Runtime do
     * {:fn, mod, fun, mutating?} — compiled from source text (RuBEAM.Eval)
   """
   def put_dyn(main, c, name, entry) do
-    core_change(main, c, "#{c}##{name} defined")
-    check_override!(main, c, name)
-    RuBEAM.Sealed.check!(c, name)
-    RuBEAM.Native.SharedMap.share(entry)
+    put_dyns(main, c, [{name, entry}])
+    {:sym, name}
+  end
+
+  @doc """
+  put_dyn/4 for all of `methods`, [{name, entry}], the later of two of a name. The class's table is written
+  once: each write copies it, and makes the VM scan every process (Rails gives a model 21 methods a column).
+  """
+  def put_dyns(_, _, []), do: nil
+
+  def put_dyns(main, c, methods) do
+    for {name, entry} <- methods do
+      core_change(main, c, "#{c}##{name} defined")
+      check_override!(main, c, name)
+      RuBEAM.Sealed.check!(c, name)
+      RuBEAM.Native.SharedMap.share(entry)
+    end
+
     key = {:rubeam_dm, main, c}
-    :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), name, entry))
+    :persistent_term.put(key, Enum.into(methods, :persistent_term.get(key, %{})))
     names = :persistent_term.get({:rubeam_dyn_names, main}, %{})
     # (whether its first definition returns the changed object too: see Eval)
-    if not is_map_key(names, name), do: :persistent_term.put({:rubeam_dyn_names, main}, Map.put(names, name, match?({:fn, _, _, true}, entry)))
-    put_dyn_visibility(main, c, name, nil)
-    RuBEAM.Native.Record.method_defined(main, name)
+    new = for {name, entry} <- Enum.reverse(methods), not is_map_key(names, name), into: %{}, do: {name, match?({:fn, _, _, true}, entry)}
+    if new != %{}, do: :persistent_term.put({:rubeam_dyn_names, main}, Map.merge(names, new))
+    for {name, _} <- methods, do: put_dyn_visibility(main, c, name, nil)
+    RuBEAM.Native.Record.methods_defined(main, Enum.map(methods, &elem(&1, 0)))
     RuBEAM.MethodCache.changed()
-    {:sym, name}
+    nil
   end
 
   @doc "is a method private by what the program did as it ran"

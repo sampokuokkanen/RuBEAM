@@ -1595,6 +1595,12 @@ defmodule RuBEAM.Builtins do
 
   def call(r, name__m, name, args, blk, env), do: generic(r, name__m, name, args, blk, env)
 
+  @doc "`methods`, [[name, instance_method(x)]], defined in `owner` together (CodeGenerator's)"
+  def define_methods({:class, c}, methods, env) do
+    methods = for m <- RuBEAM.Values.to_list(methods), [name, {:unbound_method, _, _, m}] = RuBEAM.Values.to_list(m), do: {RuBEAM.Runtime.method_name(name, env), dyn_entry(m)}
+    RuBEAM.Runtime.put_dyns(env.program.main, c, methods)
+  end
+
   # a method found by lookup, as an entry of a dynamic method table
   defp dyn_entry({:dynamic, e}), do: e
 
@@ -1669,7 +1675,7 @@ defmodule RuBEAM.Builtins do
 
   # `X.instance_eval("def y …")`: X's own methods. And `eval(<<-RUBY, nil, file, line)` in
   # a class's body, of definitions only: other code could use the locals around it
-  defp klass(c, n__m, _n, [src | at], nil, env) when n__m in [:instance_eval, :eval] and is_binary(src) do
+  defp klass(c, n__m, _n, [src | at], nil, env) when n__m in [:instance_eval, :eval] and is_binary(src) and c != "Kernel" do
     {file, line} =
       case if(n__m == :eval, do: Enum.drop(at, 1), else: at) do
         [f, l | _] when is_binary(f) and is_integer(l) -> {f, l}

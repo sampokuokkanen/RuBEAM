@@ -83,6 +83,8 @@ defmodule RuBEAM.Eval do
       |> RuBEAM.Lower.run()
 
     {defs, vis, other} = ast["statements"] |> body_list() |> declarations()
+    # (the last of two of a name)
+    defs = defs |> Enum.reverse() |> Enum.uniq_by(&{&1["receiver"] != nil, &1["name"]}) |> Enum.reverse()
 
     if other != [],
       do: RubyError.raise!("NotImplementedError", "module_eval: only method definitions are supported (#{hd(other)["type"]} #{hd(other)["name"]})")
@@ -180,10 +182,10 @@ defmodule RuBEAM.Eval do
 
   # the methods, then how visible they are
   defp install(main, owner, entries) do
-    for {k, name, e} <- entries do
+    for [{k, _, _} | _] = group <- Enum.chunk_by(entries, &elem(&1, 0)) do
       if k == :visibility,
-        do: Runtime.put_dyn_visibility(main, owner, name, if(e in [:private, :protected], do: e)),
-        else: Runtime.put_dyn(main, entry_owner(k, owner), name, e)
+        do: for({_, name, e} <- group, do: Runtime.put_dyn_visibility(main, owner, name, if(e in [:private, :protected], do: e))),
+        else: Runtime.put_dyns(main, entry_owner(k, owner), for({_, name, e} <- group, do: {name, e}))
     end
 
     nil
