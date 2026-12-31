@@ -12,6 +12,7 @@ defmodule RuBEAM.MathFunctions do
   @two ~w(atan2 hypot ldexp)
   @names @one ++ @two ++ ["log"]
   def names, do: @names
+  def own?(f), do: f in @names
 
   @doc "f of the arguments; nil when Math has no f"
   def call(f, [x]) when f in @one, do: if(x == {:nan}, do: if(f == "frexp", do: [{:nan}, 0], else: {:nan}), else: one(f, x))

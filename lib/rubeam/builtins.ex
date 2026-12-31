@@ -1999,11 +1999,13 @@ defmodule RuBEAM.Builtins do
   # false the other way around, nil when unrelated
   defp klass(c, op__m, op, [{:class, o}], _, env) when op__m in [:"<", :"<=", :">", :">="] do
     {a, b} = if op in ["<", "<="], do: {c, o}, else: {o, c}
+    # (no module is below Object, though the core ones are kept with it as their superclass)
+    below? = fn a, b -> b in Values.ancestors(a, env.program) and not (b in ["Object", "Kernel", "BasicObject"] and Values.module?(a, env.program)) end
 
     cond do
       a == b -> op in ["<=", ">="]
-      b in Values.ancestors(a, env.program) -> true
-      a in Values.ancestors(b, env.program) -> false
+      below?.(a, b) -> true
+      below?.(b, a) -> false
       true -> nil
     end
   end
@@ -2216,7 +2218,10 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  defp klass(c, _name__m, name, args, _, _) when c in ["File", "Dir"], do: RuBEAM.Native.Files.call(c, name, args)
+  defp klass(c, name__m, name, args, blk, env) when c in ["File", "Dir"] do
+    with :none <- RuBEAM.Native.Files.find(c, name, args), do: generic({:class, c}, name__m, name, args, blk, env)
+  end
+
   # IO.read(path) / IO.readlines / IO.binread: the File class methods
   defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite],
     do: RuBEAM.Native.Files.call("File", name, args)
@@ -2270,7 +2275,11 @@ defmodule RuBEAM.Builtins do
     e
   end
   # Math converts its arguments with to_f (BigDecimal, Rational, …)
-  defp klass("Math", _f__m, f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
+  defp klass("Math", f__m, f, args, blk, env) do
+    if RuBEAM.MathFunctions.own?(f),
+      do: math(f, Enum.map(args, &math_float(&1, env)), blk, env),
+      else: generic({:class, "Math"}, f__m, f, args, blk, env)
+  end
 
   defp klass("Integer", :sqrt, _, [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
 
@@ -4281,6 +4290,7 @@ defmodule RuBEAM.Builtins do
     do: defining(k, env, &(&1.name <> ">" == c)) != nil
 
   defp generic(r, n__m, _n, [{:class, c}], _, env) when n__m in [:is_a?, :kind_of?], do: Values.is_a?(r, c, env.program)
+  defp generic({:class, k}, :instance_of?, _, [{:class, c}], _, env), do: c == if(Values.module?(k, env.program), do: "Module", else: "Class")
   defp generic(r, :instance_of?, _, [{:class, c}], _, _), do: Values.shown_class(Values.class_of(r)) == c
   defp generic(r, :nil?, _, [], _, _), do: r == nil
   # objects change through their methods (rebinding the receiver), so code
