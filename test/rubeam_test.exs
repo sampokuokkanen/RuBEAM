@@ -43,7 +43,15 @@ defmodule RuBEAMTest do
 
     test "adding to what an object keeps, by a method the object doesn't have, is an error" do
       code = "class Bag; attr_reader :items; def initialize = @items = []; def add(x) = @items.push(x); end; b = Bag.new; b.add(1).push(2)"
-      assert run_err(code) =~ "can't call 'push' on a temporary value"
+      assert run_err(code) =~ "can't call 'push' on what the call before it returned"
+      # (a tree, whose add returns the child)
+      assert run_err("class T; def initialize = @l = nil; def add(x) = @l = T.new; end; t = T.new; t.add(1).add(2)") =~ "can't call 'add' on what"
+    end
+
+    test "waiting with a lock of one thread's raises, without require \"monitor\"" do
+      code = "class L; def initialize = (@m = Mutex.new; @c = ConditionVariable.new); def w(t = nil) = @m.synchronize { @c.wait(@m, t) }; end; p L.new.w(0.01); L.new.w"
+      err = capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+      assert err =~ "no other thread can signal"
     end
   end
 

@@ -800,7 +800,7 @@ defmodule RuBEAM.Desugar do
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
 
-  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node"], do: true
+  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node", "constant_read_node", "constant_path_node"], do: true
   defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
   defp index_root?(_), do: false
 

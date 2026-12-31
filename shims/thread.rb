@@ -79,7 +79,7 @@ class ConditionVariable
     raise ArgumentError, "time interval must not be negative" if timeout && timeout < 0
 
     # with a lock that locks nothing, nobody else can change what's waited for: other threads have copies
-    unless mutex.is_a?(RuBEAM::SharedMutex) || mutex.is_a?(RuBEAM::SharedMonitor)
+    unless mutex.is_a?(RuBEAM::SharedMutex) || (defined?(RuBEAM::SharedMonitor) && mutex.is_a?(RuBEAM::SharedMonitor))
       return __native__(:Lock, :nap, Float(timeout)) if timeout
       raise NotImplementedError, "waiting for a condition that no other thread can signal: a thread has copies of the objects " \
                                  "it's given. Keep the lock and the condition in constants or a class's variables, or use a Queue"

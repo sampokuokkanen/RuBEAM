@@ -492,9 +492,15 @@ defmodule RuBEAM.Interpreter do
     {RuBEAM.Runtime.adds_on_still?(r, x), env}
   end
 
-  defp node("__adds_on", %{"value" => r, "place" => to, "next" => name}, env) do
+  defp node("__adds_on", %{"value" => r, "place" => to}, env) do
     {r, env} = ev(r, env)
-    if RuBEAM.Runtime.adds_to?(r) and kept_place?(to, env), do: ({x, env} = ev(to, env); {RuBEAM.Runtime.adds_on?(env, r, x, name), env}), else: {false, env}
+    if RuBEAM.Runtime.adds_to?(r) and kept_place?(to, env), do: ({x, env} = ev(to, env); {r === x, env}), else: {false, env}
+  end
+
+  defp node("__adds_kept", %{"value" => r, "changed" => t, "place" => to, "name" => name}, env) do
+    {r, env} = ev(r, env)
+    {t, env} = ev(t, env)
+    if r === t, do: {nil, env}, else: ({x, env} = ev(to, env); {RuBEAM.Runtime.adds_kept!(r, x, name), env})
   end
 
   defp node("call_node", %{"receiver" => %{"type" => "call_node", "name" => "[]"}} = n, env)
@@ -602,8 +608,10 @@ defmodule RuBEAM.Interpreter do
   # Variables & rebinding
   # ===================================================================
 
-  defp kept_place?(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r}, env) when t != "self_node",
-    do: kept_place?(r, env) and RuBEAM.Runtime.keeps?(env, elem(ev(r, env), 0), name)
+  defp kept_place?(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r} = n, env) when t != "self_node" do
+    arg = if name == "[]", do: elem(ev(hd(n["arguments"]["arguments"]), env), 0), else: []
+    kept_place?(r, env) and RuBEAM.Runtime.keeps?(env, elem(ev(r, env), 0), name, arg)
+  end
 
   defp kept_place?(_, _), do: true
 
