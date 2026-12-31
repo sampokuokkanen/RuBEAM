@@ -1,6 +1,24 @@
 
-# rubeam: locale/en.rb, compiled in (I18n would eval it)
-I18n::Backend::Base.register_rb_translations(File.expand_path("locale/en.rb", __dir__),
+# rubeam: a .rb file of translations is one that I18n evals, which can't run here: Rails' own, locale/en.rb, is compiled in
+module I18n
+  module Backend
+    module Base
+      def self.compiled_translations = @compiled_translations
+      def self.compiled_translations=(files)
+        @compiled_translations = files
+      end
+
+      protected
+        def load_rb(filename)
+          data = I18n::Backend::Base.compiled_translations[filename.to_s]
+          raise I18n::InvalidLocaleData.new(filename, "RuBEAM can't eval a .rb file of translations: write it as YAML") unless data
+          [data, false]
+        end
+    end
+  end
+end
+
+I18n::Backend::Base.compiled_translations = { File.expand_path("locale/en.rb", __dir__) =>
 {
   en: {
     number: {
@@ -32,4 +50,4 @@ I18n::Backend::Base.register_rb_translations(File.expand_path("locale/en.rb", __
     }
   }
 }
-)
+}

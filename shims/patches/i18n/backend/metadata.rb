@@ -1,3 +1,4 @@
+# gem: i18n
 # frozen_string_literal: true
 
 # I18n translation metadata is useful when you want to access information

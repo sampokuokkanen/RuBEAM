@@ -847,7 +847,7 @@ C_HTTPInfo to_s
 C_Hash _deep_transform_keys_in_object as_json assert_valid_keys blank? compact_blank deep_dup deep_symbolize_keys deep_transform_keys except! extract! extractable_options? nested_under_indifferent_access present? reverse_merge reverse_merge! slice! stringify_keys stringify_keys! symbolize_keys to_json to_query with_indifferent_access
 C_Heard .add .events
 C_I18n .__rails_config= .available_locales .available_locales= .available_locales_initialized? .backend .backend= .config .config= .default_locale .default_locale= .default_separator .eager_load! .enforce_available_locales .enforce_available_locales! .enforce_available_locales= .exists? .fallbacks .fallbacks= .handle_exception .interpolate .interpolate_hash .load_path .load_path= .locale .locale= .locale_available? .new_double_nested_cache .normalize_key .normalize_keys .reserved_keys_pattern .t .translate .translate_key .transliterate .with_locale .writable_config .writable_config=
-C_I18n__Backend__Base .rb_translations .register_rb_translations
+C_I18n__Backend__Base .compiled_translations .compiled_translations=
 C_I18n__Backend__Simple available_locales default eager_load! eager_loaded? exists? init_translations initialized? interpolate load_file load_rb load_translations load_yml lookup pluralization_key pluralize reload! resolve resolve_entry store_translations subtrees? translate translations transliterate
 C_I18n__Backend__SimpleWithFallbacks .from eager_load! exists? extract_non_symbol_default! load_rb load_yml on_fallback resolve_entry translate
 C_I18n__Backend__Transliterator .get

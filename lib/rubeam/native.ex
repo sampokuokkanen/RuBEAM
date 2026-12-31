@@ -25,7 +25,7 @@ defmodule RuBEAM.Native do
               "Cell" => RuBEAM.Native.Cell, "SQLite" => RuBEAM.Native.SQLite,
               "Marshal" => RuBEAM.Native.Marshal, "Pool" => RuBEAM.Native.Pool,
               "Thread" => RuBEAM.Native.Thread, "Startup" => RuBEAM.Native.Startup, "Gemfile" => RuBEAM.Gemfile, "Vips" => RuBEAM.Native.Vips, "ThreadPool" => RuBEAM.Native.ThreadPool, "ThreadQueue" => RuBEAM.Native.ThreadQueue, "Deadline" => RuBEAM.Native.Deadline, "BCrypt" => RuBEAM.Native.BCrypt, "Files" => RuBEAM.Native.Files, "Routes" => RuBEAM.Native.Routes,
-              "Holder" => RuBEAM.Holder, "View" => RuBEAM.Native.View, "SharedMap" => RuBEAM.Native.SharedMap,
+              "Number" => RuBEAM.Native.Number, "Holder" => RuBEAM.Holder, "View" => RuBEAM.Native.View, "SharedMap" => RuBEAM.Native.SharedMap,
               "Memo" => RuBEAM.Native.Memo, "Facts" => RuBEAM.Native.Facts, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record, "Response" => RuBEAM.Native.Response, "Params" => RuBEAM.Native.Params,
               "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
                "LogFile" => RuBEAM.Native.LogFile, "Lock" => RuBEAM.Native.Lock, "SharedTable" => RuBEAM.Native.SharedTable, "Notify" => RuBEAM.Native.Notify,
@@ -76,10 +76,15 @@ defmodule RuBEAM.Native do
 
   @doc """
   Patches for a gem file at `path` (…/lib/<rel>.rb, or an engine's …/app/models/<rel>.rb) -> {replacement | nil, appended | nil}:
-  `patches/<rel>.rb` replaces the file, `patches/<rel>.after.rb` runs after it.
+  `patches/<rel>.rb` replaces the file, `patches/<rel>.after.rb` runs after it. One that starts with `# gem: <name>` is only for
+  that gem: another can have files of the same names (slim-i18n, in i18n's place).
   """
   def patch(path) do
-    lookup = fn want -> source("patches/" <> want) end
+    lookup = fn want ->
+      with "# gem: " <> rest = found <- source("patches/" <> want) do
+        if hd(String.split(rest, "\n", parts: 2)) == gem_name(path), do: found
+      end
+    end
 
     # (the app/ of an engine, Rails' own or a gem's: activestorage/app/controllers/…,
     # gems/solid_queue-1.7.2/app/models/…. An app's own files aren't a gem's; net/http is a gem's or, with no newer one installed,
@@ -87,6 +92,16 @@ defmodule RuBEAM.Native do
     case Regex.run(~r{.*/(?:lib(?:/ruby/\d+\.\d+\.\d+)?|(?:(?:activestorage|actiontext|actionmailbox)(?:-[\w.]+)?|gems/[\w.-]+-\d[\w.]*)/app/[a-z_]+(?:/concerns)?)/(.+)\.rb$}, path) do
       [_, rel] -> {lookup.(rel), lookup.(rel <> ".after")}
       nil -> {nil, nil}
+    end
+  end
+
+  # The gem a file of its lib/ is in: as its gemspec is called (a checkout), or its folder, without the version or commit
+  defp gem_name(path) do
+    root = path |> String.split("/lib/") |> Enum.drop(-1) |> Enum.join("/lib/")
+
+    case Path.wildcard(Path.join(root, "*.gemspec")) do
+      [spec] -> Path.basename(spec, ".gemspec")
+      _ -> String.replace(Path.basename(root), ~r/-(\d[\w.]*(-[\w.-]+)?|[0-9a-f]{7,40})$/, "")
     end
   end
 

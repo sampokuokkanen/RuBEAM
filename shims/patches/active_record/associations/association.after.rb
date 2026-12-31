@@ -104,10 +104,11 @@ module ActiveRecord
           end
         end
 
-        # whether set_strict_loading would change a record just loaded
-        def __marks_strict_loading?
+        # whether set_strict_loading would change a record just loaded (a subclass, by its
+        # row's type, may have settings of its own)
+        public def __marks_strict_loading?
           klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
-            owner.strict_loading_mode != klass.strict_loading_mode
+            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column)
         end
     end
   end
@@ -138,5 +139,119 @@ module ActiveRecord
         __rails_reload(force)
       end
     end
+  end
+end
+
+# RuBEAM: a record loaded through `shop.products` has `product.shop` already. Rails makes the
+# product's association for it and sets it, 16 µs a record, and most are never asked. Here
+# the record notes its owner (@__inverse), and the association is made when something looks at
+# the record's associations. That's for a plain belongs_to with one key, where the record's is
+# the owner's; the others go Rails' way.
+module ActiveRecord
+  module Associations
+    class Association
+      alias_method :__rails_set_inverse_instance, :set_inverse_instance
+      alias_method :__rails_set_inverse_instance_from_queries, :set_inverse_instance_from_queries
+
+      def set_inverse_instance(record)
+        __note_inverse(record) || __rails_set_inverse_instance(record)
+        record
+      end
+
+      def set_inverse_instance_from_queries(record)
+        __note_inverse(record) || __rails_set_inverse_instance_from_queries(record)
+        record
+      end
+
+      # What inversed_from_queries leaves, for a record that had this key when it was noted
+      def __inversed(owner, key)
+        @target = owner
+        @loaded = true
+        @stale_state = key
+      end
+
+      private
+        def __note_inverse(record)
+          to = @__inverse_to
+          to = @__inverse_to = __inverse_to(record) if to.nil? || !to[0].equal?(record.class)
+          return false unless name = to[1]
+          # (not one that was built, or loaded without the key)
+          key = owner._read_attribute(to[3])
+          return false if key.nil? || !record._has_attribute?(to[2]) || record._read_attribute(to[2]) != key
+          record.__note_inverse(name, owner, key)
+        end
+
+        # [the record's class, the belongs_to's name, its key, the owner's], or without a name
+        def __inverse_to(record)
+          other = [record.class, nil]
+          return other if reflection.through_reflection? || reflection.belongs_to? || reflection.polymorphic?
+
+          kept = klass.schema_context.find_by_statement_cache[true]
+          at = [:inverse, owner.class, reflection.name, record.class]
+          kept[at] ||= __make_inverse_to(record) || other
+        end
+
+        def __make_inverse_to(record)
+          # (whether this record was loaded with the key is asked of each: __note_inverse)
+          return unless inverse = inverse_reflection_for(record)
+          return unless inverse.association_class.equal?(BelongsToAssociation)
+          return unless record.class._reflect_on_association(inverse.name).equal?(inverse)
+
+          route = inverse.association_route(origin_class: record.class, destination_class: owner.class)
+          column, origin = route._origin_key.name, route._destination_key.name
+          return unless String === column && String === origin
+          return unless route._reference_origin_key.name == column
+          return if route.match_normalizers(origin_class: record.class, destination_class: owner.class).any?
+
+          [record.class, inverse.name, column, origin]
+        end
+    end
+  end
+
+  module Associations
+    def __note_inverse(name, owner, key) # :nodoc:
+      # (one note a record: its other owners' associations are made as Rails does)
+      return false if @__inverse || association_cached?(name)
+      @__inverse = [name, owner, key]
+      true
+    end
+
+    def association_cached?(name) # :nodoc:
+      @association_cache&.key?(name) || (!@__inverse.nil? && @__inverse[0] == name)
+    end
+
+    def initialize_dup(*) # :nodoc:
+      @association_cache = @__inverse = nil
+      super
+    end
+
+    protected
+      def association_cache # :nodoc:
+        __own_inverse if @__inverse
+        @association_cache ||= {}
+      end
+
+    private
+      def association_instance_get(name)
+        __own_inverse if @__inverse && @__inverse[0] == name
+        @association_cache && @association_cache[name]
+      end
+
+      def association_instance_set(name, association)
+        (@association_cache ||= {})[name] = association
+      end
+
+      def __own_inverse
+        name, owner, key = @__inverse
+        # (the association has the owner from here on, or another one once it's assigned. A record that a
+        # class keeps is read by threads that each make their own association, and may again.)
+        @__inverse = nil unless __native__(:Kept, :shared?, self)
+        return if @association_cache&.key?(name)
+
+        reflection = self.class.__filled_reflection(name)
+        association = reflection.association_class.new(self, reflection)
+        association.__inversed(owner, key)
+        association_instance_set(name, association)
+      end
   end
 end

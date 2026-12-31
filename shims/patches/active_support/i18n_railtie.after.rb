@@ -12,9 +12,10 @@ module I18n
 
       def self.from(backend)
         copy = new
-        %i[@translations @initialized].each do |name|
-          copy.instance_variable_set(name, backend.instance_variable_get(name)) if backend.instance_variable_defined?(name)
-        end
+        # (those of a copy: what a backend has worked out without fallbacks isn't this one's)
+        given = backend.dup
+        given.instance_variables.each { |name| copy.instance_variable_set(name, given.instance_variable_get(name)) }
+        copy.__new_version if copy.respond_to?(:__new_version)
         copy
       end
     end

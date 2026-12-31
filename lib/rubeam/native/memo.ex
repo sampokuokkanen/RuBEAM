@@ -39,6 +39,29 @@ defmodule RuBEAM.Native.Memo do
     value
   end
 
+  # Answers that hold until something changes (`version` is another value then), about `max` of a version (a few more
+  # when two versions are put at once): a program can make up keys. The first answer of a new version drops the older ones' (a scan of the table).
+
+  @doc "the value put_few/5 stored, or :__missing__"
+  def get_few(name, version, key), do: get({name, version}, key)
+
+  def put_few(name, version, key, value, max) do
+    t = table()
+
+    if plain?(version) and plain?(key) and plain?(value) do
+      n = :ets.update_counter(t, {:few, name, version}, 1, {{:few, name, version}, 0})
+
+      if n == 1 do
+        :ets.select_delete(t, [{{{{name, :"$1"}, :_}, :_}, [{:"=/=", :"$1", {:const, version}}], [true]}])
+        :ets.select_delete(t, [{{{:few, name, :"$1"}, :_}, [{:"=/=", :"$1", {:const, version}}], [true]}])
+      end
+
+      if n <= max and :ets.info(t, :size) < @max, do: :ets.insert(t, {{{name, version}, key}, value})
+    end
+
+    value
+  end
+
   # Answers read without copying them, for the few that are big and asked for by
   # every request (a lookup context's details, with 35 formats: 1.4 us -> 0.3).
   # Persistent terms: each new one copies the index of them all, so past the
