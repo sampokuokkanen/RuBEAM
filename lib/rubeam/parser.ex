@@ -164,6 +164,9 @@ defmodule RuBEAM.Parser do
   defp args_node([h | _] = list), do: node("arguments_node", h["line"], %{"arguments" => list})
 
   defp call(recv, name, args, block, line, safe \\ false) do
+    # (`Kernel.require "set"` is `require "set"`, which the loader looks for)
+    recv = if name in ["require", "require_relative"] and match?(%{"type" => "constant_read_node", "name" => "Kernel"}, recv), do: nil, else: recv
+
     node("call_node", line, %{
       "receiver" => recv,
       "name" => name,
