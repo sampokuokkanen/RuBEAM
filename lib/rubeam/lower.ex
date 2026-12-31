@@ -696,6 +696,21 @@ defmodule RuBEAM.Lower do
     {put_in(n, ["arguments", "arguments", Access.at(3), "body", "body"], stmts), found}
   end
 
+  # `if defined?(ActiveSupport.on_load)` around it (chartkick): a program with the class has it
+  defp take_hooks(%{"type" => "if_node", "predicate" => %{"type" => "defined_node", "value" => v}, "statements" => %{"body" => stmts} = b} = n, path, sites) do
+    active_support = case v do
+      %{"name" => "on_load", "receiver" => r} -> r
+      v -> v
+    end
+
+    if match?(%{"type" => "constant_read_node", "name" => "ActiveSupport"}, active_support) do
+      {stmts, found} = Enum.map_reduce(stmts, [], fn st, acc -> {st, f} = take_hooks(st, path, sites); {st, acc ++ f} end)
+      {%{n | "statements" => %{b | "body" => stmts}}, found}
+    else
+      {n, []}
+    end
+  end
+
   defp take_hooks(n, _, _), do: {n, []}
 
   # `%i[action_controller_base action_mailer].each { |base| ActiveSupport.on_load(base) { … } }`:
