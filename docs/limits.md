@@ -196,8 +196,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   save writes it all.
 - `record.becomes(OtherClass)` gives a record with its own attributes: a change to one isn't seen in the other.
   (`becomes!` gives the new one its type, as in Rails.)
-- `Post.extending(M)` (and `extending { … }`) leaves the relation without `M`'s methods, and says nothing: calling one
-  is a `NoMethodError`. Write a scope or a class method on the model.
+- `Post.extending(M)` works for a module that a call of `extending` names (`extending(M)`, not `extending(mod)`): the
+  relation gets a class compiled for it. Another module, two in an order the program doesn't write, or a block
+  (`extending { … }`) raises NotImplementedError.
 - An association's own methods (`has_many :posts do … end`, or `extend: Totals`) work when the modules are named in the
   `has_many`, and are the proxy's (`room.posts.total`), not those of a relation made from it
   (`room.posts.where(…).total`). A block with parameters isn't supported.

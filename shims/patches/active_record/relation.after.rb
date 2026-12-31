@@ -328,3 +328,31 @@ module ActiveRecord
     end
   end
 end
+
+# RuBEAM: `Post.extending(M)`. An object gets methods by being of another class, compiled with
+# the program: a relation's class with M, for each M that a call of extending names
+# (Compiler.Extends). In Rails' order: of `extending(A, B)`, A's methods come before B's.
+module ActiveRecord
+  class Relation
+    def _extending!(modules, &block)
+      if block
+        raise NotImplementedError, "extending { … }: a relation can't be given methods by a block here. Put them in a module and write extending(TheModule)"
+      end
+
+      modules = modules.flatten
+      added = modules - extending_values
+      self.extending_values |= modules
+      added.reverse_each { |mod| self.__extend(mod) }
+      self
+    end
+
+    # (what Rails calls itself, with an association's own modules: those are the proxy's methods here)
+    def extending!(*modules, &block)
+      _extending!(modules, &block)
+    rescue NotImplementedError
+      raise if block
+      self.extending_values |= modules.flatten
+      self
+    end
+  end
+end

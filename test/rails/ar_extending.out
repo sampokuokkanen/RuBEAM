@@ -1,0 +1,24 @@
+1910
+"Ulysses"
+"Ulysses"
+"Dune"
+410
+"Emma"
+400
+1900
+"Ulysses"
+["Dune", "Emma", "Ulysses"]
+"1900 pages"
+1910
+"1910 pages"
+["Totals", "Titles"]
+true
+false
+false
+true
+1910
+600
+true
+"SELECT \"books\".* FROM \"books\""
+:total
+"Couldn't find Book with 'id'=99"
