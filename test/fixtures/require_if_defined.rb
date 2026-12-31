@@ -15,3 +15,9 @@ elsif defined?(Absent) || defined?(Also)
 end
 puts "both" if defined?(Here) && Here.name == "Here"
 puts "none" unless defined?(Here) && Here.name == "There"
+if Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("4.0")
+  require_relative "require_paths/five"
+else
+  require_relative "require_paths/guarded_no"
+end
+p Found::FIVE

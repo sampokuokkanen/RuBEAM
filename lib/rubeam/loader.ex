@@ -2273,7 +2273,33 @@ defmodule RuBEAM.Loader do
        when op in ["==", "!="] and c in ["RUBY_PLATFORM", "RUBY_ENGINE"],
        do: (RuBEAM.Values.globals()[c] == v) == (op == "==")
 
+  # `if Gem::Version.new(Faraday::VERSION) >= Gem::Version.new("2.0")`: the gem is the lock's
+  defp static_version_test(%{"type" => "call_node", "name" => op, "receiver" => %{} = a, "arguments" => %{"arguments" => [b]}}) when op in ~w(< <= > >= ==) do
+    with a when a != nil <- known_version(a), b when b != nil <- known_version(b) do
+      case {RuBEAM.Gemfile.compare(a, b), op} do
+        {c, "<"} -> c == :lt
+        {c, "<="} -> c != :gt
+        {c, ">"} -> c == :gt
+        {c, ">="} -> c != :lt
+        {c, "=="} -> c == :eq
+      end
+    end
+  end
+
   defp static_version_test(_), do: nil
+
+  defp known_version(%{"type" => "call_node", "name" => n, "receiver" => %{} = r, "arguments" => %{"arguments" => [v]}}) when n in ["new", "create"] do
+    if RuBEAM.Compiler.Namespaces.path_name(r) in ["Gem::Version", "::Gem::Version"] do
+      case v do
+        %{"type" => "string_node", "unescaped" => s} -> s
+        %{"type" => "constant_read_node", "name" => "RUBY_VERSION"} -> RuBEAM.Values.globals()["RUBY_VERSION"]
+        %{"type" => "constant_path_node", "name" => c, "parent" => %{"type" => "constant_read_node", "name" => g}} when c in ["VERSION", "RELEASE"] -> RuBEAM.Gemfile.version(g)
+        _ -> nil
+      end
+    end
+  end
+
+  defp known_version(_), do: nil
 
   # `defined?(ERB::Escape) && …`: constants are known once their files load
   # (everything loaded so far, plus builtins); nil when it depends on more
