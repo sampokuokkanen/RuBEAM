@@ -37,6 +37,13 @@ defmodule RuBEAM.Builtins do
   defp merged_pairs(other, env), do: elem(as_hash(other, env), 1)
 
   defp err(c, m), do: RubyError.raise!(c, m)
+
+  # (RUBEAM_DEBUG_GO_ON: said, and passed over, to see every one of a large program's in one run)
+  defp late_mixin(c, message) do
+    if System.get_env("RUBEAM_DEBUG_GO_ON"),
+      do: (IO.puts(:stderr, "[went on] #{message}"); {:class, c}),
+      else: err("NotImplementedError", message)
+  end
   defp t?(v), do: Values.truthy(v)
   # (:binary.copy goes one copy at a time: a short string many times is made of
   # copies of a longer one)
@@ -1863,7 +1870,7 @@ defmodule RuBEAM.Builtins do
 
     if Enum.all?(mods, &(match?({:class, "#<" <> _}, &1) or (match?({:class, m} when is_binary(m), &1) and has?.(elem(&1, 1))))),
       do: {:class, c},
-      else: err("NotImplementedError", "include of a named module at run time (#{c}: #{inspect(mods)}): include it in the class's body (a patch, for a library)")
+      else: late_mixin(c, "include of a named module at run time (#{c}: #{inspect(mods)}): include it in the class's body (a patch, for a library)")
   end
 
   # `attr_accessor :x` at run time (`app.reloader.singleton_class.attr_accessor
@@ -1900,7 +1907,7 @@ defmodule RuBEAM.Builtins do
 
     if Enum.all?(mods, empty?),
       do: {:class, c},
-      else: err("NotImplementedError", "prepend at run time (#{c}: #{inspect(mods)}): prepend it in the class's body (a patch, for a library)")
+      else: late_mixin(c, "prepend at run time (#{c}: #{inspect(mods)}): prepend it in the class's body (a patch, for a library)")
   end
 
   # `extend M` at run time: done already if the class has M's methods as its
@@ -1920,7 +1927,7 @@ defmodule RuBEAM.Builtins do
 
     if Enum.all?(mods, done?),
       do: {:class, c},
-      else: err("NotImplementedError", "extend at run time (#{c}: #{inspect(mods)}): extend it in the class's body (a patch, for a library)")
+      else: late_mixin(c, "extend at run time (#{c}: #{inspect(mods)}): extend it in the class's body (a patch, for a library)")
   end
 
   # `define_method(name) { … }` with a computed name, at load time (boot): the

@@ -1116,6 +1116,15 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  # `ActionDispatch::Request.__send__(:include, M) if defined?(ActionDispatch::Request)` (geocoder's),
+  # of a class or module the program has
+  defp reopen_loop(%{"type" => "if_node", "subsequent" => nil, "statements" => %{"body" => [_ | _] = body},
+                     "predicate" => %{"type" => "defined_node", "value" => %{"type" => t} = v}} = st, path) when t in ["constant_read_node", "constant_path_node"] do
+    name = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(v) || "", "::")
+    reopened = if is_map_key(Process.get({__MODULE__, :spots}, %{}), name), do: Enum.flat_map(body, &reopen_loop(&1, path)), else: []
+    if reopened != [] and Enum.all?(reopened, &(&1["type"] in ["class_node", "module_node"])), do: reopened, else: [st]
+  end
+
   defp reopen_loop(%{"type" => "constant_write_node"} = w, _path), do: [class_new(w, nil) || w]
   defp reopen_loop(st, _path), do: [st]
 
