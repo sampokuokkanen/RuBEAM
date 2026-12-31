@@ -539,8 +539,12 @@ defmodule RuBEAM.Compiler do
   # subclasses have their own. (Through `mod` it costs an export-table lookup and a
   # list of the arguments: 22 ns, and 5 directly.)
   defp self_static(%{own: own} = ctx, name, aq, kw, bq) when own != nil do
-    owners = method_owners(ctx, name)
-    whose = for c <- subclasses(ctx, ctx.class), o = owners[c], uniq: true, do: o
+    # (two are enough to know that it isn't one)
+    whose =
+      once_a_program({:whose, name, ctx.class}, fn ->
+        owners = method_owners(ctx, name)
+        Enum.take(for(c <- subclasses(ctx, ctx.class), o = owners[c], uniq: true, do: o), 2)
+      end)
 
     cond do
       Values.builtin?(ctx.class) ->
@@ -556,12 +560,12 @@ defmodule RuBEAM.Compiler do
         {pre, aq, kw, bq} = once(aq, kw, bq)
         args = [self_var(), aq, kw, bq]
         rest = quote(do: (_ -> unquote(self_dispatch(ctx, name, args))))
-        block(pre ++ [{:case, [], [self_var(), [do: (static_clauses(ctx, name, subclasses(ctx, ctx.class), args) || []) ++ rest]]}])
+        block(pre ++ [{:case, [], [self_var(), [do: (static_clauses(ctx, name, {:below, ctx.class}, args) || []) ++ rest]]}])
     end
   end
 
   defp self_static(ctx, name, aq, kw, bq) do
-    among = subclasses(ctx, ctx.class)
+    among = {:below, ctx.class}
 
     # (in a reopened core class self may be a bare value, `{}`, which no class's clause matches)
     case if(not Values.builtin?(ctx.class), do: static_clauses(ctx, name, among, [self_var(), aq, kw, bq])) do
@@ -1482,13 +1486,11 @@ defmodule RuBEAM.Compiler do
   # (a dynamic `mod.fun()` costs an export-table lookup per call).
   @max_static 12
   defp static_clauses(ctx, name, among, call_args, apart \\ []) do
-    owners = method_owners(ctx, name)
+    targets = static_targets(ctx, name, among, apart)
 
-    targets =
-      for c <- listed(ctx, among -- apart), o = owners[c], do: {c, {elem(o, 0), ctx.classes[elem(o, 1)]}}
-
-    if length(targets) <= @max_static do
+    if targets != nil and length(targets) <= @max_static do
       targets
+      |> Enum.map(fn {c, {kind, owner}} -> {c, {kind, ctx.classes[owner]}} end)
       |> Enum.group_by(fn {_, r} -> r end, fn {c, _} -> c end)
       |> Enum.flat_map(fn {{kind, owner}, cs} ->
         call =
@@ -1500,6 +1502,32 @@ defmodule RuBEAM.Compiler do
         quote(do: (unquote(pat) when unquote(guard) -> unquote(call)))
       end)
     end
+  end
+
+  # [{class, {:method or :attr, whose it is}}] of the program's classes (:all), or of a
+  # class and those under it ({:below, class}), or nil: too many to list.
+  # (Every call site asks this: it's worked out once a name, and only as many are kept as
+  # can be few enough without the `apart`. Going over the classes at each site was 70% of
+  # the time to generate the code of a program of 9,800.)
+  @max_kept 64
+  defp static_targets(ctx, name, among, apart) do
+    kept =
+      once_a_program({:targets, name, among, ctx.own == nil}, fn ->
+        few = targets_of(ctx, name, among)
+        if length(few) <= @max_kept, do: few, else: :many
+      end)
+
+    cond do
+      kept == :many and apart == [] -> nil
+      apart == [] -> kept
+      true -> Enum.reject(if(kept == :many, do: targets_of(ctx, name, among), else: kept), fn {c, _} -> c in apart end)
+    end
+  end
+
+  defp targets_of(ctx, name, among) do
+    owners = method_owners(ctx, name)
+    cs = case among do :all -> Map.keys(owners); {:below, c} -> subclasses(ctx, c) end
+    for c <- listed(ctx, cs), o = owners[c], do: {c, o}
   end
 
   # each class with a method of that name: class => {:method or :attr, whose it is}
@@ -6488,7 +6516,7 @@ defmodule RuBEAM.Compiler do
 
       clauses =
         hidden_clauses(ctx, op, [b], nil, nil) ++
-        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil], apart) || any) ++
+        (static_clauses(ctx, op, :all, [a, [b], nil, nil], apart) || any) ++
         if(ctx.own, do: any, else: []) ++ quote(do: (_ -> unquote(generic)))
 
       {:case, [], [a, [do: clauses]]}
@@ -8117,7 +8145,7 @@ defmodule RuBEAM.Compiler do
           end
 
           # (a method few classes have: called directly, 21 -> 12 ns)
-          known = if is_list(aq), do: static_clauses(ctx, nm, Map.keys(ctx.classes), [r, aq, kw, bq], hidden(ctx, nm)), else: nil
+          known = if is_list(aq), do: static_clauses(ctx, nm, :all, [r, aq, kw, bq], hidden(ctx, nm)), else: nil
           block(binds ++ [{:case, [], [r, [do: (known || []) ++ clauses]]}])
         end
 
@@ -8914,12 +8942,12 @@ defmodule RuBEAM.Compiler do
           end
 
         generic = fn aq, kw, bq -> quote(do: RT.unquote(via)(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
-        static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq], apart)
+        static = static_clauses(ctx, name, :all, [r, aq, kw, bq], apart)
 
         cond do
           static != nil ->
             {pre, aq, kw, bq} = once(aq, kw, bq)
-            static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq], apart)
+            static = static_clauses(ctx, name, :all, [r, aq, kw, bq], apart)
             # (the clauses are every compiled class with a method of this name,
             # attr_readers included, but not attr_writers)
             # (the name's atom and whether a core class has an extension of it are
