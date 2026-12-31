@@ -5611,7 +5611,7 @@ defmodule RuBEAM.Compiler do
 
   # `Numeric` is is_number/1 unless a user class (BigDecimal, Duration) extends it
   defp fast_type(k, ctx) do
-    if k == "Numeric" and Enum.any?(ctx.classes, fn {_, c} -> c.sup == "Numeric" end), do: nil, else: @type_tests[k]
+    if k == "Numeric" and once_a_program(:numeric_subclass, fn -> Enum.any?(ctx.classes, fn {_, c} -> c.sup == "Numeric" end) end), do: nil, else: @type_tests[k]
   end
 
   defp c_test(pat, _s, false, ctx) do
@@ -5682,7 +5682,7 @@ defmodule RuBEAM.Compiler do
   defp static_is_a(name, pat, s, ctx) do
     test = class_test(pat, s, ctx)
 
-    own = for {k, _} <- ctx.classes, find_method(ctx, k, name) != nil, do: k
+    own = if test, do: ctx |> method_owners(name) |> Map.keys()
 
     cond do
       test == nil or Map.has_key?(ctx.mut, name) or length(own) > 20 -> nil
@@ -5714,7 +5714,7 @@ defmodule RuBEAM.Compiler do
          false <- Values.builtin?(c),
          false <- ctx.classes[c][:module?] == true,
          nil <- find_method(ctx, c, "===", :smethods) do
-      subs = for {k, _} <- ctx.classes, Enum.any?(chain(ctx, k), &(&1.name == c)), do: k
+      subs = subclasses(ctx, c)
       # (other_is_a? knows any class)
       {opat, guard} = class_in(ctx, listed(ctx, subs))
       quote(do: match?(unquote(opat) when unquote(guard), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
@@ -6205,8 +6205,7 @@ defmodule RuBEAM.Compiler do
   end
 
   defp attr_setter?(ctx, attr) do
-    not MapSet.member?(ctx.user_names, attr <> "=") and
-      Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &match?({^attr, kind} when kind in [:accessor, :writer], &1)) end)
+    not MapSet.member?(ctx.user_names, attr <> "=") and attr_kind(ctx, attr) == :set
   end
 
   # Is what r (`cfg.items`) returns put back through its setter?
@@ -6244,7 +6243,7 @@ defmodule RuBEAM.Compiler do
   defp read_again?(%{"name" => attr, "receiver" => rr} = r, ctx) do
     reads?(r) and
       (rr == nil or rr["type"] in ~w(self_node constant_read_node constant_path_node) or RuBEAM.Mutation.place?(rr, &read_again?(&1, ctx))) and
-      (setter_known?(ctx, attr) or Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &(elem(&1, 0) == attr)) end) or
+      (setter_known?(ctx, attr) or attr_kind(ctx, attr) != nil or
          memo_classes(ctx, attr) != [])
   end
 
@@ -6255,8 +6254,10 @@ defmodule RuBEAM.Compiler do
       _ -> false
     end
 
-    Enum.flat_map(ctx.classes, fn {c, k} ->
-      if(keeps?.(k.smethods[name]), do: [{:class, c}], else: []) ++ if(keeps?.(k.methods[name]), do: [c], else: [])
+    once_a_program({:memos, name}, fn ->
+      Enum.flat_map(ctx.classes, fn {c, k} ->
+        if(keeps?.(k.smethods[name]), do: [{:class, c}], else: []) ++ if(keeps?.(k.methods[name]), do: [c], else: [])
+      end)
     end)
   end
 
@@ -6280,11 +6281,22 @@ defmodule RuBEAM.Compiler do
 
   # a setter some class defines (def x= / def self.x= / attr_accessor/attr_writer)
   defp setter_known?(ctx, attr) do
-    MapSet.member?(ctx.user_names, attr <> "=") or
-      Enum.any?(ctx.classes, fn {_, k} ->
-        Map.has_key?(k[:smethods] || %{}, attr <> "=") or Map.has_key?(k[:methods] || %{}, attr <> "=") or
-          Enum.any?(k[:attrs] || [], &match?({^attr, kind} when kind in [:accessor, :writer], &1))
+    MapSet.member?(ctx.user_names, attr <> "=") or attr_kind(ctx, attr) == :set or
+      once_a_program({:setter, attr}, fn ->
+        Enum.any?(ctx.classes, fn {_, k} -> is_map_key(k[:smethods] || %{}, attr <> "=") or is_map_key(k[:methods] || %{}, attr <> "=") end)
       end)
+  end
+
+  # what the program's classes have of that name: an attribute with a writer (:set), without one (:read) or none (nil)
+  defp attr_kind(ctx, attr) do
+    once_a_program({:attr_kind, attr}, fn ->
+      Enum.reduce_while(ctx.classes, nil, fn {_, k}, acc ->
+        case Enum.filter(k[:attrs] || [], &(elem(&1, 0) == attr)) do
+          [] -> {:cont, acc}
+          own -> if Enum.any?(own, &(elem(&1, 1) in [:accessor, :writer])), do: {:halt, :set}, else: {:cont, :read}
+        end
+      end)
+    end)
   end
 
   # saves of the enclosing rescue boxes that hold `name` ("__self__": rb_self)
@@ -8270,7 +8282,7 @@ defmodule RuBEAM.Compiler do
   end
 
   # on while generating code for a program that has holder classes
-  defp holder_mode(ctx), do: RuBEAM.Holder.mode(Enum.any?(ctx.classes, fn {_, i} -> "RuBEAM::Holder" in i.includes end))
+  defp holder_mode(ctx), do: RuBEAM.Holder.mode(once_a_program(:holders, fn -> Enum.any?(ctx.classes, fn {_, i} -> "RuBEAM::Holder" in i.includes end) end))
 
   # (a module's methods may run on either kind of object)
   defp holder_class?(ctx, name) do
@@ -8684,8 +8696,9 @@ defmodule RuBEAM.Compiler do
   defp basic_only(ctx) do
     key = {:rubeam_basic_only, ctx.main, map_size(ctx.classes)}
 
+    # (kept by the process too, for code compiled while the program runs)
     with nil <- Process.get(key) do
-      l = for {c, _} <- ctx.classes, below_basic_object?(ctx, c, 0), do: c
+      l = once_a_program(:basic_only, fn -> for {c, _} <- ctx.classes, below_basic_object?(ctx, c, 0), do: c end)
       Process.put(key, l)
       l
     end
