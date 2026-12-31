@@ -683,7 +683,8 @@ defmodule RuBEAM.Loader do
   # after `require "i18n"` (Bundler.require does that). At the top level, of one that a class, a module
   # or an assignment there made, not one made in a condition
   defp defined_before?(stmts, {idx, const, name}) do
-    MapSet.member?(Process.get(:rubeam_top_autoloads, MapSet.new()), {const, name}) and
+    # (`Bank::Auth` isn't there for a class Auth at the top)
+    MapSet.member?(Process.get(:rubeam_top_autoloads, MapSet.new()), {const, name}) and "" in Process.get({:rubeam_autoload_in, const, name}, [""]) and
       stmts |> Enum.take(idx) |> Enum.any?(&defines?(&1, const))
   end
 
