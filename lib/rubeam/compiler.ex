@@ -42,6 +42,8 @@ defmodule RuBEAM.Compiler do
               # in a library's class, of a quick compile: the program's own classes, which
               # its code doesn't list (listed/2). nil: code lists every class
               own: nil,
+              # {class, "@@x"} => :body or :method, where the class sets it (cvar_owner/3)
+              cvars: %{},
               module: nil,
               class: nil,
               kind: :main,
@@ -159,7 +161,8 @@ defmodule RuBEAM.Compiler do
       ityping: %{ivars: ivars, effects: effects},
       consts: MapSet.new(written_consts(stmts)),
       const_lits: const_lits(stmts),
-      const_classes: const_classes(stmts)
+      const_classes: const_classes(stmts),
+      cvars: cvar_sets(stmts, :body, %{})
     }
 
     main_stmts = Enum.reject(stmts, &(&1["type"] in ["def_node", "class_node"]))
@@ -4151,11 +4154,11 @@ defmodule RuBEAM.Compiler do
 
   # class-level state (`@@x`, mattr_accessor: see RuBEAM.Lower)
   defp node("__cvar_get", %{"owner" => o, "name" => v}, ctx),
-    do: {quote(do: RT.civar(unquote(ctx.main), {:class, unquote(o)}, unquote(String.to_atom(v)))), ctx}
+    do: {quote(do: RT.civar(unquote(ctx.main), {:class, unquote(cvar_owner(o, v, ctx))}, unquote(String.to_atom(v)))), ctx}
 
   defp node("__cvar_set", %{"owner" => o, "name" => v, "value" => val}, ctx) do
     {q, ctx} = c(val, ctx)
-    {quote(do: RT.set_civar(unquote(ctx.main), {:class, unquote(o)}, unquote(String.to_atom(v)), unquote(q))), ctx}
+    {quote(do: RT.set_civar(unquote(ctx.main), {:class, unquote(cvar_owner(o, v, ctx))}, unquote(String.to_atom(v)), unquote(q))), ctx}
   end
 
   defp node("__tvar_get", %{"owner" => o, "name" => v}, ctx),
@@ -5192,6 +5195,39 @@ defmodule RuBEAM.Compiler do
   end
 
   defp outer_const(_, _, _, _, _), do: nil
+
+  # A class shares the @@x of the superclass or the module that sets one: the furthest one's, as in
+  # Ruby, where a class can't have another by then. (Lower knows only the class it's written in.)
+  # What a class's body sets is there when the program has started. What only a method of the
+  # superclass sets may never be, so a class whose own body sets one keeps that.
+  defp cvar_owner(o, "@@__thread_default_" <> _, _), do: o
+
+  defp cvar_owner(o, v, ctx) do
+    line = cvar_line(o, ctx.classes, [])
+    furthest = fn how -> line |> Enum.filter(&(ctx.cvars[{&1, v}] == how)) |> List.last() end
+    furthest.(:body) || furthest.(:method) || o
+  end
+
+  defp cvar_line(nil, _, seen), do: Enum.reverse(seen)
+
+  defp cvar_line(c, classes, seen) do
+    case classes[c] do
+      nil -> Enum.reverse([c | seen])
+      _ when length(seen) > 200 -> Enum.reverse(seen)
+      k -> cvar_line(k.sup, classes, Enum.reverse(k.includes) ++ [c | seen])
+    end
+  end
+
+  defp cvar_sets(%{"type" => "def_node"} = n, _, acc), do: cvar_sets(Map.delete(n, "type"), :method, acc)
+
+  defp cvar_sets(%{"type" => "__cvar_set", "__declared" => true} = n, _, acc), do: cvar_sets(Map.delete(n, "__declared"), :body, acc)
+
+  defp cvar_sets(%{"type" => "__cvar_set", "owner" => o, "name" => v, "value" => x}, where, acc),
+    do: cvar_sets(x, where, Map.update(acc, {o, v}, where, &if(&1 == :body, do: :body, else: where)))
+
+  defp cvar_sets(%{} = n, where, acc), do: :maps.fold(fn _, v, acc -> if(is_map(v) or is_list(v), do: cvar_sets(v, where, acc), else: acc) end, acc, n)
+  defp cvar_sets(l, where, acc) when is_list(l), do: Enum.reduce(l, acc, &cvar_sets(&1, where, &2))
+  defp cvar_sets(_, _, acc), do: acc
 
   # Constants assigned once to a literal (`VALID = %w(+ - =).freeze`) and never
   # mutated are compiled as that literal: no runtime lookup.

@@ -81,6 +81,7 @@ defmodule RuBEAM.Eval do
       |> relined(line)
       |> RuBEAM.Desugar.run()
       |> RuBEAM.Lower.run()
+      |> own_cvars(if Map.has_key?(ctx.classes, owner), do: owner, else: "Object")
 
     {defs, vis, other} = ast["statements"] |> body_list() |> declarations()
     # (the last of two of a name)
@@ -173,6 +174,13 @@ defmodule RuBEAM.Eval do
       finish(main, owner, ekey, [], vis)
     end
   end
+
+  # (Lower took the source for a program's, whose @@x are Object's)
+  defp own_cvars(ast, "Object"), do: ast
+  defp own_cvars(%{"type" => t, "owner" => "Object"} = n, owner) when t in ["__cvar_get", "__cvar_set"], do: own_cvars(%{n | "owner" => owner}, owner)
+  defp own_cvars(%{} = n, owner), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: own_cvars(v, owner), else: v)} end)
+  defp own_cvars(l, owner) when is_list(l), do: Enum.map(l, &own_cvars(&1, owner))
+  defp own_cvars(x, _), do: x
 
   defp finish(main, owner, ekey, beams, entries, unit \\ nil) do
     install(main, owner, entries)
