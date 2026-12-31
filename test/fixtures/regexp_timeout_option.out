@@ -1,0 +1,12 @@
+nil
+1.0
+/a+b/
+true
+true
+true
+false
+true
+matched in time
+ArgumentError: invalid timeout: 0
+ArgumentError: invalid timeout: -1.0
+TypeError

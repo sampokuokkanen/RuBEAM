@@ -2070,7 +2070,7 @@ defmodule RuBEAM.Builtins do
   end
 
   defp klass("Future", :all, _, [fs], _, _), do: Enum.map(fs, &await/1)
-  defp klass("Regexp", n__m, n, args, _, _) when n__m in ~w(new compile escape quote union)a, do: RuBEAM.Regexp.klass(n, args)
+  defp klass("Regexp", n__m, n, args, _, _) when n__m in ~w(new compile escape quote union timeout)a, do: RuBEAM.Regexp.klass(n, args)
   defp klass("Process", :clock_gettime, _, [clock], _, _), do: klass("Process", :clock_gettime, "clock_gettime", [clock, {:sym, "float_second"}], nil, nil)
 
   defp klass("Process", :clock_gettime, _, [clock, {:sym, unit}], _, _) do

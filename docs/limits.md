@@ -136,7 +136,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't reported. The categories are
   the process's: set them while the program starts, not in a request.
 - A regexp with very many ways to match a string (`/^(a|aa)+b/` on a long row of a's) is given up after so many tries,
-  under a second, and raises `Regexp::TimeoutError`. There's no `Regexp.timeout=` to set another limit.
+  under a second, and raises `Regexp::TimeoutError`. There's no `Regexp.timeout=` to set another limit
+  (`Regexp.timeout` is nil), and `Regexp.new(source, timeout:)` takes one of a second or more, which this keeps; a shorter one raises.
 - `JSON.parse` raises for `object_class:`, `array_class:`, `decimal_class:` and `create_additions:`, and reads no `NaN`
   or trailing comma, whatever it's told to allow.
 - `YAML.load`, `safe_load` and `load_stream` read a YAML 1.1 subset in Ruby

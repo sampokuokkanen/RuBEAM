@@ -553,6 +553,11 @@ defmodule RuBEAMTest do
     assert e =~ "calls User's name" and e =~ "as a parameter"
   end
 
+  test "a regexp's limit that's shorter than RuBEAM's own raises" do
+    code = ~S|begin; Regexp.new("a", timeout: 0.1); rescue ArgumentError => e; puts e.message; end|
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "give 1 or more"
+  end
+
   test "a patch for one gem isn't another's that has the same files" do
     for {root, patched} <- [{"i18n-1.15.2", true}, {"i18n-1.15.2-java", true}, {"i18n-0a1b2c3d4e5f", true}, {"i18n", true}, {"slim-i18n-0.1.0", false}, {"slim-i18n", false}] do
       {replacement, nil} = RuBEAM.Native.patch("/ruby/lib/gems/#{root}/lib/i18n/locale/fallbacks.rb")
