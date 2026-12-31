@@ -47,8 +47,10 @@ I18n.available_locales = %i[en fi sv nn]
 # config.i18n.fallbacks = true
 I18n.fallbacks = I18n::Locale::Fallbacks.new([:en])
 puts number_to_currency(5, locale: :nn)
+I18n.backend.store_translations(:en, hello: "hello")
 I18n::Railtie.include_fallbacks_module
-puts number_to_currency(5, locale: :nn)
+Thread.new { puts number_to_currency(5, locale: :nn), I18n.t("hello", locale: :nn) }.join
+puts number_to_currency(5, locale: :nn), I18n.t("hello", locale: :nn)
 puts I18n.t("number.currency.format.unit", locale: :sv)
 2.times { puts number_to_currency(1234.5, locale: :sv), number_to_currency(1234.5, locale: :fi), number_to_currency(-1234.5) }
 I18n.backend.store_translations(:en, number: { currency: { format: { unit: "$" } } })

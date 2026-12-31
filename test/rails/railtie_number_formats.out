@@ -23,6 +23,9 @@ I18n::InvalidLocale
 :fi is not a valid locale
 $5.00
 £5.00
+hello
+£5.00
+hello
 £
 £1,234.50
 1,234.500 e

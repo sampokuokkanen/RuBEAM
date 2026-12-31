@@ -64,9 +64,10 @@ module I18n
         # out from them (ActiveSupport::NumberHelper). nil: not all are there.
         def translations_version = initialized? ? @__version : nil
 
-        # (a copy that finds its texts in another way)
+        # For a copy that finds its texts in another way: every process sees it from here on
         def __new_version
           @__version = Object.new.object_id
+          __native__(:Holder, :publish, self)
         end
 
         def translations(do_init: false)
