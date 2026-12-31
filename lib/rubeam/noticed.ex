@@ -70,10 +70,16 @@ defmodule RuBEAM.Noticed do
         _ -> stmts
       end
 
-    if stmts == [], do: n, else: %{n | "body" => %{"type" => "statements_node", "line" => (b && b["line"]) || n["line"], "body" => stmts}}
+    if stmts == [] and b == nil, do: n, else: %{n | "body" => %{"type" => "statements_node", "line" => (b && b["line"]) || n["line"], "body" => stmts}}
   end
 
   defp within(n, _, _), do: n
+
+  # (a file for the class, comment_notifier/notification.rb, is one that Ruby never loads: the gem has
+  # set the constant by then. Loaded, it would be a mismatch of superclasses)
+  defp notifier([%{"type" => "class_node", "name" => "Notification", "superclass" => %{} = s}], %{"superclass" => nil}, sup) when sup != nil do
+    if String.trim_leading(Namespaces.path_name(s) || "", "::") == sup, do: [notification(s["line"], sup, [])], else: []
+  end
 
   defp notifier(stmts, n, sup) do
     own = if n["superclass"], do: [notification(n["line"], sup, [])], else: []
