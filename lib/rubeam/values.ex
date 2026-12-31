@@ -129,6 +129,8 @@ defmodule RuBEAM.Values do
     {"File", "IO"},
     {"Dir", "Object"},
     {"StandardError", "Exception"},
+    {"SystemStackError", "Exception"},
+    {"NoMemoryError", "Exception"},
     {"RuntimeError", "StandardError"},
     {"ArgumentError", "StandardError"},
     {"TypeError", "StandardError"},

@@ -1981,7 +1981,7 @@ defmodule RuBEAM.Loader do
   defp take_nested_requires(st), do: {st, []}
 
   # any at all? (most statements have none, and needn't be rebuilt)
-  defp requires?(%{"type" => "call_node", "name" => n, "receiver" => nil}) when n in ["require", "require_relative"], do: true
+  defp requires?(%{"type" => "call_node", "name" => n, "receiver" => nil}) when n in ["require", "require_relative", "load_lexer"], do: true
   defp requires?(%{} = n), do: n |> :maps.values() |> requires?()
   defp requires?([h | t]), do: ((is_map(h) or is_list(h)) and requires?(h)) or requires?(t)
   defp requires?(_), do: false
@@ -2416,6 +2416,11 @@ defmodule RuBEAM.Loader do
        when n in ["require", "require_relative"] and m in ["join", "expand_path", "+"] do
     if s = static_string(path, %{}, nil), do: {n, s}
   end
+
+  # `load_lexer "html.rb"` in rouge's lexers (its own `load`, once for each file)
+  defp required(%{"type" => "call_node", "receiver" => nil, "name" => "load_lexer", "block" => nil,
+                  "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}}),
+       do: {"require", "rouge/lexers/" <> name}
 
   defp required(_), do: nil
 

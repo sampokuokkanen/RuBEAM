@@ -13,6 +13,13 @@ require 'sitemap_generator/sitemap_location'
 # Top-level namespace for the gem. +SitemapGenerator::Sitemap+ is the public entry point;
 # adapters, builders, and utilities are nested here.
 module SitemapGenerator
+  class << self
+    attr_accessor :root, :app, :templates
+    attr_writer :yield_sitemap, :verbose
+  end
+  # (Interpreter's body asks it, and runs when the program starts, not when it's first used)
+  self.app = SitemapGenerator::Application.new
+
   autoload(:Interpreter,              'sitemap_generator/interpreter')
   autoload(:FileAdapter,              'sitemap_generator/adapters/file_adapter')
   autoload(:ActiveStorageAdapter,     'sitemap_generator/adapters/active_storage_adapter') if defined?(::ActiveStorage)
@@ -66,10 +73,6 @@ module SitemapGenerator
     end
   end).new
 
-  class << self
-    attr_accessor :root, :app, :templates
-    attr_writer :yield_sitemap, :verbose
-  end
   @yield_sitemap = nil
 
   # Global default for the verbose setting.
@@ -94,7 +97,6 @@ module SitemapGenerator
   # Root of the install dir, not the Rails app
   self.root      = File.expand_path(File.join(File.dirname(__FILE__), '../'))
   self.templates = SitemapGenerator::Templates.new(root)
-  self.app       = SitemapGenerator::Application.new
 end
 
 require 'sitemap_generator/railtie' if SitemapGenerator.app.is_at_least_rails3?

@@ -1743,7 +1743,7 @@ defmodule RuBEAM.Parser do
   defp whens(st, acc) do
     case peek(st) do
       {:kw, "when", l, _} ->
-        {conds, st} = when_conds(skip1(st), [])
+        {conds, st} = when_conds(st |> skip1() |> skip_nl(), [])
         {body, st} = statements(skip_then(st))
         whens(st, [node("when_node", l, %{"conditions" => conds, "statements" => stmts(body, l)}) | acc])
 

@@ -219,6 +219,10 @@ defmodule RuBEAM.Compiler.Namespaces do
     end
   end
 
+  # `if StringScanner::Version < "1.0.0"` (rexml): shims/strscan.rb's
+  defp static_defined(%{"type" => "call_node", "name" => "<", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}},
+                        "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}}), do: "3.2.1" < v
+
   # (Nokogiri here has no HTML5 parser: Loofah and rails-html-sanitizer ask)
   defp static_defined(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: true
 

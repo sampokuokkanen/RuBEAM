@@ -1256,7 +1256,7 @@ defmodule RuBEAM.Builtins do
   # --- Float::NAN ({:nan}) ----------------------------------------------------
   defp nan(n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: "NaN"
   defp nan(n__m, _n, [], _, _) when n__m in [:"-@", :"+@", :to_f, :abs], do: {:nan}
-  defp nan(:nan?, _, [], _, _), do: true
+  defp nan(n__m, _n, [], _, _) when n__m in [:nan?, :real?], do: true
   defp nan(:infinite?, _, [], _, _), do: nil
   defp nan(n__m, _n, [], _, _) when n__m in [:finite?, :zero?, :integer?, :positive?, :negative?], do: false
   defp nan(n__m, _n, [], _, _) when n__m in [:to_i, :floor, :ceil, :round, :truncate, :to_r], do: err("FloatDomainError", "NaN")
@@ -1285,6 +1285,7 @@ defmodule RuBEAM.Builtins do
   defp inf(i, :"-@", _, [], _, _), do: neg_inf(i)
   defp inf(i, n__m, n, [], _, _) when n__m in [:"+@", :to_f, :abs], do: if(n == "abs", do: :infinity, else: i)
   defp inf(i, :infinite?, _, [], _, _), do: sign_of(i)
+  defp inf(_, :real?, _, [], _, _), do: true
   defp inf(_, n__m, _n, [], _, _) when n__m in [:finite?, :nan?, :zero?, :integer?], do: false
   defp inf(i, :positive?, _, [], _, _), do: i == :infinity
   defp inf(i, :negative?, _, [], _, _), do: i == :neg_infinity
@@ -1660,6 +1661,24 @@ defmodule RuBEAM.Builtins do
     RuBEAM.Eval.module_eval(env, c, src, file, line)
   end
 
+  # `X.instance_eval("def y …")`: X's own methods. And `eval(<<-RUBY, nil, file, line)` in
+  # a class's body, of definitions only: other code could use the locals around it
+  defp klass(c, n__m, _n, [src | at], nil, env) when n__m in [:instance_eval, :eval] and is_binary(src) do
+    {file, line} =
+      case if(n__m == :eval, do: Enum.drop(at, 1), else: at) do
+        [f, l | _] when is_binary(f) and is_integer(l) -> {f, l}
+        [f | _] when is_binary(f) -> {f, 1}
+        _ -> {"(eval)", 1}
+      end
+
+    cond do
+      n__m == :eval and Enum.at(at, 0) != nil -> :none
+      not RuBEAM.Eval.definitions?(src, file) -> :none
+      n__m == :eval -> RuBEAM.Eval.module_eval(env, c, src, file, line)
+      true -> RuBEAM.Eval.module_eval(env, c, "class << self;" <> src <> "\nend", file, line)
+    end
+  end
+
   # `delegate(*computed_names, to: :scope)` (CollectionProxy): the forwarding
   # methods as source, compiled in one module_eval (literal lists are lowered)
   defp klass(c, :delegate, _, args, nil, env) do
@@ -1868,7 +1887,7 @@ defmodule RuBEAM.Builtins do
 
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
-  defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant], do: nil
+  defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant, :deprecate_constant], do: nil
   # (autoloads are loaded with the program: none is ever pending)
   defp klass(_c, :autoload?, _, [_ | _], _, _env), do: nil
   # (a class's singleton class is the class itself here: never one)
@@ -2227,7 +2246,7 @@ defmodule RuBEAM.Builtins do
   defp num(a, :round, _, [d], _, _), do: Float.round(a * 1.0, d)
   # finite numbers (infinities are their own values: see inf/5)
   defp num(_, n__m, n, [], _, _) when n__m in [:nan?, :infinite?], do: (if n == "nan?", do: false, else: nil)
-  defp num(_, :finite?, _, [], _, _), do: true
+  defp num(_, n__m, _n, [], _, _) when n__m in [:finite?, :real?], do: true
   defp num(a, :floor, _, [], _, _), do: floor(a)
   defp num(a, :ceil, _, [], _, _), do: ceil(a)
   defp num(a, :even?, _, [], _, _) when is_integer(a), do: rem(a, 2) == 0

@@ -193,6 +193,14 @@ defmodule RuBEAM.Native.Thread do
   @doc "Etc.nprocessors: the CPUs the VM schedules on"
   def nprocessors, do: System.schedulers_online()
 
+  @doc "RbConfig's host_os, as Ruby builds name it: darwin27, linux"
+  def host_os do
+    case :os.type() do
+      {:unix, :darwin} -> "darwin#{elem(:os.version(), 0)}"
+      {_, os} -> to_string(os)
+    end
+  end
+
   @doc "`Fiber[k]`, `Fiber[k] = v`: the storage is one map, which a new thread starts with a copy of"
   def fiber_get(k), do: Map.get(PD.get(:rubeam_fiber, %{}), k)
 

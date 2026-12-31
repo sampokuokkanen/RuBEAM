@@ -53,6 +53,12 @@ defmodule RuBEAM.Eval do
   end
 
   # (they would be every such object's, not this one's)
+  @doc "Is this source text only methods (`def`s)?"
+  def definitions?(src, file) do
+    body = body_list(RuBEAM.Parser.parse_string!(src, file)["statements"])
+    body != [] and Enum.all?(body, &(&1["type"] == "def_node"))
+  end
+
   defp no_defs!(src, file) do
     for %{"type" => "def_node", "name" => n} <- body_list(RuBEAM.Parser.parse_string!(src, file)["statements"]),
         do: RubyError.raise!("NotImplementedError", "instance_eval of source text that defines a method (#{n}) isn't supported by RuBEAM: define it in the object's class")
