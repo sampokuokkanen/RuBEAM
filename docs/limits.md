@@ -77,6 +77,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   Ruby it's looked up where the block is written.
 - `define_method` with a block isn't compiled in `X = Struct.new(…) do … end` (a `def` is), and raises NoMethodError in
   `X.class_eval { … }` at the top level of a file.
+- A constant that a class sets in a condition (`if …; NAME = 1; end`) is the class's everywhere in it: read while it isn't
+  set, it raises NameError, where Ruby finds an outer or inherited constant of that name.
 - A constant assigned in `X = Class.new do … end` is X's. In Ruby it's the enclosing class's, or a top-level one.
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`: `include?`,

@@ -1020,7 +1020,20 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp defines?(_), do: false
 
   # core modules: nothing to copy (the class defines the methods), but is_a? sees them
-  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
+  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => own_consts(st, lex), "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
+
+  # A constant set within a body's statement (`if …; VARY = "vary"; end`) is the class's
+  defp own_consts(st, []), do: st
+
+  defp own_consts(%{"type" => "constant_write_node", "name" => c} = cw, [full | _] = lex) do
+    cw = %{cw | "value" => own_consts(cw["value"], lex)}
+    if String.contains?(c, "::"), do: cw, else: Map.merge(cw, %{"name" => full <> "::" <> c, "__lex" => lex})
+  end
+
+  defp own_consts(%{"type" => t} = n, _lex) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: n
+  defp own_consts(%{"type" => _} = n, lex), do: Map.new(n, fn {k, v} -> {k, own_consts(v, lex)} end)
+  defp own_consts(l, lex) when is_list(l), do: Enum.map(l, &own_consts(&1, lex))
+  defp own_consts(x, _lex), do: x
 
   # Comparable#== goes by `<=>`
   defp comparable_eq(body) do
@@ -1554,6 +1567,12 @@ defmodule RuBEAM.Compiler.Namespaces do
 
         %{"type" => "nil_node"}, acc ->
           acc
+
+        # `begin; TRIED = …; rescue …; end`: run when the body runs, as in a module's
+        %{"type" => "begin_node"} = st, {inner, keep} ->
+          if defines?(st),
+            do: left_out("a definition in begin … end in a class body", st, {inner, keep}),
+            else: {inner ++ [module_stmt(st, lex)], keep}
 
         # `CommandError::ERRORS = {…}`: a constant of a class named in this one
         %{"type" => "constant_path_write_node"} = st, {inner, keep} ->

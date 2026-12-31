@@ -1,0 +1,14 @@
+"vary"
+"vary"
+{"vary" => 4}
+true
+false
+[2, 4]
+:no_number
+5
+11
+["in outer", "inner", "outer"]
+3
+3
+"vary"
+"vary"

@@ -2378,7 +2378,9 @@ defmodule RuBEAM.Lower do
   # takes the main branch's definitions (the probe's features are provided)
   defp body_stmt2(%{"type" => "begin_node", "rescue_clause" => r, "statements" => %{"body" => main}} = b, owner) when r != nil do
     defs = Enum.filter(main, &(&1["type"] in ["def_node", "alias_method_node", "constant_write_node"]))
-    if defs == [], do: [walk(b, owner)], else: Enum.flat_map(defs, &body_stmt(&1, owner))
+
+    # (constants alone: it runs as it's written, Namespaces.own_consts)
+    if Enum.all?(defs, &(&1["type"] == "constant_write_node")), do: [walk(b, owner)], else: Enum.flat_map(defs, &body_stmt(&1, owner))
   end
 
   # `Context::PROPERTIES.each do |name| delegate name, to: :context end`: the

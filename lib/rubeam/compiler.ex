@@ -155,7 +155,7 @@ defmodule RuBEAM.Compiler do
       hidden: hidden_names(classes),
       mut: mut,
       ityping: %{ivars: ivars, effects: effects},
-      consts: for(%{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c),
+      consts: MapSet.new(written_consts(stmts)),
       const_lits: const_lits(stmts),
       const_classes: const_classes(stmts)
     }
@@ -993,6 +993,22 @@ defmodule RuBEAM.Compiler do
     |> Map.reject(fn {_, m} -> m == %{} end)
   end
 
+  # The constants the program sets: by a statement of their own, or within one of a class's body
+  # (`if …; VARY = "vary"; end`, see Namespaces.own_consts)
+  defp written_consts(stmts) do
+    Enum.flat_map(stmts, fn
+      %{"type" => "constant_write_node", "name" => c} -> [c]
+      %{"type" => "__module_stmt", "stmt" => st} -> nested_consts(st, [])
+      _ -> []
+    end)
+  end
+
+  defp nested_consts(%{"type" => "constant_write_node", "name" => c} = n, acc), do: nested_consts(n["value"], [c | acc])
+  defp nested_consts(%{"type" => t}, acc) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: acc
+  defp nested_consts(%{"type" => _} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> nested_consts(v, acc) end)
+  defp nested_consts(l, acc) when is_list(l), do: Enum.reduce(l, acc, &nested_consts/2)
+  defp nested_consts(_, acc), do: acc
+
   # (a method an included module brings is behind the core class's own)
   defp check_sealed(classes) do
     defs =
@@ -1237,7 +1253,7 @@ defmodule RuBEAM.Compiler do
     top_methods = Map.new(top, fn {m, _} -> {m, {:compiled, main, plain_if_mut(m, fname(m)), true}} end)
     # Module#constants: constant and class names by their enclosing module
     names =
-      for(%{"type" => "constant_write_node", "name" => c} <- stmts, do: c) ++ Map.keys(classes)
+      written_consts(stmts) ++ Map.keys(classes)
 
     # (without a body's locals, see Namespaces.locals_to_consts)
     const_names =
