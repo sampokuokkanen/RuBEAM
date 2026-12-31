@@ -191,8 +191,9 @@ Pages fit in a smaller heap and answer as many requests/s either way, with about
 
 **A model's attribute methods.** Rails gives a model 21 methods for each column when it's first used. Each was a write of its own
 of all the class's methods, which copies them and makes the VM scan every process. They're now defined together, one write for a class
-(`Runtime.put_dyns`). 60 models of 25 string columns, defined at a server's start: 25.6-25.7 s before, 2.8-2.9 s now, and 193-195 MB
-after it instead of 689-692 (SQLite, M1 Max, two alternated rounds, load average 6-29).
+(`Runtime.put_dyns`). 60 models of 25 string columns, defined at a server's start: 25.6-25.7 s before, 1.1 s now, and 178-181 MB
+after it instead of 689-693 (SQLite, M1 Max, two alternated rounds, load average 3-29). Undefining them
+(`reset_column_information`) is still a write a method.
 
 **The first server after a compile.** Rails defines a model's attribute methods when one is first used, so that server's first
 request compiles some (the next server finds them in the cache). It reads the compile context for that: 150 MB, which used to

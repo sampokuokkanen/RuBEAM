@@ -865,17 +865,25 @@ defmodule RuBEAM.Runtime do
       RuBEAM.Native.SharedMap.share(entry)
     end
 
-    key = {:rubeam_dm, main, c}
-    :persistent_term.put(key, Enum.into(methods, :persistent_term.get(key, %{})))
-    names = :persistent_term.get({:rubeam_dyn_names, main}, %{})
-    # (whether its first definition returns the changed object too: see Eval)
-    new = for {name, entry} <- Enum.reverse(methods), not is_map_key(names, name), into: %{}, do: {name, match?({:fn, _, _, true}, entry)}
-    if new != %{}, do: :persistent_term.put({:rubeam_dyn_names, main}, Map.merge(names, new))
-    for {name, _} <- methods, do: put_dyn_visibility(main, c, name, nil)
+    dyn_lock(main, fn ->
+      key = {:rubeam_dm, main, c}
+      :persistent_term.put(key, Enum.into(methods, :persistent_term.get(key, %{})))
+      names = :persistent_term.get({:rubeam_dyn_names, main}, %{})
+      # (whether its first definition returns the changed object too: see Eval)
+      new = for {name, entry} <- Enum.reverse(methods), not is_map_key(names, name), into: %{}, do: {name, match?({:fn, _, _, true}, entry)}
+      if new != %{}, do: :persistent_term.put({:rubeam_dyn_names, main}, Map.merge(names, new))
+      for {name, _} <- methods, do: put_dyn_visibility(main, c, name, nil)
+    end)
+
     RuBEAM.Native.Record.methods_defined(main, Enum.map(methods, &elem(&1, 0)))
     RuBEAM.MethodCache.changed()
     nil
   end
+
+  # The tables of what was defined at run time are read, changed and written
+  # back, and all processes share them: one at a time, or two threads defining
+  # methods at once each lose some of the other's.
+  defp dyn_lock(main, fun), do: RuBEAM.Native.Lock.with_lock({:rubeam_dyn, main}, fun)
 
   @doc "is a method private by what the program did as it ran"
   def dyn_private?(main, c, name), do: dyn_visibility(main, c, name) in [:private, :protected]
@@ -885,10 +893,12 @@ defmodule RuBEAM.Runtime do
 
   # (nil: as it's defined, public for one of put_dyn's)
   def put_dyn_visibility(main, c, name, vis) do
-    t = :persistent_term.get({:rubeam_dyn_private, main}, %{})
+    if vis != dyn_visibility(main, c, name) do
+      dyn_lock(main, fn ->
+        t = :persistent_term.get({:rubeam_dyn_private, main}, %{})
+        :persistent_term.put({:rubeam_dyn_private, main}, if(vis, do: Map.put(t, {c, name}, vis), else: Map.delete(t, {c, name})))
+      end)
 
-    if vis != Map.get(t, {c, name}) do
-      :persistent_term.put({:rubeam_dyn_private, main}, if(vis, do: Map.put(t, {c, name}, vis), else: Map.delete(t, {c, name})))
       # (what `public?` has kept)
       for {:rubeam_public, _, ^name} = k <- :erlang.get_keys(), do: :erlang.erase(k)
       RuBEAM.MethodCache.changed()
@@ -942,10 +952,12 @@ defmodule RuBEAM.Runtime do
   def drop_dyn(main, c, name) do
     key = {:rubeam_dm, main, c}
 
-    case :persistent_term.get(key, %{}) do
-      %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); put_dyn_visibility(main, c, name, nil); RuBEAM.MethodCache.changed(); true)
-      _ -> false
-    end
+    dyn_lock(main, fn ->
+      case :persistent_term.get(key, %{}) do
+        %{^name => _} = t -> (:persistent_term.put(key, Map.delete(t, name)); put_dyn_visibility(main, c, name, nil); RuBEAM.MethodCache.changed(); true)
+        _ -> false
+      end
+    end)
   end
 
   # a class's singleton methods defined at boot: the table of "<c>.singleton"
@@ -959,7 +971,7 @@ defmodule RuBEAM.Runtime do
   def dyn_include(main, c, m) do
     core_change(main, c, "#{inspect(m)} included into #{c}")
     key = {:rubeam_dinc, main, c}
-    :persistent_term.put(key, [m | List.delete(:persistent_term.get(key, []), m)])
+    dyn_lock(main, fn -> :persistent_term.put(key, [m | List.delete(:persistent_term.get(key, []), m)]) end)
     RuBEAM.MethodCache.changed()
   end
 
