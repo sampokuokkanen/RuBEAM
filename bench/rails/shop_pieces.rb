@@ -32,7 +32,7 @@ def piece(name)
     50.times { yield(v, shop, products) }
     once = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t) / 50
     n = (0.05 / once).ceil.clamp(10, 100_000)
-    5.times.map do
+    (ENV["ROUNDS"] || 5).to_i.times.map do
       t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       n.times { yield(v, shop, products) }
       (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t) * 1_000_000_000 / n
@@ -58,3 +58,14 @@ piece("render the product partial, 1") { |v, shop, products| v.render(partial: "
 piece("render the product partial, 20") { |v, shop, products| v.render(partial: "products/product", collection: products, as: :product, locals: { shop: shop }) }
 piece("20 products from the database") { |v, shop, products| shop.products.listed.order(:id).limit(20).to_a }
 piece("Shop.find") { |v, shop, products| Shop.find(shop.id) }
+piece("shop.products, a relation") { |v, shop, products| shop.products.listed.order(:id).limit(20) }
+piece("20 products, not through the shop") { |v, shop, products| Product.where(shop_id: shop.id).order(:id).limit(20).to_a }
+piece("1 product through the shop") { |v, shop, products| shop.products.listed.order(:id).limit(1).to_a }
+piece("20 products, only through the shop") { |v, shop, products| shop.products.limit(20).to_a }
+piece("20 names") { |v, shop, products| products.each { |x| x.name } }
+piece("translate a format") { |v, shop, products| I18n.translate(:"number.format", locale: nil, default: {}) }
+piece("number_to_rounded") { |v, shop, products| ActiveSupport::NumberHelper.number_to_rounded(products[0].price, precision: 2) }
+piece("BigDecimal(101)") { |v, shop, products| BigDecimal(products[0].price) }
+piece("BigDecimal#round, to_s") { |v, shop, products| BigDecimal("101.5").round(2).to_s("F") }
+piece("shop.to_param") { |v, shop, products| shop.to_param }
+piece("url_options") { |v, shop, products| v.url_options }

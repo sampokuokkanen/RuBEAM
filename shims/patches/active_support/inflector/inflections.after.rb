@@ -2,6 +2,8 @@
 # rubeam: the block configures a copy of the locale's Inflections (values,
 # not shared objects); it's yielded from a variable, which the block's changes
 # come back to, and stored back in the per-locale cache
+require "concurrent/map"
+
 module ActiveSupport
   module Inflector
     extend self
@@ -13,7 +15,13 @@ module ActiveSupport
 
       # (the pattern of the uncountable words is made here: `uncountable?` would keep it in
       # the copy it was asked of, and make it again for each word, 30 us)
-      def __ready = @uncountables.__ready
+      def __ready
+        @uncountables.__ready
+        @__words = Concurrent::Map.new
+      end
+
+      # words already made plural or singular, until the inflections change
+      attr_reader :__words
 
       def self.__store(locale, inst)
         inst.__ready

@@ -84,6 +84,24 @@ module ActiveRecord
     def reload(options = nil)
       __native__(:Kept, :changeable, self)
       __rails_reload(options)
+      # (the owner it was loaded through: associations/association.after.rb)
+      @__inverse = nil
+      self
     end
+
+    alias_method :__rails_becomes, :becomes
+
+    def becomes(klass)
+      association_cache if @__inverse
+      __rails_becomes(klass)
+    end
+
+    private
+      alias_method :__rails_strict_loaded_associations, :strict_loaded_associations
+
+      def strict_loaded_associations
+        association_cache if @__inverse
+        __rails_strict_loaded_associations
+      end
   end
 end
