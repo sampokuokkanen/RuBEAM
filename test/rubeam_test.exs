@@ -309,7 +309,9 @@ defmodule RuBEAMTest do
       modes = if unquote(fixture) in @both_backends, do: [:interp, :compile], else: [:compile]
 
       for mode <- modes do
-        out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
+        # (<name>.in is what it reads)
+        input = case File.read("test/fixtures/#{unquote(fixture)}.in") do {:ok, s} -> s; _ -> "" end
+        out = capture_io(input, fn -> RuBEAM.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
         assert {mode, out} == {mode, expected}
       end
     end

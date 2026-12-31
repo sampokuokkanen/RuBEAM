@@ -55,6 +55,25 @@ defmodule RuBEAM.Builtins do
   defp lflat_map([h | t], f, acc), do: lflat_map(t, f, :lists.reverse(f.(h), acc))
   defp lflat_map([], _, acc), do: :lists.reverse(acc)
 
+  # a line of standard input, nil at its end; `chomp: true` is the only thing it can be asked with
+  defp stdin_line(args) do
+    chomp? =
+      case Enum.map(args, &Values.hn/1) do
+        [] -> false
+        [{:hash, [{{:sym, "chomp"}, v}]}] -> t?(v)
+        _ -> err("NotImplementedError", "standard input is read by line with chomp: true, or without arguments")
+      end
+
+    case stdin_text(IO.gets(:stdio, "")) do
+      s when is_binary(s) -> if chomp?, do: s |> String.trim_trailing("\n") |> String.trim_trailing("\r"), else: s
+      _ -> nil
+    end
+  end
+
+  # (the VM reads it as UTF-8)
+  defp stdin_text({:error, _}), do: err("NotImplementedError", "standard input that isn't UTF-8 can't be read: read it from a file")
+  defp stdin_text(s), do: s
+
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
 
@@ -230,7 +249,7 @@ defmodule RuBEAM.Builtins do
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
   defp k("rand", [{:range, a, b, ex}], _, _), do: {:ok, Enum.random(Values.to_list({:range, a, b, ex}))}
   defp k(f, [fmt | rest], _, env) when f in ["format", "sprintf"], do: {:ok, format(fmt, rest, env)}
-  defp k("gets", [], _, _), do: {:ok, IO.gets("") |> then(&if(&1 == :eof, do: nil, else: &1))}
+  defp k("gets", args, _, _) when args == [] or tl(args) == [], do: {:ok, stdin_line(args)}
   defp k("at_exit", [], blk, _) when blk != nil, do: {:ok, RuBEAM.AtExit.add(blk)}
   defp k("exit", args, _, _), do: throw({:rubeam_exit, List.first(args) || 0})
 
@@ -471,7 +490,17 @@ defmodule RuBEAM.Builtins do
   defp io(_io, dev, "fileno", _, _, _), do: %{stdin: 0, stdio: 1, standard_error: 2}[dev]
   defp io(_io, dev, n, [], _, _) when n in ["inspect", "to_s"], do: "#<IO:<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>>"
   defp io(_io, dev, n, [], _, _) when is_atom(dev) and n in ["path", "to_path"], do: "<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>"
-  defp io(_io, dev, "gets", [], _, _), do: (case IO.gets(dev, "") do s when is_binary(s) -> s; _ -> nil end)
+  # (what's read is Erlang's :stdio; there's no device :stdin)
+  defp io(_io, :stdin, "gets", args, _, _) when args == [] or (is_list(args) and tl(args) == []), do: stdin_line(args)
+  defp io(_io, :stdin, "read", [], _, _), do: (case stdin_text(IO.read(:stdio, :eof)) do s when is_binary(s) -> s; _ -> "" end)
+  defp io(_io, :stdin, "readlines", args, _, _), do: Enum.to_list(Stream.repeatedly(fn -> stdin_line(args) end) |> Stream.take_while(& &1))
+
+  defp io(io, :stdin, "each_line", args, blk, env) when blk != nil do
+    case stdin_line(args) do
+      nil -> io
+      line -> yield1(blk, line, env); io(io, :stdin, "each_line", args, blk, env)
+    end
+  end
 
   # file devices (File.open)
   defp io(_io, _dev, "read", [_, buf], _, _) when buf != nil,
