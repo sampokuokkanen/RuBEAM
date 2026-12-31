@@ -4,3 +4,9 @@
 nil
 1
 1
+"base"
+"leaf"
+[2, "n"]
+8
+"leaf's"
+bind argument must be an instance of Leaf

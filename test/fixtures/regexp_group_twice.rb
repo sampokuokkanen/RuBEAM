@@ -21,3 +21,8 @@ begin
 rescue IndexError => e
   puts e.message
 end
+
+# the last match in scan's block, after it, and after one that found nothing
+"a1 b2".scan(/(?<name>[a-z])(?<number>\d)/) { p $~[:name], Regexp.last_match[:number], $1 }
+p $~[:name], "c3".scan(/(?<name>[a-z])(?<number>\d)/), $~[:number]
+p "abc".scan(/\d/), $~, "x1y".scan(/\d/) { |d| d }, $~.pre_match

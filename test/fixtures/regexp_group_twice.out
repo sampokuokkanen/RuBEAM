@@ -17,3 +17,16 @@ true
 {"x" => "2"}
 ["2026", "01"]
 undefined group name reference: y
+"a"
+"1"
+"a"
+"b"
+"2"
+"b"
+"b"
+[["c", "3"]]
+"3"
+[]
+nil
+"x1y"
+"x"

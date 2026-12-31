@@ -1,0 +1,21 @@
+"g"
+Middle
+"m"
+nil
+[:@name]
+Leaf
+"n"
+nil
+[:@kind, :@name]
+Plain
+"p"
+nil
+[:@name]
+Both
+"b"
+2
+[:@count, :@done, :@name]
+Given
+"g"
+nil
+[:@name]

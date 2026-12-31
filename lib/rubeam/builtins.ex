@@ -1222,8 +1222,23 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
-  defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
+  # (the method it was taken from, also where the receiver's class has another by that name)
+  defp meth({:unbound_method, c, n, m} = um, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do
+    own? = with(own when own != nil <- I.user_method(r, n, env.program, true), do: RuBEAM.MethodCache.plain(own)) in [nil, RuBEAM.MethodCache.plain(m)]
+    # (a module's methods go on any object)
+    fits? = fn c -> match?(%{module?: true}, env.program.classes[c]) or Values.is_a?(r, c, env.program) end
+
+    cond do
+      not fits?.(c) and not fits?.(elem(meth(um, :owner, "owner", [], nil, env), 1)) ->
+        err("TypeError", "bind argument must be an instance of #{elem(meth(um, :owner, "owner", [], nil, env), 1)}")
+
+      own? and bind == :bind -> {:method, r, n}
+      own? -> I.call(r, n, args, nil, blk, env)
+      bind == :bind -> err("NotImplementedError", "#{c}##{n} bound to an object whose class has its own: use bind_call")
+      true -> I.invoke_value(RuBEAM.MethodCache.plain(m), r, args, nil, blk, env)
+    end
+  end
+
   defp meth({:unbound_method, _, _, {:above, c}}, :owner, _, [], _, _), do: {:class, c}
   defp meth({:unbound_method, c, _, _}, :owner, _, [], _, _) when c in ["Kernel", "BasicObject"], do: {:class, c}
   defp meth({:unbound_method, "BasicObject", _, _}, :parameters, _, [], _, _), do: []

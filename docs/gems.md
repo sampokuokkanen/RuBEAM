@@ -203,6 +203,14 @@ It loads associations into records the program already holds, which are copies h
 that only has it in its Gemfile runs as before), and `lazy_preload`, `preload_associations_lazily` and
 `config.auto_preload = true` raise, naming `includes`.
 
+## ViewComponent
+
+4.25 runs with a few patches: components in templates of their own or inline, slots, collections, variants, inheritance.
+A component and its slots are holders, as a view is: the block given to `render` changes the one that's rendering.
+What a component's digest depends on (for `cache` blocks) is found in the text of its files, as there's no Prism: a
+component named in a comment counts too, which only makes the digest change more often. The files must be there at run
+time for that, as in Rails.
+
 ## Two real gems: `text` and `diff-lcs`
 
 Both run from unmodified source, and the test suite checks their output against CRuby's:

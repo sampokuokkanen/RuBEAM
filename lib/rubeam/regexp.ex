@@ -584,26 +584,24 @@ defmodule RuBEAM.Regexp do
   end
 
   def str(s, "scan", [re], blk, env) do
-    all = run_all(cached(re), s)
+    {_, names, _, _} = entry = cached(re)
+    all = run_all(entry, s)
 
-    item = fn idxs ->
-      m = {:match, s, idxs, []}
-      set_last(m)
-
-      case idxs do
-        [_] -> group(m, 0)
-        [_ | groups] -> Enum.map(1..length(groups), &group(m, &1))
-      end
+    item = fn
+      [_] = idxs -> group({:match, s, idxs, []}, 0)
+      [_ | groups] = idxs -> (m = {:match, s, idxs, []}; Enum.map(1..length(groups), &group(m, &1)))
     end
 
-    if blk do
-      # ($1 in the block is about the match it was called with)
-      Enum.each(all, &Interpreter.call_block(blk, [item.(&1)], env))
-      if all != [], do: set_last({:match, s, List.last(all), []})
-      s
-    else
-      Enum.map(all, item)
-    end
+    found = fn [{b, _} | _] = idxs -> set_last({:match, s, idxs, named(entry, names, s, b, idxs)}) end
+
+    # ($1 in the block is about the match it was called with)
+    values =
+      if blk,
+        do: (Enum.each(all, fn idxs -> found.(idxs); Interpreter.call_block(blk, [item.(idxs)], env) end); s),
+        else: Enum.map(all, item)
+
+    if all == [], do: set_last(nil), else: found.(List.last(all))
+    values
   end
 
   def str(s, "split", [{:regex, src, flags} = re | rest], blk, env) do
