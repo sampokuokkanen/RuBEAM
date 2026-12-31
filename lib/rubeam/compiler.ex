@@ -94,7 +94,7 @@ defmodule RuBEAM.Compiler do
   end
 
   @kernel ~w(puts print p pp raise fail spawn system loop sleep rand format sprintf gets exit at_exit Integer Float String Array warn
-             require require_relative load gem)
+             require require_relative load gem open)
   @mutators ~w(__extend compare_by_identity instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace insert fill setbyte delete_if keep_if instance_eval instance_exec set_backtrace send public_send __send__)
   @not_setters ~w(== != <= >= === =~ !)
   # Kernel methods: bare calls to these never resolve to a user method
@@ -4682,7 +4682,7 @@ defmodule RuBEAM.Compiler do
         (ctx.class != nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil) or
         (ctx.class != nil and ctx.kind == :instance and ctx.classes[ctx.class] != nil and ctx.classes[ctx.class].module?)
 
-    node("call_node", Map.put(n, "__builtin_recv", not user? and name in @kernel_names), ctx)
+    node("call_node", Map.put(n, "__builtin_recv", not user? and (name in @kernel_names or name in @kernel)), ctx)
   end
 
   defp node("call_node", %{"name" => name, "receiver" => r} = n, ctx)

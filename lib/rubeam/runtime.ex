@@ -1546,7 +1546,7 @@ defmodule RuBEAM.Runtime do
   # (`xs.each(&method(:puts))`, `strings.map(&method(:Integer))`)
   # (a function's clauses, as every send asks: a map this size hashes the name)
   for n <- ~w(puts p pp print printf warn raise fail format sprintf Integer Float String Array Hash Rational
-              rand srand sleep loop lambda proc catch throw exit abort at_exit gets system spawn),
+              rand srand sleep loop lambda proc catch throw exit abort at_exit gets system spawn open),
       do: defp(kernel_name?(unquote(n)), do: true)
 
   defp kernel_name?(_), do: false

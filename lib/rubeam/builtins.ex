@@ -228,6 +228,9 @@ defmodule RuBEAM.Builtins do
     raise RubyError, value: with_cause(exc)
   end
 
+  # (Ruby 4 has no `open("| command")` any more)
+  defp k("open", [_ | _] = args, blk, env), do: {:ok, klass("File", :open, "open", args, blk, env)}
+
   defp k("spawn", [], blk, env) when blk != nil,
     do: {:ok, spawn_future(fn -> I.call_block(blk, [], env) end)}
 
@@ -531,6 +534,12 @@ defmodule RuBEAM.Builtins do
   end
 
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["pos", "tell"], do: elem(:file.position(dev, :cur), 1)
+  defp io(_io, dev, "pos=", [at], _, _) when is_pid(dev) and is_integer(at) do
+    if at < 0, do: err("Errno::EINVAL", "Invalid argument")
+    {:ok, _} = :file.position(dev, at)
+    at
+  end
+
   defp io(io, dev, "rewind", [], _, _) when is_pid(dev), do: (:file.position(dev, :bof); _ = io; 0)
 
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["eof?", "eof"] do
