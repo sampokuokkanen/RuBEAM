@@ -5515,12 +5515,12 @@ defmodule RuBEAM.Compiler do
   end
 
   defp c_test(%{"type" => "constant_read_node", "name" => c} = pat, s, true, ctx) do
-    case builtin_test(c, s, ctx) do
-      nil -> object_test(pat, s, ctx)
+    # (a module's own Hash, `class Hash < ::Hash` in Hashie, isn't Ruby's)
+    case const_path(pat, ctx) in [nil, c] && builtin_test(c, s, ctx) do
+      no when no in [nil, false] -> object_test(pat, s, ctx)
       test -> {test, ctx}
     end
   end
-
 
   defp c_test(%{"type" => t} = pat, s, true, ctx) when t in ~w(integer_node float_node string_node symbol_node nil_node true_node false_node) do
     {q, ctx} = c(pat, ctx)
@@ -5565,7 +5565,7 @@ defmodule RuBEAM.Compiler do
 
     case {lit, pat} do
       {{:class, k}, _} -> builtin_test(k, s, ctx)
-      {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) ->
+      {_, %{"type" => "constant_read_node", "name" => k}} when is_map_key(@type_tests, k) and full in [nil, k] ->
         builtin_test(k, s, ctx) || user_class_test(pat, s, ctx)
       _ -> user_class_test(pat, s, ctx)
     end

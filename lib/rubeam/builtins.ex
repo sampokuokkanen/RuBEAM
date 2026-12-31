@@ -1164,7 +1164,8 @@ defmodule RuBEAM.Builtins do
   def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, mh_args(args), blk, env))
 
   # Object methods that act on the object itself, not on a value subclass's value
-  @value_obj_methods ~w(class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
+  # (method_missing, respond_to_missing?: what `super` in the class's own reaches)
+  @value_obj_methods ~w(method_missing respond_to_missing? class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
                         instance_variable_set instance_variable_defined? send public_send __send__ method public_method methods
                         respond_to? tap then yield_self itself freeze frozen? nil? with singleton_class extend
                         instance_exec instance_eval define_singleton_method equal? display)
@@ -1175,6 +1176,16 @@ defmodule RuBEAM.Builtins do
   defp meth({:method, _, n}, :name, _, [], _, _), do: {:sym, n}
   defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
   defp meth({:unbound_method, "Kernel", n, :builtin}, :bind_call, _, [r | args], blk, env), do: RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
+  defp meth({:unbound_method, c, n, :builtin}, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do
+    cond do
+      not Values.is_a?(r, c, env.program) -> err("TypeError", "bind argument must be an instance of #{c}")
+      RuBEAM.Mutation.mutator?(n) -> err("NotImplementedError", "#{c}##{n} called through a method object: what it changes would be lost. Call it on the object")
+      bind == :bind_call -> RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
+      match?(%Obj{}, r) and I.user_method(r, n, env.program, true) != nil -> err("NotImplementedError", "#{c}##{n} bound to an object whose class has its own: use bind_call")
+      true -> {:method, r, n}
+    end
+  end
+
   defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
   defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
   defp meth({:unbound_method, "Kernel", _, _}, :owner, _, [], _, _), do: {:class, "Kernel"}
@@ -1688,7 +1699,8 @@ defmodule RuBEAM.Builtins do
     n = RuBEAM.Runtime.method_name(name, env)
 
     case I.user_method(%Obj{class: c}, n, env.program, true) || RuBEAM.MethodCache.plain(RuBEAM.Runtime.dyn_method(env.program, c, n)) do
-      nil -> err("NameError", "undefined method '#{n}' for class '#{c}'")
+      # (`Hash.instance_method(:default)`: Hash's own, whatever a subclass has by that name)
+      nil -> if(RuBEAM.MethodTables.responds?(c, n) == true, do: {:unbound_method, c, n, :builtin}, else: err("NameError", "undefined method '#{n}' for class '#{c}'"))
       m -> {:unbound_method, c, n, m}
     end
   end

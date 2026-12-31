@@ -1604,7 +1604,7 @@ defmodule RuBEAM.Compiler.Namespaces do
           {inner, keep ++ [st]}
       end)
 
-    {inner, %{"type" => "statements_node", "body" => keep |> undefs(full) |> aliases(false), "line" => body["line"]}}
+    {inner, %{"type" => "statements_node", "body" => keep |> undefs(full) |> aliases(false, false), "line" => body["line"]}}
   end
 
   defp on_class(%{"type" => "call_node", "receiver" => nil, "name" => n} = c, names, ref) do
@@ -1949,7 +1949,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp final_aliases(nodes) do
     Enum.map(nodes, fn
       %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) ->
-        c = %{c | "body" => %{body | "body" => aliases(b, true)}}
+        c = %{c | "body" => %{body | "body" => aliases(b, true, c["__module"] == true)}}
         # a module's instance methods: an alias in one reopening of a method of another
         if is_list(c["__mixin"]), do: %{c | "__mixin" => aliases(c["__mixin"], true)}, else: c
 
@@ -1969,7 +1969,9 @@ defmodule RuBEAM.Compiler.Namespaces do
     end)
   end
 
-  defp aliases(stmts, final?) do
+  # module?: in a module whose methods are its own as well (module_function, extend self), an alias of either kind
+  # finds a method of the other. In a class, `class << self; alias [] new` has nothing to do with the instances' []
+  defp aliases(stmts, final?, module? \\ true) do
     key = fn d -> {d["receiver"] != nil, d["name"]} end
     drop = fn out, k -> Enum.reject(out, &(match?(%{"type" => "def_node"}, &1) and key.(&1) == k)) end
 
@@ -2039,7 +2041,7 @@ defmodule RuBEAM.Compiler.Namespaces do
                 # of that name: TemplatePath's `alias to_s virtual`)
                 not singleton and attr_named?(stmts, old) -> cur[{false, old}]
                 true ->
-                  cur[{singleton, old}] || cur[{not singleton, old}]
+                  cur[{singleton, old}] || ((singleton or module?) && cur[{not singleton, old}]) || nil
               end
 
             # `alias_method :regular_writer, :[]=` ahead of the class's own
