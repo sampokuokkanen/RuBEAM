@@ -91,3 +91,9 @@ puts try { HELPERS.shop_path(1, format: :json) }, try { HELPERS.shop_path(1, anc
   ROUTES.default_url_options = defaults
   puts "#{defaults}: #{try { HELPERS.shop_path(1) }} #{try { HELPERS.root_path }} #{try { HELPERS.shop_url(1, host: "x.com") }}"
 end
+
+# an app that lives under a path (config.relative_url_root)
+under = ActionDispatch::Routing::RouteSet.new(ActionDispatch::Routing::RouteSet::Config.new("/sub", false, nil))
+under.draw { resources(:shops, controller: "pages") { resources :books, controller: "pages" } }
+UNDER = under.url_helpers
+puts UNDER.shops_path, UNDER.shop_path(1), UNDER.shop_book_path(1, "a b"), UNDER.shop_path(1, a: 2), UNDER.shop_path(1, script_name: "/own")

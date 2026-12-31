@@ -64,3 +64,8 @@ ActionController::UrlGenerationError
 {anchor: "z"}: "/shops/1#z" "/#z" "http://x.com/shops/1#z"
 {locale: "en"}: "/shops/1?locale=en" "/?locale=en" "http://x.com/shops/1?locale=en"
 {host: "h.com"}: "/shops/1" "/" "http://x.com/shops/1"
+/sub/shops
+/sub/shops/1
+/sub/shops/1/books/a%20b
+/sub/shops/1?a=2
+/own/shops/1

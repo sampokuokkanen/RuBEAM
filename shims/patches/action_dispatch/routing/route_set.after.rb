@@ -101,7 +101,7 @@ module ActionDispatch
 
               options = target.url_options
               defaults = routes.default_url_options
-              script_name = ""
+              script_name = nil
               unless options.empty? && defaults.empty?
                 return if options.key?(:original_script_name) || options.key?(:trailing_slash) || options.key?(:params) || options.key?(:anchor)
                 return if IN_PATH.any? { |key| defaults.key?(key) }
@@ -162,7 +162,7 @@ module ActionDispatch
 
       # Most requests are for a controller seen before, at a path with nothing to unescape. Their
       # route, parameters and controller are found from `env`, which is written once, and then
-      # the request is made of it (5 us less than asking a request for each).
+      # the request is made of it (3 us less than asking a request for each).
       alias_method :__rails_call, :call
 
       def call(env)
