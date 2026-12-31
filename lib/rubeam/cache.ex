@@ -313,7 +313,7 @@ defmodule RuBEAM.Cache do
 
   defp reusable(key) do
     {units, evals} =
-      for p <- entries(program(key)), %{version: @version} = e <- [index(p)], d = Path.join(dir(), e.dir), mark(d) == :ok, reduce: {%{}, %{}} do
+      for p <- Enum.reverse(entries(program(key))), %{version: @version} = e <- [index(p)], d = Path.join(dir(), e.dir), mark(d) == :ok, reduce: {%{}, %{}} do
         {units, evals} ->
           files = Map.new(e.mods)
 
@@ -773,6 +773,9 @@ defmodule RuBEAM.Cache do
 
   # (the entry just written is kept whatever the clock, which counts seconds, says)
   defp prune(key, name) do
+    # (this process's own mark doesn't keep a directory: the texts that the boot is about to take
+    # from the last entry's do. The next compile deletes it)
+    wanted = for {_, {d, _}} <- :persistent_term.get({:rubeam_last_evals, main_module(key)}, %{}), into: MapSet.new(), do: d
     new = path(key)
     old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
     Enum.each(old ++ Enum.drop(entries("") -- [new | old], keep() - 1), &File.rm/1)
@@ -786,6 +789,7 @@ defmodule RuBEAM.Cache do
         k = d |> String.split(".") |> hd(),
         k == key or not File.exists?(path(k)),
         full = Path.join(dir(), d),
+        full not in wanted,
         running(full) == [],
         do: File.rm_rf(full)
 
