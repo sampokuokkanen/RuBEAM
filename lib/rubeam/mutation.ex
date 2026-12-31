@@ -723,7 +723,7 @@ defmodule RuBEAM.Mutation do
     set = %{"type" => String.replace(to["type"], "_read_", "_write_"), "name" => to["name"], "value" => read(t, l), "line" => l}
 
     [
-      write(on, adds_on(r, to, l), l),
+      write(on, adds_on(r, to, c, l), l),
       choose(on, write(t, to, l), write(t, read(r, l), l), l),
       write(q, %{c | "receiver" => read(t, l)}, l),
       choose(on, set, nil, l),
@@ -738,12 +738,12 @@ defmodule RuBEAM.Mutation do
 
     case arguments_first(c, r <> "a#{i}", l) do
       {c, []} ->
-        [add.(c, adds_on(r, to, l))]
+        [add.(c, adds_on(r, to, c, l))]
 
       {c, args} ->
         on = r <> "s"
-        still = %{"type" => "and_node", "line" => l, "left" => read(on, l), "right" => Map.put(adds_on(r, to, l), "after", true)}
-        [write(on, adds_on(r, to, l), l)] ++ args ++ [add.(c, still)]
+        still = %{"type" => "and_node", "line" => l, "left" => read(on, l), "right" => Map.put(adds_on(r, to, c, l), "after", true)}
+        [write(on, adds_on(r, to, c, l), l)] ++ args ++ [add.(c, still)]
     end
   end
 
@@ -755,7 +755,7 @@ defmodule RuBEAM.Mutation do
   defp read(name, l), do: %{"type" => "local_variable_read_node", "name" => name, "line" => l}
   defp write(name, value, l), do: %{"type" => "local_variable_write_node", "name" => name, "value" => value, "line" => l}
   defp body(st, l), do: %{"type" => "statements_node", "body" => [st], "line" => l}
-  defp adds_on(r, to, l), do: %{"type" => "__adds_on", "value" => read(r, l), "place" => to, "line" => l}
+  defp adds_on(r, to, c, l), do: %{"type" => "__adds_on", "value" => read(r, l), "place" => to, "next" => c["name"], "line" => l}
 
   @plain ~w(integer_node float_node string_node symbol_node nil_node true_node false_node self_node
             local_variable_read_node instance_variable_read_node constant_read_node constant_path_node)

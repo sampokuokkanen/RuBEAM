@@ -142,10 +142,16 @@ defmodule RuBEAM.Runtime do
   def adds_to?({:sym, _}), do: false
   def adds_to?(r), do: is_list(r) or is_binary(r) or is_map(r) or is_tuple(r)
 
-  @doc "Is r, which an add to x returned, x or something x keeps (`def <<(v) = @list << v`)?"
-  def adds_on?(r, r), do: true
-  def adds_on?(r, %Obj{ivars: iv}) when is_list(r) or is_binary(r) or is_map(r) or is_tuple(r), do: kept_in?(r, iv, 3)
-  def adds_on?(_, _), do: false
+  @doc """
+  Is r, which an add to x returned, x or something x keeps (`def <<(v) = @list << v`)? What's added to that by a
+  method x doesn't have (`x.add(1).push(2)`) has nowhere to go.
+  """
+  def adds_on?(_, r, r, _), do: true
+
+  def adds_on?(env, r, %Obj{ivars: iv} = x, name) when is_list(r) or is_binary(r) or is_map(r) or is_tuple(r),
+    do: kept_in?(r, iv, 3) and (respond_to(env, x, name) == true or temp_mutation_error(name))
+
+  def adds_on?(_, _, _, _), do: false
 
   @doc """
   r was x when the next argument was computed. Is it still, now that x may have been changed (`@out << 1 << header`,
@@ -166,9 +172,17 @@ defmodule RuBEAM.Runtime do
     end)
   end
 
-  @doc "Can `x[k]` or the attribute `x.name` be set, so that reading it again gives the same?"
-  def keeps?(_env, x, "[]") when is_list(x) or (is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash]), do: true
-  def keeps?(env, x, name), do: respond_to(env, x, name <> "=") == true or attr_reader?(env, x, name)
+  @doc """
+  Can `x[k]` or the attribute `x.name` be set, so that reading it again gives the same? memo: the classes
+  whose `name` answers with a variable of theirs (`def self.list = @list ||= []`: `{:class, c}`).
+  """
+  def keeps?(env, x, name, memo \\ [])
+  def keeps?(_env, x, "[]", _) when is_list(x) or (is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash]), do: true
+  def keeps?(env, x, name, memo), do: memo?(env, x, memo) or respond_to(env, x, name <> "=") == true or attr_reader?(env, x, name)
+
+  defp memo?(_, _, []), do: false
+  defp memo?(env, {:class, c}, memo), do: Enum.any?(Values.ancestors(c, env.program), &({:class, &1} in memo))
+  defp memo?(env, x, memo), do: Enum.any?(Values.ancestors(Values.class_of(x), env.program), &(&1 in memo))
 
   defp attr_reader?(%{program: program}, x, name) do
     Enum.any?(Values.ancestors(Values.class_of(x), program), fn a ->

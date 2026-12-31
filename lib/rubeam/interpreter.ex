@@ -492,9 +492,9 @@ defmodule RuBEAM.Interpreter do
     {RuBEAM.Runtime.adds_on_still?(r, x), env}
   end
 
-  defp node("__adds_on", %{"value" => r, "place" => to}, env) do
+  defp node("__adds_on", %{"value" => r, "place" => to, "next" => name}, env) do
     {r, env} = ev(r, env)
-    if RuBEAM.Runtime.adds_to?(r) and kept_place?(to, env), do: ({x, env} = ev(to, env); {RuBEAM.Runtime.adds_on?(r, x), env}), else: {false, env}
+    if RuBEAM.Runtime.adds_to?(r) and kept_place?(to, env), do: ({x, env} = ev(to, env); {RuBEAM.Runtime.adds_on?(env, r, x, name), env}), else: {false, env}
   end
 
   defp node("call_node", %{"receiver" => %{"type" => "call_node", "name" => "[]"}} = n, env)
