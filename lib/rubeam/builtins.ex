@@ -1854,9 +1854,14 @@ defmodule RuBEAM.Builtins do
   defp klass(c, :ancestors, _, [], _, env), do: Enum.map(Values.ancestors(c, env.program), &{:class, &1})
 
   # `String.method_defined?(:encode)`: user methods, then the core method tables
-  # (visibility isn't tracked: every method counts as public)
-  defp klass(_c, :protected_method_defined?, _, [_ | _], _, _env), do: false
-  defp klass(c, :private_method_defined?, _, [m | _], _, env), do: {:sym, const_str(m)} in klass(c, :private_instance_methods, "private_instance_methods", [], nil, env)
+  # (whose methods all count as public)
+  defp klass(c, :protected_method_defined?, _, [m | _], _, env), do: visibility(c, const_str(m), env) == :protected
+
+  # (`method_defined?(:x, false)`: the class's own, not a superclass's or a module's)
+  defp klass(c, n__m, n, [m, no], _, env) when no in [false, nil] and n__m in [:method_defined?, :public_method_defined?, :private_method_defined?] and is_map_key(env.program.classes, c),
+    do: klass(c, n__m, n, [m], nil, env) and own_method?(c, const_str(m), env)
+
+  defp klass(c, :private_method_defined?, _, [m | _], _, env), do: {:sym, const_str(m)} in klass(c, :private_instance_methods, "private_instance_methods", [], nil, env) and visibility(c, const_str(m), env) != :protected
 
   # (`method_defined?(:x, true, true)`: private ones too)
   defp klass(c, :method_defined?, n, [m, inherit, private], _, env),
@@ -1868,11 +1873,11 @@ defmodule RuBEAM.Builtins do
       x when is_binary(x) -> x
     end
 
-    I.user_method(%Obj{class: c}, name, env.program, false) != nil or RuBEAM.Runtime.dyn_method(env.program, c, name) != nil or
+    (I.user_method(%Obj{class: c}, name, env.program, false) != nil or RuBEAM.Runtime.dyn_method(env.program, c, name) != nil or
       Enum.any?(Values.ancestors(c, env.program), fn a ->
         # (a module's methods live in its includers: it only has their names)
         RuBEAM.MethodTables.responds?(a, name) == true or name in ((env.program.classes[a] || %{own: nil}).own || [])
-      end)
+      end)) and visibility(c, name, env) in if(n__m == :public_method_defined?, do: [:public], else: [:public, :protected])
   end
 
   defp klass(c, :public_instance_methods, _, args, blk, env), do: klass(c, :instance_methods, "instance_methods", args, blk, env)
@@ -4442,6 +4447,31 @@ defmodule RuBEAM.Builtins do
 
   defp exc_put(%Obj{ivars: iv} = e, k, v), do: %{e | ivars: Map.put(iv, k, v)}
   defp exc_put(e, _, _), do: e
+
+  # how the first class or module that has the method has it
+  defp visibility(c, n, env) do
+    Enum.find_value(Values.ancestors(c, env.program), :public, fn a ->
+      k = env.program.classes[a]
+
+      cond do
+        is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, a), n) -> if RuBEAM.Runtime.dyn_private?(env.program.main, a, n), do: :private, else: :public
+        k == nil -> nil
+        is_map_key(k.privates || %{}, n) -> k.privates[n]
+        is_map_key(k.methods, n) or n in (k.own || []) -> :public
+        true -> nil
+      end
+    end)
+  end
+
+  # Whether the class's or module's own body, or the running program in it, defines the method.
+  # (a class has copies of its modules' methods, and only the names of the public ones of its own)
+  defp own_method?(c, n, env) do
+    k = env.program.classes[c]
+
+    n in (k.own || []) or List.keymember?(k.attrs, n, 0) or is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, c), n) or
+      (is_map_key(k.privates || %{}, n) and
+         not Enum.any?(Values.ancestors(c, env.program), &(&1 != c and module_method?(env.program.classes[&1], n))))
+  end
 
   defp const_str({:sym, s}), do: s
   defp const_str(s) when is_binary(s), do: s

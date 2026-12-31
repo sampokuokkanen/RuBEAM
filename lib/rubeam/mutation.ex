@@ -701,12 +701,37 @@ defmodule RuBEAM.Mutation do
 
   defp chain(base, acc), do: {base, acc}
 
+  # methods that return the receiver they've changed (Array, String and Set, and by
+  # convention others)
+  @adds ~w(<< push append)
+
+  @doc "The call whose value the call n changes: `x.items` in `x.items << a` and in `x.items << a << b`"
+  def added_to(%{"name" => m, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil, "receiver" => %{"type" => "call_node"}} = r})
+      when m in @adds and m2 in @adds,
+      do: added_to(r)
+
+  def added_to(%{"receiver" => r}), do: r
+
+  @doc "n's call, or each of its chain of calls, made on a variable that holds what `added_to/1` returned"
+  def adding(n, to, var) do
+    case calls(n, to, []) do
+      [one] -> %{one | "receiver" => var}
+      calls -> %{"type" => "statements_node", "body" => Enum.map(calls, &%{&1 | "receiver" => var}) ++ [var], "line" => n["line"]}
+    end
+  end
+
+  defp calls(%{"receiver" => to} = n, to, acc), do: [n | acc]
+  defp calls(%{"receiver" => r} = n, to, acc), do: calls(r, to, [n | acc])
+
   @doc """
   `h[k] << x` / `@grid[i][j] = v` / `@items[i].incr`: mutation through an index
   expression is `t = h[k]; t << x; h[k] = t` (the container is rebound in turn).
   Returns the rewritten node, or nil when `n` isn't such a call.
   """
-  def index_chain(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "call_node", "name" => "[]"} = r} = n) do
+  def index_chain(%{"type" => "call_node", "receiver" => %{"type" => "call_node"}} = n), do: index_chain(n, added_to(n))
+  def index_chain(_), do: nil
+
+  defp index_chain(%{"name" => name} = n, %{"name" => "[]"} = r) do
     m = lookup(name)
 
     if (mutator?(name) or (m != nil and m.self)) and root(r) != nil and plain_args?(r) do
@@ -737,7 +762,7 @@ defmodule RuBEAM.Mutation do
           [
             w.(t, call.(r["receiver"], "[]", ixs)),
             w.(orig, rd.(t)),
-            w.(res, %{n | "receiver" => rd.(t)}),
+            w.(res, adding(n, r, rd.(t))),
             back,
             rd.(res)
           ]
@@ -746,7 +771,7 @@ defmodule RuBEAM.Mutation do
     end
   end
 
-  def index_chain(_), do: nil
+  defp index_chain(_, _), do: nil
 
   defp plain_args?(%{"arguments" => %{"arguments" => [_ | _] = a}}), do: Enum.all?(a, &(&1["type"] not in ["splat_node", "keyword_hash_node"]))
   defp plain_args?(_), do: false

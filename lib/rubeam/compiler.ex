@@ -4427,9 +4427,9 @@ defmodule RuBEAM.Compiler do
     do: node("call_node", %{call | "receiver" => %{"type" => "self_node", "line" => call["line"]}}, ctx)
 
   # `a << x << y` -> `a << x; a << y; a` (see Mutation.append_chain)
-  defp node("call_node", %{"name" => "<<", "receiver" => %{"type" => "call_node", "name" => "<<"}} = n, ctx)
-       when not is_map_key(n, "__plain_chain") do
-    case RuBEAM.Mutation.append_chain(n) do
+  defp node("call_node", %{"name" => m, "receiver" => %{"type" => "call_node", "name" => m2}} = n, ctx)
+       when m in ["<<", "push", "append"] and m2 in ["<<", "push", "append"] and not is_map_key(n, "__plain_chain") do
+    case RuBEAM.Mutation.append_chain(n) || RuBEAM.Mutation.index_chain(n) do
       nil -> node("call_node", Map.put(n, "__plain_chain", true), ctx)
       rewritten -> c(rewritten, ctx)
     end
@@ -4464,11 +4464,13 @@ defmodule RuBEAM.Compiler do
 
   # `I18n.load_path << x` / `cfg.items << x`: get, mutate, set back through the
   # `attr=` setter (Swift's computed-property write-back), when there is one
-  defp node("call_node", %{"name" => m, "receiver" => %{"type" => "call_node", "name" => attr} = r} = n, ctx)
-       when not is_map_key(n, "__attr_chained") and attr != "[]" do
-    rr = r["receiver"]
+  # (`I18n.load_path << x << y`: once for all of them, as each returns its receiver)
+  defp node("call_node", %{"name" => m, "receiver" => %{"type" => "call_node", "name" => name}} = n, ctx)
+       when not is_map_key(n, "__attr_chained") and name != "[]" do
+    r = RuBEAM.Mutation.added_to(n)
+    {attr, rr} = {r["name"], r["receiver"]}
 
-    if RuBEAM.Mutation.mutator?(m) and r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and
+    if attr != "[]" and RuBEAM.Mutation.mutator?(m) and r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and
          Regex.match?(~r/\A[a-z_]\w*\z/, attr) and
          # class-level state through any setter; an object's only through a plain
          # attr_accessor (a custom `root=` on a shared Nokogiri node does more)
@@ -4504,7 +4506,7 @@ defmodule RuBEAM.Compiler do
 
       stmts = [
         w.(t, r),
-        w.(res, Map.merge(n, %{"receiver" => rd.(t), "__attr_chained" => true})),
+        w.(res, n |> Map.put("__attr_chained", true) |> RuBEAM.Mutation.adding(r, rd.(t))),
         back.(%{"type" => "call_node", "receiver" => rr, "name" => attr <> "=", "block" => nil, "line" => l,
           "arguments" => %{"type" => "arguments_node", "arguments" => [rd.(t)], "line" => l}}),
         rd.(res)
