@@ -239,6 +239,23 @@ defmodule RuBEAM.Desugar do
     end
   end
 
+  # `refine Array do def dclone … end end` (rexml): methods a core class doesn't have are
+  # defined on it, for all the program. Other refinements are left, and don't compile: a
+  # method the class has would change everywhere. (Not said here: it may be in a branch not taken.)
+  def run(%{"type" => "call_node", "name" => "refine", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "constant_read_node", "name" => c}]},
+            "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => [_ | _] = body}}, "line" => l} = n)
+      when not is_map_key(n, "__kept") do
+    has = if c == "Object", do: &RuBEAM.MethodTables.public_object?/1, else: &(RuBEAM.MethodTables.responds?(c, &1) != false)
+
+    if Enum.all?(body, &(match?(%{"type" => "def_node", "receiver" => nil}, &1) and not has.(&1["name"]))),
+      do: run(%{n | "name" => "class_eval", "receiver" => %{"type" => "constant_path_node", "parent" => nil, "name" => c, "line" => l}, "arguments" => nil}),
+      else: run(Map.put(n, "__kept", true))
+  end
+
+  def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,
+            "arguments" => %{"arguments" => [%{"type" => t}]}}) when t in ["constant_read_node", "constant_path_node"],
+      do: %{"type" => "nil_node", "line" => l}
+
   # `singleton_class.class_eval do … end` (no block parameters): `class << self … end`
   def run(%{"type" => "call_node", "name" => ce, "arguments" => nil,
             "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => r, "arguments" => nil},

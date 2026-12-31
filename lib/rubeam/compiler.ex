@@ -4123,6 +4123,8 @@ defmodule RuBEAM.Compiler do
   defp node("global_variable_read_node", %{"name" => g}, ctx) when g in ["$stdout", "$stderr", "$stdin", "$,", "$/", "$;"],
     do: {Macro.escape(RuBEAM.Values.special_global(g)), ctx}
 
+  # (there's no -d)
+  defp node("global_variable_read_node", %{"name" => "$DEBUG"}, ctx), do: {false, ctx}
   defp node("global_variable_read_node", %{"name" => "$VERBOSE"}, ctx), do: {quote(do: Values.special_global("$VERBOSE")), ctx}
 
   # $LOAD_PATH: the directories the program was compiled with. A change

@@ -33,7 +33,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
-    stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
+    stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
   end
 
   # `X = Class.new do … end` at the top level: its body sees the file's locals. Those
@@ -1137,6 +1137,16 @@ defmodule RuBEAM.Compiler.Namespaces do
   # where it was written first (its "__clex"), then in the class
   defp stmt_lex(st, c), do: (st["__clex"] || []) ++ (c["__lex"] || [])
 
+  # `class << X` outside X (mime-types), when X is a class: a reopening of it, not a module's
+  defp own_class_methods(nodes) do
+    classes = for %{"type" => "class_node", "name" => n} = c when not is_map_key(c, "__module") <- nodes, into: MapSet.new(), do: n
+
+    Enum.map(nodes, fn
+      %{"__sclass" => true, "name" => n} = c -> c |> Map.delete("__sclass") |> Map.drop(if(n in classes, do: ["__module"], else: []))
+      c -> c
+    end)
+  end
+
   # A namespace can be reopened to add members (each file of a gem opens
   # `module Text`); redefining a module function is still an error.
   defp merge_modules(nodes) do
@@ -1192,6 +1202,7 @@ defmodule RuBEAM.Compiler.Namespaces do
          "line" => sc["line"],
          "superclass" => nil,
          "__module" => true,
+         "__sclass" => true,
          "__lex" => [name | lex],
          "body" => %{"type" => "statements_node", "body" => defs, "line" => sc["line"]}
        } | consts]

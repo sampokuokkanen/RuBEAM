@@ -264,7 +264,8 @@ always true):
   module's, or `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too. In
   `@x ||= Class.new(Base).name` in a class method, `Base`'s `inherited` hook runs as the program starts.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
-  `object.define_singleton_method`) and `refine`.
+  `object.define_singleton_method`), and `refine`, unless it gives a core class methods that it doesn't have: they're
+  defined on it, for the whole program.
 - `eval`, `binding`, and globals of your own. `$VERBOSE` can be set (`warn` prints nothing while it's nil), for the
   thread that sets it.
 - PP printers of your own (`class X < PP`) raise. `pp` and `pretty_inspect` print a value in one line.

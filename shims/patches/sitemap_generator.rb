@@ -19,7 +19,9 @@ module SitemapGenerator
   end
   # (Interpreter's body asks it, and runs when the program starts, not when it's first used)
   self.app = SitemapGenerator::Application.new
+end
 
+module SitemapGenerator
   autoload(:Interpreter,              'sitemap_generator/interpreter')
   autoload(:FileAdapter,              'sitemap_generator/adapters/file_adapter')
   autoload(:ActiveStorageAdapter,     'sitemap_generator/adapters/active_storage_adapter') if defined?(::ActiveStorage)

@@ -235,8 +235,9 @@ defmodule RuBEAM.Loader do
   # a gem's own file, or the one with a / for each -; a gem with neither has
   # nothing to require, as Bundler has it
   # (nor has a web server: RuBEAM's is Bandit)
-  # (servers, and debug, which works through CRuby's own hooks)
-  defp gem_requires(gem, _, _) when gem in ~w(puma falcon unicorn thruster debug), do: []
+  # (servers; debug, which works through CRuby's own hooks; and tools for development that
+  # parse Ruby or HTML with a parser in C: flay, and reactionview, whose Herb checks templates)
+  defp gem_requires(gem, _, _) when gem in ~w(puma falcon unicorn thruster debug flay reactionview), do: []
   defp gem_requires(gem, :default, file), do: [gem, String.replace(gem, "-", "/")] |> Enum.filter(&resolve("require", &1, file, [])) |> Enum.take(1)
   defp gem_requires(_, files, _), do: files
 
@@ -2319,6 +2320,10 @@ defmodule RuBEAM.Loader do
       nil -> nil
     end
   end
+
+  # `if ChildProcess.windows?`, `Gem.win_platform?`
+  defp static_defined_test(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => "constant_read_node"}, "arguments" => nil}) when n in ["windows?", "win_platform?"],
+    do: elem(:os.type(), 0) == :win32
 
   defp static_defined_test(%{"type" => "defined_node", "value" => v}) do
     v = case v do

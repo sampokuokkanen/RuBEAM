@@ -1559,6 +1559,12 @@ defmodule RuBEAM.Builtins do
   # (the class may have its own ==)
   def call(%Obj{ivars: %{__value__: _}} = r, :"!=", _, [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
 
+  # (`enum_for(:render)` in a Hash's subclass: its own method, unlike `each`, is the object's)
+  def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name__m in [:enum_for, :to_enum] do
+    m = if args == [], do: "each", else: const_str(hd(args))
+    if I.user_method(r, m, env.program, true) != nil, do: generic(r, name__m, name, args, blk, env), else: call(v, name__m, name, args, blk, env)
+  end
+
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # a method the value doesn't have goes to the class's method_missing
     # (StringInquirer#ab?), when it defines one

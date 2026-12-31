@@ -2075,6 +2075,15 @@ defmodule RuBEAM.Lower do
 
   defp body_stmt(c, owner), do: body_stmt_plain(c, owner)
 
+  # (`module A; NAMES = […]; module B; NAMES.each …`: the enclosing ones' too)
+  defp lexical_lits(k, owner) do
+    Process.get({__MODULE__, :lits, owner}, %{})[k] ||
+      case owner |> String.split("::") |> Enum.drop(-1) do
+        [] -> nil
+        outer -> outer |> Enum.join("::") |> then(&lexical_lits(k, &1))
+      end
+  end
+
   defp const_lits(%{"type" => "constant_read_node", "name" => k}, owner), do: Process.get({__MODULE__, :lits, owner}, %{})[k]
 
   defp const_lits(%{"type" => "constant_path_node", "parent" => %{"type" => pt} = parent, "name" => k}, _owner)
@@ -2488,7 +2497,7 @@ defmodule RuBEAM.Lower do
   # `LOGGER_METHODS.each do |m| … end` with the constant a literal list in this body
   defp body_stmt2(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "constant_read_node", "name" => k},
                    "block" => %{"type" => "block_node"}} = c, owner) do
-    case Process.get({__MODULE__, :lits, owner}, %{})[k] do
+    case lexical_lits(k, owner) do
       nil -> [walk(c, owner)]
       els -> body_stmt2(%{c | "receiver" => %{"type" => "array_node", "elements" => els, "line" => c["line"]}}, owner)
     end
@@ -2762,6 +2771,24 @@ defmodule RuBEAM.Lower do
     if Enum.all?(folded, &is_binary/1),
       do: %{"type" => if(t == "interpolated_string_node", do: "string_node", else: "symbol_node"), "unescaped" => Enum.join(folded), "line" => s["line"]},
       else: %{s | "parts" => parts}
+  end
+
+  # `m.to_s.delete("_")`, of a name known now
+  defp subst(%{"type" => "call_node", "receiver" => %{} = r, "name" => m, "block" => nil} = n, var, v) when m in ["to_s", "delete"] do
+    n = n |> Map.delete("type") |> subst(var, v) |> Map.put("type", "call_node")
+    known = if n["receiver"] != r, do: n["receiver"]
+
+    case {known, m, (n["arguments"] || %{})["arguments"]} do
+      {%{"type" => t, "unescaped" => s}, "to_s", nil} when t in ["symbol_node", "string_node"] and is_binary(s) ->
+        %{"type" => "string_node", "unescaped" => s, "line" => n["line"]}
+
+      # (a letter alone: `delete("a-z")` is a range)
+      {%{"type" => "string_node", "unescaped" => s}, "delete", [%{"type" => "string_node", "unescaped" => <<_>> = x}]} when x != "^" ->
+        %{"type" => "string_node", "unescaped" => String.replace(s, x, ""), "line" => n["line"]}
+
+      _ ->
+        n
+    end
   end
 
   defp subst(%{} = n, var, v), do: Map.new(n, fn {k, x} -> {k, subst(x, var, v)} end)
