@@ -1174,6 +1174,8 @@ defmodule RuBEAM.Builtins do
   defp meth({:method, r, n}, c__m, _c, args, blk, env) when c__m in [:call, :"()", :"[]", :"===", :yield], do: RuBEAM.Runtime.send_call(env, r, n, args, nil, blk)
   defp meth(m, :to_proc, _, [], _, _), do: m
   defp meth({:method, _, n}, :name, _, [], _, _), do: {:sym, n}
+  # (nil, as for a method that isn't written in Ruby, and as a Proc's here)
+  defp meth({:method, _, _}, :source_location, _, [], _, _), do: nil
   defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
   defp meth({:unbound_method, "Kernel", n, :builtin}, :bind_call, _, [r | args], blk, env), do: RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
   defp meth({:unbound_method, c, n, :builtin}, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do

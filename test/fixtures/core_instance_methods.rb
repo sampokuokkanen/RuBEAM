@@ -20,3 +20,4 @@ begin
 rescue NameError => e
   puts e.message
 end
+p [].method(:push).source_location, "".method(:upcase).source_location

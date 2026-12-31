@@ -16,3 +16,5 @@ nil
 nil
 bind argument must be an instance of Hash
 undefined method 'nope' for class 'Hash'
+nil
+nil
