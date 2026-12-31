@@ -4445,16 +4445,16 @@ defmodule RuBEAM.Compiler do
     {quote(do: RT.adds_on_still?(unquote(rq), unquote(tq))), ctx}
   end
 
-  defp node("__adds_on", %{"value" => r, "place" => %{"type" => t} = to}, ctx) do
+  defp node("__adds_on", %{"value" => r, "next" => name, "place" => %{"type" => t} = to}, ctx) do
     {rq, ctx} = c(r, ctx)
     {tq, ctx} = c(to, ctx)
 
     if t == "call_node" do
       {kept, ctx} = kept_places(to, ctx)
-      tests = [quote(do: RT.adds_to?(unquote(rq))) | kept] ++ [quote(do: RT.adds_on?(unquote(rq), unquote(tq)))]
+      tests = [quote(do: RT.adds_to?(unquote(rq))) | kept] ++ [quote(do: RT.adds_on?(env(), unquote(rq), unquote(tq), unquote(name)))]
       {Enum.reduce(Enum.reverse(tests), fn t, rest -> quote(do: unquote(t) and unquote(rest)) end), ctx}
     else
-      {quote(do: unquote(rq) === unquote(tq) or RT.adds_on?(unquote(rq), unquote(tq))), ctx}
+      {quote(do: unquote(rq) === unquote(tq) or RT.adds_on?(env(), unquote(rq), unquote(tq), unquote(name))), ctx}
     end
   end
 
@@ -6035,7 +6035,7 @@ defmodule RuBEAM.Compiler do
   defp kept_places(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r}, ctx) when t != "self_node" do
     {before, ctx} = kept_places(r, ctx)
     {rq, ctx} = c(r, ctx)
-    {before ++ [quote(do: RT.keeps?(env(), unquote(rq), unquote(name)))], ctx}
+    {before ++ [quote(do: RT.keeps?(env(), unquote(rq), unquote(name), unquote(if(name == "[]", do: [], else: memo_classes(ctx, name)))))], ctx}
   end
 
   defp kept_places(_, ctx), do: {[], ctx}
@@ -6046,7 +6046,20 @@ defmodule RuBEAM.Compiler do
   defp read_again?(%{"name" => attr, "receiver" => rr} = r, ctx) do
     reads?(r) and
       (rr == nil or rr["type"] in ~w(self_node constant_read_node constant_path_node) or RuBEAM.Mutation.place?(rr, &read_again?(&1, ctx))) and
-      (setter_known?(ctx, attr) or Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &(elem(&1, 0) == attr)) end))
+      (setter_known?(ctx, attr) or Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &(elem(&1, 0) == attr)) end) or
+         memo_classes(ctx, attr) != [])
+  end
+
+  # the classes with a method that answers with what it keeps: `def self.list = @list ||= []`, `def list = @list`
+  defp memo_classes(ctx, name) do
+    keeps? = fn
+      %{"type" => "def_node", "parameters" => nil, "body" => body} -> memo_body(body) != nil or match?(%{"body" => [%{"type" => "instance_variable_read_node"}]}, body)
+      _ -> false
+    end
+
+    Enum.flat_map(ctx.classes, fn {c, k} ->
+      if(keeps?.(k.smethods[name]), do: [{:class, c}], else: []) ++ if(keeps?.(k.methods[name]), do: [c], else: [])
+    end)
   end
 
   # self's writer is its class's (or, in a module, whatever includes it has)

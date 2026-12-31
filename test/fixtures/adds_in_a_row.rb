@@ -81,3 +81,21 @@ p s.l
 l = nil
 (l ||= []) << 1 << 2
 p l
+class Registry
+  attr_reader :kept
+  def self.list = @list ||= []
+  def self.one = @one ||= new
+  def self.table = @table ||= Hash.new { |h, k| h[k] = [] }
+  def initialize = @kept = []
+  def own = @own ||= []
+  def go = (own << 1 << 2; own.push(3) << 4; own)
+end
+Registry.list << 1 << 2
+Registry.list.push(3).concat([4]) << 5
+Registry.one.kept << 1 << 2
+Registry.one.own << 1 << 2
+Registry.table[:a] << 1 << 2
+p Registry.list, Registry.one.kept, Registry.one.own, Registry.table[:a], Registry.new.go
+r = Registry.new
+r.own << 1 << 2
+p r.own

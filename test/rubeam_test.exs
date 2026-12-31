@@ -40,6 +40,11 @@ defmodule RuBEAMTest do
     test "mutating a temporary is an error" do
       assert run_err("[1].push(2).push(3)") =~ "ImmutableError"
     end
+
+    test "adding to what an object keeps, by a method the object doesn't have, is an error" do
+      code = "class Bag; attr_reader :items; def initialize = @items = []; def add(x) = @items.push(x); end; b = Bag.new; b.add(1).push(2)"
+      assert run_err(code) =~ "can't call 'push' on a temporary value"
+    end
   end
 
   describe "blocks" do

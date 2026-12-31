@@ -1764,6 +1764,18 @@ defmodule RuBEAM.Lower do
 
   defp mut_recv(%{"type" => t} = n, _attrs) when t in ~w(def_node class_node module_node singleton_class_node), do: n
 
+  # (`own << a << b`: the whole chain after `@own ||= []`)
+  defp mut_recv(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n, attrs)
+       when m in @adds and m2 in @adds do
+    with %{"type" => "call_node", "receiver" => nil, "name" => a, "arguments" => nil, "block" => nil, "line" => l} = base <- RuBEAM.Mutation.added_to(n),
+         %{} = w <- Process.get({__MODULE__, :memo_readers}, %{})[a] do
+      read = %{"type" => "instance_variable_read_node", "name" => w["name"], "line" => l}
+      %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [w, chain_on(n, base, read, attrs)]}}
+    else
+      _ -> Map.new(n, fn {k, v} -> {k, mut_recv(v, attrs)} end)
+    end
+  end
+
   defp mut_recv(%{"type" => t, "receiver" => %{"type" => "call_node", "receiver" => nil, "name" => a, "arguments" => nil, "block" => nil} = r} = n, attrs)
        when t == "call_node" or t in @index_writes do
     n = Map.new(n, fn {k, v} -> {k, if(k == "receiver", do: v, else: mut_recv(v, attrs))} end)
@@ -1788,6 +1800,9 @@ defmodule RuBEAM.Lower do
   defp mut_recv(%{} = n, attrs), do: Map.new(n, fn {k, v} -> {k, mut_recv(v, attrs)} end)
   defp mut_recv(l, attrs) when is_list(l), do: Enum.map(l, &mut_recv(&1, attrs))
   defp mut_recv(x, _), do: x
+
+  defp chain_on(base, base, read, _), do: read
+  defp chain_on(n, base, read, attrs), do: Map.new(n, fn {"receiver", r} -> {"receiver", chain_on(r, base, read, attrs)}; {k, v} -> {k, mut_recv(v, attrs)} end)
 
   defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
   defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)
