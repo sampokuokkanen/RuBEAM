@@ -12,6 +12,9 @@ defmodule RuBEAM.Native.Time do
 
   def now_ns, do: :os.system_time(:nanosecond)
 
+  @doc "a Time of epoch ns at an offset; no offset: UTC"
+  def build(time, ns, off), do: %{time | ivars: %{"@__ns": ns, "@__off": off || 0, "@__utc": off == nil}}
+
   @doc "The local UTC offset (seconds) at epoch second `sec`"
   # Kept for the 15 minutes of UTC that `sec` is in, for the TZ it was computed
   # under: a zone's offset changes only at a transition, and those fall on whole

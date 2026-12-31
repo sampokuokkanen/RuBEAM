@@ -1,0 +1,80 @@
+GET /: 200 "text/plain; charset=utf-8" nil GET / {"controller" => "pages", "action" => "show"} {controller: "pages", action: "show"} /
+GET /shops/1: 200 "text/plain; charset=utf-8" nil GET /shops/1 {"controller" => "pages", "action" => "show", "id" => "1"} {controller: "pages", action: "show", id: "1"} /shops/1
+GET /shops/1.json: 200 "text/plain; charset=utf-8" nil GET /shops/1.json {"controller" => "pages", "action" => "show", "id" => "1", "format" => "json"} {controller: "pages", action: "show", id: "1", format: "json"} /shops/1
+GET /shops/1/books/2: 200 "text/plain; charset=utf-8" nil GET /shops/1/books/2 {"controller" => "pages", "action" => "show", "shop_id" => "1", "id" => "2"} {controller: "pages", action: "show", shop_id: "1", id: "2"} /shops/1/books/2
+GET /shops/1/books/2/: 200 "text/plain; charset=utf-8" nil GET /shops/1/books/2 {"controller" => "pages", "action" => "show", "shop_id" => "1", "id" => "2"} {controller: "pages", action: "show", shop_id: "1", id: "2"} /shops/1/books/2
+GET //shops/1: 200 "text/plain; charset=utf-8" nil GET /shops/1 {"controller" => "pages", "action" => "show", "id" => "1"} {controller: "pages", action: "show", id: "1"} /shops/1
+GET /shops/a%20b: 200 "text/plain; charset=utf-8" nil GET /shops/a%20b {"controller" => "pages", "action" => "show", "id" => "a b"} {controller: "pages", action: "show", id: "a b"} /shops/a%20b
+GET /shops/%E3%81%82: 200 "text/plain; charset=utf-8" nil GET /shops/%E3%81%82 {"controller" => "pages", "action" => "show", "id" => "あ"} {controller: "pages", action: "show", id: "あ"} /shops/%E3%81%82
+GET /shops/%ff: ActionController::BadRequest: Invalid path parameters: Invalid encoding for parameter: �
+GET /shops/あ: 200 "text/plain; charset=utf-8" nil GET /shops/あ {"controller" => "pages", "action" => "show", "id" => "あ"} {controller: "pages", action: "show", id: "あ"} /shops/%E3%81%82
+HEAD /shops/1: 200 "text/plain; charset=utf-8" nil HEAD /shops/1 {"controller" => "pages", "action" => "show", "id" => "1"} {controller: "pages", action: "show", id: "1"} /shops/1
+PATCH /shops/1: 200 "text/plain; charset=utf-8" nil PATCH /shops/1 {"controller" => "pages", "action" => "show", "id" => "1"} {controller: "pages", action: "show", id: "1"} /shops/1
+DELETE /shops/1: 200 "text/plain; charset=utf-8" nil DELETE /shops/1 {"controller" => "pages", "action" => "show", "id" => "1"} {controller: "pages", action: "show", id: "1"} /shops/1
+POST /shops: 200 "text/plain; charset=utf-8" nil POST /shops {"controller" => "pages", "action" => "show"} {controller: "pages", action: "show"} /
+OPTIONS /shops/1: 404 nil "pass" Not Found
+NOPE /any: ActionController::UnknownHttpMethod: NOPE, accepted HTTP methods are OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, CONNECT, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK, VERSION-CONTROL, REPORT, CHECKOUT, CHECKIN, UNCHECKOUT, MKWORKSPACE, UPDATE, LABEL, MERGE, BASELINE-CONTROL, MKACTIVITY, ORDERPATCH, ACL, SEARCH, MKCALENDAR, PATCH, and QUERY
+OPTIONS /any: 200 "text/plain; charset=utf-8" nil OPTIONS /any {"controller" => "pages", "action" => "show"} {controller: "pages", action: "show"} /
+GET /links: 200 "text/plain; charset=utf-8" nil /shops/3 /shops/3/books/a%20b /shops/3?q=1 http://www.example.com/shops/3 /
+GET /num/12: 200 "text/plain; charset=utf-8" nil GET /num/12 {"controller" => "pages", "action" => "show", "id" => "12"} {controller: "pages", action: "show", id: "12"} /shops/12
+GET /num/x: 404 nil "pass" Not Found
+GET /sub: 404 nil "pass" Not Found
+GET /first/9: 200 "text/plain; charset=utf-8" nil late 9 {kind: "second", controller: "pages", action: "late", id: "9"}
+GET /files/a/b.txt: 200 "text/plain; charset=utf-8" nil GET /files/a/b.txt {"controller" => "pages", "action" => "show", "path" => "a/b", "format" => "txt"} {controller: "pages", action: "show", path: "a/b", format: "txt"} /files/a/b
+GET /latin/x: 200 "text/plain; charset=utf-8" nil x
+GET /json/1: 200 "text/plain; charset=utf-8" nil GET /json/1 {"format" => "json", "controller" => "pages", "action" => "show", "id" => "1"} {format: "json", controller: "pages", action: "show", id: "1"} /shops/1
+GET /none: ActionDispatch::MissingController: uninitialized constant NoneController
+GET /any: 200 "text/plain; charset=utf-8" nil GET /any {"controller" => "pages", "action" => "show"} {controller: "pages", action: "show"} /
+GET /lambda/3: 200 nil nil {id: "3"}
+GET /inside/x/y: 200 nil nil mounted /inside /x/y
+GET /nothing: 404 nil "pass" Not Found
+GET : 200 "text/plain; charset=utf-8" nil GET / {"controller" => "pages", "action" => "show"} {controller: "pages", action: "show"} /
+200 "text/plain; charset=utf-8" nil GET /sub {"subdomain" => "api", "controller" => "pages", "action" => "show"} {subdomain: "api", controller: "pages", action: "show"} /
+200 "text/plain; charset=utf-8" nil GET /shops/1 {"id" => "1", "x" => "3", "controller" => "pages", "action" => "show"} {controller: "pages", action: "show", id: "1"} /shops/1
+200 "text/plain; charset=utf-8" nil GET /shops/1 {"outer" => "1", "controller" => "pages", "action" => "show", "id" => "1"} {outer: "1", controller: "pages", action: "show", id: "1"} /shops/1
+200 "text/plain; charset=utf-8" nil /shops/3 /shops/3/books/a%20b /shops/3?q=1 http://www.example.com/shops/3 /
+1: "/shops/1" "/shops/3/books/1" "/num/1"
+-5: "/shops/-5" "/shops/3/books/-5" ActionController::UrlGenerationError
+1.5: "/shops/1.5" "/shops/3/books/1.5" ActionController::UrlGenerationError
+"x": "/shops/x" "/shops/3/books/x" ActionController::UrlGenerationError
+"a b": "/shops/a%20b" "/shops/3/books/a%20b" ActionController::UrlGenerationError
+"a/b": "/shops/a%2Fb" "/shops/3/books/a%2Fb" ActionController::UrlGenerationError
+"é": "/shops/%C3%A9" "/shops/3/books/%C3%A9" ActionController::UrlGenerationError
+"100%": "/shops/100%25" "/shops/3/books/100%25" ActionController::UrlGenerationError
+"~!$&'()*+,;=:@": "/shops/~!$&'()*+,;=:@" "/shops/3/books/~!$&'()*+,;=:@" ActionController::UrlGenerationError
+"": ActionController::UrlGenerationError ActionController::UrlGenerationError ActionController::UrlGenerationError
+nil: ActionController::UrlGenerationError ActionController::UrlGenerationError ActionController::UrlGenerationError
+:sym: "/shops/sym" "/shops/3/books/sym" ActionController::UrlGenerationError
+true: NoMethodError NoMethodError NoMethodError
+[1, 2]: "/shops/1%2F2" "/shops/3/books/1%2F2" ActionController::UrlGenerationError
+[]: ActionController::UrlGenerationError ActionController::UrlGenerationError ActionController::UrlGenerationError
+{q: 1}: ActionController::UrlGenerationError ActionController::UrlGenerationError ActionController::UrlGenerationError
+#<struct Slug slug="my slug">: "/shops/my%20slug" "/shops/3/books/my%20slug" ActionController::UrlGenerationError
+#<struct Slug slug=nil>: ActionController::UrlGenerationError ActionController::UrlGenerationError ActionController::UrlGenerationError
+#<struct Slug slug="">: ActionController::UrlGenerationError ActionController::UrlGenerationError ActionController::UrlGenerationError
+ActionController::UrlGenerationError
+ActionController::UrlGenerationError
+"/shops/1/books/2.3"
+"/shops/1/books/2.3"
+"/shops/1.json"
+"/shops/1#a%20b"
+"/shops/1/"
+{script_name: "/app"}: "/app/shops/1" "/app/" "http://x.com/app/shops/1"
+{trailing_slash: true}: "/shops/1/" "/" "http://x.com/shops/1/"
+{anchor: "z"}: "/shops/1#z" "/#z" "http://x.com/shops/1#z"
+{locale: "en"}: "/shops/1?locale=en" "/?locale=en" "http://x.com/shops/1?locale=en"
+{host: "h.com"}: "/shops/1" "/" "http://x.com/shops/1"
+/sub/shops
+/sub/shops/1
+/sub/shops/1/books/a%20b
+/sub/shops/1?a=2
+/own/shops/1
+/fine: 200 GET /fine {"id" => 5, "kind" => :x, "controller" => "pages", "action" => "show"} {id: 5, kind: :x, controller: "pages", action: "show"} /shops/5
+/fine: 200 GET /fine {"id" => 5, "kind" => :x, "controller" => "pages", "action" => "show"} {id: 5, kind: :x, controller: "pages", action: "show"} /shops/5
+/fine: 200 GET /fine {"id" => 5, "kind" => :x, "controller" => "pages", "action" => "show"} {id: 5, kind: :x, controller: "pages", action: "show"} /shops/5
+/odd: ActionController::BadRequest
+/odd: ActionController::BadRequest
+/odd: ActionController::BadRequest
+/a: 200 GET /b {"kind" => "b", "controller" => "pages", "action" => "show"} {kind: "b", controller: "pages", action: "show"} /
+/a: 200 GET /b {"kind" => "b", "controller" => "pages", "action" => "show"} {kind: "b", controller: "pages", action: "show"} /
+/a: 200 GET /b {"kind" => "b", "controller" => "pages", "action" => "show"} {kind: "b", controller: "pages", action: "show"} /

@@ -22,16 +22,25 @@ module ActionDispatch
             # (`path_parameters` would put an empty Hash in `env` first)
             before = req.get_header("action_dispatch.request.path_parameters") || {}
             req.__matched(route, __parameters(before, route, params))
-            response = route.app.serve(req)
-            return response unless response[1][Constants::X_CASCADE] == "pass"
-
-            body = response[2]
-            body.close if body.respond_to?(:close)
-            req.path_parameters = before
-            from = route.precedence + 1
+            return __serve_matched(req, route, before)
           end
         end
 
+        __serve_from(req, from)
+      end
+
+      # its route found and its parameters set: only when its app passes are there others to try
+      def __serve_matched(req, route, before) # :nodoc:
+        response = route.app.serve(req)
+        return response unless response[1][Constants::X_CASCADE] == "pass"
+
+        body = response[2]
+        body.close if body.respond_to?(:close)
+        req.path_parameters = before
+        __serve_from(req, route.precedence + 1)
+      end
+
+      def __serve_from(req, from) # :nodoc:
         recognize(req, from) do |route, parameters|
           req.path_parameters = parameters
           req.route = route
