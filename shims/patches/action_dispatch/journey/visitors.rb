@@ -52,6 +52,27 @@ module ActionDispatch
         end
       end
 
+      # RuBEAM: the parts when only `names` are given, each parameter as its index in them
+      # (an optional group that needs another is left out); nil when that can't be said.
+      def __parts(names)
+        parts = []
+        @parts.each do |part|
+          case part
+          when String
+            parts << part
+          when Journey::Format
+            return unless part.__needs_other?(names)
+          else
+            index = names.index(part.name)
+            return unless index && part.escaper.equal?(ESCAPE_SEGMENT)
+            parts << index
+          end
+        end
+        parts
+      end
+
+      def __needs_other?(names) = @parameters.any? { |parameter| !names.include?(parameter.name) }
+
       private
         # Joins adjacent literals, so "/", "posts", "/" is appended as one "/posts/".
         def join_adjacent_literals(parts)

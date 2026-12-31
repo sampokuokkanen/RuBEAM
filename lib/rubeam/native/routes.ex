@@ -82,6 +82,39 @@ defmodule RuBEAM.Native.Routes do
     end
   end
 
+  @doc """
+  A URL helper's path: `parts` are the route's text and the indexes of the arguments that go
+  between. Nil when an argument isn't a string or an integer, or is empty (Rails has a message).
+  """
+  def path(script_name, parts, args) do
+    case join(parts, args) do
+      nil -> nil
+      path when script_name == "" -> IO.iodata_to_binary(path)
+      path when is_binary(script_name) -> IO.iodata_to_binary([String.replace_suffix(script_name, "/", "") | path])
+      _ -> nil
+    end
+  end
+
+  defp join([], _), do: []
+
+  defp join([text | parts], args) when is_binary(text) do
+    with rest when rest != nil <- join(parts, args), do: [text | rest]
+  end
+
+  defp join([i | parts], args) do
+    with text when text != nil <- segment(:lists.nth(i + 1, args)), rest when rest != nil <- join(parts, args), do: [text | rest]
+  end
+
+  # (what RFC 3986 allows in a segment, as in Journey's UriEncoder::SEGMENT)
+  defguardp plain_char(c) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in ~c"-._~!$&'()*+,;=:@"
+
+  defp segment(n) when is_integer(n), do: Integer.to_string(n)
+  defp segment(s) when is_binary(s) and s != "", do: if(unescaped?(s), do: s, else: for(<<c <- s>>, into: "", do: if(plain_char(c), do: <<c>>, else: "%" <> Base.encode16(<<c>>))))
+  defp segment(_), do: nil
+
+  defp unescaped?(<<c, rest::binary>>) when plain_char(c), do: unescaped?(rest)
+  defp unescaped?(rest), do: rest == ""
+
   @doc "the Elixir source of the clauses, to look at"
   def source(routes) do
     for {r, i} <- Enum.with_index(routes), c <- clauses(r, i), into: "", do: Macro.to_string(c) <> "\n"

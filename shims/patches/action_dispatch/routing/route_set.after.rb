@@ -56,9 +56,13 @@ module ActionDispatch
           @helper = helper
           @path = path
           @custom = custom
+          @parts = path && !custom && helper.__path_parts
         end
 
         def call_for(target, name, args)
+          if @parts && (path = @helper.__path(target, @parts, args))
+            return path
+          end
           return @helper.call(target, args, @path) if @custom
 
           options = nil
@@ -74,6 +78,47 @@ module ActionDispatch
 
       class NamedRouteCollection
         include RuBEAM::Holder
+
+        # `posts_path(3)` with nothing but the route's segments is their text joined with the
+        # route's (RuBEAM.Native.Routes.path). What else can change a path goes Rails' way.
+        class UrlHelper
+          def __path_parts = nil
+
+          class OptimizedUrlHelper < UrlHelper
+            IN_PATH = [:script_name, :original_script_name, :trailing_slash, :params, :anchor].freeze
+
+            # The path's pieces, an argument's as its index; nil when there's more to it
+            def __path_parts
+              return if @requirements || IN_PATH.any? { |key| @options.key?(key) }
+              @route.__path_parts(@required_parts)
+            end
+
+            def __path(target, parts, args)
+              return unless args.size == @arg_size && target.send(:optimize_routes_generation?)
+
+              routes = target._routes
+              return unless @options_optimizable || !default_url_options?(target)
+
+              options = target.url_options
+              defaults = routes.default_url_options
+              script_name = ""
+              unless options.empty? && defaults.empty?
+                return if options.key?(:original_script_name) || options.key?(:trailing_slash) || options.key?(:params) || options.key?(:anchor)
+                return if IN_PATH.any? { |key| defaults.key?(key) }
+                script_name = options[:script_name]
+              end
+              script_name ||= routes.relative_url_root || ""
+
+              path = __native__(:Routes, :path, script_name, parts, args)
+              return path if path || args.empty?
+
+              # (a Hash at the end is options)
+              last = args.last
+              return if last.is_a?(Hash) || last.is_a?(ActionController::Parameters)
+              __native__(:Routes, :path, script_name, parts, args.map { |arg| arg.to_param })
+            end
+          end
+        end
 
         def initialize
           @routes = {}
