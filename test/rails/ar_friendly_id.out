@@ -1,0 +1,64 @@
+"new-york"
+"new-york"
+"new-york"
+1
+1
+1
+true
+false
+true
+"New York"
+false
+"can't find record with friendly id: \"nowhere\""
+"Town"
+"slug"
+"nowhere"
+nil
+"Couldn't find Town with 'id'=\"nowhere\""
+"old-york"
+["old-york", "new-york"]
+"old-york"
+true
+[["new-york", "Town", "Old York", "new-york"], ["old-york", "Town", "Old York", "old-york"]]
+true
+1
+"espoo"
+City(id: integer, name: string, slug: string, type: string, size: integer)
+:name
+false
+false
+["Friendly is reserved"]
+"edit"
+0
+"main"
+"main"
+false
+true
+"hello-there"
+"hello-there-2"
+"hello-there-3"
+"hyvaa-paivaa"
+1
+"good-day"
+"hyvaa-paivaa"
+"good-day"
+"ada"
+1
+nil
+"a-long-t"
+"a-long-t"
+1
+37
+true
+true
+"slug"
+true
+false
+nil
+true
+true
+nil
+nil
+"slug"
+8
+"by-a-name"

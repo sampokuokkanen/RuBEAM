@@ -161,6 +161,19 @@ class (`@client ||= Faraday.new(…)`) serves every request, each with a copy, s
 request in the copy that's kept. Tested with `faraday-retry` and `net_http`, on 2.16. Its `:test` adapter doesn't work
 yet: its stubs are shared objects.
 
+## FriendlyId
+
+`extend FriendlyId` and `friendly_id :title, use: [:slugged, :history]` run from the installed gem
+(`test/rails/ar_friendly_id.rb`). The gem includes the modules that `use` names as the model loads. Here the compiler does,
+from the source (`RuBEAM.FriendlyId`), so they are named in the model, as symbols or strings. A model's settings are one
+object that all processes share. Slugs, their history, scopes, sequences, reserved words and a locale's own column give
+what they do on CRuby. What differs:
+
+- `use: :finders` raises: write `Post.friendly.find(params[:id])`.
+- A module of one's own given to `use`, or one that only `FriendlyId.defaults` names, raises: include it in the model.
+  `:reserved` may be named there.
+- A setting of a module that isn't in use can be set, where the gem has no such method.
+
 ## Sentry
 
 Patches (`shims/patches/sentry*`) prepend and include at compile time what `Sentry.init` would at run time, and make the

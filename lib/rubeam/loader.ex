@@ -46,7 +46,7 @@ defmodule RuBEAM.Loader do
     for k <- [:rubeam_shim_classes, :rubeam_shim_methods], do: Process.delete(k)
     note_settings(ast["statements"], [])
     Process.delete(:rubeam_hook_constants)
-    ast = ast |> set_superclasses() |> hook_constants(nil)
+    ast = ast |> set_superclasses() |> hook_constants(nil) |> RuBEAM.Devise.written_out() |> RuBEAM.FriendlyId.written_out()
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(ast |> body() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
@@ -1801,6 +1801,7 @@ defmodule RuBEAM.Loader do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
     ast = if src =~ ~r/^\s*devise :/m, do: RuBEAM.Devise.written_out(ast), else: ast
+    ast = if src =~ ~r/^\s*(extend|include) (::)?FriendlyId\b|^\s*friendly_id[ (]/m, do: RuBEAM.FriendlyId.written_out(ast), else: ast
     if src =~ "@@", do: note_settings(ast["statements"], [])
     ast = if src =~ ".constantize", do: set_superclasses(ast), else: ast
     ast = hook_constants(ast, src)
