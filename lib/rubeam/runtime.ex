@@ -137,6 +137,44 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # A chain of adds, `x.items << a << b` (Mutation.chain_of_adds): can what the first returned be added to in place?
+  def adds_to?({:sym, _}), do: false
+  def adds_to?(r), do: is_list(r) or is_binary(r) or is_map(r) or is_tuple(r)
+
+  @doc "Is r, which an add to x returned, x or something x keeps (`def <<(v) = @list << v`)?"
+  def adds_on?(r, r), do: true
+  def adds_on?(r, %Obj{ivars: iv}) when is_list(r) or is_binary(r) or is_map(r) or is_tuple(r), do: kept_in?(r, iv, 3)
+  def adds_on?(_, _), do: false
+
+  @doc """
+  r was x when the next argument was computed. Is it still, now that x may have been changed (`@out << 1 << header`,
+  where header adds to @out, too), or is another object in its place (`h[:k] << 1 << (h[:k] = []; 2)`)?
+  """
+  def adds_on_still?(r, r), do: true
+  def adds_on_still?(r, %Obj{}), do: adds_to?(r)
+  def adds_on_still?(r, x) when is_list(r) and is_list(x), do: List.starts_with?(x, r) or Enum.take(x, -length(r)) === r
+  def adds_on_still?(r, x) when is_binary(r) and is_binary(x), do: String.starts_with?(x, r) or String.ends_with?(x, r)
+  def adds_on_still?(r, x) when is_tuple(r) and is_tuple(x), do: Values.class_of(r) == Values.class_of(x)
+  def adds_on_still?(_, _), do: false
+
+  defp kept_in?(r, iv, depth) do
+    Enum.any?(RuBEAM.Holder.state(iv), fn
+      {_, ^r} -> true
+      {_, %Obj{ivars: inner}} when depth > 1 -> kept_in?(r, inner, depth - 1)
+      _ -> false
+    end)
+  end
+
+  @doc "Can `x[k]` or the attribute `x.name` be set, so that reading it again gives the same?"
+  def keeps?(_env, x, "[]") when is_list(x) or (is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash]), do: true
+  def keeps?(env, x, name), do: respond_to(env, x, name <> "=") == true or attr_reader?(env, x, name)
+
+  defp attr_reader?(%{program: program}, x, name) do
+    Enum.any?(Values.ancestors(Values.class_of(x), program), fn a ->
+      match?(%{attrs: [_ | _]}, program.classes[a]) and Enum.any?(program.classes[a].attrs, &(elem(&1, 0) == name))
+    end)
+  end
+
   @doc """
   `x.respond_to?(:name)` (Compiler): for an object, what its class's table
   answers, with whether the class defines respond_to? or respond_to_missing?

@@ -4439,7 +4439,11 @@ defmodule RuBEAM.Builtins do
   defp exc_put(e, _, _), do: e
 
   # how the first class or module that has the method has it; nil: none does
-  defp visibility(_, n, _) when n in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?), do: :private
+  defp visibility(c, n, env) when n in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?) do
+    k = env.program.classes[c]
+    # (every class has Object's; a module, only one of its own)
+    if Values.module?(c, env.program) and not (k != nil and (is_map_key(k.methods, n) or is_map_key(k.privates || %{}, n) or n in (k.own || []))), do: nil, else: :private
+  end
 
   defp visibility(c, n, env) do
     main = env.program.main

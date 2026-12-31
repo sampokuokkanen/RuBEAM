@@ -662,11 +662,16 @@ defmodule RuBEAM.Loader do
   end
 
   # An autoload of a constant that's there already is none: `autoload :I18n, "active_support/i18n"`
-  # after `require "i18n"` (Bundler.require does that)
+  # after `require "i18n"` (Bundler.require does that). At the top level, of one that a class, a module
+  # or an assignment there made, not one made in a condition
   defp defined_before?(stmts, {idx, const, name}) do
     MapSet.member?(Process.get(:rubeam_top_autoloads, MapSet.new()), {const, name}) and
-      stmts |> Enum.take(idx) |> Enum.any?(&(&1["type"] in ["module_node", "class_node"] and RuBEAM.Compiler.Namespaces.path_name(&1["constant_path"]) == const))
+      stmts |> Enum.take(idx) |> Enum.any?(&defines?(&1, const))
   end
+
+  defp defines?(%{"type" => t, "constant_path" => path}, const) when t in ["module_node", "class_node"], do: RuBEAM.Compiler.Namespaces.path_name(path) == const
+  defp defines?(%{"type" => "constant_write_node", "name" => name}, const), do: name == const
+  defp defines?(_, _), do: false
 
   defp splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, {idx, _const, name}, path, at, forced?) do
     seen0 = seen

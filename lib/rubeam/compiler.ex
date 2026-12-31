@@ -2931,12 +2931,19 @@ defmodule RuBEAM.Compiler do
         case RuBEAM.Mutation.root(r) do
           %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
           %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
-          _ -> s
+          # `cfg.lists[:k] << x`
+          nil -> r |> indexed() |> indexed_root_var(s)
         end
       %{"type" => "call_node"} = r -> reader_root_var(r, s)
       _ -> s
     end
   end
+
+  defp indexed(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r}), do: indexed(r)
+  defp indexed(r), do: r
+
+  defp indexed_root_var(%{"type" => "call_node", "name" => name, "arguments" => nil, "block" => nil} = r, s) when name != "[]", do: reader_root_var(r, s)
+  defp indexed_root_var(_, s), do: s
 
   # `v.public_send(m, self, x)` rebinds self and x (see c_mutating_cow)
   defp send_args_assigned(%{"name" => s, "arguments" => %{"arguments" => [_ | args]}}, set) when s in ["send", "public_send", "__send__"] do
@@ -3141,12 +3148,7 @@ defmodule RuBEAM.Compiler do
 
   defp assigned_call(%{"receiver" => %{"type" => "call_node", "name" => "[]"} = r, "name" => name} = node) do
     s = assigned_children(node)
-
-    case mutator?(name) && RuBEAM.Mutation.root(r) do
-      %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
-      %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
-      _ -> s
-    end
+    if mutator?(name), do: receiver_assigned(r, s), else: s
   end
 
   defp assigned_call(%{"receiver" => %{"type" => "call_node", "arguments" => nil} = r, "name" => name} = node) do
@@ -4432,8 +4434,27 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n, ctx)
        when m in @adds and m2 in @adds and not is_map_key(n, "__plain_chain") do
     case RuBEAM.Mutation.chain_of_adds(n, &read_again?(&1, ctx)) do
-      nil -> node("call_node", Map.put(n, "__plain_chain", true), ctx)
+      nil -> n |> Map.merge(%{"__plain_chain" => true, "__adds" => true}) |> RuBEAM.Desugar.run() |> c(ctx)
       rewritten -> c(rewritten, ctx)
+    end
+  end
+
+  defp node("__adds_on", %{"value" => r, "place" => to, "after" => true}, ctx) do
+    {rq, ctx} = c(r, ctx)
+    {tq, ctx} = c(to, ctx)
+    {quote(do: RT.adds_on_still?(unquote(rq), unquote(tq))), ctx}
+  end
+
+  defp node("__adds_on", %{"value" => r, "place" => %{"type" => t} = to}, ctx) do
+    {rq, ctx} = c(r, ctx)
+    {tq, ctx} = c(to, ctx)
+
+    if t == "call_node" do
+      {kept, ctx} = kept_places(to, ctx)
+      tests = [quote(do: RT.adds_to?(unquote(rq))) | kept] ++ [quote(do: RT.adds_on?(unquote(rq), unquote(tq)))]
+      {Enum.reduce(Enum.reverse(tests), fn t, rest -> quote(do: unquote(t) and unquote(rest)) end), ctx}
+    else
+      {quote(do: unquote(rq) === unquote(tq) or RT.adds_on?(unquote(rq), unquote(tq))), ctx}
     end
   end
 
@@ -6009,6 +6030,15 @@ defmodule RuBEAM.Compiler do
          ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr) and
             own_attr_setter?(ctx, rr, attr)))
   end
+
+  # An element or an attribute is asked for again only where it can be set: `f[1] << 2 << 3` calls the Proc once
+  defp kept_places(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r}, ctx) when t != "self_node" do
+    {before, ctx} = kept_places(r, ctx)
+    {rq, ctx} = c(r, ctx)
+    {before ++ [quote(do: RT.keeps?(env(), unquote(rq), unquote(name)))], ctx}
+  end
+
+  defp kept_places(_, ctx), do: {[], ctx}
 
   defp reads?(r), do: r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and Regex.match?(~r/\A[a-z_]\w*\z/, r["name"])
 

@@ -100,7 +100,8 @@ defmodule RuBEAM.Native.Lock do
   def nap(seconds), do: (Deadline.sleep(ms(seconds)); nil)
 
   defp ms(nil), do: :infinity
-  defp ms(seconds), do: max(0, round(seconds * 1000))
+  # (a receive waits for 2^32 ms at most, 49 days)
+  defp ms(seconds), do: seconds |> Kernel.*(1000) |> round() |> max(0) |> min(0xFFFFFFFF)
 
   @doc "Wakes the first that waits for the condition"
   def signal(condition), do: (wake(condition); nil)

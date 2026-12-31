@@ -689,10 +689,13 @@ defmodule RuBEAM.Mutation do
   def added_to(n), do: n
 
   @doc """
-  `x.items << a << b` -> `r = x.items << a; r.equal?(x.items) ? x.items << b : r << b`, for a variable,
-  an element or an attribute. Each call is one of its own, which writes back what it changed; with value
+  `x.items << a << b` -> `r = x.items << a; r = r is x.items ? x.items << b : r << b`, for a variable,
+  a constant, an element or an attribute. Each call is one of its own, which writes back what it changed; with value
   semantics the second would add to a temporary. Not every `<<` returns its receiver: an Integer's and a
   Proc's return another value, and the next call is made on that. nil when the chain starts elsewhere.
+
+  "r is x.items" (the node `__adds_on`, RT.adds_on?) also when it's what x.items keeps: `def <<(x) = @list << x`
+  returns the object's own list, so what's added to that is added to the object.
   """
   def chain_of_adds(n, attr? \\ fn _ -> false end) do
     to = added_to(n)
@@ -705,7 +708,7 @@ defmodule RuBEAM.Mutation do
       nexts =
         if variable?(to) and not Enum.any?(rest, &mentions?(&1["arguments"], to["name"])),
           do: Enum.flat_map(rest, &next_on_variable(&1, to, r, l)),
-          else: Enum.map(rest, &next_on_place(&1, to, r, l))
+          else: rest |> Enum.with_index() |> Enum.flat_map(fn {c, i} -> next_on_place(c, to, r, i, l) end)
 
       stmts = writes ++ [write(r, %{first | "receiver" => to}, l)] ++ nexts ++ [read(r, l)]
       %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
@@ -714,43 +717,67 @@ defmodule RuBEAM.Mutation do
     end
   end
 
-  # `same = r.equal?(x); q = r << b; x = r if same; r = q`: r's changed value is x's, while they're the same
+  # `on = r is x; t = on ? x : r; q = t << b; x = t if on; r = q`: one call, so that a long chain stays small
   defp next_on_variable(c, to, r, l) do
-    {same, q} = {r <> "s", r <> "q"}
-    set = %{"type" => String.replace(to["type"], "_read_", "_write_"), "name" => to["name"], "value" => read(r, l), "line" => l}
+    {on, t, q} = {r <> "s", r <> "t", r <> "q"}
+    set = %{"type" => String.replace(to["type"], "_read_", "_write_"), "name" => to["name"], "value" => read(t, l), "line" => l}
 
     [
-      write(same, same(read(r, l), to, l), l),
-      write(q, %{c | "receiver" => read(r, l)}, l),
-      %{"type" => "if_node", "line" => l, "predicate" => read(same, l), "statements" => body(set, l), "subsequent" => nil},
+      write(on, adds_on(r, to, l), l),
+      choose(on, write(t, to, l), write(t, read(r, l), l), l),
+      write(q, %{c | "receiver" => read(t, l)}, l),
+      choose(on, set, nil, l),
       write(r, read(q, l), l)
     ]
   end
 
-  # `r = r.equal?(x.items) ? x.items << b : r << b`
-  defp next_on_place(c, to, r, l) do
-    %{
-      "type" => "if_node",
-      "line" => l,
-      "predicate" => same(read(r, l), to, l),
-      "statements" => body(write(r, %{c | "receiver" => to}, l), l),
-      "subsequent" => %{"type" => "else_node", "line" => l, "statements" => body(write(r, %{c | "receiver" => read(r, l)}, l), l)}
-    }
+  # `r = r is x.items ? x.items << b : r << b`. An argument that may change what x.items is comes between:
+  # `on = r is x.items; a = b; r = on && r is x.items still ? x.items << a : r << a`
+  defp next_on_place(c, to, r, i, l) do
+    add = fn c, on -> %{choose(nil, write(r, %{c | "receiver" => to}, l), write(r, %{c | "receiver" => read(r, l)}, l), l) | "predicate" => on} end
+
+    case arguments_first(c, r <> "a#{i}", l) do
+      {c, []} ->
+        [add.(c, adds_on(r, to, l))]
+
+      {c, args} ->
+        on = r <> "s"
+        still = %{"type" => "and_node", "line" => l, "left" => read(on, l), "right" => Map.put(adds_on(r, to, l), "after", true)}
+        [write(on, adds_on(r, to, l), l)] ++ args ++ [add.(c, still)]
+    end
+  end
+
+  defp choose(on, yes, no, l) do
+    %{"type" => "if_node", "line" => l, "predicate" => on && read(on, l), "statements" => body(yes, l),
+      "subsequent" => no && %{"type" => "else_node", "line" => l, "statements" => body(no, l)}}
   end
 
   defp read(name, l), do: %{"type" => "local_variable_read_node", "name" => name, "line" => l}
   defp write(name, value, l), do: %{"type" => "local_variable_write_node", "name" => name, "value" => value, "line" => l}
   defp body(st, l), do: %{"type" => "statements_node", "body" => [st], "line" => l}
+  defp adds_on(r, to, l), do: %{"type" => "__adds_on", "value" => read(r, l), "place" => to, "line" => l}
 
-  defp same(a, b, l) do
-    %{"type" => "call_node", "receiver" => a, "name" => "equal?", "block" => nil, "line" => l,
-      "arguments" => %{"type" => "arguments_node", "arguments" => [b], "line" => l}}
+  @plain ~w(integer_node float_node string_node symbol_node nil_node true_node false_node self_node
+            local_variable_read_node instance_variable_read_node constant_read_node constant_path_node)
+
+  defp arguments_first(%{"arguments" => %{"arguments" => args} = all} = c, name, l) do
+    {args, {writes, _}} =
+      Enum.map_reduce(args, {[], 0}, fn
+        %{"type" => t} = a, acc when t in @plain or t in ~w(keyword_hash_node block_argument_node) -> {a, acc}
+        %{"type" => "splat_node", "expression" => %{} = e} = a, {ws, i} -> {%{a | "expression" => read("#{name}_#{i}", l)}, {ws ++ [write("#{name}_#{i}", e, l)], i + 1}}
+        a, {ws, i} -> {read("#{name}_#{i}", l), {ws ++ [write("#{name}_#{i}", a, l)], i + 1}}
+      end)
+
+    {%{c | "arguments" => %{all | "arguments" => args}}, writes}
   end
+
+  defp arguments_first(c, _, _), do: {c, []}
 
   defp variable?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node)
 
-  # (a call may change an instance variable, too)
+  # (a method of self may change an instance variable, too, as may one that is given self)
   defp mentions?(%{"name" => name}, name), do: true
+  defp mentions?(%{"type" => t}, "@" <> _) when t in ~w(self_node super_node forwarding_super_node yield_node), do: true
   defp mentions?(%{"type" => "call_node", "receiver" => r}, "@" <> _) when r == nil, do: true
   defp mentions?(%{} = n, name), do: Enum.any?(Map.values(n), &mentions?(&1, name))
   defp mentions?(l, name) when is_list(l), do: Enum.any?(l, &mentions?(&1, name))
@@ -762,8 +789,10 @@ defmodule RuBEAM.Mutation do
   defp calls(_, acc), do: acc
 
   @doc "Can n be read again, with its indexes settled?"
-  def place?(%{"type" => t}, _) when t in ~w(local_variable_read_node instance_variable_read_node), do: true
-  def place?(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r} = n, attr?), do: plain_args?(n) and place?(r, attr?)
+  def place?(%{"type" => t}, _) when t in ~w(local_variable_read_node instance_variable_read_node class_variable_read_node constant_read_node), do: true
+  # (`Registry::ALL`; not `x.class::ALL`, which would be computed twice)
+  def place?(%{"type" => "constant_path_node", "parent" => p}, attr?), do: p == nil or (p["type"] in ~w(constant_read_node constant_path_node) and place?(p, attr?))
+  def place?(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r} = n, attr?), do: plain_args?(n) and (r["type"] == "self_node" or place?(r, attr?))
   def place?(%{"type" => "call_node"} = n, attr?), do: attr?.(n)
   def place?(_, _), do: false
 

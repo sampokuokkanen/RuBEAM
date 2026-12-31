@@ -46,3 +46,5 @@ end
 p Named.private_method_defined?(:hidden, false), Lower.method_defined?(:base, true, true)
 # the core's
 p String.method_defined?(:upcase, false), Array.public_method_defined?(:map, false), Integer.method_defined?(:+, false), String.method_defined?(:none, false)
+module Plain; end
+p Plain.private_method_defined?(:initialize), Object.private_method_defined?(:initialize)

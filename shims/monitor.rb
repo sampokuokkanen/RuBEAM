@@ -71,8 +71,7 @@ module MonitorMixin
 
     def wait(timeout = nil)
       @monitor.mon_check_owner
-      @cond.wait(@monitor, timeout)
-      true
+      @cond.wait(@monitor, timeout) ? true : false
     end
 
     def wait_while

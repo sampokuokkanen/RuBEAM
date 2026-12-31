@@ -486,6 +486,17 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
+  defp node("__adds_on", %{"value" => r, "place" => to, "after" => true}, env) do
+    {r, env} = ev(r, env)
+    {x, env} = ev(to, env)
+    {RuBEAM.Runtime.adds_on_still?(r, x), env}
+  end
+
+  defp node("__adds_on", %{"value" => r, "place" => to}, env) do
+    {r, env} = ev(r, env)
+    if RuBEAM.Runtime.adds_to?(r) and kept_place?(to, env), do: ({x, env} = ev(to, env); {RuBEAM.Runtime.adds_on?(r, x), env}), else: {false, env}
+  end
+
   defp node("call_node", %{"receiver" => %{"type" => "call_node", "name" => "[]"}} = n, env)
        when not is_map_key(n, "__chained") do
     case RuBEAM.Mutation.index_chain(n) do
@@ -590,6 +601,11 @@ defmodule RuBEAM.Interpreter do
   # ===================================================================
   # Variables & rebinding
   # ===================================================================
+
+  defp kept_place?(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r}, env) when t != "self_node",
+    do: kept_place?(r, env) and RuBEAM.Runtime.keeps?(env, elem(ev(r, env), 0), name)
+
+  defp kept_place?(_, _), do: true
 
   # The parser only emits local reads for names it has seen assigned, so a
   # missing binding means "declared but not yet assigned" — nil, as in Ruby.

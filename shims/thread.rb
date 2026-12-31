@@ -72,10 +72,19 @@ end
 
 class ConditionVariable
   def initialize = @key = __native__(:Lock, :key)
+  def inspect = "#<Thread::ConditionVariable:0x#{object_id.to_s(16).rjust(16, "0")}>"
+  def to_s = inspect
 
-  # (with a lock that locks nothing, nobody else can change what's waited for)
   def wait(mutex, timeout = nil)
-    return self unless mutex.is_a?(RuBEAM::SharedMutex) || mutex.is_a?(RuBEAM::SharedMonitor)
+    raise ArgumentError, "time interval must not be negative" if timeout && timeout < 0
+
+    # with a lock that locks nothing, nobody else can change what's waited for: other threads have copies
+    unless mutex.is_a?(RuBEAM::SharedMutex) || mutex.is_a?(RuBEAM::SharedMonitor)
+      return __native__(:Lock, :nap, Float(timeout)) if timeout
+      raise NotImplementedError, "waiting for a condition that no other thread can signal: a thread has copies of the objects " \
+                                 "it's given. Keep the lock and the condition in constants or a class's variables, or use a Queue"
+    end
+
     raise ThreadError, "Attempt to unlock a mutex which is not locked" unless mutex.owned?
 
     start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
