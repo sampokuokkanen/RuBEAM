@@ -7,6 +7,7 @@ Gems that run as they are, and the ones with C extensions that are replaced.
 - [Nokogiri](#nokogiri)
 - [Images: ruby-vips](#images-ruby-vips)
 - [bcrypt](#bcrypt)
+- [redcarpet](#redcarpet)
 - [Gems that only load](#gems-that-only-load)
 - [Faraday](#faraday)
 - [Two real gems: `text` and `diff-lcs`](#two-real-gems-text-and-diff-lcs)
@@ -127,13 +128,27 @@ The gem's Ruby runs as it is, on [bcrypt_elixir](https://github.com/riverrun/bcr
 extension (`shims/bcrypt_ext.rb`). A password hashed under CRuby is checked here, and the other way round
 (`test/fixtures/bcrypt_engine.rb`). Hashing runs on a dirty scheduler, so other requests don't wait for it.
 
+## redcarpet
+
+A port of 3.6.1, its C extension included (`lib/rubeam/native/markdown.ex`): the parser and the HTML renderers in Elixir,
+which call the methods a renderer of one's own defines, in the C's order and with its arguments. All extensions and
+options are there, and `HTML_TOC`, `Safe`, `SmartyPants`, `StripDown`, `ManPage` and `RedcarpetCompat`; the command line
+program isn't. The output is the gem's byte for byte, on 46,500 random documents too. What differs:
+
+- A renderer is a value. What its methods keep (`@headers << text`) is there for `postprocess`, and afterwards in
+  `markdown.renderer`, but not in the variable the renderer was made in. In a `Markdown` that is rendered in a thread
+  but kept outside it, such a change raises.
+- Bytes over 127 are never letters, as in CRuby on Linux. On macOS, in a UTF-8 locale, the C takes some for letters, so
+  an address with a Japanese or accented character next to it can end elsewhere.
+- A renderer derived from `Base` with `double_emphasis` but not `emphasis` leaves `*a*` as it is, where the C crashes. So
+  with the other methods an extension calls (`underline`, `highlight`, `quote`, `strikethrough`).
+
+A 3 KB document takes 0.12 ms, and 0.017 with the gem (load average 3-5). Methods in Ruby hardly change that.
+
 ## Gems that only load
 
-These can be required, so that an app that has them compiles, and raise when they're used:
-
-- `async` (`Async { … }`, `Async::Queue`, `Semaphore`, `Barrier`): it needs CRuby's fiber scheduler. A thread is cheap
-  here: use `Thread.new`.
-- `redcarpet`: `render` raises, as there's no Markdown in RuBEAM yet.
+`async` can be required, so that an app that has it compiles, and raises when it's used (`Async { … }`, `Async::Queue`,
+`Semaphore`, `Barrier`): it needs CRuby's fiber scheduler. A thread is cheap here: use `Thread.new`.
 
 `bootsnap` does nothing: RuBEAM has a cache of its own. `did_you_mean` has its spell checkers, but adds nothing to errors'
 messages.
