@@ -40,6 +40,8 @@ defmodule RuBEAM.Compiler do
               # in a library's class, of a quick compile: the program's own classes, which
               # its code doesn't list (listed/2). nil: code lists every class
               own: nil,
+              # {class, "@@x"} => the superclass or module whose @@x it is
+              cvars: %{},
               module: nil,
               class: nil,
               kind: :main,
@@ -155,7 +157,8 @@ defmodule RuBEAM.Compiler do
       ityping: %{ivars: ivars, effects: effects},
       consts: for(%{"type" => "constant_write_node", "name" => c} <- stmts, into: MapSet.new(), do: c),
       const_lits: const_lits(stmts),
-      const_classes: const_classes(stmts)
+      const_classes: const_classes(stmts),
+      cvars: inherited_cvars(stmts, classes)
     }
 
     main_stmts = Enum.reject(stmts, &(&1["type"] in ["def_node", "class_node"]))
@@ -4047,11 +4050,11 @@ defmodule RuBEAM.Compiler do
 
   # class-level state (`@@x`, mattr_accessor: see RuBEAM.Lower)
   defp node("__cvar_get", %{"owner" => o, "name" => v}, ctx),
-    do: {quote(do: RT.civar(unquote(ctx.main), {:class, unquote(o)}, unquote(String.to_atom(v)))), ctx}
+    do: {quote(do: RT.civar(unquote(ctx.main), {:class, unquote(ctx.cvars[{o, v}] || o)}, unquote(String.to_atom(v)))), ctx}
 
   defp node("__cvar_set", %{"owner" => o, "name" => v, "value" => val}, ctx) do
     {q, ctx} = c(val, ctx)
-    {quote(do: RT.set_civar(unquote(ctx.main), {:class, unquote(o)}, unquote(String.to_atom(v)), unquote(q))), ctx}
+    {quote(do: RT.set_civar(unquote(ctx.main), {:class, unquote(ctx.cvars[{o, v}] || o)}, unquote(String.to_atom(v)), unquote(q))), ctx}
   end
 
   defp node("__tvar_get", %{"owner" => o, "name" => v}, ctx),
@@ -5036,6 +5039,35 @@ defmodule RuBEAM.Compiler do
   end
 
   defp outer_const(_, _, _, _, _), do: nil
+
+  # A class shares the @@x of the superclass or the module that sets one. (Lower knows only the class
+  # it's written in.) The furthest one's, as in Ruby, where a class can't have another by then.
+  defp inherited_cvars(stmts, classes) do
+    uses = cvar_uses(stmts, %{})
+    sets = for {{o, v}, true} <- uses, into: MapSet.new(), do: {o, v}
+
+    # (a thread_mattr's default is the class's own)
+    for {{o, v}, _} <- uses, not String.starts_with?(v, "@@__"),
+        a = o |> cvar_line(classes, []) |> Enum.filter(&MapSet.member?(sets, {&1, v})) |> List.last(), a != nil, a != o,
+        into: %{}, do: {{o, v}, a}
+  end
+
+  defp cvar_line(nil, _, seen), do: Enum.reverse(seen)
+
+  defp cvar_line(c, classes, seen) do
+    case classes[c] do
+      nil -> Enum.reverse([c | seen])
+      _ when length(seen) > 200 -> Enum.reverse(seen)
+      k -> cvar_line(k.sup, classes, Enum.reverse(k.includes) ++ [c | seen])
+    end
+  end
+
+  # {class, name} => is it set there?
+  defp cvar_uses(%{"type" => "__cvar_get", "owner" => o, "name" => v}, acc), do: Map.put_new(acc, {o, v}, false)
+  defp cvar_uses(%{"type" => "__cvar_set", "owner" => o, "name" => v, "value" => x}, acc), do: cvar_uses(x, Map.put(acc, {o, v}, true))
+  defp cvar_uses(%{} = n, acc), do: :maps.fold(fn _, v, acc -> if(is_map(v) or is_list(v), do: cvar_uses(v, acc), else: acc) end, acc, n)
+  defp cvar_uses(l, acc) when is_list(l), do: Enum.reduce(l, acc, &cvar_uses/2)
+  defp cvar_uses(_, acc), do: acc
 
   # Constants assigned once to a literal (`VALID = %w(+ - =).freeze`) and never
   # mutated are compiled as that literal: no runtime lookup.
