@@ -5,6 +5,7 @@ defmodule RuBEAM.Runtime do
   code itself; everything here is the slow/generic path, and it reuses the
   interpreter's core library so compiled and interpreted programs behave the same.
   """
+  @object_changers ~w(set_backtrace instance_variable_set remove_instance_variable instance_eval instance_exec)
   alias RuBEAM.{Builtins, Obj, RubyError, Values}
   alias RuBEAM.Interpreter, as: I
 
@@ -607,6 +608,16 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (a core class's object, `RuntimeError.new`: no module of its own to ask)
+  def mcall(env, r, name, args, nil, blk, pos) when name in @object_changers do
+    if I.user_method(r, name, env.program, true) do
+      {call(env, r, name, args, nil, blk), r, outs(pos, args)}
+    else
+      {v, new} = value_super(env, r, name, args, nil, blk)
+      {v, new, outs(pos, args)}
+    end
+  end
+
   def mcall(env, r, name, args, kw, blk, pos),
     do: {call(env, r, name, args, kw, blk), r, outs(pos, args)}
 
@@ -1173,6 +1184,14 @@ defmodule RuBEAM.Runtime do
 
   def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk), do: value_super_general(env, s, name, args, kw, blk)
 
+  # Object's and Exception's own that change the object, where another class has one of the name
+  def value_super(env, %Obj{} = s, name, args, nil, blk) when name in @object_changers do
+    case RuBEAM.Builtins.mutate(s, String.to_existing_atom(name), name, args, blk, env) do
+      :none -> {obj_builtin(env, s, name, args, nil, blk), s}
+      changed -> changed
+    end
+  end
+
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   defp value_size({:hash, p}) when is_list(p), do: length(p)
@@ -1218,6 +1237,8 @@ defmodule RuBEAM.Runtime do
   @doc "super_dyn from a method that may change self: {value, self}"
   def super_dyn_mut(env, s, owner, name, args, kw, blk) do
     case dyn_after(env, s, owner, name) do
+      nil when name in @object_changers -> value_super(env, s, name, args, kw, blk)
+
       nil ->
         {obj_builtin(env, s, name, args, kw, blk), s}
 
@@ -1353,7 +1374,7 @@ defmodule RuBEAM.Runtime do
           {:reader, iv} -> {:reader, iv, inout}
           # (a method its value or every object has isn't for method_missing: known once
           # for the class and the name, not looked into on each call)
-          _ when is_list(inout) -> {if(RuBEAM.MethodTables.object?(name) or value_method?(s, name), do: :value_own, else: :value_super), name, inout}
+          _ when is_list(inout) -> {if(RuBEAM.MethodTables.object?(name) or value_method?(s, name) or (RuBEAM.MethodTables.exception?(name) and Values.is_a?(s, "Exception", env.program)), do: :value_own, else: :value_super), name, inout}
           _ -> {:builtin, name}
         end
 
