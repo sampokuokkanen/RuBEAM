@@ -25,9 +25,30 @@ puts number_to_currency(5, unit: "u7 "), number_to_currency(5, unit: "u1199 ")
 I18n.backend.store_translations(:en, number: { currency: { format: { unit: "£" } } })
 puts number_to_currency(5), number_to_currency(5)
 
+# Symbols that lead to Procs, at any depth
+I18n.available_locales = %i[en fi sv da nb]
+I18n.backend.store_translations(:da, number: { format: :"number.mine", mine: ->(*) { { delimiter: Thread.current[:money] } } })
+I18n.backend.store_translations(:nb, number: :"numbers", numbers: { format: { delimiter: "'" } })
+%w[A B].each do |mark|
+  Thread.current[:money] = mark
+  puts number_to_delimited(1234567, locale: :da), number_to_delimited(1234567, locale: "da"), number_to_delimited(1234567, locale: :nb)
+end
+
+# a locale that isn't available any more
+puts number_to_currency(5, locale: :fi)
+I18n.available_locales = %i[en sv]
+begin
+  puts number_to_currency(5, locale: :fi)
+rescue I18n::InvalidLocale => e
+  puts e.class, e.message
+end
+I18n.available_locales = %i[en fi sv nn]
+
 # config.i18n.fallbacks = true
-I18n::Railtie.include_fallbacks_module
 I18n.fallbacks = I18n::Locale::Fallbacks.new([:en])
+puts number_to_currency(5, locale: :nn)
+I18n::Railtie.include_fallbacks_module
+puts number_to_currency(5, locale: :nn)
 puts I18n.t("number.currency.format.unit", locale: :sv)
 2.times { puts number_to_currency(1234.5, locale: :sv), number_to_currency(1234.5, locale: :fi), number_to_currency(-1234.5) }
 I18n.backend.store_translations(:en, number: { currency: { format: { unit: "$" } } })

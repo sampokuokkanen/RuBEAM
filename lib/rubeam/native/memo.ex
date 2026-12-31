@@ -39,8 +39,8 @@ defmodule RuBEAM.Native.Memo do
     value
   end
 
-  # Answers that hold until something changes (`version` is another value then), at most `max` of a version:
-  # a program can make up keys. The first answer of a new version drops the older ones' (a scan of the table).
+  # Answers that hold until something changes (`version` is another value then), about `max` of a version (a few more
+  # when two versions are put at once): a program can make up keys. The first answer of a new version drops the older ones' (a scan of the table).
 
   @doc "the value put_few/5 stored, or :__missing__"
   def get_few(name, version, key), do: get({name, version}, key)
@@ -48,7 +48,7 @@ defmodule RuBEAM.Native.Memo do
   def put_few(name, version, key, value, max) do
     t = table()
 
-    if plain?(version) and plain?(key) and plain?(value) and :ets.info(t, :size) < @max do
+    if plain?(version) and plain?(key) and plain?(value) do
       n = :ets.update_counter(t, {:few, name, version}, 1, {{:few, name, version}, 0})
 
       if n == 1 do
@@ -56,7 +56,7 @@ defmodule RuBEAM.Native.Memo do
         :ets.select_delete(t, [{{{:few, name, :"$1"}, :_}, [{:"=/=", :"$1", {:const, version}}], [true]}])
       end
 
-      if n <= max, do: :ets.insert(t, {{{name, version}, key}, value})
+      if n <= max and :ets.info(t, :size) < @max, do: :ets.insert(t, {{{name, version}, key}, value})
     end
 
     value

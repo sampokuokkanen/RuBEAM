@@ -243,6 +243,8 @@ module ActiveRecord
 
       def __own_inverse
         name, owner, key = @__inverse
+        # (the association has the owner from here on, or another one once it's assigned)
+        @__inverse = nil
         return if @association_cache&.key?(name)
 
         reflection = self.class.__filled_reflection(name)

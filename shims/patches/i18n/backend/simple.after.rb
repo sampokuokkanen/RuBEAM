@@ -64,6 +64,11 @@ module I18n
         # out from them (ActiveSupport::NumberHelper). nil: not all are there.
         def translations_version = initialized? ? @__version : nil
 
+        # (a copy that finds its texts in another way)
+        def __new_version
+          @__version = Object.new.object_id
+        end
+
         def translations(do_init: false)
           init_translations if do_init && !initialized?
           @translations ||= {}
