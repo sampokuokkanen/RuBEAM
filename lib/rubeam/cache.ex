@@ -504,11 +504,31 @@ defmodule RuBEAM.Cache do
         ctx(main)
       end)
 
+    # (what the compiler asks of all the program's classes is answered once)
+    before = :erlang.put(:rubeam_answers, {table(:rubeam_ctx_answers), main})
+
     try do
       fun.(ctx)
     after
+      if before == :undefined, do: :erlang.erase(:rubeam_answers), else: :erlang.put(:rubeam_answers, before)
       if not heap_limit?(), do: :ets.delete(table(:rubeam_ctx_users), self())
     end
+  end
+
+  @doc "All the method names of the compiled program, and those that end in !"
+  def ctx_names(main, ctx) do
+    with nil <- :persistent_term.get({:rubeam_ctx_names, main}, nil) do
+      names = MapSet.new(RuBEAM.Compiler.defined_names(ctx.classes, %{}))
+      found = {names, MapSet.filter(names, &String.ends_with?(&1, "!"))}
+      :persistent_term.put({:rubeam_ctx_names, main}, found)
+      found
+    end
+  end
+
+  # (under the lock that a compile takes to get the context)
+  defp drop_ctx(main) do
+    for key <- [:rubeam_ctx, :rubeam_ctx_names], do: :persistent_term.erase({key, main})
+    :ets.match_delete(table(:rubeam_ctx_answers), {{main, :_}, :_})
   end
 
   defp heap_limit?, do: match?({_, %{size: n}} when n > 0, Process.info(self(), :max_heap_size))
@@ -665,7 +685,7 @@ defmodule RuBEAM.Cache do
       ran != last or not ctx?(main) or ctx_used?() -> forget_ctx(main, every, 0, ran)
       quiet + 1 < @quiet_rounds -> forget_ctx(main, every, quiet + 1, ran)
       true ->
-        RuBEAM.Native.Lock.with_lock(:rubeam_ctx, fn -> if not ctx_used?(), do: :persistent_term.erase({:rubeam_ctx, main}) end)
+        RuBEAM.Native.Lock.with_lock(:rubeam_ctx, fn -> if not ctx_used?(), do: drop_ctx(main) end)
         forget_ctx(main, every, 0, ran)
     end
   end

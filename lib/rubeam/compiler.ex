@@ -424,7 +424,7 @@ defmodule RuBEAM.Compiler do
   end
 
   defp first_line(q) do
-    {_, l} = Macro.prewalk(q, nil, fn {{:., _, [Process, :put]}, _, [:rubeam_line, l]} = x, nil when is_integer(l) -> {x, l}; x, acc -> {x, acc} end)
+    {_, l} = Macro.prewalk(q, nil, fn {{:., _, [_, :put]}, _, [:rubeam_line, l]} = x, nil when is_integer(l) -> {x, l}; x, acc -> {x, acc} end)
     l && RuBEAM.Loader.location("line", l)
   end
 
@@ -1433,16 +1433,20 @@ defmodule RuBEAM.Compiler do
   # so the answers are in a table for all of them, while they are
   # (compile_modules: the classes don't change by then). Only answers made of
   # names: a class's info is its syntax tree, which reading would copy.
+  # ({table, program}: of what's compiled as it runs, see RuBEAM.Cache.with_ctx. Without
+  # one, each module_eval went over a Rails app's 9,800 classes again for every call in it)
   defp once_a_program(key, fun) do
     case :erlang.get(:rubeam_answers) do
-      :undefined ->
-        fun.()
+      :undefined -> fun.()
+      {tab, main} -> once_in(tab, {main, key}, fun)
+      tab -> once_in(tab, key, fun)
+    end
+  end
 
-      tab ->
-        case :ets.lookup(tab, key) do
-          [{_, v}] -> v
-          [] -> (v = fun.(); :ets.insert(tab, {key, v}); v)
-        end
+  defp once_in(tab, key, fun) do
+    case :ets.lookup(tab, key) do
+      [{_, v}] -> v
+      [] -> (v = fun.(); :ets.insert(tab, {key, v}); v)
     end
   end
 
@@ -1927,6 +1931,9 @@ defmodule RuBEAM.Compiler do
   # two variables.
   @chunk_weight 4000
   @lazy_chunk 40
+  # (this many of a file's functions are in one module, the next in another: aws-sdk-s3's operations
+  # were one module of 134 s, on one core)
+  @file_chunks 8
   # a program with more than this at the top level has it in several modules
   @top_weight 40_000
 
@@ -1936,15 +1943,23 @@ defmodule RuBEAM.Compiler do
     # parameter is its own. The shims' files count as one, so a parameter's name in two of
     # them kept all between them together, a function that took 8 minutes to compile)
     infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_written(st)} end)
-    # locals mentioned at or after each statement
+    # locals mentioned at or after each statement. (But for what the compiler names itself, `__set_…`: a
+    # statement that writes one needs none from before. A hook's statements, copied into 200 models, each have
+    # the same: they tied the models' bodies into one function that took 5 minutes to compile)
     {after_sets, _} =
-      stmts
+      infos
       |> Enum.reverse()
-      |> Enum.map_reduce(MapSet.new(), fn st, acc -> then(MapSet.union(acc, stmt_locals(st)), &{&1, &1}) end)
+      |> Enum.map_reduce(MapSet.new(), fn {st, _, written}, acc ->
+        own = MapSet.filter(written, fn {_, n} -> String.starts_with?(n, "__") end)
+        then(MapSet.difference(MapSet.union(acc, stmt_locals(st)), own), &{&1, &1})
+      end)
 
     later = after_sets |> Enum.reverse() |> Enum.drop(1) |> Kernel.++([MapSet.new()])
     files = if by_file?, do: Enum.map(stmts, &top_file/1), else: Enum.map(stmts, fn _ -> nil end)
     turns = files |> Enum.zip(Enum.drop(files, 1) ++ [nil]) |> Enum.map(fn {a, b} -> a != b end)
+
+    # (RUBEAM_TIME_MODS: what couldn't be cut, and the variables that tie it)
+    told? = System.get_env("RUBEAM_TIME_MODS") != nil
 
     {chunks, cur, _, _} =
       infos
@@ -1953,6 +1968,11 @@ defmodule RuBEAM.Compiler do
         cur = [st | cur]
         size = size + w
         seen = MapSet.union(seen, ls)
+
+        if told? and size >= 4 * @chunk_weight and size - w < 4 * @chunk_weight do
+          tied = seen |> MapSet.intersection(rest) |> Enum.take(6) |> Enum.map_join(" ", &elem(&1, 1))
+          IO.puts(:stderr, "[time] a big piece of top-level code: #{length(cur)} statements, #{size} nodes, the last at #{RuBEAM.Loader.location("line", st["line"] || 0)} (#{w}) #{st["type"]} #{st["name"]}; tied by: #{tied}")
+        end
 
         if (size >= @chunk_weight or turn?) and MapSet.disjoint?(seen, rest),
           do: {[Enum.reverse(cur) | chunks], [], 0, MapSet.new()},
@@ -2041,7 +2061,15 @@ defmodule RuBEAM.Compiler do
       end)
 
     n = marked |> weight(0) |> top_modules()
-    part = fn st -> if n == 1, do: :main, else: {:top, :erlang.phash2(top_file(st), n)} end
+
+    # {the module of the next function of the statement's file, how many each file has}
+    part = fn kind, st, counts ->
+      file = top_file(st)
+      nth = div(Map.get(counts, {kind, file}, 0), @file_chunks)
+      # (a file's constants are with its other code, when it's small)
+      p = if n == 1, do: :main, else: {:top, :erlang.phash2(if(nth == 0, do: file, else: {file, nth}), n)}
+      {p, Map.update(counts, {kind, file}, 1, &(&1 + 1))}
+    end
 
     # the top-level code as a chain of functions of a bounded size: the
     # BEAM's validator is superlinear in a function's size, and all of a
@@ -2050,13 +2078,20 @@ defmodule RuBEAM.Compiler do
       marked
       |> run_chunks(n > 1)
       |> Enum.map_reduce(%{}, fn chunk, counts ->
-        p = part.(hd(chunk))
+        {p, counts} = part.(:run, hd(chunk), counts)
         i = Map.get(counts, p, 0)
         {{p, :"run_#{i}", chunk}, Map.put(counts, p, i + 1)}
       end)
 
-    lazies =
-      for {p, ws} <- Enum.group_by(lazy, part), {ws, i} <- ws |> Enum.chunk_every(@lazy_chunk) |> Enum.with_index(), do: {p, :"lazy_#{i}", ws}
+    {lazies, _} =
+      lazy
+      |> Enum.chunk_by(&if(n > 1, do: top_file(&1)))
+      |> Enum.flat_map(&lazy_chunks/1)
+      |> Enum.map_reduce(%{}, fn ws, counts ->
+        {p, counts} = part.(:lazy, hd(ws), counts)
+        i = Map.get(counts, p, 0)
+        {{p, :"lazy_#{i}", ws}, Map.put(counts, p, i + 1)}
+      end)
 
     parts = Enum.group_by(chunks, &elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
     lazy_parts = Enum.group_by(lazies, &elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
@@ -2064,6 +2099,15 @@ defmodule RuBEAM.Compiler do
     %{types: types, lazy: Enum.map(lazy, & &1["name"]), parts: parts, lazy_parts: lazy_parts,
       order: Enum.map(lazies, &{elem(&1, 0), elem(&1, 1)}) ++ Enum.map(chunks, &{elem(&1, 0), elem(&1, 1)}),
       items: (Map.keys(parts) ++ Map.keys(lazy_parts)) |> Enum.uniq() |> Enum.reject(&(&1 == :main)) |> Enum.sort()}
+  end
+
+  # constants' values, as many to a function as are small enough together
+  defp lazy_chunks(writes) do
+    writes
+    |> Enum.chunk_while({[], 0}, fn w, {ws, size} ->
+      size = size + weight(w, 0)
+      if size >= @chunk_weight or length(ws) + 1 == @lazy_chunk, do: {:cont, Enum.reverse([w | ws]), {[], 0}}, else: {:cont, {[w | ws], size}}
+    end, fn {[], _} -> {:cont, nil}; {ws, _} -> {:cont, Enum.reverse(ws), nil} end)
   end
 
   # (a power of two: a program that grows a little keeps its division)

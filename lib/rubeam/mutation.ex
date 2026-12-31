@@ -67,6 +67,9 @@ defmodule RuBEAM.Mutation do
   @doc "Records the `!` names among the program's method names (see mutator?/1)"
   def put_defined(names), do: Process.put(@bangs, MapSet.new(for n <- names, String.ends_with?(n, "!"), do: n))
 
+  # (the names that end in !, picked before)
+  def put_defined_bangs(set), do: Process.put(@bangs, set)
+
   # (before put_defined: every `!` name)
   def undefined_bang?(name),
     do: String.ends_with?(name, "!") and name != "!" and not MapSet.member?(Process.get(@bangs) || MapSet.new(), name)
