@@ -11,8 +11,16 @@ and the other pages record how each part works. The current goal is running Rail
   Rails checkout. A patch says why, in a comment.
 - **Elixir master** on OTP 29, from source, native (`file $(which erl)` must say arm64 on a Mac: an
   x86 Erlang under Rosetta segfaults, exit 139). **SQLite** through exqlite.
-- CRuby is the oracle: a Rails script's output is recorded from CRuby in `test/rails/<name>.out`,
-  and RuBEAM must print the same.
+- **Two oracles, CRuby and Rails.** CRuby says what a program prints: outputs are recorded from it
+  (`test/fixtures/<name>.out`, `test/rails/<name>.out`), never written by hand, and RuBEAM must print the same.
+  Rails says what has to work, and how far value semantics may go from Ruby: when Rails fails, RuBEAM is
+  wrong until shown otherwise. Fix the compiler or the runtime if other Ruby code would hit the same, and
+  patch Rails only for what relies on sharing or on something the BEAM hasn't got.
+- **Rails is the oracle for speed too.** What counts is how fast a Rails app serves requests (`bench/rails/`), not a
+  small benchmark. Don't add a Ruby feature that makes Rails slower, even for programs that don't use it: `binding`, for
+  one, needs every local variable kept and readable by name, where each is now a plain BEAM variable.
+  Such a feature raises, with what to write instead. If it can cost only the code that uses it, it's welcome: show that
+  with request timings before and after.
 - When a Ruby or Rails feature can't be supported under value semantics, it raises with a message
   that says what to do instead. It never silently does something else.
 

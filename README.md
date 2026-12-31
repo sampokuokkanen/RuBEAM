@@ -48,6 +48,20 @@ end
 
 The same rule also lets the compiler produce faster code: [How the compiler works](docs/compiler.md).
 
+### Two oracles
+
+A language that only looks like Ruby decides for itself what's right. RuBEAM is held to two programs that it
+didn't write:
+
+- **CRuby says what a program prints.** The expected output of over 400 test programs is recorded from CRuby,
+  and RuBEAM has to print the same.
+- **Rails says what has to work.** Rails master is the biggest of those programs, used as it is. It also decides
+  how far RuBEAM may go from Ruby: a rule that Rails can't live with is a wrong rule. The files in
+  Rails and its gems that rely on objects being shared, or on what the BEAM hasn't got, are [patched](#rails).
+
+Where RuBEAM can't do as Ruby does, it should raise an error that says what to do instead. The cases that
+don't yet are bugs or [listed](docs/limits.md).
+
 ## Quick start
 
 RuBEAM needs Elixir master (built from source; Homebrew's Elixir release can't build it) on Erlang/OTP 29,
