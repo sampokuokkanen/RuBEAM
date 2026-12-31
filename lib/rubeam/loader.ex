@@ -46,7 +46,7 @@ defmodule RuBEAM.Loader do
     for k <- [:rubeam_shim_classes, :rubeam_shim_methods], do: Process.delete(k)
     note_settings(ast["statements"], [])
     Process.delete(:rubeam_hook_constants)
-    ast = ast |> set_superclasses() |> hook_constants(nil) |> RuBEAM.Devise.written_out() |> RuBEAM.FriendlyId.written_out()
+    ast = ast |> set_superclasses() |> hook_constants(nil) |> RuBEAM.Devise.written_out() |> RuBEAM.FriendlyId.written_out() |> application_helpers()
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(ast |> body() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
@@ -1797,11 +1797,25 @@ defmodule RuBEAM.Loader do
     ancestors(ups ++ rest, anc, Map.put(seen, n, true), Enum.reduce(ups, all, &Map.put(&2, &1, true)))
   end
 
+  # `include Rails.application.routes.url_helpers`: a module Rails makes as the program runs, and one with a name here
+  # (shims/patches/action_dispatch/routing/route_set.after.rb)
+  defp application_helpers(%{"type" => "call_node", "receiver" => nil, "name" => "include", "line" => l,
+                             "arguments" => %{"arguments" => [%{"name" => "url_helpers", "arguments" => nil, "receiver" => %{"name" => "routes",
+                               "receiver" => %{"name" => "application", "receiver" => %{"type" => t, "name" => "Rails"}}}}]} = args} = n) when t in ["constant_read_node", "constant_path_node"] do
+    name = Enum.reduce(~w(ActionDispatch Routing RouteSet ApplicationUrlHelpers), nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
+    %{n | "arguments" => %{args | "arguments" => [name]}}
+  end
+
+  defp application_helpers(%{} = n), do: Map.new(n, fn {k, v} -> {k, application_helpers(v)} end)
+  defp application_helpers(l) when is_list(l), do: Enum.map(l, &application_helpers/1)
+  defp application_helpers(x), do: x
+
   defp parse(src, path, opts) do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
     ast = if src =~ ~r/^\s*devise :/m, do: RuBEAM.Devise.written_out(ast), else: ast
     ast = if src =~ ~r/^\s*(extend|include) (::)?FriendlyId\b|^\s*friendly_id[ (]/m, do: RuBEAM.FriendlyId.written_out(ast), else: ast
+    ast = if src =~ "routes.url_helpers", do: application_helpers(ast), else: ast
     if src =~ "@@", do: note_settings(ast["statements"], [])
     ast = if src =~ ".constantize", do: set_superclasses(ast), else: ast
     ast = hook_constants(ast, src)

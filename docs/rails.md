@@ -303,8 +303,9 @@ options, or with URL options that change a path, goes Rails' way. In ns a call, 
 | four levels deep, records | 9,080 | 3,130 | 1,790 |
 | four levels deep, with a query | 15,390 | 15,130 | 2,930 |
 
-URL helpers are methods of `routes.url_helpers`. Including that module into a class of your own isn't supported yet;
-controllers, views and mailers have the helpers.
+URL helpers are methods of `routes.url_helpers`. `include Rails.application.routes.url_helpers` works in a class or a
+concern of your own (`test/rails/railtie_url_helpers.rb`): written like that, the compiler gives it a module that has them.
+Including another route set's (an engine's) isn't supported yet.
 
 ## Sockets and Redis
 

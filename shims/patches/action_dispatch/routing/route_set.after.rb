@@ -48,6 +48,22 @@ module ActionDispatch
         def inspect = "#<#{self.class}>"
       end
 
+      # what `include Rails.application.routes.url_helpers` includes (the loader writes this name)
+      module ApplicationUrlHelpers
+        extend ActiveSupport::Concern
+        include UrlFor
+        include RouteHelpers
+
+        def _routes = @_routes || Rails.application.routes
+
+        module ClassMethods
+          def _routes = Rails.application.routes
+        end
+
+        private
+          def _generate_paths_by_default = true
+      end
+
       # a helper and how it makes its URL
       class NamedHelper
         attr_reader :helper, :path
