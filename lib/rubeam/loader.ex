@@ -1831,9 +1831,10 @@ defmodule RuBEAM.Loader do
         lit = String.trim_leading(s, "::")
         path = lit |> String.split("::") |> Enum.reduce(nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
 
+        # (nil: this file runs before the module's own has given the setting its value)
         %{"statements" => %{"body" => [check]}} =
           Parser.parse_string!("raise NotImplementedError, \"#{owner}.#{name} = \#{#{owner}.#{name}.inspect}: the superclass is fixed when " <>
-                                 "RuBEAM compiles, so it must be #{lit}\" unless #{owner}.#{name}.to_s.delete_prefix(\"::\") == #{inspect(lit)}", "superclass")
+                                 "RuBEAM compiles, so it must be #{lit}\" unless [\"\", #{inspect(lit)}].include?(#{owner}.#{name}.to_s.delete_prefix(\"::\"))", "superclass")
 
         body = n["body"] || %{"type" => "statements_node", "line" => l, "body" => []}
         %{n | "superclass" => path, "body" => %{body | "body" => [at_line(check, l) | body["body"]]}}
