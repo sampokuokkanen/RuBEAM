@@ -62,7 +62,7 @@ module I18n
 
         # A number that's another once the translations change, or the backend, for what's worked
         # out from them (ActiveSupport::NumberHelper). nil: not all are there.
-        def __version = initialized? ? @__version : nil
+        def translations_version = initialized? ? @__version : nil
 
         def translations(do_init: false)
           init_translations if do_init && !initialized?

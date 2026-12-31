@@ -27,7 +27,7 @@ module ActiveSupport
         # {format, negative_format, unit, precision, separator, delimiter} as an Array, or false
         def __format
           backend = I18n.backend
-          return unless backend.instance_of?(I18n::Backend::Simple) && version = backend.__version
+          return unless backend.instance_of?(I18n::Backend::Simple) && version = backend.translations_version
 
           locale = opts[:locale] || I18n.locale
           key = [namespace, self.class.name, version, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
