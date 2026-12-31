@@ -914,7 +914,8 @@ defmodule RuBEAM.Compiler do
     end
 
     mod = Module.concat(main, "C_" <> String.replace(name, "::", "__"))
-    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || [], removed: []}
+    info = %{name: name, sup: sup, mod: mod, methods: %{}, smethods: %{}, attrs: [], attr_lines: %{}, vis: %{}, svis: %{}, line: n["line"], lex: lex, module?: n["__module"] == true, includes: n["__includes"] || [], extends: n["__extends"] || [], publics: n["__public_methods"], hidden: n["__private_methods"] || [], removed: [],
+             taken: for(%{"name" => m} = d <- List.wrap(n["__takes"]), into: %{}, do: {m, param_list(d)})}
 
     info = Enum.reduce(body_list(n["body"]), info, fn stmt, info -> class_stmt(stmt, info) end)
     for {m, st} <- info.removed, not is_map_key(info.methods, m), do: refused(st, info)
@@ -1258,7 +1259,8 @@ defmodule RuBEAM.Compiler do
           mod: c.mod,
           methods: Map.new(c.methods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, fname(m)), false}} end),
           module?: c[:module?] == true,
-          params: Values.zterm(Map.new(c.methods, fn {m, d} -> {m, param_list(d)} end)),
+          # (a module's, which are compiled in its includers: super_method's parameters)
+          params: Values.zterm(Map.merge(Map.get(c, :taken, %{}), Map.new(c.methods, fn {m, d} -> {m, param_list(d)} end))),
           sparams: Values.zterm(Map.new(c.smethods, fn {m, d} -> {m, param_list(d)} end)),
           smethods: Map.new(c.smethods, fn {m, _} -> {m, {:compiled, c.mod, plain_if_mut(m, sname(m)), false}} end),
           attrs: c.attrs,
@@ -5421,6 +5423,7 @@ defmodule RuBEAM.Compiler do
   # (`...` is spelled out as three hidden parameters)
   defp fwd(nil, sign), do: sign
   defp fwd("__fwd_" <> _, sign), do: sign
+  defp fwd("__anon_" <> _, sign), do: sign
   defp fwd(name, _), do: name
 
   defp const_value(full, ctx) do

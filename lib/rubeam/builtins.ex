@@ -1207,6 +1207,10 @@ defmodule RuBEAM.Builtins do
   # (nil, as for a method that isn't written in Ruby, and as a Proc's here)
   defp meth({:method, _, _}, :source_location, _, [], _, _), do: nil
   defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
+  # (what super_method gave: only read, as a call goes by the name)
+  defp meth({:unbound_method, _, n, {:above, c}}, bind, _, _, _, _) when bind in [:bind, :bind_call],
+    do: err("NotImplementedError", "#{c}##{n} from super_method can be asked for its owner, parameters and arity, not called: call `super` in the method above it")
+
   defp meth({:unbound_method, "Kernel", n, :builtin}, :bind_call, _, [r | args], blk, env), do: RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
   defp meth({:unbound_method, c, n, :builtin}, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do
     cond do
@@ -1220,9 +1224,30 @@ defmodule RuBEAM.Builtins do
 
   defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
   defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
-  defp meth({:unbound_method, "Kernel", _, _}, :owner, _, [], _, _), do: {:class, "Kernel"}
+  defp meth({:unbound_method, _, _, {:above, c}}, :owner, _, [], _, _), do: {:class, c}
+  defp meth({:unbound_method, c, _, _}, :owner, _, [], _, _) when c in ["Kernel", "BasicObject"], do: {:class, c}
+  defp meth({:unbound_method, "BasicObject", _, _}, :parameters, _, [], _, _), do: []
   defp meth({:unbound_method, _, n, _}, :name, _, [], _, _), do: {:sym, n}
-  defp meth({:unbound_method, c, n, _}, m, name, [], blk, env) when m in [:owner, :parameters, :arity], do: meth({:method, %Obj{class: c}, n}, m, name, [], blk, env)
+
+  defp meth({:unbound_method, c, n, k}, m, name, [], blk, env) when m in [:owner, :parameters, :arity],
+    do: meth({:method, %Obj{class: (case k do {:above, at} -> at; _ -> c end)}, n}, m, name, [], blk, env)
+
+  # The next class or module up that has one: nil when there's none. (A built-in
+  # `initialize` takes anything.)
+  defp meth({:unbound_method, _, _, :builtin}, :super_method, _, [], _, _), do: nil
+
+  defp meth({:unbound_method, c, n, _} = m, :super_method, _, [], _, env) do
+    {:class, owner} = meth(m, :owner, "owner", [], nil, env)
+
+    case Values.ancestors(c, env.program) |> Enum.drop_while(&(&1 != owner)) |> Enum.drop(1) |> Enum.find(&defines?(&1, n, env)) do
+      nil when n == "initialize" -> {:unbound_method, "BasicObject", n, :builtin}
+      nil -> if RuBEAM.MethodTables.responds?("Object", n) == true, do: err("NotImplementedError", "super_method: the next #{n} is Object's own, which has no method object here")
+      k -> {:unbound_method, c, n, {:above, k}}
+    end
+  end
+
+  defp meth({:method, r, n}, :super_method, _, [], _, _),
+    do: err("NotImplementedError", "super_method of #{Values.describe(r)}'s #{n}: a method object is called by its name. Call `super` in the method, or ask #{Values.class_of(r)}.instance_method(:#{n})")
 
   # the class or module whose body defines it; a class's own method is its singleton
   # class's (an extended module's too)
@@ -1259,6 +1284,12 @@ defmodule RuBEAM.Builtins do
   defp meth({:method, r, n}, c__m, _c, [], _, _) when c__m in [:inspect, :to_s], do: "#<Method: #{Values.class_of(r)}##{n}>"
   defp meth(m, :"==", _, [o], _, _), do: m == o
   defp meth(m, c__m, c, args, blk, env), do: generic(m, c__m, c, args, blk, env)
+
+  # in its own body, or at run time: not what a class got from a module
+  defp defines?(c, n, env) do
+    k = env.program.classes[c]
+    is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, c), n) or (k != nil and (module_method?(k, n) or (not k.module? and (n in (k.own || []) or List.keymember?(k.attrs, n, 0)))))
+  end
 
   defp module_method?(%{module?: true} = k, n), do: n in (k.own || []) or is_map_key(k.privates || %{}, n)
   defp module_method?(_, _), do: false
@@ -1544,7 +1575,7 @@ defmodule RuBEAM.Builtins do
 
   def call(r, name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name__m, name, args, blk, env)
   def call({:method, _, _} = m, name__m, name, args, blk, env), do: meth(m, name__m, name, args, blk, env)
-  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner, :name, :parameters, :arity], do: meth(m, name__m, name, args, blk, env)
+  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner, :name, :parameters, :arity, :super_method], do: meth(m, name__m, name, args, blk, env)
   def call(r, _name__m, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 
@@ -1822,6 +1853,9 @@ defmodule RuBEAM.Builtins do
       m -> {:unbound_method, c, n, m}
     end
   end
+
+  defp klass(_, :define_method, _, [_, {:unbound_method, _, n, {:above, c}}], nil, _),
+    do: err("NotImplementedError", "define_method with #{c}##{n} from super_method: use #{c}.instance_method(:#{n})")
 
   # `owner.define_method(:name, other.instance_method(:x))`
   defp klass(c, :define_method, _, [name, {:unbound_method, _, _, m}], nil, env),

@@ -1,0 +1,6 @@
+[[Leaf, [[:keyreq, :kind], [:keyrest, :more]]], [Middle, [[:keyrest, :opts]]], [Sized, [[:key, :size], [:keyrest, :rest]]], [Base, [[:keyreq, :name], [:keyrest, :**]]], [BasicObject, []]]
+[[Leaf, [[:req, :a], [:opt, :b]]], [Sized, [[:req, :short]]], [Base, []]]
+[[Sized, [[:req, :short]]], [Base, []]]
+nil
+1
+1

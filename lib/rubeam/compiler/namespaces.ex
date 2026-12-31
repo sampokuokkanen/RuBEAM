@@ -964,7 +964,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         other
     end)
     |> singleton_prepends(before, table)
-    |> Enum.flat_map(&[Map.drop(&1, ["__mixin", "__later"]) | &1["__later"] || []])
+    |> Enum.flat_map(&[&1 |> takes() |> Map.drop(["__mixin", "__later"]) | &1["__later"] || []])
   end
 
   # `class << self; prepend M; end`, as `prepend` does it for instances: M's
@@ -1157,6 +1157,13 @@ defmodule RuBEAM.Compiler.Namespaces do
       c -> c
     end)
   end
+
+  # (what a module's methods take, for `instance_method(:x).super_method.parameters`:
+  # the methods themselves are compiled in the classes that include it)
+  defp takes(%{"__module" => true, "__mixin" => [_ | _] = defs} = m),
+    do: Map.put(m, "__takes", for(%{"type" => "def_node", "name" => n} = d <- defs, do: %{"type" => "def_node", "name" => n, "parameters" => d["parameters"]}))
+
+  defp takes(n), do: n
 
   # A namespace can be reopened to add members (each file of a gem opens
   # `module Text`); redefining a module function is still an error.
