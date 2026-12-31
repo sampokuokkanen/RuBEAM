@@ -8,7 +8,7 @@ module Registry
 
   def self.add(name, kind, list = nil)
     ALL.insert(-1, name)
-    NAMES << " #{name}"
+    NAMES << " " << name.to_s
     BY_NAME[name] = kind
     if list
       LISTS[kind] ||= []
@@ -37,4 +37,20 @@ Registry::ALL.delete(:a)
 p Registry.all
 module Registry
   ALL.each { |name| puts "#{name}!" }
+end
+
+# Two adds at once
+Registry::ALL << :f << :g
+Registry::ALL.push(:h).push(:i) << :j
+Registry::LISTS[:x] << 4 << 5
+p Registry.all, Registry::LISTS
+LOG = +""
+def log(x) = LOG << "[" << x << "]"
+log("a")
+log("b")
+p LOG
+module Registry
+  HERE = [1]
+  HERE << 2 << 3
+  p HERE
 end

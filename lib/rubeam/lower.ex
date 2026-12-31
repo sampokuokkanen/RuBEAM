@@ -16,6 +16,7 @@ defmodule RuBEAM.Lower do
       process's here.
   """
 
+  @adds RuBEAM.Mutation.adds()
   @readers ~w(mattr_reader cattr_reader)
   @writers ~w(mattr_writer cattr_writer)
   @accessors ~w(mattr_accessor cattr_accessor)
@@ -1523,6 +1524,34 @@ defmodule RuBEAM.Lower do
     Map.put(n, "body", body)
   end
 
+  # `(@@list ||= []) << a << b` -> `@@list ||= []; @@list << a << b`, and of `@@lists[:k] ||= []`
+  defp walk(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt}, "block" => nil} = n, owner)
+       when m in @adds and rt in ["call_node", "parentheses_node"] and not is_map_key(n, "__cv_local") and not is_map_key(n, "__chain") do
+    base = RuBEAM.Mutation.added_to(n)
+
+    place =
+      with %{"type" => "parentheses_node", "body" => %{"body" => [w]}} <- base do
+        case w do
+          %{"type" => "class_variable_or_write_node", "name" => cv} ->
+            {w, %{"type" => "class_variable_read_node", "name" => cv, "line" => w["line"]}}
+
+          %{"type" => "index_or_write_node", "receiver" => %{"type" => "class_variable_read_node"} = r, "arguments" => %{"arguments" => [k]} = args} ->
+            if RuBEAM.Mutation.plain_key?(k), do: {w, %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => w["line"]}}
+
+          _ ->
+            nil
+        end
+      end
+
+    case place do
+      {w, read} ->
+        walk(%{"type" => "parentheses_node", "line" => n["line"], "body" => %{"type" => "statements_node", "line" => n["line"], "body" => [w, replace_base(n, base, read)]}}, owner)
+
+      _ ->
+        walk(Map.put(n, "__chain", true), owner)
+    end
+  end
+
   # `@@cache[a][b] ||= v` / `@@list[i] = x` / `@@log << x`: the class variable
   # is copied to a local, mutated there, and written back
   defp walk(%{"type" => t} = n, owner)
@@ -2592,9 +2621,12 @@ defmodule RuBEAM.Lower do
   defp replace_const(l, n, v) when is_list(l), do: Enum.map(l, &replace_const(&1, n, v))
   defp replace_const(x, _, _), do: x
 
+  defp replace_base(base, base, new), do: new
+  defp replace_base(n, base, new), do: %{n | "receiver" => replace_base(n["receiver"], base, new)}
+
   # the class variable at the root of a mutation's receiver chain
   defp cvar_root(%{"type" => "call_node", "name" => m} = n) do
-    if m in ["[]=", "<<", "push", "concat", "delete", "merge!", "update", "store", "clear", "unshift", "pop", "shift"] or
+    if m in ["[]=", "<<", "push", "concat", "delete", "merge!", "update", "store", "clear", "unshift", "pop", "shift", "append", "prepend", "insert"] or
          (String.ends_with?(m, "!") and m != "!"),
        do: cvar_chain(n["receiver"]),
        else: :error
@@ -2604,6 +2636,9 @@ defmodule RuBEAM.Lower do
 
   defp cvar_chain(%{"type" => "class_variable_read_node", "name" => cv}), do: {:ok, cv}
   defp cvar_chain(%{"type" => "call_node", "name" => "[]", "receiver" => r}), do: cvar_chain(r)
+  # (`@@list << a << b`: a chain on what holds the list meanwhile)
+  defp cvar_chain(%{"type" => "call_node", "name" => m, "receiver" => r, "block" => nil} = n) when is_map(r),
+    do: if(m in RuBEAM.Mutation.adds() and r["type"] in ["class_variable_read_node", "call_node"] and n["safe_navigation"] != true, do: cvar_chain(r), else: :error)
   defp cvar_chain(_), do: :error
 
   defp replace_cvar_root(%{"type" => "class_variable_read_node", "name" => cv}, cv, local), do: local

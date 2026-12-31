@@ -139,7 +139,7 @@ and `path:` ones too (`RuBEAM.Gemfile`). A gem it doesn't name isn't there, and 
 CRuby's `bundle install`. A file that two gems have is the one of the gem that depends on the other, as in Bundler's
 load path. `require "bundler/setup"` does nothing, and `Bundler.require(*Rails.groups)` becomes the requires of the
 Gemfile's gems for `RAILS_ENV` as it was when compiling. The Gemfile is read, not run: `gem`, `group`, `source`,
-`git_source`, `ruby`, with literal arguments; anything else raises. Without a lock the file is looked up as RubyGems
+`git_source`, `ruby`, `override` (the lock says what it did), with literal arguments; anything else raises. Without a lock the file is looked up as RubyGems
 does: the newest installed gem (`GEM_PATH`, else `ruby -e 'puts Gem.path'`) whose `lib/` has it.
 
 **Load order.** An autoloaded file goes where Ruby's lazy load would have run it: after the files it uses as it loads,

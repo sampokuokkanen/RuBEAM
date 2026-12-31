@@ -667,11 +667,25 @@ defmodule RuBEAM.Loader do
     case pending do
       nil -> {stmts, seen}
       {{idx, const, name} = d, path} ->
-        if unloadable(const, name, path, load_path),
-          do: autoload_fix(stmts, decls, ends, file, load_path, MapSet.put(seen, path), mentioned, []),
-          else: splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
+        cond do
+          defined_before?(stmts, d) -> autoload_fix(stmts, List.delete(decls, d), ends, file, load_path, seen, mentioned, [])
+          unloadable(const, name, path, load_path) -> autoload_fix(stmts, decls, ends, file, load_path, MapSet.put(seen, path), mentioned, [])
+          true -> splice(stmts, decls, ends, file, load_path, seen, mentioned, [], d, path, Map.get(ends, idx, idx + 1), false)
+        end
     end
   end
+
+  # An autoload of a constant that's there already is none: `autoload :I18n, "active_support/i18n"`
+  # after `require "i18n"` (Bundler.require does that). At the top level, of one that a class, a module
+  # or an assignment there made, not one made in a condition
+  defp defined_before?(stmts, {idx, const, name}) do
+    MapSet.member?(Process.get(:rubeam_top_autoloads, MapSet.new()), {const, name}) and
+      stmts |> Enum.take(idx) |> Enum.any?(&defines?(&1, const))
+  end
+
+  defp defines?(%{"type" => t, "constant_path" => path}, const) when t in ["module_node", "class_node"], do: RuBEAM.Compiler.Namespaces.path_name(path) == const
+  defp defines?(%{"type" => "constant_write_node", "name" => name}, const), do: name == const
+  defp defines?(_, _), do: false
 
   defp splice(stmts, decls, ends, file, load_path, seen, mentioned, forced, {idx, _const, name}, path, at, forced?) do
     seen0 = seen
@@ -869,7 +883,9 @@ defmodule RuBEAM.Loader do
         dpath = cached_resolve(p, file, load_path), dpath != nil,
         # (`<- […]`: a false on its own would leave the declaration out)
         loaded? <- [MapSet.member?(seen, seen_key(dpath, p))],
-        not loaded? or loaded_after?(stmts, dpath, at) do
+        not loaded? or loaded_after?(stmts, dpath, at),
+        # (nor is one declared further down what defines the constant here)
+        not defined_before?(stmts, {if(i > at, do: at + 1, else: at), c, p}) do
       if loaded?, do: {:move, dpath, at}, else: {d, at}
     end
   end

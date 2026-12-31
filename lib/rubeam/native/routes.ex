@@ -22,6 +22,9 @@ defmodule RuBEAM.Native.Routes do
   Precedence is clause order, as in both Rails and Phoenix.
   """
 
+  alias RuBEAM.Native.Params
+  alias RuBEAM.Values
+
   # more optional parts than this in one route: its regexp decides
   @max_shapes 16
 
@@ -81,6 +84,64 @@ defmodule RuBEAM.Native.Routes do
       nil -> nil
     end
   end
+
+  @doc "what enter/3 needs of each route: `[route, defaults]`, or nil when a match leaves something to check"
+  def entries(list), do: {:route_entries, list |> Enum.map(&entry/1) |> List.to_tuple()}
+
+  defp entry([route, {:hash, defaults}]), do: {route, defaults}
+  defp entry(_), do: nil
+
+  @verbs ~w(GET POST PUT PATCH DELETE)
+
+  @doc """
+  The route of a request as it comes and its path parameters, `[route, params]`, asked of
+  `env` before there's a request object. Nil when it isn't that simple: no route, a path to
+  normalize or unescape, a constraint, parameters from an earlier match.
+  """
+  def enter(mod, {:route_entries, entries}, env) do
+    with verb when verb in @verbs <- Params.at(env, "REQUEST_METHOD"),
+         path when is_binary(path) <- Params.at(env, "PATH_INFO"),
+         true <- Params.normalized(path),
+         [i, found] when found != nil <- mod.match(0, verb, split(path)),
+         {route, defaults} <- elem(entries, i) do
+      [route, Values.mh({:hash, Enum.reduce(found, defaults, fn [name, value], params -> Values.h_put(params, {:sym, name}, value) end)})]
+    else
+      _ -> nil
+    end
+  end
+
+  @doc """
+  A URL helper's path: `parts` are the route's text and the indexes of the arguments that go
+  between. Nil when an argument isn't a string or an integer, or is empty (Rails has a message).
+  """
+  def path(script_name, parts, args) do
+    case join(parts, args) do
+      nil -> nil
+      path when script_name == "" -> IO.iodata_to_binary(path)
+      path when is_binary(script_name) -> IO.iodata_to_binary([String.replace_suffix(script_name, "/", "") | path])
+      _ -> nil
+    end
+  end
+
+  defp join([], _), do: []
+
+  defp join([text | parts], args) when is_binary(text) do
+    with rest when rest != nil <- join(parts, args), do: [text | rest]
+  end
+
+  defp join([i | parts], args) do
+    with text when text != nil <- segment(:lists.nth(i + 1, args)), rest when rest != nil <- join(parts, args), do: [text | rest]
+  end
+
+  # (what RFC 3986 allows in a segment, as in Journey's UriEncoder::SEGMENT)
+  defguardp plain_char(c) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in ~c"-._~!$&'()*+,;=:@"
+
+  defp segment(n) when is_integer(n), do: Integer.to_string(n)
+  defp segment(s) when is_binary(s) and s != "", do: if(unescaped?(s), do: s, else: for(<<c <- s>>, into: "", do: if(plain_char(c), do: <<c>>, else: "%" <> Base.encode16(<<c>>))))
+  defp segment(_), do: nil
+
+  defp unescaped?(<<c, rest::binary>>) when plain_char(c), do: unescaped?(rest)
+  defp unescaped?(rest), do: rest == ""
 
   @doc "the Elixir source of the clauses, to look at"
   def source(routes) do

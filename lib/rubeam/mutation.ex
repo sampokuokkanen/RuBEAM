@@ -673,33 +673,153 @@ defmodule RuBEAM.Mutation do
   defp any?(list, f) when is_list(list), do: Enum.any?(list, &any?(&1, f))
   defp any?(_, _), do: false
 
+  # what adds to its receiver and returns it (Array, String and Set, and by convention others)
+  @adds ~w(<< push append concat add prepend unshift insert)
+
+  def adds, do: @adds
+
+  @doc "Is n one call of a chain of them, `x << a << b`?"
+  def adds?(%{"name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil, "receiver" => r}}),
+    do: m in @adds and m2 in @adds and r != nil
+
+  def adds?(_), do: false
+
+  @doc "What the chain starts at: `x.items` in `x.items << a << b`"
+  def added_to(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => r}) when m in @adds and r != nil, do: added_to(r)
+  def added_to(n), do: n
+
   @doc """
-  `a << x << y` -> `a << x; a << y; a`, for a variable `a`. `<<` returns its
-  receiver (Array, String, Set, and by convention user classes), so every
-  append lands on `a`; with value semantics the chained form would append to
-  a temporary. nil when the chain doesn't start at a variable.
+  `x.items << a << b` -> `r = x.items << a; r = r is x.items ? x.items << b : r << b`, for a variable,
+  a constant, an element or an attribute. Each call is one of its own, which writes back what it changed; with value
+  semantics the second would add to a temporary. Not every `<<` returns its receiver: an Integer's and a
+  Proc's return another value, and the next call is made on that. nil when the chain starts elsewhere.
+
+  "r is x.items" (the node `__adds_on`, RT.adds_on?) also when it's what x.items keeps: `def <<(x) = @list << x`
+  returns the object's own list, so what's added to that is added to the object.
   """
-  def append_chain(n) do
-    case chain(n, []) do
-      {%{"type" => t} = base, [_, _ | _] = args} when t in ~w(local_variable_read_node instance_variable_read_node) ->
-        appends =
-          Enum.map(args, fn arg ->
-            %{"type" => "call_node", "name" => "<<", "receiver" => base, "block" => nil, "line" => n["line"],
-              "arguments" => %{"type" => "arguments_node", "arguments" => [arg]}}
-          end)
+  def chain_of_adds(n, attr? \\ fn _ -> false end) do
+    to = added_to(n)
 
-        %{"type" => "statements_node", "body" => appends ++ [base], "line" => n["line"]}
+    with true <- adds?(n), true <- place?(to, attr?), {to, writes} <- settle(to) do
+      l = n["line"]
+      r = "__ad#{RuBEAM.Fresh.id(l)}"
+      [first | rest] = calls(n, [])
 
-      _ ->
-        nil
+      nexts =
+        if variable?(to) and not Enum.any?(rest, &mentions?(&1["arguments"], to["name"])),
+          do: Enum.flat_map(rest, &next_on_variable(&1, to, r, l)),
+          else: rest |> Enum.with_index() |> Enum.flat_map(fn {c, i} -> next_on_place(c, to, r, i, l) end)
+
+      stmts = writes ++ [write(r, %{first | "receiver" => to}, l)] ++ nexts ++ [read(r, l)]
+      %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "body" => stmts, "line" => l}}
+    else
+      _ -> nil
     end
   end
 
-  defp chain(%{"type" => "call_node", "name" => "<<", "block" => nil, "receiver" => r, "arguments" => %{"arguments" => [arg]}}, acc)
-       when r != nil,
-       do: chain(r, [arg | acc])
+  # `on = r is x; t = on ? x : r; q = t << b; x = t if on; r = q`: one call, so that a long chain stays small
+  defp next_on_variable(c, to, r, l) do
+    {on, t, q} = {r <> "s", r <> "t", r <> "q"}
+    set = %{"type" => String.replace(to["type"], "_read_", "_write_"), "name" => to["name"], "value" => read(t, l), "line" => l}
 
-  defp chain(base, acc), do: {base, acc}
+    [
+      write(on, adds_on(r, to, l), l),
+      choose(on, write(t, to, l), write(t, read(r, l), l), l),
+      write(q, %{c | "receiver" => read(t, l)}, l),
+      choose(on, set, nil, l),
+      write(r, read(q, l), l)
+    ]
+  end
+
+  # `r = r is x.items ? x.items << b : r << b`. An argument that may change what x.items is comes between:
+  # `on = r is x.items; a = b; r = on && r is x.items still ? x.items << a : r << a`
+  defp next_on_place(c, to, r, i, l) do
+    add = fn c, on -> %{choose(nil, write(r, %{c | "receiver" => to}, l), write(r, %{c | "receiver" => read(r, l)}, l), l) | "predicate" => on} end
+
+    case arguments_first(c, r <> "a#{i}", l) do
+      {c, []} ->
+        [add.(c, adds_on(r, to, l))]
+
+      {c, args} ->
+        on = r <> "s"
+        still = %{"type" => "and_node", "line" => l, "left" => read(on, l), "right" => Map.put(adds_on(r, to, l), "after", true)}
+        [write(on, adds_on(r, to, l), l)] ++ args ++ [add.(c, still)]
+    end
+  end
+
+  defp choose(on, yes, no, l) do
+    %{"type" => "if_node", "line" => l, "predicate" => on && read(on, l), "statements" => body(yes, l),
+      "subsequent" => no && %{"type" => "else_node", "line" => l, "statements" => body(no, l)}}
+  end
+
+  defp read(name, l), do: %{"type" => "local_variable_read_node", "name" => name, "line" => l}
+  defp write(name, value, l), do: %{"type" => "local_variable_write_node", "name" => name, "value" => value, "line" => l}
+  defp body(st, l), do: %{"type" => "statements_node", "body" => [st], "line" => l}
+  defp adds_on(r, to, l), do: %{"type" => "__adds_on", "value" => read(r, l), "place" => to, "line" => l}
+
+  @plain ~w(integer_node float_node string_node symbol_node nil_node true_node false_node self_node
+            local_variable_read_node instance_variable_read_node constant_read_node constant_path_node)
+
+  defp arguments_first(%{"arguments" => %{"arguments" => args} = all} = c, name, l) do
+    {args, {writes, _}} =
+      Enum.map_reduce(args, {[], 0}, fn
+        %{"type" => t} = a, acc when t in @plain or t in ~w(keyword_hash_node block_argument_node) -> {a, acc}
+        %{"type" => "splat_node", "expression" => %{} = e} = a, {ws, i} -> {%{a | "expression" => read("#{name}_#{i}", l)}, {ws ++ [write("#{name}_#{i}", e, l)], i + 1}}
+        a, {ws, i} -> {read("#{name}_#{i}", l), {ws ++ [write("#{name}_#{i}", a, l)], i + 1}}
+      end)
+
+    {%{c | "arguments" => %{all | "arguments" => args}}, writes}
+  end
+
+  defp arguments_first(c, _, _), do: {c, []}
+
+  defp variable?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node)
+
+  # (a method of self may change an instance variable, too, as may one that is given self)
+  defp mentions?(%{"name" => name}, name), do: true
+  defp mentions?(%{"type" => t}, "@" <> _) when t in ~w(self_node super_node forwarding_super_node yield_node), do: true
+  defp mentions?(%{"type" => "call_node", "receiver" => r}, "@" <> _) when r == nil, do: true
+  defp mentions?(%{} = n, name), do: Enum.any?(Map.values(n), &mentions?(&1, name))
+  defp mentions?(l, name) when is_list(l), do: Enum.any?(l, &mentions?(&1, name))
+  defp mentions?(_, _), do: false
+
+  defp calls(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => r} = n, acc) when m in @adds and r != nil,
+    do: calls(r, [Map.drop(n, ["__plain_chain", "__attr_chained", "__chained"]) | acc])
+
+  defp calls(_, acc), do: acc
+
+  @doc "Can n be read again, with its indexes settled?"
+  def place?(%{"type" => t}, _) when t in ~w(local_variable_read_node instance_variable_read_node class_variable_read_node constant_read_node), do: true
+  # (`Registry::ALL`; not `x.class::ALL`, which would be computed twice)
+  def place?(%{"type" => "constant_path_node", "parent" => p}, attr?), do: p == nil or (p["type"] in ~w(constant_read_node constant_path_node) and place?(p, attr?))
+  def place?(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r} = n, attr?), do: plain_args?(n) and (r["type"] == "self_node" or place?(r, attr?))
+  def place?(%{"type" => "call_node"} = n, attr?), do: attr?.(n)
+  def place?(_, _), do: false
+
+  # {the place, with what its indexes are read from variables, their writes}: it's read more than once
+  defp settle(%{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args} = n) do
+    {r, before} = settle(r)
+
+    {as, writes} =
+      Enum.map_reduce(args["arguments"], [], fn
+        %{"type" => t} = a, ws when t in ~w(symbol_node integer_node string_node) ->
+          {a, ws}
+
+        a, ws ->
+          name = "__ax#{RuBEAM.Fresh.id(n["line"])}"
+          {%{"type" => "local_variable_read_node", "name" => name, "line" => n["line"]},
+           ws ++ [%{"type" => "local_variable_write_node", "name" => name, "value" => a, "line" => n["line"]}]}
+      end)
+
+    {%{n | "receiver" => r, "arguments" => %{args | "arguments" => as}}, before ++ writes}
+  end
+
+  defp settle(%{"type" => "call_node", "receiver" => %{} = r} = n) do
+    {r, writes} = settle(r)
+    {%{n | "receiver" => r}, writes}
+  end
+
+  defp settle(n), do: {n, []}
 
   @doc """
   `h[k] << x` / `@grid[i][j] = v` / `@items[i].incr`: mutation through an index
@@ -721,13 +841,14 @@ defmodule RuBEAM.Mutation do
       ixs = Enum.map(idx, fn {nm, _} -> rd.(nm) end)
 
       orig = "__io#{u}"
+      same = call.(rd.(t), "equal?", [rd.(orig)])
 
       # written back only when the element changed: a by-name guess (`to_i`
       # mutates in some class) mustn't write into a MatchData/frozen value
       back = %{
         "type" => "unless_node",
         "line" => l,
-        "predicate" => call.(rd.(t), "equal?", [rd.(orig)]),
+        "predicate" => if(slice = slice?(r["receiver"], Enum.map(idx, &elem(&1, 1)), ixs, l), do: %{"type" => "or_node", "left" => same, "right" => slice, "line" => l}, else: same),
         "statements" => %{"type" => "statements_node", "line" => l, "body" => [call.(r["receiver"], "[]=", ixs ++ [rd.(t)])]},
         "else_clause" => nil
       }
@@ -747,6 +868,26 @@ defmodule RuBEAM.Mutation do
   end
 
   def index_chain(_), do: nil
+
+  # `list[0, 2]`, `list[0..2]` and any part of a String are new values, which aren't written back.
+  # nil when it can't be one of them: `h[:k]`
+  defp slice?(_, [%{"type" => "symbol_node"}], _, _), do: nil
+
+  defp slice?(container, idx, ixs, l) do
+    is = fn n, class ->
+      %{"type" => "call_node", "receiver" => n, "name" => "is_a?", "block" => nil, "line" => l,
+        "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "constant_path_node", "parent" => nil, "name" => class, "line" => l}]}}
+    end
+
+    join = fn t, a, b -> %{"type" => t, "left" => a, "right" => b, "line" => l} end
+    string = is.(container, "String")
+
+    case {idx, ixs} do
+      {[%{"type" => t}], _} when t in ~w(integer_node string_node) -> string
+      {[_], [ix]} -> join.("or_node", string, join.("and_node", is.(ix, "Range"), is.(container, "Array")))
+      _ -> join.("or_node", string, is.(container, "Array"))
+    end
+  end
 
   defp plain_args?(%{"arguments" => %{"arguments" => [_ | _] = a}}), do: Enum.all?(a, &(&1["type"] not in ["splat_node", "keyword_hash_node"]))
   defp plain_args?(_), do: false

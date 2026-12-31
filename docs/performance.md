@@ -531,6 +531,14 @@ shared ETS table, versioned, published as one persistent term that a lookup read
 compiled class keeps what it found in the process, by the class's module and the name: 93 ns a call for `class_eval`, 67
 for `define_method`. A name nobody defined at run time skips it. `send` to a compiled method takes 115 ns (YJIT 68-113),
 and `respond_to?` is kept per class and name.
+An object's methods are published by its class's module, then by name, so a lookup hashes an atom and a string, not a
+tuple with two strings (95 → 45 ns): `send` where the object's class isn't known 261 → 123 ns, `instance_exec` 495 → 272,
+`dup` 425 → 306.
+
+**`yield`.** A block may change what it's given (`yield @config`), so the method takes the values back. They come in a local,
+not in the process dictionary: 44 → 18 ns a `yield` with a variable, where `block.call` is 4.5 (YJIT 32 and 37). `h[k]` on a
+Hash the compiler doesn't know to be one is 103 → 42 ns, `==` of two objects 413 → 195, `Time.now` 685 → 200 (YJIT 45). A
+page gains 1-2% from all of these: `GET /posts` 172 → 168 µs (M1 Max, load average 2-5, best of three runs each).
 
 **Strict mode:** from the server's start, defining a method in a core class or including a module into one raises, so
 what the compiler decided holds for every request. `RUBEAM_STRICT=0` turns it off.
@@ -630,7 +638,7 @@ alone on 2026-12-29 (the first two measured another way, after the parameters go
 
 | | RuBEAM | CRuby 4.1 |
 |---|---:|---:|
-| finding the route and the controller | 7.4-7.9 (before: 10.3-11.2) | 1.6 |
+| finding the route and the controller | 7.4-7.9 (before: 10.3-11.2), and 3 less since 2026-12-31 | 1.6 |
 | the filtered parameters, with Rails' list | 2.2 (before: 8.2) | 2.3 |
 | the request's `formats` | 1.5 (before: 2.5) | 0.5 |
 | `render plain:` in the action | 8.6 (before: 20-21) | 10.4 |
@@ -676,20 +684,20 @@ Each was measured in December 2026.
 
 ## Small benchmarks against YJIT
 
-`bench/run.sh` (needs `hyperfine`). Apple M1 Pro, OTP 29, Ruby 4.0.7, 2026-12-26, load average 3-9. Every benchmark is
+`bench/run.sh` (needs `hyperfine`). Apple M1 Max, OTP 29, Ruby 4.1.0, 2026-12-30, load average 2-4. Every benchmark is
 valid Ruby, and its output is checked to be identical to CRuby's before timing.
 
 In-program time in seconds (median of 5; excludes VM boot and compilation):
 
 | benchmark       | ruby --yjit | ruby  | rubeam | rubeam --interp |
 |-----------------|------------:|------:|---------:|------------------:|
-| fib(32)         | **0.031**   | 0.189 | 0.035    | 32.3 |
-| fib(32), typed  | 0.029       | 0.184 | **0.027** | 34.2 |
-| integer loop    | 0.438       | 1.083 | **0.270** | – |
-| value objects   | **0.195**   | 0.544 | 0.249    | 70.0 |
-| collections     | 0.331       | **0.309** | 0.409 | – |
-| strings / tally | 0.207       | **0.186** | 0.282 | 3.1 |
-| `<<` and `a[i]` in a loop | **0.001** | 0.001 | 0.006 | 1.2 |
+| fib(32)         | **0.024** | 0.196 | 0.034 | 32.3 |
+| fib(32), typed  | **0.024** | 0.198 | 0.027 | 32.0 |
+| integer loop    | 0.430 | 1.082 | **0.268** | – |
+| value objects   | **0.137** | 0.507 | 0.216 | 73.7 |
+| collections     | 0.370 | **0.270** | 0.373 | – |
+| strings / tally | 0.209 | **0.181** | 0.268 | 2.8 |
+| `<<` and `a[i]` in a loop | **0.001** | 0.001 | 0.005 | 0.9 |
 
 - Wall time adds about 260 ms to RuBEAM's (startup, the compiled program from the cache) and 35 to YJIT's.
   `bench/results/` has each.

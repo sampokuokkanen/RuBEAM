@@ -1,0 +1,42 @@
+Named#name: true true true false true false
+Named#label: true true true false true false
+Named#hidden: false false false true false false
+Named#size: false false false false false false
+Named#base: false false false false false false
+Named#kin: false false false false false false
+Named#secret: false false false false false false
+Named#sub: false false false false false false
+Named#made: false false false false false false
+Named#none: false false false false false false
+Base#name: true false true false false false
+Base#label: true true true false true false
+Base#hidden: false false false false false false
+Base#size: true true true false true false
+Base#base: true true true false true false
+Base#kin: true true true false false true
+Base#secret: false false false true false false
+Base#sub: false false false false false false
+Base#made: false false false false false false
+Base#none: false false false false false false
+Sub#name: true false true false false false
+Sub#label: true false true false false false
+Sub#hidden: false false false false false false
+Sub#size: true false true false false false
+Sub#base: true false true false false false
+Sub#kin: true false true false false true
+Sub#secret: false false false false false false
+Sub#sub: true true true false true false
+Sub#made: true true true false true false
+Sub#none: false false false false false false
+Lower#base: false false true false false
+Lower#secret: true true false false false
+Lower#within: true true false true true
+Lower#kin: true false false true false
+true
+true
+true
+true
+true
+false
+false
+true

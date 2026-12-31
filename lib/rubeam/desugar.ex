@@ -10,6 +10,7 @@ defmodule RuBEAM.Desugar do
   # core methods that change their receiver and always return it (names a
   # record or a user class would use for something else are left out: `update`;
   # `<<` chains the compiler already writes back)
+  @adds RuBEAM.Mutation.adds()
   @returns_self ~w(map! collect! sort! sort_by! shuffle! reverse! rotate! concat push append unshift prepend
                    keep_if delete_if merge! transform_values! transform_keys!)
 
@@ -157,6 +158,11 @@ defmodule RuBEAM.Desugar do
     elem = fn args -> %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => l} end
 
     cond do
+      # `((@h ||= {})[k] ||= []) << x`: the variable first
+      or_written(r) != nil ->
+        {before, r} = or_written(r)
+        run(in_order(before ++ [put_in(n, ["receiver", "body", "body"], [%{orw | "receiver" => r}])], l))
+
       not index_root?(r) ->
         Map.new(n, fn {k, v} -> {k, run(v)} end)
 
@@ -192,6 +198,26 @@ defmodule RuBEAM.Desugar do
       do: %{"type" => "call_node", "name" => "replace", "receiver" => r, "block" => nil, "line" => l,
             "arguments" => %{"type" => "arguments_node", "arguments" => [new], "line" => l}},
       else: new)
+  end
+
+  # `list.push(1) << 2 << 3`: one chain, for the compiler (Mutation.chain_of_adds)
+  def run(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n)
+      when m in @adds and m2 in @adds and not is_map_key(n, "__adds") do
+    base = RuBEAM.Mutation.added_to(n)
+
+    cond do
+      # `(h[k] ||= []) << a << b` -> `h[k] ||= []; h[k] << a << b`
+      or_written(base) != nil ->
+        {before, place} = or_written(base)
+        run(in_order(before ++ [on_place(n, base, place)], n["line"]))
+
+      # (`x.items[0]`: whether items can be asked for again, the compiler knows)
+      RuBEAM.Mutation.place?(base, &(base["name"] == "[]" and &1["arguments"] == nil and &1["block"] == nil and &1["safe_navigation"] != true)) ->
+        chain_parts(n, base)
+
+      true ->
+        run(Map.put(n, "__adds", true))
+    end
   end
 
   # `order_args.map! { … }.flatten!`: the first call returns its receiver, so the
@@ -1260,4 +1286,44 @@ defmodule RuBEAM.Desugar do
   defp local_writes(%{} = m, acc), do: Enum.reduce(Map.values(m), acc, &local_writes/2)
   defp local_writes(l, acc) when is_list(l), do: Enum.reduce(l, acc, &local_writes/2)
   defp local_writes(_, acc), do: Enum.uniq(acc)
+
+  # `(h[k] ||= v)`: {what sets it, with its key computed once, h[k]}. nil: not that
+  defp or_written(%{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => t, "name" => _} = w]}})
+       when t in ["local_variable_or_write_node", "instance_variable_or_write_node", "class_variable_or_write_node"],
+       do: {[w], w |> Map.drop(["value"]) |> Map.put("type", String.replace(t, "_or_write_", "_read_"))}
+
+  defp or_written(%{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => "index_or_write_node", "receiver" => %{} = r, "arguments" => %{"arguments" => [%{} = k]} = args} = w]}}) do
+    l = w["line"]
+    {before, r} = or_written(r) || {[], r}
+
+    {key, k} =
+      if RuBEAM.Mutation.plain_key?(k) do
+        {[], k}
+      else
+        read = %{"type" => "local_variable_read_node", "name" => "__or_key#{RuBEAM.Fresh.id(l)}", "depth" => 0, "line" => l}
+        {[%{read | "type" => "local_variable_write_node"} |> Map.put("value", k)], read}
+      end
+
+    if (before != [] or index_root?(r)) and k["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"] do
+      args = %{args | "arguments" => [k]}
+      {before ++ key ++ [%{w | "receiver" => r, "arguments" => args}],
+       %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => l}}
+    end
+  end
+
+  # (`(x.items ||= []) << a << b`)
+  defp or_written(%{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => "call_or_write_node", "read_name" => name, "receiver" => r} = w]}}) do
+    if r == nil or r["type"] in ["self_node", "local_variable_read_node", "instance_variable_read_node", "constant_read_node"],
+      do: {[w], %{"type" => "call_node", "name" => name, "receiver" => r, "arguments" => nil, "block" => nil, "line" => w["line"]}}
+  end
+
+  defp or_written(_), do: nil
+
+  defp in_order(stmts, l), do: %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}}
+
+  defp on_place(base, base, place), do: place
+  defp on_place(n, base, place), do: %{n | "receiver" => on_place(n["receiver"], base, place)}
+
+  defp chain_parts(base, base), do: run(base)
+  defp chain_parts(n, base), do: Map.new(n, fn {"receiver", r} -> {"receiver", chain_parts(r, base)}; {k, v} -> {k, run(v)} end)
 end

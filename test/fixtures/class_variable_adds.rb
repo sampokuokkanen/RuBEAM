@@ -1,0 +1,12 @@
+# Adds to what a class variable holds, one or more at a time
+class Log
+  @@l = []
+  @@s = +""
+  @@h = {a: [], b: [1]}
+  def self.go = (@@l << 1 << 2; @@l.push(3).concat([4]) << 5; @@l.append(6); @@l.insert(0, 0); @@l)
+  def self.str(x) = (@@s << "a" << x.to_s << "b"; @@s.dup)
+  def self.el = (@@h[:a] << 1 << 2; @@h[:a].push(3) << 4 << 5; @@h.dup)
+  def self.or = ((@@z ||= []) << 1 << 2; (@@z ||= []) << 3; (@@h[:q] ||= []) << 1 << 2; [@@z, @@h[:q]])
+  def self.read = (@@l.push.size + (@@l + [1] << 2).size)
+end
+p Log.go, Log.str(1), Log.str(2), Log.el, Log.or, Log.read

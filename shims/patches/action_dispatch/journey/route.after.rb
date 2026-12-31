@@ -8,6 +8,8 @@ module ActionDispatch
       # nothing to check but what the compiled clauses did
       def __plain? = path.anchored && constraints.empty? # :nodoc:
 
+      def __path_parts(names) = @path_formatter.__parts(names) # :nodoc:
+
       # (asked after eager_load!, which drops path.ast)
       def glob? = path.spec.any?(&:star?)
     end
