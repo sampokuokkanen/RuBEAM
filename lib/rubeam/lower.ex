@@ -36,6 +36,8 @@ defmodule RuBEAM.Lower do
     Process.put({__MODULE__, :class_defs}, class_defs(ast))
     Process.put({__MODULE__, :def_counts}, def_counts(ast))
     Process.put({__MODULE__, :def_macros}, def_macros(ast, "Object", %{}))
+    Process.put({__MODULE__, :included_defs}, included_defs(ast, "Object", MapSet.new()))
+    Process.put({__MODULE__, :included}, %{})
     ast = walk(ast, "Object")
 
     # hidden methods of computed-name define_methods (see walk/2): on Object, so
@@ -1490,6 +1492,44 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  # the full name of the program's module an `include` names, or nil
+  defp mixin_name(m, owner, clex) do
+    with name when name != nil <- RuBEAM.Compiler.Namespaces.path_name(m) do
+      known = Process.get({__MODULE__, :superclasses}, %{})
+      scopes = if RuBEAM.Compiler.Namespaces.rooted?(m), do: [], else: clex ++ Enum.reverse(Enum.scan(String.split(owner, "::"), &(&2 <> "::" <> &1)))
+      Enum.find(Enum.map(scopes, &(&1 <> "::" <> name)) ++ [name], &is_map_key(known, &1))
+    end
+  end
+
+  # does the class or module have it, by the includes so far (its own, and those modules')?
+  defp includes?(owner, full, had, seen) do
+    owner not in seen and Enum.any?(had[owner] || [], &(&1 == full or includes?(&1, full, had, [owner | seen])))
+  end
+
+  defp own_included_hook?(full) do
+    not concern_owner?(full) and MapSet.member?(Process.get({__MODULE__, :included_defs}, MapSet.new()), full)
+  end
+
+  # the modules with a `def self.included`
+  defp included_defs(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = List.wrap((n["body"] && n["body"]["body"]) || [])
+    hook? = fn d -> match?(%{"type" => "def_node", "name" => n} when n in ["included", "append_features"], d) end
+
+    own? =
+      Enum.any?(stmts, fn
+        %{"type" => "singleton_class_node", "body" => %{"body" => b}} when is_list(b) -> Enum.any?(b, hook?)
+        st -> hook?.(st)
+      end)
+
+    included_defs(stmts, full, if(own?, do: MapSet.put(acc, full), else: acc))
+  end
+
+  defp included_defs(l, owner, acc) when is_list(l), do: Enum.reduce(l, acc, &included_defs(&1, owner, &2))
+  defp included_defs(%{"type" => "def_node"}, _, acc), do: acc
+  defp included_defs(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &included_defs(&1, owner, &2))
+  defp included_defs(_, _, acc), do: acc
+
   defp concern_owner?(owner), do: get_in(Process.get({__MODULE__, :hooks}, %{}), [owner, "concern"]) == true
 
   # `extend M` / `include M` where M's hook class_evals the base: its statements
@@ -2394,6 +2434,29 @@ defmodule RuBEAM.Lower do
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => %{"type" => "block_node"}} = c, owner)
        when n in ["included", "class_methods", "prepended"] do
     if concern_owner?(owner) and (n == "class_methods" or c["arguments"] == nil), do: [], else: body_stmt2(c, owner)
+  end
+
+  # `include M` where a superclass has M already: Ruby leaves it out. The superclass's own
+  # methods would come after M's again, and a concern's `included` block would run twice
+  # (noticed's `include ActiveSupport::Callbacks` emptied the callbacks its jobs inherit).
+  # (A `def self.included` is run each time, so with one it stays)
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "arguments" => %{"arguments" => [m]}} = c, owner)
+       when not is_map_key(c, "__seen_include") do
+    c = Map.put(c, "__seen_include", true)
+    full = mixin_name(m, owner, c["__clex"] || [])
+    had = Process.get({__MODULE__, :included}, %{})
+
+    cond do
+      full == nil ->
+        body_stmt_plain(c, owner)
+
+      Enum.any?(superclass_line(owner), &includes?(&1, full, had, [])) and not own_included_hook?(full) ->
+        []
+
+      true ->
+        Process.put({__MODULE__, :included}, Map.update(had, owner, [full], &[full | &1]))
+        body_stmt_plain(c, owner)
+    end
   end
 
   # `include A, B` is `include B; include A`: B's hook runs first, and A comes
