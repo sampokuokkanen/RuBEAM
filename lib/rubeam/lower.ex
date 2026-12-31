@@ -26,7 +26,8 @@ defmodule RuBEAM.Lower do
     ast = RuBEAM.StaticBodies.run(ast)
     ast = update_in(ast, ["statements"], &(&1 && &1 |> nameless_classes() |> constant_singletons() |> config_accessors() |> config_names([]) |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
-    Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
+    ast = update_in(ast, ["statements"], &(&1 && numbered(&1)))
+    Process.put({__MODULE__, :hooks}, ast |> hooks("Object", %{}) |> later_deps())
     Process.put({__MODULE__, :superclasses}, written_supers(ast, "Object", %{}))
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
     Process.put({__MODULE__, :path_lits}, path_lits(ast, "Object", %{}))
@@ -1294,13 +1295,49 @@ defmodule RuBEAM.Lower do
           acc
       end)
 
-    acc = if t == "module_node" and concern?(stmts), do: concern_hooks(full, stmts, acc), else: acc
+    if at = n["__at"], do: Process.put({__MODULE__, :at}, at)
+
+    acc =
+      cond do
+        t == "class_node" -> acc
+        concern?(stmts) -> concern_hooks(full, stmts, acc)
+        true -> (keep_later(full, stmts); acc)
+      end
+
     hooks(stmts, full, acc)
   end
 
   defp hooks(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &hooks(&1, owner, &2))
   defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
   defp hooks(_, _owner, acc), do: acc
+
+  # `module ActionController; module ApiRendering; include ActionView::Rendering`, in Jbuilder's
+  # railtie: a concern opened again to include another. The classes that include it from
+  # there on get that one's methods and block too, as in Ruby, and those before don't
+  # (perhaps written before the concern itself: its autoload brings that later)
+  defp keep_later(full, stmts) do
+    at = Process.get({__MODULE__, :at}, 0)
+    mods = for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} <- stmts, m <- Enum.reverse(mods), do: Map.put(m, "__from", at)
+    if mods != [], do: Process.put({__MODULE__, :later}, [{full, mods} | Process.get({__MODULE__, :later}, [])])
+  end
+
+  defp later_deps(table) do
+    for {full, mods} <- Enum.reverse(Process.delete({__MODULE__, :later}) || []), reduce: table do
+      %{^full => %{"concern" => true, "included_deps" => deps} = e} = table -> %{table | full => %{e | "included_deps" => deps ++ mods}}
+      table -> table
+    end
+  end
+
+  # the place of each class and module among the program's statements (taken off by walk)
+  defp numbered(%{"body" => stmts} = b) when is_list(stmts) do
+    stmts =
+      for {st, i} <- Enum.with_index(stmts),
+          do: if(is_map(st) and st["type"] in ["class_node", "module_node"], do: Map.put(st, "__at", i), else: st)
+
+    %{b | "body" => stmts}
+  end
+
+  defp numbered(b), do: b
 
   # A hook's statements in order: lists of those that run in the base's body, and
   # {:rest, name, stmts} for what doesn't fit there (`Registry.add(base)`, an `if`,
@@ -1620,7 +1657,9 @@ defmodule RuBEAM.Lower do
                 []
               else
                 seen = MapSet.put(seen, full)
-                deps = if kind == "included", do: hook_stmts(kind, table[full]["included_deps"] || [], full, seen), else: []
+                at = Process.get({__MODULE__, :at}, 0)
+                deps = if kind == "included", do: for(d <- table[full]["included_deps"] || [], (d["__from"] || 0) <= at, do: d), else: []
+                deps = hook_stmts(kind, deps, full, seen)
                 # (an include among them may lead back here: UrlHelper and
                 # NavigationHelper include each other)
                 deps ++
@@ -1634,6 +1673,11 @@ defmodule RuBEAM.Lower do
           end
       end
     end)
+  end
+
+  defp walk(%{"type" => t, "__at" => at} = n, owner) when t in ["class_node", "module_node"] do
+    Process.put({__MODULE__, :at}, at)
+    walk(Map.delete(n, "__at"), owner)
   end
 
   defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
