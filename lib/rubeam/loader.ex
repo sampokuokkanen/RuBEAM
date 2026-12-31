@@ -25,7 +25,7 @@ defmodule RuBEAM.Loader do
   @autoload %{"Gem" => "rubygems", "Pathname" => "pathname", "Set" => "set", "Time" => "time", "Mutex" => "thread", "Thread" => "thread", "Queue" => "thread",
               "ConditionVariable" => "thread", "Monitor" => "monitor", "MonitorMixin" => "monitor",
               "RbConfig" => "rbconfig", "Fiber" => "fiber", "Rational" => "rational", "copy_stream" => "io/copy_stream", "lazy" => "lazy", "to_set" => "set",
-              "ObjectSpace" => "rubeam/object_space", "Random" => "rubeam/random", "Warning" => "rubeam/warning", "Marshal" => "rubeam/marshal",
+              "ObjectSpace" => "rubeam/object_space", "Random" => "rubeam/random", "Warning" => "rubeam/warning", "Marshal" => "rubeam/marshal", "ARGF" => "rubeam/argf",
               "caller_locations" => "rubeam/backtrace", "caller" => "rubeam/backtrace",
               "File.stat" => "file_stat"}
 

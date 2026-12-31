@@ -1215,6 +1215,11 @@ defmodule RuBEAM.Lower do
       when ce in ["class_eval", "module_eval", "instance_eval"] ->
         body
 
+      # `base.send :include, M`
+      %{"type" => "call_node", "name" => "send", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base},
+        "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m} | rest]} = args} = c ->
+        in_base(%{c | "name" => m, "arguments" => if(rest != [], do: %{args | "arguments" => rest})}, base)
+
       %{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base}, "block" => nil} = c ->
         if refs_local?(c["arguments"], base), do: nil, else: [%{c | "receiver" => nil}]
 

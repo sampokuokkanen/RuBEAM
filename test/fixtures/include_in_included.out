@@ -1,0 +1,9 @@
+"get 1"
+"get 1"
+"extra of Mine"
+"get 2"
+true
+[Mine, Extra, Client]
+"extra of Other"
+true
+[Other, Extra, Direct]
