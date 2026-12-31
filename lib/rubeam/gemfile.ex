@@ -187,7 +187,10 @@ defmodule RuBEAM.Gemfile do
   defp load_order(gems, deps) do
     by_name = Map.new(gems, &{elem(&1, 0), &1})
     {order, _} = by_name |> Map.keys() |> Enum.sort() |> Enum.reduce({[], MapSet.new()}, &visit(&1, &2, deps, by_name))
-    order
+
+    # (actioncable-next is Rails master's Action Cable for the Rails before it. Rails' own is the one the shims fit)
+    {backport, order} = Enum.split_with(order, &(elem(&1, 0) == "actioncable-next"))
+    order ++ backport
   end
 
   defp visit(name, {order, seen}, deps, by_name) do
