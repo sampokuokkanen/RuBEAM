@@ -4811,12 +4811,28 @@ defmodule RuBEAM.Compiler do
 
               _ ->
                 {rq, ctx} = c(r, ctx)
-                {quote(do: if(RT.respond_to?(env(), unquote(rq), unquote(name), false), do: "method")), ctx}
+                {quote(do: if(RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method")), ctx}
             end
+
+          # `defined?(Rails.application.routes)`: nil when a call before the last
+          # one isn't there, or raises
+          %{"type" => "call_node"} = r ->
+            {before, _} = node("defined_node", %{"value" => r}, ctx)
+            {rq, _} = c(r, ctx)
+
+            {quote do
+               if unquote(before) do
+                 try do
+                   if RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method"
+                 rescue
+                   _ -> nil
+                 end
+               end
+             end, ctx}
 
           r ->
             {rq, ctx} = c(r, ctx)
-            {quote(do: if(RT.respond_to?(env(), unquote(rq), unquote(name), false), do: "method")), ctx}
+            {quote(do: if(RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method")), ctx}
         end
 
       _ ->
