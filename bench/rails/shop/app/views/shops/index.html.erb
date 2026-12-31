@@ -1,0 +1,6 @@
+<h1>Shops</h1>
+<ul>
+  <% @shops.each do |shop| %>
+    <li><%= link_to shop.name, shop_path(shop) %> (<%= link_to "products", shop_products_path(shop) %>)</li>
+  <% end %>
+</ul>

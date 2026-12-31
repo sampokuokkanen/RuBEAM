@@ -1,0 +1,9 @@
+<% content_for :title, @product.name %>
+<h1><%= link_to @shop.name, shop_path(@shop) %> / <%= @product.name %></h1>
+<p><%= number_to_currency(@product.price) %></p>
+<ol>
+  <% @reviews.each do |review| %>
+    <li><%= link_to review.author, shop_product_review_path(@shop, @product, review) %>: <%= pluralize(review.stars, "star") %>, <%= review.body %></li>
+  <% end %>
+</ol>
+<%= render partial: "products/product", collection: @others, as: :product, locals: { shop: @shop } %>
