@@ -863,9 +863,11 @@ defmodule RuBEAM.Compiler do
           |> then(fn found ->
             # then the ancestors of the innermost enclosing class, as Ruby looks
             # (`class EmptyScope < EmptyLinkedList` in `class Scope < LinkedList`, rake)
-            if known?.(found) or RuBEAM.Values.builtin?(found) or tl(lex) == [],
-              do: found,
-              else: inherited_const(hd(tl(lex)), sname, classes, known?, 8) || found
+            cond do
+              known?.(found) or RuBEAM.Values.builtin?(found) -> found
+              up = tl(lex) != [] && inherited_const(hd(tl(lex)), sname, classes, known?, 8) -> up
+              true -> Namespaces.renamed(sname, tl(lex), known?) || found
+            end
           end)
 
         # `class X < DelegateClass(Y)` (stdlib or ActiveSupport::Delegation's):

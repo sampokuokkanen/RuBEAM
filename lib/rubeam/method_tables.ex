@@ -87,11 +87,11 @@ defmodule RuBEAM.MethodTables do
   @own %{
     "Math" => ~w(sqrt cbrt log log2 log10 hypot sin cos tan atan exp),
     "Process" => ~w(clock_gettime pid uid euid gid egid last_status),
-    "File" => ~w(open new read binread readlines write binwrite exist? file? directory? symlink? readable? writable? size size?
+    "File" => ~w(open new read binread readlines foreach write binwrite exist? file? directory? symlink? readable? writable? size size?
                  zero? empty? basename dirname extname join split expand_path absolute_path absolute_path? realpath fnmatch fnmatch?
                  chmod delete unlink rename),
     "Dir" => ~w([] glob pwd getwd exist? entries children each_child foreach mkdir rmdir delete unlink),
-    "IO" => ~w(read binread readlines write binwrite),
+    "IO" => ~w(read binread readlines foreach write binwrite),
     "Regexp" => ~w(compile escape quote union),
     "Encoding" => ~w(name_list find default_external default_internal default_external= default_internal=),
     "Integer" => ~w(sqrt try_convert),

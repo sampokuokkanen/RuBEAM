@@ -1,0 +1,32 @@
+["one\n", "two\r\n", "\n", "four;five"]
+["one", "two", "", "four;five"]
+["one\ntwo\r\n\nfour;", "five"]
+["one\ntwo\r\n\nfour", "five"]
+["one\n", "two\r\n", "\n", "four;five"]
+["one", "two", "", "four;five"]
+["one\ntwo\r\n\n", "four;five"]
+"one\nt"
+"two"
+nil
+""
+";five"
+19
+"one"
+"e\ntw"
+"one\n"
+"two\r\n"
+"\n"
+"four;five"
+nil
+"one"
+"two"
+""
+"four;five"
+"one\ntwo\r\n\nfour;"
+"five"
+[[0, 4], [1, 5], [2, 1], [3, 9]]
+["one", "two", "", "four;five"]
+"one\n"
+4
+["one", "two"]
+No such file or directory @ rb_sysopen - PATH.none

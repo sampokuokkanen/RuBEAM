@@ -1976,6 +1976,12 @@ defmodule RuBEAM.Builtins do
     if blk == nil, do: {:enum, names, "each"}, else: (Enum.each(names, &yield1(blk, &1, env)); nil)
   end
 
+  # (the file is read at once, its lines given one by one)
+  defp klass(c, :foreach, _, [_ | _] = args, blk, env) when c in ["File", "IO"] do
+    lines = RuBEAM.Native.Files.call("File", "readlines", args)
+    if blk == nil, do: {:enum, lines, "each"}, else: (Enum.each(lines, &yield1(blk, &1, env)); nil)
+  end
+
   defp klass("Dir", :glob, _, args, blk, env) when blk != nil,
     do: ("Dir" |> RuBEAM.Native.Files.call("glob", args) |> Enum.each(&yield1(blk, &1, env)); nil)
 
@@ -1998,7 +2004,7 @@ defmodule RuBEAM.Builtins do
 
   defp klass(c, _name__m, name, args, _, _) when c in ["File", "Dir"], do: RuBEAM.Native.Files.call(c, name, args)
   # IO.read(path) / IO.readlines / IO.binread: the File class methods
-  defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite, :foreach],
+  defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite],
     do: RuBEAM.Native.Files.call("File", name, args)
 
   # Hash[[[k, v], ...]], Hash[k, v, ...], Hash[hash]

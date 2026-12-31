@@ -1098,6 +1098,25 @@ defmodule RuBEAM.Compiler.Namespaces do
     in_scope.(lex) || in_scope.(Enum.flat_map(Enum.take(lex, 1), &superclasses(&1, []))) || in_scope.([nil])
   end
 
+  @doc "The class that `O::A` names where `O = Outer` (a module's other name), or nil"
+  def renamed(path, lex, known?, n \\ 8)
+  def renamed(_, _, _, 0), do: nil
+
+  def renamed(path, lex, known?, n) do
+    names = Process.get({__MODULE__, :module_names}, %{})
+    parts = String.split(path, "::")
+
+    Enum.find_value((length(parts) - 1)..1//-1, fn i ->
+      {first, rest} = Enum.split(parts, i)
+      first = Enum.join(first, "::")
+
+      with {to, to_lex} <- Enum.find_value(lex ++ [nil], &names[if(&1, do: &1 <> "::" <> first, else: first)]) do
+        full = Enum.join([to | rest], "::")
+        Enum.find(Enum.map(to_lex, &(&1 <> "::" <> full)) ++ [full], known?) || renamed(full, to_lex, known?, n - 1)
+      end
+    end)
+  end
+
   defp superclasses(c, seen) do
     supers = Process.get({__MODULE__, :supers}, %{})
 
@@ -1570,9 +1589,8 @@ defmodule RuBEAM.Compiler.Namespaces do
 
         # `begin; TRIED = …; rescue …; end`: run when the body runs, as in a module's
         %{"type" => "begin_node"} = st, {inner, keep} ->
-          if defines?(st),
-            do: left_out("a definition in begin … end in a class body", st, {inner, keep}),
-            else: {inner ++ [module_stmt(st, lex)], keep}
+          # (one with definitions is the compiler's)
+          if defines?(st), do: {inner, keep ++ [st]}, else: {inner ++ [module_stmt(st, lex)], keep}
 
         # `CommandError::ERRORS = {…}`: a constant of a class named in this one
         %{"type" => "constant_path_write_node"} = st, {inner, keep} ->
