@@ -1,0 +1,129 @@
+Names
+40
+40
+40
+false
+3
+nil
+true
+false
+5
+1
+["k0", "k1", "k2"]
+[38, 39]
+["k0", 0]
+40
+780
+"key not found: \"none\""
+"none"
+4
+[1, nil, 2]
+{"k1" => 1, "k2" => 2}
+["k39", 39]
+Names
+Names
+Hash
+Names
+Names
+41
+true
+true
+["k0", "first"]
+"new"
+41
+nil
+true
+1
+nil
+40
+["k0", "k2"]
+"no zz"
+1
+41
+2
+2
+["k0", "first"]
+41
+"k2"
+{"k2" => 2, "k3" => 3, "k4" => 4, "new" => nil, "again" => 1, "s" => 2}
+6
+43
+Names
+39
+[["k2", "2"], ["k3", "3"]]
+true
+["k7", 7]
+["k39", 39]
+true
+true
+true
+true
+true
+Hash
+false
+true
+false
+0
+3
+3
+30
+31
+Hash
+30
+30
+30
+Names
+30
+Names
+true
+0
+0
+true
+5
+2
+30
+5
+"made none"
+2
+30
+Names
+Names
+Names
+"made q"
+Names
+{a: 1}
+{a: 1}
+{a: 1}
+{a: 1}
+5
+5
+5
+5
+7
+"no none"
+true
+false
+9
+:d
+30
+"key1"
+"no KEY1"
+["no KEY1", 2]
+:changed
+30
+"key7"
+1
+:float
+:list
+false
+32
+1
+true
+1
+Names
+false
+"{s0: 0, s1: 1, s2: 2, s3: 3, s"
+250
+true
+Names
+30

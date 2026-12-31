@@ -52,6 +52,10 @@ defmodule RuBEAM.Native.Response do
     if not List.keymember?(pairs, name, 0), do: %{headers | ivars: %{iv | __value__: Values.mh({:hash, pairs ++ [{name, value}]})}}
   end
 
+  defp added(%Obj{class: "Rack::Headers", ivars: %{__value__: {:mhash, m, rev} = h} = iv} = headers, name, value) when is_list(rev) do
+    if not is_map_key(m, name), do: %{headers | ivars: %{iv | __value__: Values.mh_put(h, name, value)}}
+  end
+
   defp added(_, _, _), do: nil
 
   @doc """

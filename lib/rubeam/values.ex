@@ -517,6 +517,11 @@ defmodule RuBEAM.Values do
 
   def mh(h), do: h
 
+  @doc "a Hash in the form its size asks for, also one that has lost keys"
+  def sized({:hash, _} = h), do: mh(h)
+  def sized({:mhash, m, rev} = h) when is_list(rev) and map_size(m) <= @big, do: hn(h)
+  def sized(v), do: v
+
   def identity({:hash, p}) do
     {:mhash, m, rev} = mh_from(p)
     {:mhash, m, {:id, rev}}

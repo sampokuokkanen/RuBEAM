@@ -429,7 +429,7 @@ reflection works out about its class and keys.
 - **`pluralize`** keeps the pattern of the uncountable words and up to 2,000 words' plurals: 20.8 µs to 2.0 (CRuby 3.0).
 - **Numbers:** `number_to_currency`, `number_with_delimiter`, `number_to_rounded` and `number_to_percentage` write an Integer, Float or
   BigDecimal natively (`RuBEAM.Native.Number`) when the options are the plain ones, with each locale's format kept until its
-  translations change: `number_to_currency` 55 µs to 7.6 (CRuby 8.6). Other options (`significant`, `round_mode`, …) go Rails' way.
+  translations change: `number_to_currency` 55 µs to about 8 (CRuby 8.6). Other options (`significant`, `round_mode`, …) go Rails' way.
   With the two above, 20 products rendered with a partial take 1.28 ms, 2.25 before (CRuby 0.41).
 
 ## Requests, events and logging

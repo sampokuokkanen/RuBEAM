@@ -1,4 +1,4 @@
-# rubeam: a word's plural and singular are kept (Inflections#__words): going through the 33 rules
+# rubeam: a word's plural and singular are kept (Inflections#__version): going through the 33 rules
 # took 20 us, and a page asks for the same few words. 2,000 of them, no longer than a name is.
 module ActiveSupport
   module Inflector
@@ -7,21 +7,17 @@ module ActiveSupport
 
     private def apply_inflections(word, rules, locale = :en)
       inst = inflections(locale)
-      words = inst.__words
+      version = inst.__version
       plural = rules.equal?(inst.plurals)
-      unless words && word.instance_of?(String) && word.size < 64 && (plural || rules.equal?(inst.singulars))
+      unless version && word.instance_of?(String) && word.size < 64 && (plural || rules.equal?(inst.singulars))
         return __rails_apply_inflections(word, rules, locale)
       end
 
-      key = [plural, word]
-      words[key] || begin
-        result = __rails_apply_inflections(word, rules, locale)
-        # (counting them goes through them all: once it's full, that's noted)
-        unless words[:full]
-          words.size < 2000 ? words[key] = result : words[:full] = true
-        end
-        result
-      end
+      name, key = [:inflected, locale], [plural, word]
+      kept = __native__(:Memo, :get_few, name, version, key)
+      return kept unless kept == :__missing__
+
+      __native__(:Memo, :put_few, name, version, key, __rails_apply_inflections(word, rules, locale), 2000)
     end
   end
 end
