@@ -46,6 +46,13 @@ defmodule RuBEAMTest do
       assert run_err(code) =~ "can't call 'push' on what the call before it returned"
       # (a tree, whose add returns the child)
       assert run_err("class T; def initialize = @l = nil; def add(x) = @l = T.new; end; t = T.new; t.add(1).add(2)") =~ "can't call 'add' on what"
+      assert run_err("class T; def initialize = @l = []; def add(x) = (@l << T.new; @l.last); end; t = T.new; t.add(1).add(2)") =~ "can't call 'add' on what"
+      # a class's own; and a reader that computes what it gives
+      for code <- ["class R; def self.add(x) = (@l ||= []).push(x); end; R.add(1).push(2)",
+                   "class I; attr_reader :l; end; class L; def initialize = @r = {m: []}; def l = @r[:m]; end; l = L.new; l.l << 2 << 3"] do
+        err = capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+        assert err =~ "on what the call before it returned"
+      end
     end
 
     test "waiting with a lock of one thread's raises, without require \"monitor\"" do

@@ -149,18 +149,28 @@ defmodule RuBEAM.Runtime do
   An add to x returned r, which isn't x, and the next one in the chain changed r. When it's what x keeps
   (`def <<(v) = @list << v`), Ruby changes it there; r is a copy.
   """
-  def adds_kept!(r, %Obj{ivars: iv}, name) when is_list(r) or is_binary(r) or is_map(r) or is_tuple(r) do
-    if kept_in?(r, iv, 3),
+  def adds_kept!(env, r, x, name) do
+    if adds_to?(r) and kept_in?(r, state(env, x), 3), do: adds_lost!(r, name)
+  end
+
+  def adds_lost!(r, name) do
+    if is_list(r) or is_binary(r) or is_map(r) or is_tuple(r),
       do: RubyError.raise!("ImmutableError", "can't call '#{name}' on what the call before it returned: it's a copy of what the object keeps, " <>
                              "which wouldn't change. Write the calls as separate statements, or return self from the first")
   end
 
-  def adds_kept!(_, _, _), do: nil
+  defp state(_, %Obj{ivars: iv}), do: Map.values(RuBEAM.Holder.state(iv))
+  # (looks through all the persistent terms: only for an add that was made on a copy)
+  defp state(%{program: %{main: main}}, {:class, c}), do: for({{:rubeam_civar, ^main, ^c, _}, v} <- :persistent_term.get(), do: v)
+  defp state(_, _), do: []
 
-  defp kept_in?(r, iv, depth) do
-    Enum.any?(RuBEAM.Holder.state(iv), fn
-      {_, ^r} -> true
-      {_, %Obj{ivars: inner}} when depth > 1 -> kept_in?(r, inner, depth - 1)
+  # (`@kids << c; c`: in a list of its, too)
+  defp kept_in?(r, kept, depth) do
+    Enum.any?(kept, fn
+      ^r -> true
+      l when is_list(l) and depth > 1 -> kept_in?(r, l, depth - 1)
+      %Obj{ivars: iv} when depth > 1 -> kept_in?(r, Map.values(RuBEAM.Holder.state(iv)), depth - 1)
+      h when is_tuple(h) and elem(h, 0) in [:hash, :dhash, :mhash] and depth > 1 -> kept_in?(r, for([_, v] <- Values.to_list(h), do: v), depth - 1)
       _ -> false
     end)
   end
@@ -172,6 +182,7 @@ defmodule RuBEAM.Runtime do
   def keeps?(_env, x, "[]", i) when is_list(x), do: is_integer(i)
   def keeps?(_env, x, "[]", _) when is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash], do: true
   def keeps?(env, %Obj{} = x, "[]", i), do: not match?({:range, _, _, _}, i) and respond_to(env, x, "[]=") == true
+  def keeps?(env, {:class, _} = c, "[]", _), do: respond_to(env, c, "[]=") == true
   def keeps?(_env, _, "[]", _), do: false
 
   def keeps?(%{program: program} = env, x, name, memo) do

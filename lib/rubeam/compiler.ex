@@ -3717,9 +3717,12 @@ defmodule RuBEAM.Compiler do
   defp c(%{"type" => t} = n, ctx)
        when t in ["array_node", "hash_node", "interpolated_string_node", "interpolated_symbol_node", "call_node", "super_node", "yield_node"] and
               not is_map_key(n, "__ordered") do
-    n = Map.put(n, "__ordered", true)
+    # (`x << a << b`: each add on its own, when it comes to that)
+    chain? = not is_map_key(n, "__plain_chain") and RuBEAM.Mutation.adds?(n)
+    n = if chain?, do: n, else: Map.put(n, "__ordered", true)
 
-    case ordered(n) do
+    case if(chain?, do: :chain, else: ordered(n)) do
+      :chain -> node(t, n, ctx)
       nil -> c(n, ctx)
       {sets, n2} -> c(%{"type" => "parentheses_node", "line" => n["line"], "body" => %{"type" => "statements_node", "line" => n["line"], "body" => sets ++ [n2]}}, ctx)
     end
@@ -4509,6 +4512,16 @@ defmodule RuBEAM.Compiler do
     {quote(do: RT.respond_to(env(), unquote(sq), unquote(name), unquote(Macro.escape(core_answers(ctx, name))))), ctx}
   end
 
+  # `x.items << a << b`: each add is one of its own (see Mutation.chain_of_adds), its arguments
+  # hoisted for it alone
+  defp node("call_node", %{"name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n, ctx)
+       when m in @adds and m2 in @adds and not is_map_key(n, "__plain_chain") do
+    case RuBEAM.Mutation.chain_of_adds(n, &read_again?(&1, ctx)) do
+      nil -> n |> Map.merge(%{"__plain_chain" => true, "__adds" => true}) |> RuBEAM.Desugar.run() |> c(ctx)
+      rewritten -> c(rewritten, ctx)
+    end
+  end
+
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
   # temporaries in order: Elixir doesn't share bindings between sibling args.
   # One that changes self is too when the call is on self (`via(name)`, where
@@ -4534,18 +4547,9 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => n} = call, ctx) when n in ["instance_eval", "instance_exec", "instance_variable_set", "remove_instance_variable"],
     do: node("call_node", %{call | "receiver" => %{"type" => "self_node", "line" => call["line"]}}, ctx)
 
-  # `x.items << a << b`: each add is one of its own (see Mutation.chain_of_adds)
-  defp node("call_node", %{"name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n, ctx)
-       when m in @adds and m2 in @adds and not is_map_key(n, "__plain_chain") do
-    case RuBEAM.Mutation.chain_of_adds(n, &read_again?(&1, ctx)) do
-      nil -> n |> Map.merge(%{"__plain_chain" => true, "__adds" => true}) |> RuBEAM.Desugar.run() |> c(ctx)
-      rewritten -> c(rewritten, ctx)
-    end
-  end
-
   defp node("__adds_on", %{"value" => r, "place" => to, "after" => true}, ctx) do
     {rq, ctx} = c(r, ctx)
-    {tq, ctx} = c(to, ctx)
+    {tq, ctx} = c(gently(to), ctx)
     {quote(do: RT.adds_on_still?(unquote(rq), unquote(tq))), ctx}
   end
 
@@ -4567,8 +4571,19 @@ defmodule RuBEAM.Compiler do
   defp node("__adds_kept", %{"value" => r, "changed" => t, "place" => to, "name" => name}, ctx) do
     {rq, ctx} = c(r, ctx)
     {tq, ctx} = c(t, ctx)
-    {xq, _} = c(to, ctx)
-    {quote(do: unquote(rq) === unquote(tq) or RT.adds_kept!(unquote(rq), unquote(xq), unquote(name))), ctx}
+    {xq, _} = c(gently(to), ctx)
+    kept = quote(do: RT.adds_kept!(env(), unquote(rq), unquote(xq), unquote(name)))
+
+    # (a reader that computes what it gives: whether r is that isn't known)
+    kept =
+      if to["type"] == "call_node" do
+        {tests, _} = kept_places(gently(to), ctx)
+        Enum.reduce(Enum.reverse(tests), kept, fn t, rest -> quote(do: if(unquote(t), do: unquote(rest), else: RT.adds_lost!(unquote(rq), unquote(name)))) end)
+      else
+        kept
+      end
+
+    {quote(do: unquote(rq) === unquote(tq) or unquote(kept)), ctx}
   end
 
   # `ENV["HOME"]`, `ENV.fetch("PORT", 80)`: one variable is asked for by its name,
@@ -6146,6 +6161,8 @@ defmodule RuBEAM.Compiler do
   end
 
   # An element or an attribute is asked for again only where it can be set: `f[1] << 2 << 3` calls the Proc once
+  defp kept_places(%{"type" => "call_node", "name" => "__tl_get"}, ctx), do: {[], ctx}
+
   defp kept_places(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r} = n, ctx) when t != "self_node" do
     {before, ctx} = kept_places(r, ctx)
     {rq, ctx} = c(r, ctx)
@@ -6154,6 +6171,10 @@ defmodule RuBEAM.Compiler do
   end
 
   defp kept_places(_, ctx), do: {[], ctx}
+
+  # an argument may have taken away what holds the place (`x.h[:b][:c] << 1 << x.h.delete(:b).size`)
+  defp gently(%{"type" => "call_node", "receiver" => %{"type" => "call_node"} = r} = n), do: %{n | "receiver" => gently(r)} |> Map.put("safe_navigation", true)
+  defp gently(n), do: n
 
   defp reads?(r), do: r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and Regex.match?(~r/\A[a-z_]\w*\z/, r["name"])
 

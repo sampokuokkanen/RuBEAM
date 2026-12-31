@@ -163,7 +163,7 @@ defmodule RuBEAM.Desugar do
         {before, r} = or_written(r)
         run(in_order(before ++ [put_in(n, ["receiver", "body", "body"], [%{orw | "receiver" => r}])], l))
 
-      not index_root?(r) ->
+      not indexed?(r) ->
         Map.new(n, fn {k, v} -> {k, run(v)} end)
 
       RuBEAM.Mutation.plain_key?(k) ->
@@ -845,6 +845,10 @@ defmodule RuBEAM.Desugar do
   defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
   defp index_root?(_), do: false
 
+  # (`M[:a]` of `(M[:a][k] ||= []) << x`)
+  defp indexed?(%{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => %{"arguments" => [k]}}), do: RuBEAM.Mutation.plain_key?(k) and indexed?(r)
+  defp indexed?(r), do: index_root?(r)
+
   # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;
   # attr_accessor :name; end }`): `def self.…` methods
   # (spliced into the enclosing statements)
@@ -1304,7 +1308,7 @@ defmodule RuBEAM.Desugar do
         {[%{read | "type" => "local_variable_write_node"} |> Map.put("value", k)], read}
       end
 
-    if (before != [] or index_root?(r)) and k["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"] do
+    if (before != [] or indexed?(r)) and k["type"] not in ["splat_node", "keyword_hash_node", "block_argument_node"] do
       args = %{args | "arguments" => [k]}
       {before ++ key ++ [%{w | "receiver" => r, "arguments" => args}],
        %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => l}}

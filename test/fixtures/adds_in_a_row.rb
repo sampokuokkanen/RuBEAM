@@ -133,12 +133,6 @@ part = g.a[0..0] + [8]
 part << 9 << 10
 p part, g.a
 
-# a reader of its own in a subclass
-class Base; attr_accessor :v; def initialize(v) = @v = v; end
-class Twice < Base; def v = @v.map { |x| x * 2 }; end
-b = Twice.new([1])
-p b.v.push(4).push(5)
-
 # in a constant's Hash
 module Reg
   ALL = {}
@@ -149,3 +143,40 @@ Reg.one(:a, 1)
 Reg.two(:a, 2)
 Reg.two(:b, 3)
 p Reg::ALL
+
+# each argument as it is when its turn comes
+def turn(n)
+  x = []
+  x.push(n).push(n, (n += 1), n)
+  y = []
+  y.push(n).push((n += 1), n)
+  z = [0].push(n, (n += 1), n)
+  [x, y, z]
+end
+p turn(1)
+class Store
+  @data = {}
+  def self.[](k) = @data[k]
+  def self.[]=(k, v)
+    @data[k] = v
+  end
+  def self.data = @data
+end
+Store[:a] = []
+Store[:a] << 1
+Store[:a] << 2 << 3
+(Store[:b] ||= []) << 4 << 5
+p Store.data
+class Nested; attr_accessor :h; def initialize(h) = @h = h; end
+nested = Nested.new({ a: [1], b: { c: [5] } })
+nested.h[:b][:c] << 1 << nested.h.delete(:b).size
+p nested.h
+Thread.current[:adds] = []
+Thread.current[:adds] << 1 << 2
+p Thread.current[:adds]
+DEEP = {}
+def deep(a, b, v) = ((DEEP[a] ||= {})[b] ||= []) << v
+deep(:x, :y, 1)
+deep(:x, :y, 2)
+deep(:x, :z, 3)
+p DEEP

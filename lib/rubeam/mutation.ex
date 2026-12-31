@@ -733,21 +733,27 @@ defmodule RuBEAM.Mutation do
     ]
   end
 
-  # `on = r is x.items; a = b; if on; r = x.items << a; else t = r; q = t << a; kept!(…); r = q; end`
+  # `on = r is x.items; a = b; if on && x.items is still there; r = x.items << a; else t = r; q = t << a; kept!(…); r = q; end`
+  # (`h[:k] << 1 << h.delete(:k).size`: r is on its own by then, as in Ruby)
   defp next_on_place(c, to, r, i, given?, l) do
     {on, t, q} = {r <> "s", r <> "t", r <> "q"}
     {c, args} = arguments_first(c, r <> "a#{i}", l)
-    alone = [write(t, read(r, l), l), write(q, %{c | "receiver" => read(t, l)}, l), kept(r, t, to, c, l), write(r, read(q, l), l)]
+    alone = &([write(t, read(r, l), l), write(q, %{c | "receiver" => read(t, l)}, l)] ++ &1 ++ [write(r, read(q, l), l)])
+    kept = kept(r, t, to, c, l)
+    add = write(r, %{c | "receiver" => to}, l)
 
-    if given?,
-      do: args ++ alone,
-      else: [write(on, adds_on(r, to, l), l)] ++ args ++ still(args, on, r, to, l) ++ [choose(on, write(r, %{c | "receiver" => to}, l), alone, l)]
+    cond do
+      given? ->
+        args ++ alone.([])
+
+      args == [] ->
+        [write(on, adds_on(r, to, l), l), choose(on, add, alone.([kept]), l)]
+
+      true ->
+        still = %{"type" => "and_node", "line" => l, "left" => read(on, l), "right" => Map.put(adds_on(r, to, l), "after", true)}
+        [write(on, adds_on(r, to, l), l)] ++ args ++ [write(on <> "s", still, l), choose(on <> "s", add, alone.([choose(on, nil, kept, l)]), l)]
+    end
   end
-
-  # (`h[:k] << 1 << h.delete(:k).size`: it may be gone)
-  defp still([], _, _, _, _), do: []
-  defp still(_, on, r, to, l),
-    do: [write(on, %{"type" => "and_node", "line" => l, "left" => read(on, l), "right" => Map.put(adds_on(r, to, l), "after", true)}, l)]
 
   # is x given another value in an argument? (`x.items = v`, `h[:k] = v`)
   defp given?(%{"type" => t} = n, to) do
@@ -776,26 +782,37 @@ defmodule RuBEAM.Mutation do
 
   defp read(name, l), do: %{"type" => "local_variable_read_node", "name" => name, "line" => l}
   defp write(name, value, l), do: %{"type" => "local_variable_write_node", "name" => name, "value" => value, "line" => l}
+  defp body(nil, l), do: body(%{"type" => "nil_node", "line" => l}, l)
   defp body(st, l), do: %{"type" => "statements_node", "body" => List.wrap(st), "line" => l}
   defp adds_on(r, to, l), do: %{"type" => "__adds_on", "value" => read(r, l), "place" => to, "line" => l}
   defp kept(r, t, to, c, l), do: %{"type" => "__adds_kept", "value" => read(r, l), "changed" => read(t, l), "place" => to, "name" => c["name"], "line" => l}
 
-  @plain ~w(integer_node float_node string_node symbol_node nil_node true_node false_node self_node
-            local_variable_read_node instance_variable_read_node constant_read_node constant_path_node)
+  @constant ~w(integer_node float_node string_node symbol_node nil_node true_node false_node self_node)
+  @plain @constant ++ ~w(local_variable_read_node instance_variable_read_node constant_read_node constant_path_node)
 
-  @doc "The call with its arguments read from variables, those that aren't plain, and the variables' writes"
+  @doc """
+  The call with its arguments read from variables, and the variables' writes, when one of them isn't plain. Those before
+  it are read first, too (`push(@n, next_id)`, where next_id changes @n); a literal stays where it is.
+  """
   def arguments_first(%{"arguments" => %{"arguments" => args} = all} = c, name, l) do
-    {args, {writes, _}} =
-      Enum.map_reduce(args, {[], 0}, fn
-        %{"type" => t} = a, acc when t in @plain or t in ~w(keyword_hash_node block_argument_node) -> {a, acc}
-        %{"type" => "splat_node", "expression" => %{} = e} = a, {ws, i} -> {%{a | "expression" => read("#{name}_#{i}", l)}, {ws ++ [write("#{name}_#{i}", e, l)], i + 1}}
-        a, {ws, i} -> {read("#{name}_#{i}", l), {ws ++ [write("#{name}_#{i}", a, l)], i + 1}}
+    last = args |> Enum.with_index() |> Enum.reduce(-1, fn {a, i}, last -> if(plain_argument?(a), do: last, else: i) end)
+
+    {args, writes} =
+      args
+      |> Enum.with_index()
+      |> Enum.map_reduce([], fn
+        {%{"type" => t} = a, i}, ws when i > last or t in @constant or t in ~w(keyword_hash_node block_argument_node) -> {a, ws}
+        {%{"type" => "splat_node", "expression" => %{} = e} = a, i}, ws -> {%{a | "expression" => read("#{name}_#{i}", l)}, ws ++ [write("#{name}_#{i}", e, l)]}
+        {a, i}, ws -> {read("#{name}_#{i}", l), ws ++ [write("#{name}_#{i}", a, l)]}
       end)
 
     {%{c | "arguments" => %{all | "arguments" => args}}, writes}
   end
 
   def arguments_first(c, _, _), do: {c, []}
+
+  defp plain_argument?(%{"type" => "splat_node", "expression" => %{"type" => t}}), do: t in @plain
+  defp plain_argument?(%{"type" => t}), do: t in @plain or t in ~w(keyword_hash_node block_argument_node)
 
   defp variable?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node)
 
@@ -817,12 +834,26 @@ defmodule RuBEAM.Mutation do
   # (`Registry::ALL`; not `x.class::ALL`, which would be computed twice)
   def place?(%{"type" => "constant_path_node", "parent" => p}, attr?), do: p == nil or (p["type"] in ~w(constant_read_node constant_path_node) and place?(p, attr?))
   def place?(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r} = n, attr?), do: element?(n) and place?(r, attr?)
+  # (Thread.current[:k])
+  def place?(%{"type" => "call_node", "name" => "__tl_get", "arguments" => %{"arguments" => [%{"type" => t}]}}, _), do: t in ~w(symbol_node string_node)
   def place?(%{"type" => "call_node"} = n, attr?), do: attr?.(n)
   def place?(_, _), do: false
 
   # (not `list[0..2]` or `list[0, 2]`, a new list)
   defp element?(%{"arguments" => %{"arguments" => [%{"type" => t}]}}), do: t not in ~w(range_node splat_node keyword_hash_node)
   defp element?(_), do: false
+
+  @doc "`@@h[key] << a` for a class variable: the key, then the arguments, before `@@h` is read"
+  def in_turn(n, name, l) do
+    case arguments_first(n, name, l) do
+      {n, []} ->
+        {n, []}
+
+      {%{"receiver" => r} = n, writes} ->
+        {r, keys} = settle(r)
+        {%{n | "receiver" => r}, keys ++ writes}
+    end
+  end
 
   # {the place, with what its indexes are read from variables, their writes}: it's read more than once
   defp settle(%{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args} = n) do
