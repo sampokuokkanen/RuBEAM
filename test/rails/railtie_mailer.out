@@ -15,3 +15,7 @@ nil
 ["From a request"]
 :test
 "app@example.test"
+{}
+{street: "Main"}
+PostBox {key: 1}: By post
+PostBox {street: "Main"}: By the other

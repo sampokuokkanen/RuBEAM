@@ -587,12 +587,39 @@ defmodule RuBEAM.Lower do
         {st, moved ++ new}
       end)
 
+    moved = delivery_settings(stmts, first) ++ moved
     stmts = with_visibility(stmts, Enum.group_by(Process.delete({__MODULE__, :visibility}) || [], &elem(&1, 0), &elem(&1, 1)), [])
     by_pos = Enum.group_by(moved, &elem(&1, 0), &elem(&1, 1))
     %{b | "body" => stmts |> Enum.with_index() |> Enum.flat_map(fn {st, i} -> [st | Map.get(by_pos, i, [])] end)}
   end
 
   defp load_hooks(other), do: other
+
+  # `add_delivery_method :resend, Resend::Mailer` (a gem's, in a hook or an initializer) declares
+  # resend_settings as the program starts: declared in ActionMailer::Base, for each name given
+  defp delivery_settings(stmts, %{"ActionMailer::Base" => at}) do
+    case stmts |> Enum.reduce([], &delivery_names/2) |> Enum.uniq() |> Enum.reverse() do
+      [] ->
+        []
+
+      names ->
+        body = names |> Enum.map_join("\n", &"class_attribute :#{&1}_settings")
+        code = "class ::ActionMailer::Base\n#{body}\nend" |> RuBEAM.Parser.parse_string!("(delivery methods)") |> Map.fetch!("statements") |> Map.fetch!("body")
+        Enum.map(code, &{at, &1})
+    end
+  end
+
+  defp delivery_settings(_, _), do: []
+
+  defp delivery_names(%{"type" => "def_node"}, acc), do: acc
+
+  defp delivery_names(%{"type" => "call_node", "name" => "add_delivery_method", "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | _]}}, acc)
+       when name not in ["smtp", "file", "sendmail", "test"],
+       do: [name | acc]
+
+  defp delivery_names(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> delivery_names(v, acc) end)
+  defp delivery_names(l, acc) when is_list(l), do: Enum.reduce(l, acc, &delivery_names/2)
+  defp delivery_names(_, acc), do: acc
 
   defp hook_classes(sites, {hook, class}), do: for({^class, _} = s <- Enum.uniq(sites[hook]), do: s)
   defp hook_classes(sites, hook), do: Enum.uniq(sites[hook])

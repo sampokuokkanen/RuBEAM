@@ -90,8 +90,8 @@ Rails' own controllers that its routes name (`rails/health`, `rails/pwa`, `rails
 
 **Action Mailer** builds, renders and delivers mail. With its railtie, mailers and their views have the application's
 `_url` helpers and not the `_path` ones (`shims/rubeam/mailer_routes.rb`), and `.text.erb` templates aren't escaped
-(`railtie_mailer`). A delivery method of your own (`add_delivery_method :x`) needs `class_attribute :x_settings` in
-`ActionMailer::Base`.
+(`railtie_mailer`). A delivery method of your own or a gem's (`add_delivery_method :x, …`, with its name written there) has
+its `x_settings` declared by the compiler.
 
 **What is shared:**
 
