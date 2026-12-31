@@ -507,4 +507,12 @@ defmodule RuBEAMTest do
     assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "1\n"
     assert :erlang.system_info(:atom_count) - before < 100
   end
+
+  test "a patch for one gem isn't another's that has the same files" do
+    for {root, patched} <- [{"i18n-1.15.2", true}, {"i18n-1.15.2-java", true}, {"i18n-0a1b2c3d4e5f", true}, {"i18n", true}, {"slim-i18n-0.1.0", false}, {"slim-i18n", false}] do
+      {replacement, nil} = RuBEAM.Native.patch("/ruby/lib/gems/#{root}/lib/i18n/locale/fallbacks.rb")
+      assert {root, is_binary(replacement)} == {root, patched}
+    end
+    assert {nil, <<_::binary>>} = RuBEAM.Native.patch("/gems/rack-3.2.0/lib/rack/response.rb")
+  end
 end
