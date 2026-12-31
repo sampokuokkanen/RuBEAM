@@ -1180,7 +1180,7 @@ defmodule RuBEAM.Lower do
           # `base.class_eval do … end` bodies, and `base.delegate …` style calls;
           # the rest as calls of the methods body_stmt_plain makes of it
           evals =
-            Enum.flat_map(hook_parts(%{d | "name" => h}, base), fn
+            Enum.flat_map(hook_parts(%{d | "name" => h}, base, full), fn
               {:rest, name, _} -> [hook_call(full, name, d["line"])]
               stmts -> stmts
             end)
@@ -1203,7 +1203,7 @@ defmodule RuBEAM.Lower do
   # {:rest, name, stmts} for what doesn't fit there (`Registry.add(base)`, an `if`,
   # a loop): a method of the module's own, called from there with the base. In one
   # piece when one of them may depend on another (a local, a `return`).
-  defp hook_parts(d, base) do
+  defp hook_parts(d, base, full) do
     stmts = (d["body"] && d["body"]["body"]) || []
     locals = locals_set(stmts, [])
 
@@ -1212,7 +1212,7 @@ defmodule RuBEAM.Lower do
       |> Enum.reject(&(&1["type"] in ["super_node", "forwarding_super_node"]))
       |> Enum.map(fn st ->
         # (one that uses a local of the hook's has to run in it)
-        in_body = if not Enum.any?(locals, &refs_local?(st, &1)), do: in_base(st, base)
+        in_body = if not Enum.any?(locals, &refs_local?(st, &1)), do: in_base(st, base, full)
         in_body || {:rest, st}
       end)
 
@@ -1252,7 +1252,7 @@ defmodule RuBEAM.Lower do
   defp ties?(_), do: false
 
   # what a hook's statement is in the body of the class it's given; nil when it isn't one there
-  defp in_base(st, base) do
+  defp in_base(st, base, full) do
     case st do
       %{"type" => "call_node", "name" => ce, "receiver" => %{"type" => "local_variable_read_node", "name" => ^base},
         "block" => %{"type" => "block_node", "body" => %{"body" => body}}}
@@ -1262,10 +1262,11 @@ defmodule RuBEAM.Lower do
       # `base.send :include, M`
       %{"type" => "call_node", "name" => "send", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base},
         "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m} | rest]} = args} = c ->
-        in_base(%{c | "name" => m, "arguments" => if(rest != [], do: %{args | "arguments" => rest})}, base)
+        in_base(%{c | "name" => m, "arguments" => if(rest != [], do: %{args | "arguments" => rest})}, base, full)
 
+      # (`base.extend self`: the module)
       %{"type" => "call_node", "receiver" => %{"type" => "local_variable_read_node", "name" => ^base}, "block" => nil} = c ->
-        if refs_local?(c["arguments"], base), do: nil, else: [%{c | "receiver" => nil}]
+        if refs_local?(c["arguments"], base), do: nil, else: [%{c | "receiver" => nil, "arguments" => named_self(c["arguments"], full)}]
 
       # `class << base; attr_accessor :x; end`
       %{"type" => "singleton_class_node", "expression" => %{"type" => "local_variable_read_node", "name" => ^base} = e} = sc ->
@@ -1276,9 +1277,15 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  defp named_self(%{"type" => "self_node", "line" => l}, full), do: named(full, l)
+  defp named_self(%{} = n, full), do: Map.new(n, fn {k, v} -> {k, named_self(v, full)} end)
+  defp named_self(l, full) when is_list(l), do: Enum.map(l, &named_self(&1, full))
+  defp named_self(v, _), do: v
+
+  defp named(full, l), do: full |> String.split("::") |> Enum.reduce(nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
+
   defp hook_call(full, name, l) do
-    mod = full |> String.split("::") |> Enum.reduce(nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
-    %{"type" => "call_node", "receiver" => mod, "name" => name, "block" => nil, "line" => l,
+    %{"type" => "call_node", "receiver" => named(full, l), "name" => name, "block" => nil, "line" => l,
       "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "self_node", "line" => l}]}}
   end
 
@@ -2181,7 +2188,7 @@ defmodule RuBEAM.Lower do
     rest =
       case d["parameters"] do
         %{"requireds" => [%{"name" => base}]} when name in ["included", "extended"] ->
-          for {:rest, n, sts} <- hook_parts(%{d | "name" => name}, base), do: def_.(n, sts)
+          for {:rest, n, sts} <- hook_parts(%{d | "name" => name}, base, owner), do: def_.(n, sts)
 
         _ ->
           []
