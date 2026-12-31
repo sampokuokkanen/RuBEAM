@@ -35,6 +35,7 @@ defmodule RuBEAM.Lower do
     Process.put({__MODULE__, :dm_defs}, [])
     Process.put({__MODULE__, :class_defs}, class_defs(ast))
     Process.put({__MODULE__, :def_counts}, def_counts(ast))
+    Process.put({__MODULE__, :def_macros}, def_macros(ast, "Object", %{}))
     ast = walk(ast, "Object")
 
     # hidden methods of computed-name define_methods (see walk/2): on Object, so
@@ -348,14 +349,19 @@ defmodule RuBEAM.Lower do
       _ -> nil
     end
 
+    stmts = Enum.flat_map(stmts, &tapped_singletons/1)
+
     made =
-      for %{"type" => "constant_write_node", "name" => c, "value" => %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node"}}} <- stmts, do: c
+      for %{"type" => "constant_write_node", "name" => c, "value" => v} <- stmts,
+          %{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node"}} <- [unfrozen(v)],
+          do: c
 
     given = stmts |> Enum.group_by(of) |> Map.take(made)
 
     stmts =
       Enum.flat_map(stmts, fn
-        %{"type" => "constant_write_node", "name" => c, "value" => %{"receiver" => on} = v, "line" => l} = w when is_map_key(given, c) ->
+        %{"type" => "constant_write_node", "name" => c, "value" => value, "line" => l} = w when is_map_key(given, c) ->
+          %{"receiver" => on} = v = unfrozen(value)
           classes = Process.get({__MODULE__, :hook_classes})
           of = Enum.find(Enum.map(length(path)..0//-1, &Enum.join(Enum.take(path, &1) ++ [on["name"]], "::")), on["name"], &is_map_key(classes, &1))
           name = "+#{of}+" <> Enum.join(path ++ [c], "::")
@@ -363,7 +369,7 @@ defmodule RuBEAM.Lower do
 
           [%{"type" => "class_node", "name" => name, "constant_path" => ref, "superclass" => if(on["name"] != "Object", do: on), "line" => l, "__hidden" => true,
              "body" => %{"type" => "statements_node", "line" => l, "body" => Enum.map(given[c], &%{&1 | "receiver" => nil})}},
-           %{w | "value" => %{v | "receiver" => ref}}]
+           %{w | "value" => if(value == v, do: %{v | "receiver" => ref}, else: %{value | "receiver" => %{v | "receiver" => ref}})}]
 
         st ->
           if is_map_key(given, of.(st)), do: [], else: [constant_singletons(st, path)]
@@ -376,6 +382,26 @@ defmodule RuBEAM.Lower do
     do: %{n | "body" => constant_singletons(b, path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"])}
 
   defp constant_singletons(n, _), do: n
+
+  defp unfrozen(%{"type" => "call_node", "name" => "freeze", "receiver" => %{} = v, "arguments" => nil, "block" => nil}), do: v
+  defp unfrozen(v), do: v
+
+  # `X = Object.new.tap { |x| def x.inspect = "…" }.freeze` (ruby_llm): the same, written with a block
+  # (`tap` is a `then` by now, whose block ends with its variable: RuBEAM.Desugar)
+  defp tapped_singletons(%{"type" => "constant_write_node", "name" => c, "value" => value} = w) do
+    with %{"type" => "call_node", "name" => "then", "receiver" => %{"type" => "call_node", "name" => "new", "block" => nil} = v,
+           "block" => %{"type" => "block_node", "parameters" => ps, "body" => %{"body" => [_ | _] = body}}} <- unfrozen(value),
+         [var] <- block_param_names(ps),
+         {[_ | _] = body, [%{"type" => "local_variable_read_node", "name" => ^var}]} <- Enum.split(body, -1),
+         true <- Enum.all?(body, &match?(%{"__value_def" => {^var, _}}, &1)) do
+      defs = for %{"__value_def" => {_, d}} <- body, do: %{d | "receiver" => %{"type" => "self_node", "line" => d["line"], "const" => c}}
+      [%{w | "value" => if(unfrozen(value) == value, do: v, else: %{value | "receiver" => v})} | defs]
+    else
+      _ -> [w]
+    end
+  end
+
+  defp tapped_singletons(st), do: [st]
 
   # `options = app.config.action_text` in code that runs as the app starts is a
   # short name for that setting, which `options.editor = :x` changes. As a value
@@ -1349,6 +1375,8 @@ defmodule RuBEAM.Lower do
   defp written_supers(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
     full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
     sup = n["superclass"] && RuBEAM.Compiler.Namespaces.path_name(n["superclass"])
+    # (`class Chat < ::Chat` in a module: the one at the top, not itself)
+    sup = if sup && RuBEAM.Compiler.Namespaces.rooted?(n["superclass"]), do: "::" <> sup, else: sup
     written_supers((n["body"] && n["body"]["body"]) || [], full, Map.update(acc, full, sup, &(&1 || sup)))
   end
 
@@ -2122,7 +2150,56 @@ defmodule RuBEAM.Lower do
     if spliced == args, do: body_stmt_plain(c, owner), else: body_stmt(%{c | "arguments" => %{a | "arguments" => spliced}}, owner)
   end
 
+  # `abstract :render_payload, :completion_url` (ruby_llm's), where the class or one above it has
+  # `def self.abstract(*names) = names.each { |name| define_method(name) { … } }`: the methods it makes
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "block" => nil, "name" => name, "arguments" => %{"arguments" => [_ | _] = args}} = c, owner) do
+    macros = Process.get({__MODULE__, :def_macros}, %{})
+    made = Enum.find_value([owner | superclass_line(owner)], &(macros[&1] || %{})[name])
+
+    case made do
+      {var, body} ->
+        if Enum.all?(args, &(&1["type"] == "symbol_node")),
+          do: args |> unroll(var, body) |> Enum.flat_map(&body_stmt(&1, owner)),
+          else: body_stmt_plain(c, owner)
+
+      _ ->
+        body_stmt_plain(c, owner)
+    end
+  end
+
   defp body_stmt(c, owner), do: body_stmt_plain(c, owner)
+
+  # each class's own class methods: {variable, body} for one that only defines a method for each name it's given
+  defp def_macros(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = (n["body"] && n["body"]["body"]) || []
+
+    own =
+      Enum.flat_map(List.wrap(stmts), fn
+        %{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d -> [{d["name"], def_macro(d) || :other}]
+        %{"type" => "singleton_class_node", "body" => %{"body" => b}} when is_list(b) -> for %{"type" => "def_node"} = d <- b, do: {d["name"], def_macro(d) || :other}
+        _ -> []
+      end)
+
+    def_macros(stmts, full, if(own == [], do: acc, else: Map.update(acc, full, Map.new(own), &Map.merge(&1, Map.new(own)))))
+  end
+
+  defp def_macros(l, owner, acc) when is_list(l), do: Enum.reduce(l, acc, &def_macros(&1, owner, &2))
+  defp def_macros(%{"type" => "def_node"}, _, acc), do: acc
+  defp def_macros(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &def_macros(&1, owner, &2))
+  defp def_macros(_, _, acc), do: acc
+
+  defp def_macro(%{"parameters" => %{"rest" => %{"name" => names}} = ps,
+                   "body" => %{"body" => [%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "local_variable_read_node", "name" => names},
+                                            "block" => %{"type" => "block_node", "parameters" => bp, "body" => %{"body" => [%{"type" => "call_node", "name" => "define_method", "receiver" => nil}]} = body}}]}})
+       when names != nil do
+    with [var] <- block_param_names(bp),
+         true <- Enum.all?(~w(requireds optionals posts keywords), &(ps[&1] in [nil, []])) and ps["block"] == nil and ps["keyword_rest"] == nil,
+         do: {var, body},
+         else: (_ -> nil)
+  end
+
+  defp def_macro(_), do: nil
 
   # (`module A; NAMES = […]; module B; NAMES.each …`: the enclosing ones' too)
   defp lexical_lits(k, owner) do

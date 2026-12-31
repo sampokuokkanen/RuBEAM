@@ -1834,7 +1834,8 @@ defmodule RuBEAM.Parser do
         msg = "singleton methods on a value (def #{v}.#{name}) aren't supported: values have no identity; " <>
                 "define the method in a class (or a module the value's class includes)"
 
-        {node("call_node", l, %{"receiver" => nil, "name" => "raise", "block" => nil,
+        # (the method is kept, in a tuple that no pass walks into: a constant's object can have it, Lower.constant_singletons)
+        {node("call_node", l, %{"receiver" => nil, "name" => "raise", "block" => nil, "__value_def" => {v, node("def_node", l, fields)},
                                 "arguments" => node("arguments_node", l, %{"arguments" => [
                                   node("constant_read_node", l, %{"name" => "NotImplementedError"}),
                                   node("string_node", l, %{"unescaped" => msg})]})}), st}

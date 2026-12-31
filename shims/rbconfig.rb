@@ -10,7 +10,7 @@ module RbConfig
     "UNICODE_VERSION" => "18.0.0", "UNICODE_EMOJI_VERSION" => "18.0",
     "EXEEXT" => "", "DLEXT" => "bundle", "SOEXT" => "dylib", "LIBEXT" => "a", "OBJEXT" => "o",
     "host_os" => HOST_OS, "target_os" => HOST_OS, "host_cpu" => "beam", "arch" => "beam",
-    "prefix" => "/usr/local", "bindir" => "", "libdir" => "", "rubylibdir" => "", "sitelibdir" => "", "datadir" => ""
+    "prefix" => "/usr/local", "bindir" => "", "libdir" => "", "rubylibdir" => "", "rubyarchdir" => "", "sitelibdir" => "", "datadir" => ""
   }
   MAKEFILE_CONFIG = CONFIG
 

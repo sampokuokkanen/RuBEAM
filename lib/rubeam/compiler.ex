@@ -849,7 +849,8 @@ defmodule RuBEAM.Compiler do
           "Object"
 
         sname = Namespaces.path_name(n["superclass"]) ->
-          # resolved in the enclosing lexical scope, like Ruby
+          # resolved in the enclosing lexical scope, like Ruby (`::Chat` at the top)
+          lex = if Namespaces.rooted?(n["superclass"]), do: [name], else: lex
           aliases = Process.get({__MODULE__, :class_aliases}, %{})
 
           known? = fn full -> Map.has_key?(classes, full) or (full != name and MapSet.member?(Process.get({__MODULE__, :all_classes}), full)) end

@@ -370,7 +370,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   end
 
   defp superclass_name(%{"superclass" => nil}), do: nil
-  defp superclass_name(%{"superclass" => sc}), do: path_name(sc)
+  defp superclass_name(%{"superclass" => sc}), do: if(rooted?(sc), do: "::" <> path_name(sc), else: path_name(sc))
   defp superclass_name(_), do: nil
 
   # `include M` copies M's instance methods into the class (the class's own
@@ -763,7 +763,10 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp mixins(nodes) do
     supers =
       for %{"type" => "class_node", "name" => n} = c when not is_map_key(c, "__module") <- nodes, reduce: %{} do
-        acc -> Map.update(acc, n, {path_name(c["superclass"]), tl(c["__lex"] || [n])}, fn {p, l} -> {p || path_name(c["superclass"]), l} end)
+        acc -> Map.update(acc, n, {path_name(c["superclass"]), if(rooted?(c["superclass"]), do: [], else: tl(c["__lex"] || [n]))}, fn
+          {nil, l} -> {path_name(c["superclass"]), if(rooted?(c["superclass"]), do: [], else: l)}
+          known -> known
+        end)
       end
 
     Process.put({__MODULE__, :supers}, supers)
@@ -2172,9 +2175,9 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   # `class ::A::B` (written so inside another module, or made by a hoisted
   # load hook): named from the top, whatever encloses it
-  defp rooted?(%{"type" => "constant_path_node", "parent" => nil}), do: true
-  defp rooted?(%{"type" => "constant_path_node", "parent" => p}), do: rooted?(p)
-  defp rooted?(_), do: false
+  def rooted?(%{"type" => "constant_path_node", "parent" => nil}), do: true
+  def rooted?(%{"type" => "constant_path_node", "parent" => p}), do: rooted?(p)
+  def rooted?(_), do: false
 
   defp body_list(nil), do: []
   defp body_list(%{"type" => "statements_node", "body" => b}), do: unfold_defs(b)
