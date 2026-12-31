@@ -1727,7 +1727,7 @@ defmodule RuBEAM.Lower do
                 seen = MapSet.put(seen, full)
                 at = Process.get({__MODULE__, :at}, 0)
                 {late, deps} = if(kind == "included", do: table[full]["included_deps"] || [], else: []) |> Enum.split_with(&is_map_key(&1, "__from"))
-                deps = for(%{"__from" => from} = m <- late, from <= at, do: late_include(m, full)) ++ hook_stmts(kind, deps, full, seen)
+                deps = for(%{"__from" => from} = m <- late, from <= at, not MapSet.member?(seen, mixin_name(m, full, [])), do: late_include(m, full, seen)) ++ hook_stmts(kind, deps, full, seen)
                 # (an include among them may lead back here: UrlHelper and
                 # NavigationHelper include each other)
                 deps ++
@@ -2814,8 +2814,9 @@ defmodule RuBEAM.Lower do
 
   defp body_stmt_plain(st, owner), do: body_stmt2(st, owner)
 
-  defp late_include(m, full) do
-    %{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => m["line"], "__late" => true,
+  # (seen: the two may include each other)
+  defp late_include(m, full, seen) do
+    %{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => m["line"], "__late" => true, "__expanded" => {seen},
       "arguments" => %{"type" => "arguments_node", "line" => m["line"], "arguments" => [Map.delete(m, "__from")]}}
     |> tag_clex(full)
   end
