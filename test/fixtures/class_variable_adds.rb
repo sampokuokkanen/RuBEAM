@@ -31,3 +31,23 @@ begin; Busy.exc; rescue => e; p e.message; end
 p Busy.l
 Busy.shift
 p Busy.l
+
+# keys and arguments in turn
+class Turn
+  @@rows = []
+  @@by = {}
+  @@h = { a: [], b: [] }
+  def initialize = @n = 0
+  def next_id = @n += 1
+  def row = @@rows.push(@n, next_id)
+  def idx = @@by[@n] = next_id
+  def store = @@by.store(@n, next_id)
+  def key(ks) = @@h[ks.shift] << ks.shift
+  def out = [@@rows, @@by, @@h]
+end
+t = Turn.new
+t.row
+t.idx
+t.store
+t.key([:a, :b])
+p t.out

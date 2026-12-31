@@ -1505,7 +1505,7 @@ defmodule RuBEAM.Lower do
         rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
         wr = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
         # (`@@list << add(:x).size`, where add changes @@list too: the arguments first)
-        {n, args} = if t == "call_node", do: RuBEAM.Mutation.arguments_first(n, "__cva#{u}", l), else: {n, []}
+        {n, args} = if t == "call_node", do: RuBEAM.Mutation.in_turn(n, "__cva#{u}", l), else: {n, []}
         inner = n |> replace_cvar_root(cv, rd.(tmp)) |> Map.put("__cv_local", true)
 
         walk(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => args ++ [

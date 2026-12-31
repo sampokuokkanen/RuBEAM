@@ -500,7 +500,12 @@ defmodule RuBEAM.Interpreter do
   defp node("__adds_kept", %{"value" => r, "changed" => t, "place" => to, "name" => name}, env) do
     {r, env} = ev(r, env)
     {t, env} = ev(t, env)
-    if r === t, do: {nil, env}, else: ({x, env} = ev(to, env); {RuBEAM.Runtime.adds_kept!(r, x, name), env})
+
+    cond do
+      r === t -> {nil, env}
+      kept_place?(to, env) -> {RuBEAM.Runtime.adds_kept!(env, r, elem(ev(to, env), 0), name), env}
+      true -> {RuBEAM.Runtime.adds_lost!(r, name), env}
+    end
   end
 
   defp node("call_node", %{"receiver" => %{"type" => "call_node", "name" => "[]"}} = n, env)
