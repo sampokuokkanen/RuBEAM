@@ -1393,6 +1393,24 @@ defmodule RuBEAM.Loader do
 
   defp static_string(%{"type" => "call_node", "name" => "to_s", "arguments" => nil, "receiver" => %{} = r}, vars, root), do: static_string(r, vars, root)
 
+  # (File's own that only work on the text of a path)
+  defp static_string(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => "constant_read_node", "name" => "File"}, "block" => nil,
+                       "arguments" => %{"arguments" => args}}, vars, root) when n in ["join", "dirname", "expand_path"] do
+    ss = Enum.map(args, &static_string(&1, vars, root))
+
+    case Enum.all?(ss) && {n, ss} do
+      {"join", _} -> RuBEAM.Native.Files.call("File", "join", ss)
+      {"dirname", [_]} -> RuBEAM.Native.Files.call("File", "dirname", ss)
+      {"expand_path", [p]} -> Path.expand(p)
+      {"expand_path", [p, dir]} -> Path.expand(p, Path.expand(dir))
+      _ -> nil
+    end
+  end
+
+  defp static_string(%{"type" => "call_node", "name" => "+", "receiver" => %{} = a, "arguments" => %{"arguments" => [b]}}, vars, root) do
+    with a when a != nil <- static_string(a, vars, root), b when b != nil <- static_string(b, vars, root), do: a <> b
+  end
+
   defp static_string(%{"type" => "call_node", "name" => n, "receiver" => %{} = r, "arguments" => %{"arguments" => args}}, vars, root) when n in ["join", "basename"] do
     ss = Enum.map(args, &static_string(&1, vars, root))
 
@@ -2265,6 +2283,13 @@ defmodule RuBEAM.Loader do
                   "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}})
        when n in ["require", "require_relative"],
        do: {n, name}
+
+  # `require File.join(File.dirname(__FILE__), "diffy", "format")`: a path that's known when compiling
+  defp required(%{"type" => "call_node", "receiver" => nil, "name" => n, "block" => nil,
+                  "arguments" => %{"arguments" => [%{"type" => "call_node", "name" => m, "receiver" => %{}} = path]}})
+       when n in ["require", "require_relative"] and m in ["join", "expand_path", "+"] do
+    if s = static_string(path, %{}, nil), do: {n, s}
+  end
 
   defp required(_), do: nil
 
