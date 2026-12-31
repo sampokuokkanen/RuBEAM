@@ -56,6 +56,16 @@ module AbstractController
 
       private
         def define_helpers_module(klass, helpers = nil) = helpers || HelperSet.new
+
+        # (a class made of ActionController::API before Jbuilder's hook: `inherited` isn't its yet)
+        def default_helper_module!
+          return unless helpers_set_up?
+
+          helper_prefix = name.delete_suffix("Controller")
+          helper(helper_prefix)
+        rescue NameError => e
+          raise unless e.missing_name?("#{helper_prefix}Helper")
+        end
     end
   end
 end

@@ -1,7 +1,9 @@
-# Jbuilder's railtie: view helpers in ActionController::API, from an initializer.
+# Jbuilder's railtie: view helpers in ActionController::API, from an initializer (and a class of its made before).
 require "rails"
 require "action_controller/railtie"
 require "rack/mock"
+
+class EarlyController < ActionController::API; end
 
 module Views
   class Railtie < ::Rails::Railtie
@@ -48,5 +50,6 @@ end
 
 p ActionController::API._helper_methods
 p PagesController._helper_methods.include?(:combined_fragment_cache_key)
+p EarlyController._helper_methods
 status, _, body = App.call(Rack::MockRequest.env_for("/notes"))
 puts "#{status} #{body.each.to_a.join}"

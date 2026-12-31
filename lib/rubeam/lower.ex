@@ -27,8 +27,8 @@ defmodule RuBEAM.Lower do
     ast = update_in(ast, ["statements"], &(&1 && &1 |> nameless_classes() |> constant_singletons() |> config_accessors() |> config_names([]) |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
     ast = update_in(ast, ["statements"], &(&1 && numbered(&1)))
-    Process.put({__MODULE__, :hooks}, ast |> hooks("Object", %{}) |> later_deps())
     Process.put({__MODULE__, :superclasses}, written_supers(ast, "Object", %{}))
+    Process.put({__MODULE__, :hooks}, ast |> hooks("Object", %{}) |> later_deps())
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
     Process.put({__MODULE__, :path_lits}, path_lits(ast, "Object", %{}))
     Process.put({__MODULE__, :spots}, Enum.reduce((ast["statements"] || %{})["body"] || [], %{}, &class_spots(&1, [], &2)))
@@ -583,12 +583,29 @@ defmodule RuBEAM.Lower do
         {placed, found} = Enum.split_with(found, &(elem(&1, 0) == :placed))
         {given, found} = Enum.split_with(found, &(elem(&1, 0) == :visibility))
         Process.put({__MODULE__, :visibility}, Process.get({__MODULE__, :visibility}, []) ++ Enum.map(given, &elem(&1, 1)))
+        {mixed, found} = Enum.split_with(found, &(elem(&1, 0) == :mixed))
+
+        # An initializer's hook, written before the class that runs it: its modules go
+        # into the class right before that (`run_load_hooks(:action_controller_api, self)`),
+        # where the rest of the hook finds them (`helper_method :x` after `include
+        # ActionController::Helpers`, Jbuilder's). If they're defined by then: or it's reopened
+        {within, after_it} =
+          for({:mixed, hook, given, names, reopen} <- mixed, {c, at} <- hook_classes(sites, hook), do: {hook, given, names, reopen, c, at})
+          |> Enum.split_with(fn {hook, given, names, _, c, at} ->
+            is_binary(hook) and i < at and Enum.all?(names, &(is_map_key(first, &1) and first[&1] < at)) and
+              (fn st -> before_hooks(st, {c, hook, given}, []) != st end).(Enum.at(stmts, at))
+          end)
+
+        Process.put({__MODULE__, :within}, Process.get({__MODULE__, :within}, []) ++ for({hook, given, _, _, c, at} <- within, do: {at, {c, hook, given}}))
         # ({hook, class}: only when that's the class it runs on)
         new = for {hook, reopen} <- found, {c, at} <- hook_classes(sites, hook), node = reopen.(c), uniq: true, do: {max(i, at), node}
-        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ Enum.map(placed, fn {_, names, node} -> {names |> Enum.map(&Map.get(first, &1, i)) |> Enum.max() |> max(i), node} end) ++ new
+        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ Enum.map(placed, fn {_, names, node} -> {names |> Enum.map(&Map.get(first, &1, i)) |> Enum.max() |> max(i), node} end) ++
+          for({_, _, _, reopen, c, at} <- after_it, node = reopen.(c), uniq: true, do: {max(i, at), node}) ++ new
         {st, moved ++ new}
       end)
 
+    within = Enum.group_by(Process.delete({__MODULE__, :within}) || [], &elem(&1, 0), &elem(&1, 1))
+    stmts = if within == %{}, do: stmts, else: for({st, i} <- Enum.with_index(stmts), do: Enum.reduce(Map.get(within, i, []), st, &before_hooks(&2, &1, [])))
     moved = delivery_settings(stmts, first) ++ moved
     stmts = with_visibility(stmts, Enum.group_by(Process.delete({__MODULE__, :visibility}) || [], &elem(&1, 0), &elem(&1, 1)), [])
     by_pos = Enum.group_by(moved, &elem(&1, 0), &elem(&1, 1))
@@ -596,6 +613,22 @@ defmodule RuBEAM.Lower do
   end
 
   defp load_hooks(other), do: other
+
+  # the class `name` with `given` before its `run_load_hooks(:hook, …)`
+  defp before_hooks(%{"type" => t, "body" => %{"body" => stmts} = b} = n, {name, hook, given} = what, path) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+    own? = Enum.join(path, "::") == name
+
+    stmts =
+      Enum.flat_map(stmts, fn
+        %{"type" => "call_node", "name" => "run_load_hooks", "arguments" => %{"arguments" => [%{"unescaped" => ^hook} | _]}} = c when own? -> given ++ [c]
+        st -> [before_hooks(st, what, path)]
+      end)
+
+    %{n | "body" => %{b | "body" => stmts}}
+  end
+
+  defp before_hooks(st, _, _), do: st
 
   # `add_delivery_method :resend, Resend::Mailer` (a gem's, in a hook or an initializer) declares
   # resend_settings as the program starts: declared in ActionMailer::Base, for each name given
@@ -702,7 +735,10 @@ defmodule RuBEAM.Lower do
 
           cond do
             mixins != [] and ps == nil and is_map_key(sites, hook_name(st)) and not Enum.any?(rest, &(&1["type"] in ["def_node", "class_node", "module_node"])) ->
-              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => Enum.map(mixins, &hook_mixin(&1, path))}}}, path, sites)
+              given = Enum.map(mixins, &hook_mixin(&1, path))
+              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => given}}}, path, sites)
+              names = for c <- mixins, m <- rooted_mixin(%{c | "receiver" => nil}, path)["arguments"]["arguments"], do: String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(m) || "", "::")
+              f = for {hook, reopen} <- f, do: {:mixed, hook, given, names, reopen}
               {if(rest == [], do: %{"type" => "nil_node", "line" => st["line"]}, else: %{st | "block" => %{blk | "body" => %{b | "body" => rest}}}), acc ++ f}
 
             not Enum.any?(body, &(&1["type"] in ["def_node", "class_node", "module_node"])) or free_locals(st["block"]) != [] -> {st, acc}
@@ -1323,10 +1359,42 @@ defmodule RuBEAM.Lower do
 
   defp later_deps(table) do
     for {full, mods} <- Enum.reverse(Process.delete({__MODULE__, :later}) || []), reduce: table do
-      %{^full => %{"concern" => true, "included_deps" => deps} = e} = table -> %{table | full => %{e | "included_deps" => deps ++ mods}}
-      table -> table
+      %{^full => %{"concern" => true, "included_deps" => deps} = e} = table ->
+        %{table | full => %{e | "included_deps" => deps ++ Enum.filter(mods, &concern_named?(&1, full, table))}}
+
+      table ->
+        table
     end
   end
+
+  # (a module that's no concern is included in this one itself)
+  defp concern_named?(m, owner, table) do
+    match?(%{"concern" => true}, table[mixin_name(m, owner, [])])
+  end
+
+  # the reopening without those
+  defp without_later(%{"body" => stmts} = b, full, table) when is_map_key(table, full) do
+    if table[full]["concern"] && not concern?(stmts) do
+      stmts =
+        Enum.flat_map(stmts, fn
+          %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods} = args} = c ->
+            case Enum.reject(mods, &concern_named?(&1, full, table)) do
+              [] -> []
+              ^mods -> [c]
+              mods -> [%{c | "arguments" => %{args | "arguments" => mods}}]
+            end
+
+          st ->
+            [st]
+        end)
+
+      %{b | "body" => stmts}
+    else
+      b
+    end
+  end
+
+  defp without_later(b, _, _), do: b
 
   # the place of each class and module among the program's statements (taken off by walk)
   defp numbered(%{"body" => stmts} = b) when is_list(stmts) do
@@ -1658,8 +1726,8 @@ defmodule RuBEAM.Lower do
               else
                 seen = MapSet.put(seen, full)
                 at = Process.get({__MODULE__, :at}, 0)
-                deps = if kind == "included", do: for(d <- table[full]["included_deps"] || [], (d["__from"] || 0) <= at, do: d), else: []
-                deps = hook_stmts(kind, deps, full, seen)
+                {late, deps} = if(kind == "included", do: table[full]["included_deps"] || [], else: []) |> Enum.split_with(&is_map_key(&1, "__from"))
+                deps = for(%{"__from" => from} = m <- late, from <= at, do: late_include(m, full)) ++ hook_stmts(kind, deps, full, seen)
                 # (an include among them may lead back here: UrlHelper and
                 # NavigationHelper include each other)
                 deps ++
@@ -1682,7 +1750,8 @@ defmodule RuBEAM.Lower do
 
   defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
     inner = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
-    body = n["body"] && n["body"] |> through_readers(last_name(n["constant_path"]) || n["name"]) |> walk_body(inner)
+    body = if(t == "module_node", do: without_later(n["body"], inner, Process.get({__MODULE__, :hooks}, %{})), else: n["body"])
+    body = body && body |> through_readers(last_name(n["constant_path"]) || n["name"]) |> walk_body(inner)
     Map.put(n, "body", body)
   end
 
@@ -2726,7 +2795,11 @@ defmodule RuBEAM.Lower do
       concern_ext -> []
       own_cms -> [walk(own_cms, owner)]
       stmts == [] -> [walk(c, owner)]
-      true -> [walk(c, owner) | Enum.flat_map(stmts, fn st -> st |> body_stmt(owner) |> keep_clex(st) end)]
+      true ->
+        # (a concern's own dependencies come before it, so it's ahead of them)
+        {late, stmts} = Enum.split_with(stmts, &is_map_key(&1, "__late"))
+        given = &Enum.flat_map(&1, fn st -> st |> body_stmt(owner) |> keep_clex(st) end)
+        given.(late) ++ [walk(c, owner) | given.(stmts)]
     end
   end
 
@@ -2740,6 +2813,12 @@ defmodule RuBEAM.Lower do
   end
 
   defp body_stmt_plain(st, owner), do: body_stmt2(st, owner)
+
+  defp late_include(m, full) do
+    %{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => m["line"], "__late" => true,
+      "arguments" => %{"type" => "arguments_node", "line" => m["line"], "arguments" => [Map.delete(m, "__from")]}}
+    |> tag_clex(full)
+  end
 
   defp delegate_defs(syms, opts, c, owner) do
     # (a constant is looked up where the delegate is: `to: MimeNegotiation`)
