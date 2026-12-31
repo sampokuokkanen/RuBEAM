@@ -6745,8 +6745,19 @@ defmodule RuBEAM.Compiler do
   # (a block calling super belongs to its method: never a self-block)
   # (in a self-block, whose context counts as an instance method's, a block using
   # self may be another receiver's too: `Foo.class_eval { define_method(:x) { self } }`)
+  # (nor is a call there on self its class's: `on_load(:job) { around_enqueue { |job| puts job } }`,
+  # where a class of the program has a `puts` that changes it)
   defp self_block?(body, ctx),
-    do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body))) and not calls_super?(body)
+    do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body)) or (ctx.self_block == true and calls_on_self?(body, ctx))) and
+          not calls_super?(body)
+
+  defp calls_on_self?(body, ctx) do
+    MapSet.member?(assigned(body), "__self__") or
+      case self_use(body, ctx, false) do
+        %{writes: writes, calls: calls} -> writes or calls != []
+        nil -> false
+      end
+  end
 
   # a lambda or `proc { … }` made in a class method is kept, and may run on another
   # self that has the class's methods too: has_one_attached's `-> { where(name: name) }`
