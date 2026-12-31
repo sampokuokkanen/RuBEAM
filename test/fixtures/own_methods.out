@@ -28,3 +28,13 @@ Sub#secret: false false false false false false
 Sub#sub: true true true false true false
 Sub#made: true true true false true false
 Sub#none: false false false false false false
+Lower#base: false false true false false
+Lower#secret: true true false false false
+Lower#within: true true false true true
+Lower#kin: true false false true false
+true
+true
+true
+true
+true
+false

@@ -199,8 +199,10 @@ program, as in Ruby: every thread and every request reads and changes the same o
 other object is: the lock is how a Ruby class says that threads share it (`Compiler.SharedObjects`).
 
 What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as well, so a lock it keeps is a real one
-too: `LOCK = Mutex.new`, `@lock = Mutex.new` in the class's body or in a method of the class, `@@lock = Mutex.new` anywhere.
-A `ConditionVariable` lets go of such a lock while it waits, and looks again every 2 ms; `signal` tells nobody.
+too: `LOCK = Mutex.new`, `@lock = Mutex.new` or `self.lock = Mutex.new` in the class's body or in a method of the class,
+`@@lock = Mutex.new` anywhere, also as `@lock || Mutex.new`, `Mutex.new.freeze` or in an Array or a Hash written there. The
+compiler has to see it made there: `base.instance_variable_set(:@lock, Mutex.new)`, or a class of your own that inherits from
+`Mutex`, still lock nothing. A `ConditionVariable`, and a monitor's `new_cond`, let go of such a lock until they're signalled.
 
 Its instance variables are rows of an ETS table (`RuBEAM.Holder`). Each is a value: reading one copies it to the
 process that asks, except strings longer than 64 bytes, which are shared, so a cache of pages is cheap to read and one

@@ -33,3 +33,16 @@ end
     puts "#{c}##{m}: #{c.method_defined?(m)} #{c.method_defined?(m, false)} #{c.method_defined?(m, true)} #{c.private_method_defined?(m, false)} #{c.public_method_defined?(m.to_s, false)} #{c.protected_method_defined?(m)}"
   end
 end
+
+# One that's changed below where it's defined, and one defined as the program runs
+class Lower < Base
+  private :base
+  public :secret
+end
+Lower.class_eval "protected def within = 1"
+%i[base secret within kin].each do |m|
+  puts "Lower##{m}: #{Lower.method_defined?(m)} #{Lower.method_defined?(m, false)} #{Lower.private_method_defined?(m)} #{Lower.protected_method_defined?(m)} #{Lower.protected_method_defined?(m, false)}"
+end
+p Named.private_method_defined?(:hidden, false), Lower.method_defined?(:base, true, true)
+# the core's
+p String.method_defined?(:upcase, false), Array.public_method_defined?(:map, false), Integer.method_defined?(:+, false), String.method_defined?(:none, false)

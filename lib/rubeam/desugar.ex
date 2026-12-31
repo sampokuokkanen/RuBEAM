@@ -10,6 +10,7 @@ defmodule RuBEAM.Desugar do
   # core methods that change their receiver and always return it (names a
   # record or a user class would use for something else are left out: `update`;
   # `<<` chains the compiler already writes back)
+  @adds RuBEAM.Mutation.adds()
   @returns_self ~w(map! collect! sort! sort_by! shuffle! reverse! rotate! concat push append unshift prepend
                    keep_if delete_if merge! transform_values! transform_keys!)
 
@@ -192,6 +193,16 @@ defmodule RuBEAM.Desugar do
       do: %{"type" => "call_node", "name" => "replace", "receiver" => r, "block" => nil, "line" => l,
             "arguments" => %{"type" => "arguments_node", "arguments" => [new], "line" => l}},
       else: new)
+  end
+
+  # `list.push(1) << 2 << 3`: one chain, for the compiler (Mutation.chain_of_adds)
+  def run(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n)
+      when m in @adds and m2 in @adds and not is_map_key(n, "__adds") do
+    base = RuBEAM.Mutation.added_to(n)
+
+    if RuBEAM.Mutation.place?(base, fn _ -> false end),
+      do: chain_parts(n, base),
+      else: run(Map.put(n, "__adds", true))
   end
 
   # `order_args.map! { … }.flatten!`: the first call returns its receiver, so the
@@ -1219,4 +1230,7 @@ defmodule RuBEAM.Desugar do
   defp local_writes(%{} = m, acc), do: Enum.reduce(Map.values(m), acc, &local_writes/2)
   defp local_writes(l, acc) when is_list(l), do: Enum.reduce(l, acc, &local_writes/2)
   defp local_writes(_, acc), do: Enum.uniq(acc)
+
+  defp chain_parts(base, base), do: run(base)
+  defp chain_parts(n, base), do: Map.new(n, fn {"receiver", r} -> {"receiver", chain_parts(r, base)}; {k, v} -> {k, run(v)} end)
 end

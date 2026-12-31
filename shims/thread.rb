@@ -15,6 +15,7 @@ class Mutex
   def try_lock = (@locked ? false : (@locked = true))
   def locked? = @locked
   def owned? = @locked
+  def sleep(timeout = nil) = __native__(:Lock, :nap, timeout && Float(timeout))
 end
 
 # The locks of an object that every thread does share (Compiler.SharedObjects):
@@ -23,8 +24,13 @@ require "rubeam/holder"
 
 module RuBEAM
   class SharedMutex < ::Mutex
+    attr_reader :key
+
     def initialize = @key = __native__(:Lock, :key)
     def inspect = "#<Thread::Mutex:0x#{object_id.to_s(16).rjust(16, "0")}>"
+    def to_s = inspect
+    def class = ::Mutex
+    def instance_of?(c) = c == ::Mutex
 
     def lock
       raise ThreadError, "deadlock; recursive locking" if owned?
@@ -52,26 +58,40 @@ module RuBEAM
 
     def locked? = __native__(:Lock, :locked?, @key)
     def owned? = __native__(:Lock, :owned?, @key)
+
+    def sleep(timeout = nil)
+      unlock
+      begin
+        __native__(:Lock, :nap, timeout && Float(timeout))
+      ensure
+        lock
+      end
+    end
   end
 end
 
 class ConditionVariable
-  # (nobody is told of a signal: a waiter lets go of a lock that's real for a moment, and looks
-  # again, as code that waits must in Ruby too, where it can be woken for nothing)
-  def wait(mutex, timeout = nil)
-    return self unless mutex.is_a?(RuBEAM::SharedMutex)
+  def initialize = @key = __native__(:Lock, :key)
 
-    mutex.unlock
-    begin
-      sleep(timeout && timeout < 0.002 ? timeout : 0.002)
-    ensure
-      mutex.lock
-    end
+  # (with a lock that locks nothing, nobody else can change what's waited for)
+  def wait(mutex, timeout = nil)
+    return self unless mutex.is_a?(RuBEAM::SharedMutex) || mutex.is_a?(RuBEAM::SharedMonitor)
+    raise ThreadError, "Attempt to unlock a mutex which is not locked" unless mutex.owned?
+
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    __native__(:Lock, :wait, @key, mutex.key, timeout && Float(timeout)) or return
+    (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).round
+  end
+
+  def signal
+    __native__(:Lock, :signal, @key)
     self
   end
 
-  def signal = self
-  def broadcast = self
+  def broadcast
+    __native__(:Lock, :broadcast, @key)
+    self
+  end
 end
 
 # The items are in a process of their own (RuBEAM.Native.ThreadQueue): threads

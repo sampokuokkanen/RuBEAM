@@ -7,6 +7,7 @@ defmodule RuBEAM.Interpreter do
   Locals can be *rebound* in their own scope (like Elixir), but blocks see a
   frozen snapshot of the scope they were created in.
   """
+  @adds RuBEAM.Mutation.adds()
   alias RuBEAM.{Env, Obj, Proc, Method, RubyError, Builtins, Values, MethodCache}
 
   @mutators ~w(compare_by_identity instance_variable_set remove_instance_variable << push append unshift prepend concat []= pop shift delete delete_at clear store update replace fill delete_if keep_if)
@@ -477,9 +478,9 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
-  defp node("call_node", %{"name" => "<<", "receiver" => %{"type" => "call_node", "name" => "<<"}} = n, env)
-       when not is_map_key(n, "__plain_chain") do
-    case RuBEAM.Mutation.append_chain(n) do
+  defp node("call_node", %{"name" => m, "receiver" => %{"type" => "call_node", "name" => m2}} = n, env)
+       when m in @adds and m2 in @adds and not is_map_key(n, "__plain_chain") do
+    case RuBEAM.Mutation.chain_of_adds(n) do
       nil -> node("call_node", Map.put(n, "__plain_chain", true), env)
       rewritten -> ev(rewritten, env)
     end

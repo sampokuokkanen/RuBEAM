@@ -16,3 +16,11 @@ false
 "#<Thread::Mutex:"
 true
 "#<Thread::Monitor:"
+{a: 20, b: 20}
+"app's"
+"app's"
+1
+true
+true
+true
+true
