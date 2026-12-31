@@ -48,7 +48,7 @@ defmodule RuBEAM.Loader do
     Process.delete(:rubeam_hook_constants)
     ast = ast |> set_superclasses() |> hook_constants(nil)
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
-    {stmts, seen} = expand_stmts(body(ast), file, load_path, MapSet.new([Path.expand(file)]))
+    {stmts, seen} = expand_stmts(ast |> body() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
     stmts = stmts |> Enum.reject(&is_map_key(&1, "__file")) |> raise_unloadable()
@@ -385,7 +385,7 @@ defmodule RuBEAM.Loader do
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
-      {stmts, seen} = expand_file(stmts, path, load_path, MapSet.put(seen, path))
+      {stmts, seen} = stmts |> Enum.map(&chosen_require/1) |> expand_file(path, load_path, MapSet.put(seen, path))
       # (where the file starts and ends, with what it requires, while autoloads are placed: see move)
       Process.put(:rubeam_required_by, chain)
       {[file_mark(:from, path) | stmts] ++ [file_mark(:to, path)], seen}
@@ -982,8 +982,75 @@ defmodule RuBEAM.Loader do
   defp at_line(list, l) when is_list(list), do: Enum.map(list, &at_line(&1, l))
   defp at_line(x, _), do: x
 
+  # `path = Pathname.new(__dir__)`, then `autoload :Day, path.join("day")`: the path written out
+  defp written_autoloads(stmts) do
+    {stmts, _} =
+      Enum.map_reduce(stmts, %{}, fn
+        %{"type" => "local_variable_write_node", "name" => v, "value" => value} = st, vars ->
+          {st, Map.put(vars, v, static_pathname(value, vars))}
+
+        %{"type" => "call_node", "name" => "autoload", "arguments" => %{"arguments" => [c, %{"type" => t} = path]} = args} = st, vars when t != "string_node" ->
+          case static_pathname(path, vars) do
+            nil -> {st, vars}
+            s -> {%{st | "arguments" => %{args | "arguments" => [c, %{"type" => "string_node", "unescaped" => s, "line" => st["line"]}]}}, vars}
+          end
+
+        %{"type" => t, "body" => %{"type" => "statements_node", "body" => b} = body} = st, vars when t in ["class_node", "module_node"] ->
+          {%{st | "body" => %{body | "body" => written_autoloads(b)}}, vars}
+
+        st, vars ->
+          {st, vars}
+      end)
+
+    stmts
+  end
+
+  # `require_relative ENV["X"] == "true" ? "a" : "b"`: by the environment it's compiled in
+  defp chosen_require(%{"type" => "call_node", "name" => r, "receiver" => nil,
+                        "arguments" => %{"arguments" => [%{"type" => "if_node", "predicate" => pred} = choice]} = args} = st)
+       when r in ["require", "require_relative"] do
+    branch = case environment_test(pred) do
+      true -> choice["statements"]
+      false -> choice["subsequent"]["statements"]
+      nil -> nil
+    end
+
+    with %{"body" => [path]} <- branch, do: %{st | "arguments" => %{args | "arguments" => [path]}}, else: (_ -> st)
+  end
+
+  defp chosen_require(st), do: st
+
+  defp environment_test(%{"type" => "call_node", "name" => op, "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]},
+                          "receiver" => %{"type" => "call_node", "name" => "[]", "receiver" => %{"type" => "constant_read_node", "name" => "ENV"},
+                                          "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}}})
+       when op in ["==", "!="], do: (System.get_env(name) == v) == (op == "==")
+
+  defp environment_test(_), do: nil
+
+  defp static_pathname(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Pathname"},
+                         "arguments" => %{"arguments" => [arg]}}, vars), do: static_pathname(arg, vars)
+
+  defp static_pathname(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => rt} = r, "arguments" => args} = node, vars)
+       when n in ["join", "sub_ext", "parent", "dirname"] and rt != "constant_read_node" do
+    args = Enum.map(args["arguments"] || [], &static_pathname(&1, vars))
+
+    with dir when is_binary(dir) <- static_pathname(r, vars), true <- Enum.all?(args) do
+      case {n, args} do
+        {"join", _} -> Enum.reduce(args, dir, &Path.expand/2)
+        {"sub_ext", [ext]} -> Path.rootname(dir) <> ext
+        {n, []} when n in ["parent", "dirname"] -> Path.dirname(dir)
+        _ -> nil
+      end
+    else
+      _ -> static_string(node, vars, nil)
+    end
+  end
+
+  defp static_pathname(node, vars), do: static_string(node, vars, nil)
+
   defp taken_autoloads(stmts) do
     stmts
+    |> written_autoloads()
     |> Enum.with_index()
     |> Enum.map_reduce([], fn {st, i}, acc ->
       case autoload_decl(st, {[], nil, nil}) do

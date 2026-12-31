@@ -4087,6 +4087,14 @@ defmodule RuBEAM.Builtins do
   defp generic(%Obj{}, :frozen?, _, [], _, _), do: false
   defp generic(r, :frozen?, _, [], _, _), do: (_ = r; true)
   defp generic(r, n__m, _n, [], _, _) when n__m in [:freeze, :dup, :clone, :itself], do: r
+  # (whether a copy is frozen makes no difference to a value)
+  defp generic(r, :clone, _n, [{:hash, [{{:sym, "freeze"}, f}]}], _, _) do
+    cond do
+      f not in [true, false, nil] -> err("ArgumentError", "unexpected value for freeze: #{Values.shown_class(Values.class_of(f))}")
+      f == false and (is_number(r) or is_atom(r) or match?({:sym, _}, r)) -> err("ArgumentError", "can't unfreeze #{Values.shown_class(Values.class_of(r))}")
+      true -> r
+    end
+  end
   defp generic(r, n__m, _n, [], blk, env) when n__m in [:then, :yield_self] and blk != nil, do: yield1(blk, r, env)
   defp generic(r, :tap, _, [], blk, env) when blk != nil, do: (yield1(blk, r, env); r)
   defp generic(r, n__m, _n, [], _, _) when n__m in [:hash, :object_id, :__id__], do: :erlang.phash2(r)

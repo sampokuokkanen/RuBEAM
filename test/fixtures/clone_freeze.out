@@ -1,0 +1,23 @@
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+{a: 1, b: 2}
+"abcd"
+1
+:a
+nil
+"can't unfreeze Integer"
+"can't unfreeze Symbol"
+"can't unfreeze NilClass"
+"unexpected value for freeze: Integer"
+1
+2

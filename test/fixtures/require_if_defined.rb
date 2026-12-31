@@ -5,6 +5,8 @@ require_relative "require_paths/guarded" if defined?(Here) && defined?(Also)
 require_relative "require_paths/guarded_no" if defined?(Here) && defined?(Absent)
 require_relative "require_paths/guarded_no" if defined?(Absent) || defined?(AbsentToo)
 require_relative "require_paths/two" if defined?(Absent) || defined?(Also)
+require_relative ENV["RUBEAM_TEST_NOT_SET"] == "true" ? "require_paths/guarded_no" : "require_paths/chosen"
+p CHOSEN
 p Guarded.on, Found::TWO, (defined?(Here) && defined?(Also)), (defined?(Here) && defined?(Absent))
 if defined?(Here) && defined?(Absent)
   p 1
