@@ -69,6 +69,30 @@ p small.each_with_index { }, small.each_slice(1) { }, small.reverse_each { }, sm
 e = Hash.new(5)
 p e.each { }["x"], e.each_with_index { }["x"], e.reverse_each { }["x"], e.merge({ b: 1 })["x"]
 
+# copies, at sizes on both sides
+class Noted < Hash; attr_accessor :note; end
+[0, 3, 24, 25, 60].each do |size|
+  h = Noted.new
+  size.times { |i| h[i] = i }
+  h.note = size
+  copies = [h.dup, h.clone, h.merge({ q: 1 }), h.merge, h.merge({ 1 => :x }, h) { |_, a, b| [a, b] }, h.compact]
+  p copies.map(&:class).uniq, copies.map(&:note).uniq, copies.map(&:size), copies[2][:q], copies[4][1]
+  copies[0][:mine] = 1
+  p h.key?(:mine), h.first, h.any?, h.default, h.keys.last, h.values.last, h.fetch(:no) { |k| k }, h.fetch(:no, 2), h.each { } == h
+  h[:none] = nil
+  p h.compact.class, h.compact.size, h.compact.note
+end
+begin
+  Noted.new.merge(1)
+rescue TypeError => e
+  p e.message
+end
+shrunk = Noted.new
+30.times { |i| shrunk[i] = i }
+shrunk[1.0] = :float
+10.times { |i| shrunk.delete(29 - i) }
+p shrunk.size, shrunk[1], shrunk[1.0], shrunk.delete(1.0), shrunk[1], shrunk.size
+
 # its own methods over Hash's
 l = Lower.new
 30.times { |i| l["Key#{i}"] = i }

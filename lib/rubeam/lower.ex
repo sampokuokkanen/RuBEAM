@@ -1185,7 +1185,12 @@ defmodule RuBEAM.Lower do
               stmts -> stmts
             end)
 
-          if evals == [], do: acc, else: Map.update(acc, full, %{h => evals}, &Map.put(&1, h, evals))
+          # (one defined again to do nothing takes the first one's place too)
+          cond do
+            evals != [] -> Map.update(acc, full, %{h => evals}, &Map.put(&1, h, evals))
+            is_map_key(acc, full) -> Map.update!(acc, full, &Map.delete(&1, h))
+            true -> acc
+          end
 
         _, acc ->
           acc
