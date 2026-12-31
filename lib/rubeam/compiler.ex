@@ -64,6 +64,8 @@ defmodule RuBEAM.Compiler do
               self_boxed: false,
               # the enclosing block's box {ref, names}: break/next store it first
               block_box: nil, block_yb: nil,
+              # {self, inout variables} of the method around a block with another self, for its `return`
+              ret_outer: nil,
               # enclosing begin/rescue bodies [{slot_var, names, self?}]: their
               # writes are saved so the rescue clause sees them (see c_begin)
               rbox: [],
@@ -4227,13 +4229,16 @@ defmodule RuBEAM.Compiler do
     if ctx.ret_tag == nil, do: unsupported(n, "top-level return")
     {q, ctx} = c_args_value(n["arguments"], ctx)
     flag(ctx.ret_tag)
-    q = if ctx.mconv, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self, unquote(ctx.mconv)})), else: q
+    # (from a block with another self: the method's, and what it hands back, as they were
+    # when the block was made)
+    {me, conv} = ctx.ret_outer || {self_var(), ctx.mconv}
+    q = if conv, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, unquote(me), unquote(conv)})), else: q
     q =
       cond do
         # (a lambda run on another self hands that back too)
-        ctx.ret_self -> quote(do: (rb_ret_v = unquote(q); {rb_ret_v, rb_self}))
+        ctx.ret_self -> quote(do: (rb_ret_v = unquote(q); {rb_ret_v, unquote(me)}))
         # initialize's value is the object, as `return set(x)` leaves it
-        ctx.ret_init -> quote(do: (_ = unquote(q); rb_self))
+        ctx.ret_init -> quote(do: (_ = unquote(q); unquote(me)))
         true -> q
       end
 
@@ -4252,7 +4257,8 @@ defmodule RuBEAM.Compiler do
 
       ctx.self_block and ctx.loop == nil ->
         flag({:snext, ctx.block_tag})
-        {quote(do: (rb_ret_v = unquote(q); throw({:rb_snext, unquote(ctx.block_tag), {rb_ret_v, rb_self}}))), ctx}
+        t = tmp()
+        {block([quote(do: unquote(t) = unquote(q))] ++ store_box(ctx) ++ [quote(do: throw({:rb_snext, unquote(ctx.block_tag), {unquote(t), rb_self}}))]), ctx}
 
       ctx.loop ->
         flag({:wnext, ctx.loop.tag})
@@ -6329,6 +6335,10 @@ defmodule RuBEAM.Compiler do
   defp store_box(ctx) do
     box =
       case ctx.block_box do
+        {ref, names, outer} ->
+          vars = tup(Enum.map(names, &if(&1 == "__self__", do: outer, else: v(&1))))
+          [quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars))))]
+
         {ref, names} ->
           vars = tup(Enum.map(names, &v/1))
           [quote(do: if(Process.get(unquote(ref)) != nil, do: Process.put(unquote(ref), unquote(vars))))]
@@ -6478,6 +6488,14 @@ defmodule RuBEAM.Compiler do
   defp unresolved_calls(list, ctx) when is_list(list), do: Enum.flat_map(list, &unresolved_calls(&1, ctx))
   defp unresolved_calls(_, _ctx), do: []
 
+  # a `break` or `return` in a block: they leave what it's called from, which only its
+  # plain form knows
+  defp leaves?(%{"type" => t}) when t in ~w(break_node return_node), do: true
+  defp leaves?(%{"type" => t}) when t in ~w(def_node class_node module_node singleton_class_node), do: false
+  defp leaves?(%{} = n), do: n |> Types.children() |> Enum.any?(&leaves?/1)
+  defp leaves?(l) when is_list(l), do: Enum.any?(l, &leaves?/1)
+  defp leaves?(_), do: false
+
   # (`include`/`extend`/`prepend` in a block change whatever class the block
   # runs on: `ActiveSupport.on_load(:action_controller) { include X }` is run
   # with ActionController::Base as self)
@@ -6492,12 +6510,21 @@ defmodule RuBEAM.Compiler do
       String.ends_with?(name, "=")
   end
 
-  defp self_block_fun(b, bind, args, bctx, lambda?) do
+  # -> {what's to run before it, the function}. (box: the variables around the block that it
+  # changes, as in c_block2. The self among them is the one around, not this one's)
+  defp self_block_fun(b, bind, args, bctx, lambda?, box) do
+    {outer, held, got} = {tmp(), tmp(), tmp()}
+    vars = if box, do: tup(Enum.map(elem(box, 1), &if(&1 == "__self__", do: held, else: v(&1))))
     names = MapSet.new(unresolved_calls(b["body"], bctx))
     body = b["body"] |> to_self_calls(names) |> mark_shared({nil, nil, false}, bctx)
 
     sctx = %{bctx | kind: :instance, mut?: true, in_block: false, self_block: true, mconv: nil, loop: nil, class: nil,
-                    block_tag: RuBEAM.Fresh.tag("sblk")}
+                    block_tag: RuBEAM.Fresh.tag("sblk"),
+                    block_box: box && Tuple.insert_at(box, 2, held)}
+
+    # a block's `return` ends the method around it, whose self isn't this one
+    returns = if not lambda? and (bctx.mconv || bctx.ret_self || bctx.ret_init) && bctx.ret_outer == nil && leaves?(b["body"]), do: tmp()
+    sctx = if returns, do: %{sctx | ret_outer: {returns, bctx.mconv}}, else: sctx
 
     # a lambda's `return` ends the lambda (see c_block2)
     sctx = if lambda?, do: %{sctx | ret_tag: RuBEAM.Fresh.tag("sret"), ret_self: true}, else: sctx
@@ -6511,6 +6538,19 @@ defmodule RuBEAM.Compiler do
 
     r = tmp()
 
+    {pre, load, store} =
+      case box do
+        nil ->
+          {[], [], []}
+
+        {ref, names} ->
+          around = tup(Enum.map(names, &if(&1 == "__self__", do: outer, else: v(&1))))
+
+          {if("__self__" in names, do: [quote(do: unquote(outer) = rb_self)], else: []),
+           [quote(do: unquote(got) = Process.get(unquote(ref)) || unquote(around)), quote(do: unquote(vars) = unquote(got))],
+           [quote(do: if(unquote(got) !== unquote(vars), do: RT.box_put(unquote(ref), unquote(vars), unquote(got), unquote(names))))]}
+      end
+
     # (`next` and `return` bring self with them: it may have changed before)
     leaves =
       if(flag?({:snext, sctx.block_tag}), do: quote(do: (:throw, {:rb_snext, unquote(sctx.block_tag), left} -> left)), else: []) ++
@@ -6518,21 +6558,46 @@ defmodule RuBEAM.Compiler do
 
     result =
       if leaves == [] do
-        quote do
-          unquote(r) = unquote(sq)
-          {unquote(r), rb_self}
-        end
+        block([quote(do: unquote(r) = unquote(sq))] ++ store ++ [quote(do: {unquote(r), rb_self})])
       else
-        {:try, [], [[do: quote(do: (unquote(r) = unquote(sq); {unquote(r), rb_self})), catch: leaves]]}
+        {:try, [], [[do: block([quote(do: unquote(r) = unquote(sq))] ++ store ++ [quote(do: {unquote(r), rb_self})]), catch: leaves]]}
       end
 
-    quote do
-      fn rb_self, unquote(args) ->
-        unquote_splicing(bind)
-        unquote(result)
-      end
+    {pre ++ if(returns, do: [quote(do: unquote(returns) = rb_self)], else: []),
+     quote do
+       fn rb_self, unquote(args) ->
+         unquote_splicing(bind ++ load)
+         unquote(result)
+       end
+     end}
+  end
+
+  # a plain block's body, by its form for a self: with the self there is, which goes back into
+  # the slot when it changed (the locals in it are that form's to store)
+  defp run_once(fun, args, {ref, names}) do
+    {got, was, now, val} = {tmp(), tmp(), tmp(), tmp()}
+    around = tup(Enum.map(names, &v/1))
+
+    case Enum.find_index(names, &(&1 == "__self__")) do
+      nil ->
+        run_once(fun, args, nil)
+
+      i ->
+        quote do
+          unquote(was) = elem(Process.get(unquote(ref)) || unquote(around), unquote(i))
+          {unquote(val), unquote(now)} = unquote(fun).(unquote(was), unquote(args))
+
+          if unquote(now) !== unquote(was) do
+            unquote(got) = Process.get(unquote(ref)) || unquote(around)
+            RT.box_put(unquote(ref), put_elem(unquote(got), unquote(i), unquote(now)), unquote(got), unquote(names))
+          end
+
+          unquote(val)
+        end
     end
   end
+
+  defp run_once(fun, args, nil), do: quote(do: elem(unquote(fun).(rb_self, unquote(args)), 0))
 
   # the unresolved bare calls of a self-block -> calls on self
   defp to_self_calls(%{"type" => t} = n, _names) when t in ~w(def_node class_node module_node singleton_class_node block_node lambda_node), do: n
@@ -6663,21 +6728,36 @@ defmodule RuBEAM.Compiler do
     }
 
     # `return` in a lambda ends the lambda, not the method it's written in
-    bctx = if lambda?, do: %{bctx | ret_tag: RuBEAM.Fresh.tag("lret"), ret_self: false, ret_init: false, mconv: nil}, else: bctx
+    bctx = if lambda?, do: %{bctx | ret_tag: RuBEAM.Fresh.tag("lret"), ret_self: false, ret_init: false, mconv: nil, ret_outer: nil}, else: bctx
 
     # variables handed back after the body (the box, mutated parameters) must see
     # writes in a trailing `if`'s branches, which tail position drops
     yb? = ps.rest == nil and ps.req != [] and mutates_params?(stmts, ps.req, ctx)
     bctx = %{bctx | block_yb: if(yb?, do: ps.req)}
 
+    args = Macro.var(:args, nil)
+    kept = lambda? or b["__proc"] == true
+    self_block? = self_block?(b["body"], made_to_keep(ctx, kept))
+
+    # In a block that runs with another self, this one's plain form calls its form for a self
+    # with the self there is. Compiled twice at each level, the routes of an application,
+    # seven blocks deep, were a function too large for the compiler (128 copies)
+    once = if ctx.self_block == true and self_block? and not yb? and not leaves?(b["body"]), do: tmp()
+
     {body, _} =
-      case b["body"] do
-        %{"type" => "begin_node"} = bb -> c(bb, bctx)
-        _ -> c_list(stmts, bctx, if(box != nil or yb?, do: false, else: :block))
+      cond do
+        once != nil ->
+          {run_once(once, args, box), nil}
+
+        match?(%{"type" => "begin_node"}, b["body"]) ->
+          c(b["body"], bctx)
+
+        true ->
+          c_list(stmts, bctx, if(box != nil or yb?, do: false, else: :block))
       end
 
     body =
-      case box do
+      case if(once, do: nil, else: box) do
         nil ->
           body
 
@@ -6738,8 +6818,6 @@ defmodule RuBEAM.Compiler do
         body
       end
 
-    args = Macro.var(:args, nil)
-
     bind =
       cond do
         ps.rest != nil ->
@@ -6778,13 +6856,14 @@ defmodule RuBEAM.Compiler do
     # (a block is a bare function; asked with this atom, never an argument list,
     # it answers its parameters, for Proc#arity and #parameters: Rails picks a
     # notification subscriber's kind by them)
-    f = quote(do: fn :__rubeam_params__ -> unquote(params); unquote(args) -> unquote(block(bind ++ [body])) end)
+    f = quote(do: fn :__rubeam_params__ -> unquote(params); unquote(args) -> unquote(block(if(once, do: [], else: bind) ++ [body])) end)
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter
-      self_block?(b["body"], made_to_keep(ctx, lambda? or b["__proc"] == true)) ->
-        sf = self_block_fun(b, bind, args, made_to_keep(bctx, lambda? or b["__proc"] == true), lambda?)
-        {quote(do: %RuBEAM.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(sf)}}), ctx}
+      self_block? ->
+        {pre, sf} = self_block_fun(b, bind, args, made_to_keep(bctx, kept), lambda?, box)
+        made = quote(do: %RuBEAM.Proc{lambda: unquote(lambda?), params: unquote(params), body: {:self_compiled, unquote(f), unquote(once || sf)}})
+        {block(pre ++ if(once, do: [quote(do: unquote(once) = unquote(sf)), made], else: [made])), ctx}
 
       lambda? ->
         {quote(do: %RuBEAM.Proc{lambda: true, params: unquote(params), body: {:compiled, unquote(f)}}), ctx}
