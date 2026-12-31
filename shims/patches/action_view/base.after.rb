@@ -103,3 +103,11 @@ module ActionView
     end
   end
 end
+
+# What a template wrote with `<%= %>` that the native couldn't: an object with its own to_s
+# (RuBEAM.Views.add_expression).
+module ActionView
+  class Base
+    def __out(buffer, value) = buffer << value # :nodoc:
+  end
+end

@@ -271,6 +271,8 @@ defmodule RuBEAM.Compiler do
   # own, compiled, loaded and run to define the class)
   @compiler_options [infer_signatures: false, debug_info: false, docs: false, no_warn_undefined: :all, ignore_module_conflict: true, module_definition: :interpreted]
 
+  @load_later 4000
+
   defp compile_modules(stmts, ctx, env, file, keep?) do
     opts = Code.compiler_options()
     {:min_heap_size, heap} = :erlang.system_info(:min_heap_size)
@@ -294,7 +296,8 @@ defmodule RuBEAM.Compiler do
     # Biggest first: the parallel compile is over when the last module is,
     # and the classes differ a lot in size, so a big one found late leaves the
     # other cores idle
-    items = [:main | top.items] ++ (ctx.classes |> Enum.sort_by(fn {_, c} -> :erts_debug.flat_size({c.methods, c.smethods}) * -1 end) |> Enum.map(&elem(&1, 0)))
+    views = with(%{} = c <- ctx.classes["ActionView::Base"], n when n != nil <- view_modules(c), do: Enum.map(0..(n - 1), &{:views, &1}), else: (_ -> []))
+    items = [:main | top.items] ++ views ++ (ctx.classes |> Enum.sort_by(fn {_, c} -> :erts_debug.flat_size({c.methods, c.smethods}) * -1 end) |> Enum.map(&elem(&1, 0)))
 
     try do
       # (first: the others' calls to it are checked against it)
@@ -350,7 +353,11 @@ defmodule RuBEAM.Compiler do
         do: RuBEAM.Timing.note(fn -> "#{Enum.count(Process.get(:rubeam_units, []), fn {u, _} -> is_map_key(last, u) end)} of #{length(items)} modules as they were, #{:ets.lookup_element(answers, :shared, 2, 0)} library classes compiled before" end)
 
       [_env | beams] = Enum.reverse(Process.get(:rubeam_beams))
-      RuBEAM.Timing.phase("load compiled", fn -> RuBEAM.Cache.load_beams(beams) end)
+      # (a big program that's going to the cache is loaded from there, each class when it's first
+      # called: all of a 9,500-class one's functions are more than the VM's table holds, 524,288)
+      if length(items) > @load_later and Process.get(:rubeam_storing),
+        do: Process.put(:rubeam_unloaded, true),
+        else: RuBEAM.Timing.phase("load compiled", fn -> RuBEAM.Cache.load_beams(beams) end)
 
       if dump, do: File.write!(dump, :erlang.term_to_binary(quoted))
       if keep?, do: {:__block__, [], quoted}
@@ -455,6 +462,11 @@ defmodule RuBEAM.Compiler do
   @doc false
   def quick?, do: System.get_env("RUBEAM_QUICK_COMPILE") not in [nil, "", "0"]
 
+  defp generate_module({:views, n}, %{ctx: ctx}) do
+    {:defmodule, meta, [al, [do: body]]} = views_module(n, ctx.classes["ActionView::Base"], ctx)
+    if(quick?(), do: {:defmodule, meta, [al, [do: {:__block__, [], [quote(do: @compile(unquote(@quick))), body]}]]}, else: {:defmodule, meta, [al, [do: body]]}) |> plain_vars()
+  end
+
   defp generate_module(item, %{ctx: ctx, env: env, top: top}) do
     quoted =
       if item == :main or match?({:top, _}, item) or quick?() do
@@ -476,8 +488,12 @@ defmodule RuBEAM.Compiler do
         class_module(Map.fetch!(ctx.classes, item), ctx, env)
       end
 
-    # Generated code is unhygienic by design: rb_self/rb_blk/locals are shared between
-    # quote fragments and Macro.var, so drop the quote context from every variable.
+    plain_vars(quoted)
+  end
+
+  # Generated code is unhygienic by design: rb_self/rb_blk/locals are shared between
+  # quote fragments and Macro.var, so drop the quote context from every variable.
+  defp plain_vars(quoted) do
     Macro.prewalk(quoted, fn
       {name, meta, c} when is_atom(name) and is_atom(c) and c != nil -> {name, meta, nil}
       {:__rb_tag__, _, _} = tag -> RuBEAM.Fresh.tag_atom(tag)
@@ -1638,12 +1654,53 @@ defmodule RuBEAM.Compiler do
   # (and what's eval'd into a module that a class extends)
   defp of_classes_too?(ctx), do: ctx.class in @of_classes_too or is_map_key(ctx, :extends_class)
 
+  # Templates are methods of ActionView::Base. An application's few hundred made it one
+  # module that took minutes and gigabytes to compile, on one core: with more than
+  # @views_apart they're in modules of their own, up to 64, and the class has a function
+  # for each that calls it there. (Generated code calls its class's methods by the
+  # module's name, so it can be in any.)
+  @views_apart 8
+  defp view_modules(%{name: "ActionView::Base", methods: methods}) do
+    n = Enum.count(methods, fn {m, _} -> template?(m) end)
+    if n > @views_apart, do: Enum.find([8, 16, 32], 64, &(n <= &1 * 10))
+  end
+
+  defp view_modules(_), do: nil
+
+  defp template?(m), do: String.starts_with?(m, "__tpl_")
+  defp views_mod(mod, i), do: :"#{mod}.Views#{i}"
+  # (by its path: an edited template changes one module)
+  defp view_module("__tpl_" <> hash, n), do: hash |> binary_part(0, 6) |> String.to_integer(16) |> rem(n)
+
+  defp views_module(i, info, ctx) do
+    ctx = %{ctx | class: info.name, module: info.mod, lex: info.lex, kind: :instance}
+    n = view_modules(info)
+    methods = for {m, d} <- info.methods, template?(m), view_module(m, n) == i, f <- method_defs(d, fname(m), ctx), do: f
+
+    quote do
+      defmodule unquote(views_mod(info.mod, i)) do
+        @moduledoc false
+        unquote(env_ref(ctx.main))
+        unquote_splicing(methods)
+      end
+    end
+  end
+
   defp class_module(info, ctx, _env) do
     ctx = %{ctx | class: info.name, module: info.mod, lex: info.lex}
     own = info.methods
+    apart = view_modules(info)
 
     methods =
       Enum.flat_map(own, fn
+        {"__tpl_" <> _ = m, _} when apart != nil ->
+          mod = views_mod(info.mod, view_module(m, apart))
+
+          [
+            quote(do: def(unquote(fname(m))(s, a, k, b), do: unquote(mod).unquote(fname(m))(s, a, k, b))),
+            quote(do: def(unquote(pos(fname(m)))(s, l, o, b), do: unquote(mod).unquote(pos(fname(m)))(s, l, o, b)))
+          ]
+
         {"initialize", d} -> method_defs(pure_init(d), :rb_initialize, %{ctx | kind: :instance, init?: true})
         {m, d} -> method_defs(d, fname(m), %{ctx | kind: :instance})
       end)
@@ -4447,6 +4504,11 @@ defmodule RuBEAM.Compiler do
   end
 
   # bare instance_eval/instance_exec act on self (and may rebind it)
+  # `x.instance_exec { … }`: the block is there to run with x as self (self_block?)
+  @with_self ~w(instance_eval instance_exec class_eval class_exec module_eval module_exec)
+  defp node("call_node", %{"name" => n, "block" => %{"type" => "block_node"} = b} = call, ctx) when n in @with_self and not is_map_key(b, "__with_self"),
+    do: node("call_node", %{call | "block" => Map.put(b, "__with_self", true)}, ctx)
+
   defp node("call_node", %{"receiver" => nil, "name" => n} = call, ctx) when n in ["instance_eval", "instance_exec", "instance_variable_set", "remove_instance_variable"],
     do: node("call_node", %{call | "receiver" => %{"type" => "self_node", "line" => call["line"]}}, ctx)
 
@@ -6452,6 +6514,9 @@ defmodule RuBEAM.Compiler do
   defp made_to_keep(ctx, _), do: ctx
 
   # (a nested block's self is ours: `draw { 3.times { |i| resources … } }`)
+  # (a template's bare name is a local it's given or a method of the view: nearly every
+  # block has one, and was compiled twice for it)
+  defp unresolved_within?(%{"__view_local" => _}, _ctx), do: false
   defp unresolved_within?(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: false
   defp unresolved_within?(%{"type" => "call_node", "receiver" => nil, "name" => name} = n, ctx),
     do: not resolvable?(name, ctx) or n |> Types.children() |> Enum.any?(&unresolved_within?(&1, ctx))
@@ -6474,6 +6539,43 @@ defmodule RuBEAM.Compiler do
   defp self_state?(%{} = n), do: n |> Types.children() |> Enum.any?(&self_state?/1)
   defp self_state?(list) when is_list(list), do: Enum.any?(list, &self_state?/1)
   defp self_state?(_), do: false
+
+  # What a block in an instance method does with self, or nil: whether it reads ivars or
+  # changes self, and which methods it calls that are its class's own (compiled as calls of
+  # those, so no other class's object can stand in). RT.on_self decides by it.
+  defp self_use(body, ctx, boxed?) do
+    case self_uses(body, ctx, []) do
+      [] when not boxed? -> nil
+      uses -> %{class: ctx.class, ivars: :ivars in uses, writes: boxed? or :writes in uses, boxed: boxed?, calls: for({:call, n} <- uses, uniq: true, do: n) |> Enum.sort() |> Enum.take(3)}
+    end
+  end
+
+  defp self_uses(%{"type" => t}, _ctx, acc) when t in ~w(def_node class_node module_node singleton_class_node), do: acc
+
+  defp self_uses(%{"type" => t} = n, ctx, acc) do
+    acc =
+      cond do
+        t == "instance_variable_read_node" -> [:ivars | acc]
+        String.starts_with?(t, "instance_variable_") -> [:ivars, :writes | acc]
+        t == "self_node" -> [:self | acc]
+        t in ["super_node", "forwarding_super_node"] -> [{:call, "super"} | acc]
+        t == "call_node" and (n["receiver"] == nil or n["receiver"]["type"] == "self_node") -> self_call_use(n["name"], ctx) ++ acc
+        true -> acc
+      end
+
+    n |> Types.children() |> Enum.reduce(acc, &self_uses(&1, ctx, &2))
+  end
+
+  defp self_uses(l, ctx, acc) when is_list(l), do: Enum.reduce(l, acc, &self_uses(&1, ctx, &2))
+  defp self_uses(_, _ctx, acc), do: acc
+
+  defp self_call_use(name, ctx) do
+    cond do
+      ctx.class != nil and find_method(ctx, ctx.class, name) != nil -> [{:call, name}]
+      name in @kernel_names or Map.has_key?(ctx.top, name) -> []
+      true -> [:self]
+    end
+  end
 
   defp unresolved_calls(%{"type" => t}, _ctx) when t in ~w(def_node class_node module_node singleton_class_node lambda_node), do: []
 
@@ -6737,7 +6839,7 @@ defmodule RuBEAM.Compiler do
 
     args = Macro.var(:args, nil)
     kept = lambda? or b["__proc"] == true
-    self_block? = self_block?(b["body"], made_to_keep(ctx, kept))
+    self_block? = self_block?(b["body"], made_to_keep(ctx, kept)) or (b["__with_self"] == true and ctx.kind == :instance and not calls_super?(b["body"]) and self_use(b["body"], ctx, false) != nil)
 
     # In a block that runs with another self, this one's plain form calls its form for a self
     # with the self there is. Compiled twice at each level, the routes of an application,
@@ -6852,11 +6954,30 @@ defmodule RuBEAM.Compiler do
         _ -> bind
       end
 
-    params = Macro.escape(elem(b["__params"] || {%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil}}, 0))
+    params = elem(b["__params"] || {%{req: ps.req, opt: [], rest: ps.rest, kw: [], kwrest: nil, block: nil}}, 0)
+    # (what a block that isn't compiled for another self does with its own: RT.on_self)
+    use = if not self_block? and ctx.kind == :instance, do: self_use(b["body"], ctx, "__self__" in boxed)
+    params = Macro.escape(if(use, do: Map.put(params, :self, use), else: params))
     # (a block is a bare function; asked with this atom, never an argument list,
     # it answers its parameters, for Proc#arity and #parameters: Rails picks a
     # notification subscriber's kind by them)
-    f = quote(do: fn :__rubeam_params__ -> unquote(params); unquote(args) -> unquote(block(if(once, do: [], else: bind) ++ [body])) end)
+    body = block(if(once, do: [], else: bind) ++ [body])
+
+    f =
+      if use do
+        quote do
+          fn
+            :__rubeam_params__ -> unquote(params)
+            :__rubeam_self__ -> rb_self
+            unquote(args) ->
+              rb_self = case(unquote(args), do: ({:rubeam_self, s, _} -> s; _ -> rb_self))
+              unquote(args) = case(unquote(args), do: ({:rubeam_self, _, a} -> a; a -> a))
+              unquote(body)
+          end
+        end
+      else
+        quote(do: fn :__rubeam_params__ -> unquote(params); unquote(args) -> unquote(body) end)
+      end
 
     cond do
       # instance_eval / instance_exec target: also compiled with self as a parameter

@@ -866,10 +866,7 @@ defmodule RuBEAM.Builtins do
   def mutate(recv, op__m, op, args, blk, env) when op__m in [:instance_eval, :instance_exec] and blk != nil do
     bargs = if op == "instance_eval", do: [recv], else: args
 
-    case blk do
-      %RuBEAM.Proc{body: {:self_compiled, _, sf}} -> sf.(recv, bargs)
-      _ -> {I.call_block(blk, bargs, env), recv}
-    end
+    RuBEAM.Runtime.on_self(env, recv, blk, bargs)
   end
 
   # obj.instance_eval("source", file, line): a file that's a DSL (importmap.rb)
@@ -1603,10 +1600,7 @@ defmodule RuBEAM.Builtins do
     me = {:class, c}
     bargs = if n in ~w(class_exec module_exec instance_exec), do: args, else: [me]
 
-    case blk do
-      %RuBEAM.Proc{body: {:self_compiled, _, sf}} -> elem(sf.(me, bargs), 0)
-      _ -> I.call_block(blk, bargs, env)
-    end
+    elem(RuBEAM.Runtime.on_self(env, me, blk, bargs), 0)
   end
 
   defp klass(c, n__m, _n, [src | rest], nil, env) when n__m in [:module_eval, :class_eval] and is_binary(src) do
@@ -3801,7 +3795,8 @@ defmodule RuBEAM.Builtins do
 
   defp prc(pr, n__m, n, args, blk, env), do: generic(pr, n__m, n, args, blk, env)
 
-  defp block_params(f) do
+  @doc false
+  def block_params(f) do
     {:module, m} = :erlang.fun_info(f, :module)
 
     case Atom.to_string(m) do

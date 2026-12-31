@@ -55,6 +55,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `break` out of a block given to a method whose name may change its receiver ends the call with the receiver as it was
   before the call: changes the method made before the break are lost for a plain object (a holder keeps them).
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
+- A block in a method that's handed on and then run with another `self` (`def run(&b) = instance_exec(&b)`) takes that
+  object for its `self`, `@x` and the calls its own class has no method for. One that calls a method of its own class, or
+  sets an instance variable of a plain object, raises: give the block the object as a parameter. (Written on
+  `x.instance_exec { … }` itself, it can do both.)
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.

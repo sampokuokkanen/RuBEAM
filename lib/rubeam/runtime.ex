@@ -976,9 +976,49 @@ defmodule RuBEAM.Runtime do
 
   def call_dyn(env, recv, {:block, b}, args, kw, _blk), do: elem(run_as_method(env, recv, b, wk(args, kw)), 0)
 
-  # a block with self = recv (its second form, see Compiler.self_block_fun)
-  defp run_as_method(_env, recv, %RuBEAM.Proc{body: {:self_compiled, _, sf}}, args), do: sf.(recv, args)
-  defp run_as_method(env, recv, b, args), do: {I.call_block(b, args, env), recv}
+  @doc """
+  A block run with self = recv (`instance_exec`, a method made by `define_method`): {value,
+  self after it}. One written to run with another self has a form for that
+  (Compiler.self_block_fun). Any other was compiled for the object whose method it's in: it
+  can take recv in its place unless it calls that class's own methods and recv is of another
+  class, or it changes a self that's a value. Then it raises: it ran with its own self, and
+  `run { @x }` read the wrong object's.
+  """
+  def on_self(_env, recv, %RuBEAM.Proc{body: {:self_compiled, _, sf}}, args), do: sf.(recv, args)
+
+  def on_self(env, recv, b, args) do
+    f = case(b, do: (f when is_function(f, 1) -> f; %RuBEAM.Proc{body: {:compiled, f}} -> f; _ -> nil))
+
+    case f && RuBEAM.Builtins.block_params(f) do
+      %{self: use} ->
+        obj? = is_struct(recv, RuBEAM.Obj)
+        kind? = obj? and use.class != nil and Values.is_a?(recv, use.class, env.program)
+        holder? = match?(%{ivars: %{__holder__: _}}, recv)
+
+        cond do
+          # (a plain object that's changed: only in the variable that has it, not in recv)
+          (not use.writes or holder? or use.boxed) and f.(:__rubeam_self__) === recv -> {I.call_block(b, args, env), recv}
+          (kind? or use.calls == []) and (obj? or not use.ivars) and (not use.writes or (holder? and not use.boxed)) -> {f.({:rubeam_self, recv, args}), recv}
+          true -> other_self(recv, use)
+        end
+
+      _ ->
+        {I.call_block(b, args, env), recv}
+    end
+  end
+
+  defp other_self(recv, use) do
+    what =
+      cond do
+        use.writes -> "sets an instance variable"
+        use.calls != [] -> "calls #{use.class}'s #{Enum.join(use.calls, ", ")}"
+        true -> "reads instance variables"
+      end
+
+    RuBEAM.RubyError.raise!("NotImplementedError", "a block written in a method of #{use.class}, that #{what}, was run with #{Values.shown_class(Values.class_of(recv))}'s self by instance_exec or as a method: RuBEAM compiled it for its own. Give the block the object as a parameter (`{ |o| o.name }`), or `include RuBEAM::Holder` in a class whose objects it changes")
+  end
+
+  defp run_as_method(env, recv, b, args), do: on_self(env, recv, b, args)
 
   def mutating_dyn(env, recv, {:block, b}, args, kw, _blk) do
     {v, new} = run_as_method(env, recv, b, wk(args, kw))

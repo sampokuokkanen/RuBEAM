@@ -353,6 +353,11 @@ What is done otherwise:
 - What Rails' own concerns and gems' lend the views in an `included` block is there too, such as a form's authenticity
   token and `content_security_policy_nonce` (`view_controller_helpers`).
 
+**Many templates.** They're methods of one class, and an application's 625 (2.4 MB of ERB) made it a module that took over
+two minutes on one core to generate and more memory than there was to compile. With more than 8, they go to modules of their
+own, 8 to 64 of them by the template's path, compiled in parallel, and the class has a function for each that calls it there.
+An edited template changes one module.
+
 **Templates compiled at run time.** One that declares its locals (`<%# locals: %>`), one outside those directories, or
 `render inline:`, is compiled as Rails does (Erubi, then `module_eval`) into an `Eval` module, once a run: the source's
 hash finds it for every process (`views_runtime`). An inline template's method is never removed, as a value has no
