@@ -41,6 +41,7 @@ module I18n
           current = Utils.deep_merge!(current, data)
           table[locale] = current
           @translations = table
+          @__version = Object.new.object_id unless @loading
           # (translations are global, so what's stored is published. Each publish makes
           # the VM scan every process: the files' are published once, when all are read)
           __native__(:Holder, :publish, self) unless @loading
@@ -55,8 +56,13 @@ module I18n
             @loading = false
           end
           @initialized = true
+          @__version = Object.new.object_id
           __native__(:Holder, :publish, self)
         end
+
+        # A number that's another once the translations change, or the backend, for what's worked
+        # out from them (ActiveSupport::NumberHelper). nil: not all are there.
+        def __version = initialized? ? @__version : nil
 
         def translations(do_init: false)
           init_translations if do_init && !initialized?
