@@ -40,6 +40,26 @@ defmodule RuBEAMTest do
     test "mutating a temporary is an error" do
       assert run_err("[1].push(2).push(3)") =~ "ImmutableError"
     end
+
+    test "adding to what an object keeps, by a method the object doesn't have, is an error" do
+      code = "class Bag; attr_reader :items; def initialize = @items = []; def add(x) = @items.push(x); end; b = Bag.new; b.add(1).push(2)"
+      assert run_err(code) =~ "can't call 'push' on what the call before it returned"
+      # (a tree, whose add returns the child)
+      assert run_err("class T; def initialize = @l = nil; def add(x) = @l = T.new; end; t = T.new; t.add(1).add(2)") =~ "can't call 'add' on what"
+      assert run_err("class T; def initialize = @l = []; def add(x) = (@l << T.new; @l.last); end; t = T.new; t.add(1).add(2)") =~ "can't call 'add' on what"
+      # a class's own; and a reader that computes what it gives
+      for code <- ["class R; def self.add(x) = (@l ||= []).push(x); end; R.add(1).push(2)",
+                   "class I; attr_reader :l; end; class L; def initialize = @r = {m: []}; def l = @r[:m]; end; l = L.new; l.l << 2 << 3"] do
+        err = capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+        assert err =~ "on what the call before it returned"
+      end
+    end
+
+    test "waiting with a lock of one thread's raises, without require \"monitor\"" do
+      code = "class L; def initialize = (@m = Mutex.new; @c = ConditionVariable.new); def w(t = nil) = @m.synchronize { @c.wait(@m, t) }; end; p L.new.w(0.01); L.new.w"
+      err = capture_io(:stderr, fn -> capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) end)
+      assert err =~ "no other thread can signal"
+    end
   end
 
   describe "blocks" do
@@ -486,5 +506,13 @@ defmodule RuBEAMTest do
     before = :erlang.system_info(:atom_count)
     assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "1\n"
     assert :erlang.system_info(:atom_count) - before < 100
+  end
+
+  test "a patch for one gem isn't another's that has the same files" do
+    for {root, patched} <- [{"i18n-1.15.2", true}, {"i18n-1.15.2-java", true}, {"i18n-0a1b2c3d4e5f", true}, {"i18n", true}, {"slim-i18n-0.1.0", false}, {"slim-i18n", false}] do
+      {replacement, nil} = RuBEAM.Native.patch("/ruby/lib/gems/#{root}/lib/i18n/locale/fallbacks.rb")
+      assert {root, is_binary(replacement)} == {root, patched}
+    end
+    assert {nil, <<_::binary>>} = RuBEAM.Native.patch("/gems/rack-3.2.0/lib/rack/response.rb")
   end
 end

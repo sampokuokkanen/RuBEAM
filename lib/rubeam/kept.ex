@@ -25,7 +25,7 @@ defmodule RuBEAM.Kept do
   @attributes [:"@attributes", :"@mutations_before_last_save", :"@mutations_from_database"]
   # what a validation notes in a record while it runs
   @notes ~w(@errors @validation_context @context_for_validation @_already_called @_nested_records_changed_for_autosave_already_called
-            @validating_belongs_to_for @autosaving_belongs_to_for)a
+            @validating_belongs_to_for @autosaving_belongs_to_for @__inverse)a
 
   @doc "v, for every process to read; what this process has of it is moved"
   def keep(v) do

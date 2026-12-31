@@ -16,6 +16,10 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   Both are needed: an object in a constant without a lock is a value as ever, and
   one with a lock made anywhere else keeps its state in its own process.
+
+  What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as
+  well, so a lock kept there is a real one too: `LOCK = Mutex.new`, `@lock = Mutex.new` in
+  the class's body or a method of the class, `@@lock = Mutex.new` anywhere.
   """
   alias RuBEAM.Compiler.Namespaces
 
@@ -24,6 +28,9 @@ defmodule RuBEAM.Compiler.SharedObjects do
   @doc "The flattened statements (full names), with such classes and constants marked"
   def run(stmts) do
     classes = for %{"type" => "class_node", "name" => c} <- stmts, into: MapSet.new(), do: c
+    # (a program's own App::Monitor)
+    Process.put(__MODULE__, for(c <- classes, c not in ["Thread::Mutex", "Thread::Monitor"], String.contains?(c, "::"), do: c |> String.split("::") |> List.last(), into: MapSet.new()))
+    stmts = Enum.map(stmts, &class_locks/1)
 
     sups = for %{"type" => "class_node", "name" => c, "superclass" => %{} = s} <- stmts, name = made_of(s, [c], classes), into: %{}, do: {c, name}
 
@@ -46,6 +53,62 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
     if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, kept, shared, locks)
   end
+
+  @class_writes ~w(constant_write_node constant_or_write_node __cvar_set)
+  @ivar_writes ~w(instance_variable_write_node instance_variable_or_write_node)
+
+  defp class_locks(%{"type" => t, "body" => %{"body" => body} = b} = n) when t in ["class_node", "module_node"] and is_list(body) do
+    # (`extend self`, `module_function`: the module's methods are its own)
+    own = if Enum.any?(body, &extends_self?/1), do: :self, else: :object
+    %{n | "body" => %{b | "body" => Enum.map(body, &kept_locks(&1, own, :self))}}
+  end
+
+  # (an empty body)
+  defp class_locks(%{"type" => t} = n) when t in ["class_node", "module_node"], do: n
+  defp class_locks(n), do: kept_locks(n, :object, :object)
+
+  # defs: whose instance variables a `def` here writes; at: whose this code writes
+  defp kept_locks(%{"type" => t, "value" => %{} = v} = n, defs, at) when t in @class_writes or (t in @ivar_writes and at == :self),
+    do: %{n | "value" => kept_value(v, defs, at)}
+
+  # `self.lock = Mutex.new`
+  defp kept_locks(%{"type" => "call_node", "receiver" => %{"type" => "self_node"}, "name" => name, "arguments" => %{"arguments" => [v]} = args} = n, defs, :self) do
+    if String.match?(name, ~r/\A\w+=\z/),
+      do: %{n | "arguments" => %{args | "arguments" => [kept_value(v, defs, :self)]}},
+      else: inside(n, defs, :self)
+  end
+
+  defp kept_locks(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = n, _, _), do: inside(n, :object, :self)
+  defp kept_locks(%{"type" => "def_node"} = n, defs, _), do: inside(n, :object, defs)
+  # (a statement of a class's body, which runs as the class)
+  defp kept_locks(%{"type" => "__module_stmt"} = n, _, _), do: inside(n, :object, :self)
+  defp kept_locks(%{"type" => "singleton_class_node"} = n, _, _), do: inside(n, :self, :object)
+  defp kept_locks(%{"type" => t} = n, _, _) when t in ["class_node", "module_node"], do: class_locks(n)
+  defp kept_locks(%{} = n, defs, at), do: inside(n, defs, at)
+  defp kept_locks(l, defs, at) when is_list(l), do: Enum.map(l, &kept_locks(&1, defs, at))
+  defp kept_locks(x, _, _), do: x
+
+  # what a value kept there is, or holds: `Mutex.new.freeze`, `@lock || Mutex.new`, `{users: Mutex.new}`
+  defp kept_value(%{"type" => t} = n, defs, at) do
+    kept = &kept_value(&1, defs, at)
+
+    case n do
+      %{"type" => "call_node", "name" => "freeze", "receiver" => %{} = r} -> %{n | "receiver" => kept.(r)}
+      %{"type" => "parentheses_node", "body" => %{} = b} -> %{n | "body" => kept.(b)}
+      %{"type" => "begin_node", "statements" => %{} = b} -> %{inside(n, defs, at) | "statements" => kept.(b)}
+      %{"type" => "statements_node", "body" => [_ | _] = b} -> %{n | "body" => Enum.map(Enum.drop(b, -1), &kept_locks(&1, defs, at)) ++ [kept.(List.last(b))]}
+      %{"left" => l, "right" => r} when t in ["or_node", "and_node"] -> %{n | "left" => kept.(l), "right" => kept.(r)}
+      %{"elements" => es} when t in ["array_node", "hash_node"] and is_list(es) -> %{n | "elements" => Enum.map(es, kept)}
+      %{"type" => "assoc_node", "value" => %{} = v} -> %{n | "value" => kept.(v)}
+      _ -> if lock_new(n), do: locks(n), else: kept_locks(n, defs, at)
+    end
+  end
+
+  defp inside(n, defs, at), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: kept_locks(v, defs, at), else: v)} end)
+
+  defp extends_self?(%{"type" => "call_node", "name" => "extend", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "self_node"}]}}), do: true
+  defp extends_self?(%{"type" => "call_node", "name" => "module_function", "receiver" => nil}), do: true
+  defp extends_self?(_), do: false
 
   defp makes_lock?(%{"type" => "def_node", "receiver" => nil, "name" => "initialize", "body" => body}), do: lock_ivar?(body)
   # (one that a prepended module's comes before)
@@ -108,10 +171,25 @@ defmodule RuBEAM.Compiler.SharedObjects do
   defp locks(%{} = n) do
     case lock_new(n) do
       nil -> Map.new(n, fn {k, v} -> {k, locks(v)} end)
-      lock -> %{n | "receiver" => const(lock, n["line"])}
+      lock -> %{n | "receiver" => lock_class(n["receiver"], const(lock, n["line"]), n["line"])}
     end
   end
 
   defp locks(l) when is_list(l), do: Enum.map(l, &locks/1)
   defp locks(x), do: x
+
+  # Ruby looks the name up where it's written: only what it finds there, or in a superclass, is known to be Ruby's
+  defp lock_class(%{"type" => "constant_read_node", "name" => name} = r, shared, l) do
+    if MapSet.member?(Process.get(__MODULE__), name) do
+      ruby = %{"type" => "constant_path_node", "parent" => nil, "name" => name, "line" => l}
+      body = fn st -> %{"type" => "statements_node", "body" => [st], "line" => l} end
+      own = %{"type" => "else_node", "line" => l, "statements" => body.(r)}
+      test = %{"type" => "call_node", "receiver" => r, "name" => "equal?", "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "arguments" => [ruby], "line" => l}}
+      %{"type" => "parentheses_node", "line" => l, "body" => body.(%{"type" => "if_node", "line" => l, "predicate" => test, "statements" => body.(shared), "subsequent" => own})}
+    else
+      shared
+    end
+  end
+
+  defp lock_class(_, shared, _), do: shared
 end

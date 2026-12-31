@@ -16,6 +16,7 @@ defmodule RuBEAM.Lower do
       process's here.
   """
 
+  @adds RuBEAM.Mutation.adds()
   @readers ~w(mattr_reader cattr_reader)
   @writers ~w(mattr_writer cattr_writer)
   @accessors ~w(mattr_accessor cattr_accessor)
@@ -1460,6 +1461,37 @@ defmodule RuBEAM.Lower do
     Map.put(n, "body", body)
   end
 
+  # `(@@list ||= []) << a << b` -> `@@list ||= []; @@list << a << b`, and of `@@lists[:k] ||= []`
+  defp walk(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt}, "block" => nil} = n, owner)
+       when m in @adds and rt in ["call_node", "parentheses_node"] and not is_map_key(n, "__cv_local") and not is_map_key(n, "__chain") do
+    base = RuBEAM.Mutation.added_to(n)
+
+    place =
+      with %{"type" => "parentheses_node", "body" => %{"body" => [w]}} <- base do
+        case w do
+          %{"type" => "class_variable_or_write_node", "name" => cv} ->
+            {w, %{"type" => "class_variable_read_node", "name" => cv, "line" => w["line"]}}
+
+          %{"type" => "index_or_write_node", "receiver" => %{"type" => "class_variable_read_node"} = r, "arguments" => %{"arguments" => [k]} = args} ->
+            if RuBEAM.Mutation.plain_key?(k), do: {w, %{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => args, "block" => nil, "line" => w["line"]}}
+
+          _ ->
+            nil
+        end
+      end
+
+    case place do
+      {w, read} ->
+        walk(%{"type" => "parentheses_node", "line" => n["line"], "body" => %{"type" => "statements_node", "line" => n["line"], "body" => [w, replace_base(n, base, read)]}}, owner)
+
+      _ ->
+        case class_variable?(base) && RuBEAM.Mutation.chain_of_adds(n) do
+          %{} = one_by_one -> walk(one_by_one, owner)
+          _ -> walk(Map.put(n, "__chain", true), owner)
+        end
+    end
+  end
+
   # `@@cache[a][b] ||= v` / `@@list[i] = x` / `@@log << x`: the class variable
   # is copied to a local, mutated there, and written back
   defp walk(%{"type" => t} = n, owner)
@@ -1472,9 +1504,11 @@ defmodule RuBEAM.Lower do
         {tmp, res} = {"__cv#{u}", "__cvr#{u}"}
         rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
         wr = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
+        # (`@@list << add(:x).size`, where add changes @@list too: the arguments first)
+        {n, args} = if t == "call_node", do: RuBEAM.Mutation.in_turn(n, "__cva#{u}", l), else: {n, []}
         inner = n |> replace_cvar_root(cv, rd.(tmp)) |> Map.put("__cv_local", true)
 
-        walk(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [
+        walk(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => args ++ [
           wr.(tmp, %{"type" => "class_variable_read_node", "name" => cv, "line" => l}),
           wr.(res, inner),
           %{"type" => "class_variable_write_node", "name" => cv, "value" => rd.(tmp), "line" => l},
@@ -1720,10 +1754,10 @@ defmodule RuBEAM.Lower do
     do: if(c in seen, do: descend(below, rest, seen), else: descend(below, Map.get(below, c, []) ++ rest, MapSet.put(seen, c)))
 
   defp reader_defs(%{"type" => "def_node", "receiver" => nil} = d, inst, _sing), do: %{d | "body" => mut_recv(d["body"], inst)}
-  defp reader_defs(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d, _inst, sing), do: %{d | "body" => mut_recv(d["body"], sing)}
+  defp reader_defs(%{"type" => "def_node", "receiver" => %{"type" => "self_node"}} = d, _inst, sing), do: class_level(fn -> %{d | "body" => mut_recv(d["body"], sing)} end)
 
   defp reader_defs(%{"type" => "singleton_class_node", "body" => %{"body" => sb} = body} = sc, _inst, sing) when is_list(sb),
-    do: %{sc | "body" => %{body | "body" => Enum.map(sb, &reader_defs(&1, sing, sing))}}
+    do: class_level(fn -> %{sc | "body" => %{body | "body" => Enum.map(sb, &reader_defs(&1, sing, sing))}} end)
 
   defp reader_defs(%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]} = a} = c, inst, sing)
        when v in ~w(private protected public),
@@ -1731,9 +1765,29 @@ defmodule RuBEAM.Lower do
 
   defp reader_defs(st, _, _), do: st
 
+  # (in a class method, `styles[k] = v` is the class's own `styles`, not the instances' `@styles ||= …`)
+  defp class_level(f) do
+    memo = Process.put({__MODULE__, :memo_readers}, %{})
+    r = f.()
+    Process.put({__MODULE__, :memo_readers}, memo)
+    r
+  end
+
   @index_writes ~w(index_or_write_node index_and_write_node index_operator_write_node)
 
   defp mut_recv(%{"type" => t} = n, _attrs) when t in ~w(def_node class_node module_node singleton_class_node), do: n
+
+  # (`own << a << b`: the whole chain after `@own ||= []`)
+  defp mut_recv(%{"type" => "call_node", "name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n, attrs)
+       when m in @adds and m2 in @adds do
+    with %{"type" => "call_node", "receiver" => nil, "name" => a, "arguments" => nil, "block" => nil, "line" => l} = base <- RuBEAM.Mutation.added_to(n),
+         %{} = w <- Process.get({__MODULE__, :memo_readers}, %{})[a] do
+      read = %{"type" => "instance_variable_read_node", "name" => w["name"], "line" => l}
+      %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [w, chain_on(n, base, read, attrs)]}}
+    else
+      _ -> Map.new(n, fn {k, v} -> {k, mut_recv(v, attrs)} end)
+    end
+  end
 
   defp mut_recv(%{"type" => t, "receiver" => %{"type" => "call_node", "receiver" => nil, "name" => a, "arguments" => nil, "block" => nil} = r} = n, attrs)
        when t == "call_node" or t in @index_writes do
@@ -1760,6 +1814,9 @@ defmodule RuBEAM.Lower do
   defp mut_recv(l, attrs) when is_list(l), do: Enum.map(l, &mut_recv(&1, attrs))
   defp mut_recv(x, _), do: x
 
+  defp chain_on(base, base, read, _), do: read
+  defp chain_on(n, base, read, attrs), do: Map.new(n, fn {"receiver", r} -> {"receiver", chain_on(r, base, read, attrs)}; {k, v} -> {k, mut_recv(v, attrs)} end)
+
   defp memo_body(%{"type" => "statements_node", "body" => [st]}), do: memo_body(st)
   defp memo_body(%{"type" => "parentheses_node", "body" => b}), do: memo_body(b)
   defp memo_body(%{"type" => "instance_variable_or_write_node"} = w), do: w
@@ -1769,7 +1826,8 @@ defmodule RuBEAM.Lower do
     # `LOGGER_METHODS = %w[…]` (optionally .freeze): known to the unroller below
     lits =
       for %{"type" => "constant_write_node", "name" => c, "value" => v} <- stmts,
-          els = literal_array(v), els != nil, into: %{}, do: {c, els}
+          # (an empty one is there to be filled)
+          els = literal_array(v), els not in [nil, []], into: %{}, do: {c, els}
 
     Process.put({__MODULE__, :lits, owner}, Map.merge(Process.get({__MODULE__, :lits, owner}, %{}), lits))
     stmts = mark_private(stmts)
@@ -2517,9 +2575,12 @@ defmodule RuBEAM.Lower do
   defp replace_const(l, n, v) when is_list(l), do: Enum.map(l, &replace_const(&1, n, v))
   defp replace_const(x, _, _), do: x
 
+  defp replace_base(base, base, new), do: new
+  defp replace_base(n, base, new), do: %{n | "receiver" => replace_base(n["receiver"], base, new)}
+
   # the class variable at the root of a mutation's receiver chain
   defp cvar_root(%{"type" => "call_node", "name" => m} = n) do
-    if m in ["[]=", "<<", "push", "concat", "delete", "merge!", "update", "store", "clear", "unshift", "pop", "shift"] or
+    if m in ["[]=", "<<", "push", "concat", "delete", "merge!", "update", "store", "clear", "unshift", "pop", "shift", "append", "prepend", "insert"] or
          (String.ends_with?(m, "!") and m != "!"),
        do: cvar_chain(n["receiver"]),
        else: :error
@@ -2530,6 +2591,10 @@ defmodule RuBEAM.Lower do
   defp cvar_chain(%{"type" => "class_variable_read_node", "name" => cv}), do: {:ok, cv}
   defp cvar_chain(%{"type" => "call_node", "name" => "[]", "receiver" => r}), do: cvar_chain(r)
   defp cvar_chain(_), do: :error
+
+  defp class_variable?(%{"type" => "class_variable_read_node"}), do: true
+  defp class_variable?(%{"type" => "call_node", "name" => "[]", "receiver" => r}), do: class_variable?(r)
+  defp class_variable?(_), do: false
 
   defp replace_cvar_root(%{"type" => "class_variable_read_node", "name" => cv}, cv, local), do: local
   defp replace_cvar_root(%{"receiver" => r} = n, cv, local), do: %{n | "receiver" => replace_cvar_root(r, cv, local)}

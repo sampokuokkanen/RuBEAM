@@ -137,6 +137,70 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # A chain of adds, `x.items << a << b` (Mutation.chain_of_adds): can what the first returned be added to in place?
+  def adds_to?({:sym, _}), do: false
+  def adds_to?(r), do: is_list(r) or is_binary(r) or is_map(r) or is_tuple(r)
+
+  @doc "r was x when the next argument was computed. Is there still something of its kind in x's place?"
+  def adds_on_still?(r, x), do: Values.class_of(r) == Values.class_of(x)
+
+  @doc """
+  An add to x returned r, which isn't x, and the next one in the chain changed r. When it's what x keeps
+  (`def <<(v) = @list << v`), Ruby changes it there; r is a copy.
+  """
+  def adds_kept!(env, r, x, name) do
+    if adds_to?(r) and kept_in?(r, state(env, x), 3), do: adds_lost!(r, name)
+  end
+
+  def adds_lost!(r, name) do
+    if is_list(r) or is_binary(r) or is_map(r) or is_tuple(r),
+      do: RubyError.raise!("ImmutableError", "can't call '#{name}' on what the call before it returned: it's a copy of what the object keeps, " <>
+                             "which wouldn't change. Write the calls as separate statements, or return self from the first")
+  end
+
+  defp state(_, %Obj{ivars: iv}), do: Map.values(RuBEAM.Holder.state(iv))
+  # (looks through all the persistent terms: only for an add that was made on a copy)
+  defp state(%{program: %{main: main}}, {:class, c}), do: for({{:rubeam_civar, ^main, ^c, _}, v} <- :persistent_term.get(), do: v)
+  defp state(_, _), do: []
+
+  # (`@kids << c; c`: in a list of its, too)
+  defp kept_in?(r, kept, depth) do
+    Enum.any?(kept, fn
+      ^r -> true
+      l when is_list(l) and depth > 1 -> kept_in?(r, l, depth - 1)
+      %Obj{ivars: iv} when depth > 1 -> kept_in?(r, Map.values(RuBEAM.Holder.state(iv)), depth - 1)
+      h when is_tuple(h) and elem(h, 0) in [:hash, :dhash, :mhash] and depth > 1 -> kept_in?(r, for([_, v] <- Values.to_list(h), do: v), depth - 1)
+      _ -> false
+    end)
+  end
+
+  @doc """
+  Can the element `x[arg]` or the attribute `x.name` be set, so that reading it again gives the same? For an attribute,
+  arg: the classes whose `name` answers with a variable of theirs (`def self.list = @list ||= []`: `{:class, c}`).
+  """
+  def keeps?(_env, x, "[]", i) when is_list(x), do: is_integer(i)
+  def keeps?(_env, x, "[]", _) when is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash], do: true
+  def keeps?(env, %Obj{} = x, "[]", i), do: not match?({:range, _, _, _}, i) and respond_to(env, x, "[]=") == true
+  def keeps?(env, {:class, _} = c, "[]", _), do: respond_to(env, c, "[]=") == true
+  def keeps?(_env, _, "[]", _), do: false
+
+  def keeps?(%{program: program} = env, x, name, memo) do
+    # (the reader that runs: a subclass's own, which computes something, may hide an attribute's)
+    has? = fn a, name -> (k = program.classes[a]) != nil and (is_map_key(k.methods, name) or attr?(k, name)) end
+    all = if(match?({:class, _}, x), do: [], else: Values.ancestors(Values.class_of(x), program))
+
+    case Enum.find(all, &has?.(&1, name)) do
+      nil -> class_keeps?(env, x, memo) or respond_to(env, x, name <> "=") == true
+      a -> attr?(program.classes[a], name) or a in memo or has?.(a, name <> "=")
+    end
+  end
+
+  defp class_keeps?(env, {:class, c}, memo), do: Enum.any?(Values.ancestors(c, env.program), &({:class, &1} in memo))
+  defp class_keeps?(_, _, _), do: false
+
+  defp attr?(%{attrs: [_ | _] = attrs}, name), do: Enum.any?(attrs, fn {a, kind} -> a == name and kind != :writer end)
+  defp attr?(_, _), do: false
+
   @doc """
   `x.respond_to?(:name)` (Compiler): for an object, what its class's table
   answers, with whether the class defines respond_to? or respond_to_missing?

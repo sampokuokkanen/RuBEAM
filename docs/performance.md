@@ -399,6 +399,9 @@ reflection works out about its class and keys.
 - **JSON** made of core values only is checked, written and escaped in one native call; any other object goes Rails'
   way.
 - **Stored times** are parsed and written natively in the one form a database holds: 1.6 µs a read (CRuby 0.6).
+- **Records loaded through an association note their owner** (`shop.products`) as its name and key, and take the owner's
+  value when something asks `product.shop`. Setting the owner in each one built an association object a record: 20 products
+  through a shop 430 µs to 135 (CRuby 72). (`bench/rails/shop_pieces.rb`, this and the next two; M1 Max, load average 3-5.)
 
 ## Views and tags
 
@@ -423,6 +426,11 @@ reflection works out about its class and keys.
 - **I18n's translations** are loaded once and published to every process; `I18n.t` takes 8 µs. Each `store_translations`
   after boot publishes them again, which makes the VM scan every process. Fallbacks are native
   (`RuBEAM.Native.I18nFallbacks`).
+- **`pluralize`** keeps the pattern of the uncountable words and up to 2,000 words' plurals: 20.8 µs to 2.0 (CRuby 3.0).
+- **Numbers:** `number_to_currency`, `number_with_delimiter`, `number_to_rounded` and `number_to_percentage` write an Integer, Float or
+  BigDecimal natively (`RuBEAM.Native.Number`) when the options are the plain ones, with each locale's format kept until its
+  translations change: `number_to_currency` 55 µs to about 8 (CRuby 8.6). Other options (`significant`, `round_mode`, …) go Rails' way.
+  With the two above, 20 products rendered with a partial take 1.28 ms, 2.25 before (CRuby 0.41).
 
 ## Requests, events and logging
 

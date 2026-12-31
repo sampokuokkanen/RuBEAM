@@ -1,0 +1,7 @@
+in the thread: ["in memory", "in memory"], 0 queries
+another thread: ["in memory", "m0"], 0 queries
+another thread: ["in memory", "m0"], 0 queries
+its owner: "one", 0 queries
+another: ["two", 2, true], 0 queries
+none: [nil, nil], 0 queries
+reloaded: "one", 1 queries

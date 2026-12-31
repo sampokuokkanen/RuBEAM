@@ -15,6 +15,7 @@ class Mutex
   def try_lock = (@locked ? false : (@locked = true))
   def locked? = @locked
   def owned? = @locked
+  def sleep(timeout = nil) = __native__(:Lock, :nap, timeout && Float(timeout))
 end
 
 # The locks of an object that every thread does share (Compiler.SharedObjects):
@@ -23,7 +24,13 @@ require "rubeam/holder"
 
 module RuBEAM
   class SharedMutex < ::Mutex
+    attr_reader :key
+
     def initialize = @key = __native__(:Lock, :key)
+    def inspect = "#<Thread::Mutex:0x#{object_id.to_s(16).rjust(16, "0")}>"
+    def to_s = inspect
+    def class = ::Mutex
+    def instance_of?(c) = c == ::Mutex
 
     def lock
       raise ThreadError, "deadlock; recursive locking" if owned?
@@ -51,13 +58,49 @@ module RuBEAM
 
     def locked? = __native__(:Lock, :locked?, @key)
     def owned? = __native__(:Lock, :owned?, @key)
+
+    def sleep(timeout = nil)
+      unlock
+      begin
+        __native__(:Lock, :nap, timeout && Float(timeout))
+      ensure
+        lock
+      end
+    end
   end
 end
 
 class ConditionVariable
-  def wait(_mutex, _timeout = nil) = self
-  def signal = self
-  def broadcast = self
+  def initialize = @key = __native__(:Lock, :key)
+  def inspect = "#<Thread::ConditionVariable:0x#{object_id.to_s(16).rjust(16, "0")}>"
+  def to_s = inspect
+
+  def wait(mutex, timeout = nil)
+    raise ArgumentError, "time interval must not be negative" if timeout && timeout < 0
+
+    # with a lock that locks nothing, nobody else can change what's waited for: other threads have copies
+    unless mutex.is_a?(RuBEAM::SharedMutex) || (defined?(RuBEAM::SharedMonitor) && mutex.is_a?(RuBEAM::SharedMonitor))
+      return __native__(:Lock, :nap, Float(timeout)) if timeout
+      raise NotImplementedError, "waiting for a condition that no other thread can signal: a thread has copies of the objects " \
+                                 "it's given. Keep the lock and the condition in constants or a class's variables, or use a Queue"
+    end
+
+    raise ThreadError, "Attempt to unlock a mutex which is not locked" unless mutex.owned?
+
+    start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    __native__(:Lock, :wait, @key, mutex.key, timeout && Float(timeout)) or return
+    (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).round
+  end
+
+  def signal
+    __native__(:Lock, :signal, @key)
+    self
+  end
+
+  def broadcast
+    __native__(:Lock, :broadcast, @key)
+    self
+  end
 end
 
 # The items are in a process of their own (RuBEAM.Native.ThreadQueue): threads

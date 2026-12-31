@@ -72,6 +72,7 @@ defmodule RuBEAM.GemfileTest do
     File.write!(gemfile, """
     source "https://rubygems.org"
     git_source(:github) { |repo| "https://github.com/\#{repo}.git" }
+    override "i18n", with: "text", in: "billing"
     gem "text", "~> 1.2"
     gem "billing", github: "shop/engines", require: "billing/all"
     gem "quiet", require: false
