@@ -1821,9 +1821,13 @@ defmodule RuBEAM.Builtins do
   # `prepend M` at run time: nothing to do for a module without methods (a patch
   # can empty one and put its methods in the class)
   defp klass(c, :prepend, _, [_ | _] = mods, nil, env) do
+    # (or for one the class has already)
     empty? = fn
-      {:class, m} when is_binary(m) -> match?(%{methods: ms} when map_size(ms) == 0, env.program.classes[m])
-      _ -> false
+      {:class, m} when is_binary(m) ->
+        match?(%{methods: ms, own: own} when map_size(ms) == 0 and own in [nil, []], env.program.classes[m]) or Values.is_a?(%Obj{class: c}, m, env.program)
+
+      _ ->
+        false
     end
 
     if Enum.all?(mods, empty?),

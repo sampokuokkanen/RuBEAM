@@ -637,11 +637,11 @@ defmodule RuBEAM.Lower do
       |> Enum.map_reduce([], fn
         %{"type" => "call_node", "name" => "on_load", "block" => %{"parameters" => ps, "body" => %{"body" => body} = b} = blk} = st, acc ->
           {st, body, acc} = take_sent(st, body |> Enum.flat_map(&settled/1), path, sites, acc)
-          {mixins, rest} = Enum.split_with(body, &named_mixin?/1)
+          {mixins, rest} = Enum.split_with(body, &(named_mixin?(&1) or singleton_mixin?(&1)))
 
           cond do
             mixins != [] and ps == nil and is_map_key(sites, hook_name(st)) and not Enum.any?(rest, &(&1["type"] in ["def_node", "class_node", "module_node"])) ->
-              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => Enum.map(mixins, &rooted_mixin(&1, path))}}}, path, sites)
+              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => Enum.map(mixins, &hook_mixin(&1, path))}}}, path, sites)
               {if(rest == [], do: %{"type" => "nil_node", "line" => st["line"]}, else: %{st | "block" => %{blk | "body" => %{b | "body" => rest}}}), acc ++ f}
 
             not Enum.any?(body, &(&1["type"] in ["def_node", "class_node", "module_node"])) or free_locals(st["block"]) != [] -> {st, acc}
@@ -814,6 +814,17 @@ defmodule RuBEAM.Lower do
 
   defp singleton_mixin(_, _), do: nil
 
+  # `singleton_class.prepend M` in a hook, whose self is the class
+  defp singleton_mixin?(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil, "arguments" => nil}} = c),
+    do: m in ["include", "prepend"] and named_mixin?(%{c | "receiver" => nil})
+
+  defp singleton_mixin?(_), do: false
+
+  defp hook_mixin(c, path) do
+    mixin = rooted_mixin(%{c | "receiver" => nil}, path)
+    if singleton_mixin?(c), do: singleton_body(mixin), else: mixin
+  end
+
   defp named_mixin?(%{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => mods}}) when m in ["include", "extend", "prepend"],
     do: Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"]))
 
@@ -870,7 +881,7 @@ defmodule RuBEAM.Lower do
   defp declares?(%{"type" => t}) when t in ["def_node", "singleton_class_node", "alias_method_node", "alias_node", "class_node", "module_node"], do: true
   defp declares?(%{"type" => "call_node", "receiver" => nil, "name" => n}),
     do: n in ~w(include extend prepend attr_reader attr_writer attr_accessor class_attribute delegate define_method alias_method cattr_accessor mattr_accessor)
-  defp declares?(_), do: false
+  defp declares?(st), do: singleton_mixin?(st)
 
   # locals a block reads from its enclosing scope
   defp free_locals(b), do: b |> RuBEAM.Locals.free() |> Enum.sort()
@@ -924,6 +935,9 @@ defmodule RuBEAM.Lower do
           r = if rt == "constant_read_node" and RuBEAM.Values.builtin?(r["name"]), do: rooted_path(r["name"], r["line"]), else: r
           reopen_loop(%{c | "receiver" => r, "arguments" => %{c["arguments"] | "arguments" => mods}}, path)
 
+        %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class"}} = c when m in ["include", "prepend"] ->
+          reopen_loop(c, path)
+
         st ->
           [st]
       end)
@@ -932,6 +946,10 @@ defmodule RuBEAM.Lower do
   end
 
   defp nested_reopens(n, _path), do: n
+
+  # `class << self; … end` of one statement
+  defp singleton_body(%{"line" => l} = st),
+    do: %{"type" => "singleton_class_node", "line" => l, "expression" => %{"type" => "self_node", "line" => l}, "body" => %{"type" => "statements_node", "line" => l, "body" => [st]}}
 
   # `MODULES = [A, B].freeze; MODULES.each { |m| include m }`: one include each
   defp include_each(%{"type" => "call_node", "name" => "each", "receiver" => %{"type" => "constant_read_node", "name" => list},
@@ -1033,6 +1051,16 @@ defmodule RuBEAM.Lower do
          "body" => %{"type" => "statements_node", "line" => l, "body" => [%{c | "receiver" => nil}]}}]
     else
       [c]
+    end
+  end
+
+  # `X.singleton_class.prepend(M)`: `class << self; prepend M; end` in X
+  defp reopen_loop(%{"type" => "call_node", "name" => m, "block" => nil, "arguments" => %{"arguments" => [_ | _]},
+                     "receiver" => %{"type" => "call_node", "name" => "singleton_class", "arguments" => nil, "receiver" => %{"type" => rt} = r}} = c, path)
+       when m in ["include", "prepend"] and rt in ["constant_read_node", "constant_path_node"] do
+    case reopen_loop(%{c | "receiver" => r}, path) do
+      [%{"type" => "class_node", "body" => %{"body" => [mixin]} = b} = reopened] -> [%{reopened | "body" => %{b | "body" => [singleton_body(mixin)]}}]
+      _ -> [c]
     end
   end
 
@@ -2460,6 +2488,13 @@ defmodule RuBEAM.Lower do
     sc = %{"type" => "singleton_class_node", "line" => l, "expression" => %{"type" => "self_node", "line" => l},
            "body" => %{"type" => "statements_node", "line" => l, "body" => [%{c | "receiver" => nil}]}}
     [walk(sc, owner)]
+  end
+
+  # `singleton_class.prepend M`
+  defp body_stmt2(%{"type" => "call_node", "name" => m, "block" => nil, "arguments" => %{"arguments" => [_ | _]},
+                    "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil, "arguments" => nil}} = c, owner)
+       when m in ["include", "prepend"] do
+    if singleton_mixin?(c), do: [walk(singleton_body(%{c | "receiver" => nil}), owner)], else: [walk(c, owner)]
   end
 
   # the blank-slate idiom `instance_methods.each { |m| undef_method m unless … }`:
