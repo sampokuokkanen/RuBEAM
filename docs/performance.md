@@ -638,7 +638,7 @@ alone on 2026-12-29 (the first two measured another way, after the parameters go
 
 | | RuBEAM | CRuby 4.1 |
 |---|---:|---:|
-| finding the route and the controller | 7.4-7.9 (before: 10.3-11.2) | 1.6 |
+| finding the route and the controller | 7.4-7.9 (before: 10.3-11.2), and 3 less since 2026-12-31 | 1.6 |
 | the filtered parameters, with Rails' list | 2.2 (before: 8.2) | 2.3 |
 | the request's `formats` | 1.5 (before: 2.5) | 0.5 |
 | `render plain:` in the action | 8.6 (before: 20-21) | 10.4 |

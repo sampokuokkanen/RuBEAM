@@ -286,6 +286,21 @@ What a pattern can't say (a requirement like `/\d+/`, a glob) is checked by the 
 about 1.5 ms per route (drawing it included), and the module is kept in the compile cache. Splitting and matching a path
 takes about 0.5 µs, with 400 routes as with 1,600 (`routes_basics`, `routes_dsl`).
 
+The route, its parameters and its controller are found from `env` in one native pass, before there's a request object,
+when nothing else has to be asked: a controller seen before, a path with nothing to unescape or normalize, no
+constraint left to check (`RouteSet#call`). That's 3 µs less a request (`routes_requests`).
+
+A helper given just its route's segments (`shop_book_path(3, book)`) joins them with the route's text natively. One given
+options, or with URL options that change a path, goes Rails' way. In ns a call, on an M1 Max at a load average of 4-5:
+
+| `bench/rails/routes.rb` | before | now | CRuby 4.1, YJIT |
+|---|---:|---:|---:|
+| `about_path` | 3,550 | 1,400 | 500 |
+| `country_path(1)` | 5,160 | 1,440 | 800 |
+| four levels deep, ids | 9,520 | 1,610 | 1,830 |
+| four levels deep, records | 9,080 | 3,130 | 1,790 |
+| four levels deep, with a query | 15,390 | 15,130 | 2,930 |
+
 URL helpers are methods of `routes.url_helpers`. Including that module into a class of your own isn't supported yet;
 controllers, views and mailers have the helpers.
 

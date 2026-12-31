@@ -11,6 +11,7 @@ module ActionDispatch
       def initialize(routes = [])
         @routes = routes
         @matcher = nil
+        @entries = nil
         @names_head = nil
       end
 
@@ -32,9 +33,16 @@ module ActionDispatch
         unless @matcher
           @names_head = routes.any? { |r| r.via_verbs&.include?("HEAD") }
           @table = __native__(:Routes, :table, routes)
+          @entries = __native__(:Routes, :entries, routes.map { |r| r.__plain? ? [r, r.defaults] : nil })
           @matcher = __native__(:Routes, :compile, clause_specs)
         end
         @matcher
+      end
+
+      # [route, path parameters] for a request nothing else has to be asked of, or nil
+      def enter(env)
+        m = matcher
+        __native__(:Routes, :enter, m, @entries, env)
       end
 
       def names_head? = (matcher; @names_head)

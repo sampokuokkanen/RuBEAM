@@ -22,6 +22,9 @@ defmodule RuBEAM.Native.Routes do
   Precedence is clause order, as in both Rails and Phoenix.
   """
 
+  alias RuBEAM.Native.Params
+  alias RuBEAM.Values
+
   # more optional parts than this in one route: its regexp decides
   @max_shapes 16
 
@@ -79,6 +82,31 @@ defmodule RuBEAM.Native.Routes do
     case mod.match(from, verb, split(path)) do
       [i, params] -> [elem(t, i), params]
       nil -> nil
+    end
+  end
+
+  @doc "what enter/3 needs of each route: `[route, defaults]`, or nil when a match leaves something to check"
+  def entries(list), do: {:route_entries, list |> Enum.map(&entry/1) |> List.to_tuple()}
+
+  defp entry([route, {:hash, defaults}]), do: {route, defaults}
+  defp entry(_), do: nil
+
+  @verbs ~w(GET POST PUT PATCH DELETE)
+
+  @doc """
+  The route of a request as it comes and its path parameters, `[route, params]`, asked of
+  `env` before there's a request object. Nil when it isn't that simple: no route, a path to
+  normalize or unescape, a constraint, parameters from an earlier match.
+  """
+  def enter(mod, {:route_entries, entries}, env) do
+    with verb when verb in @verbs <- Params.at(env, "REQUEST_METHOD"),
+         path when is_binary(path) <- Params.at(env, "PATH_INFO"),
+         true <- Params.normalized(path),
+         [i, found] when found != nil <- mod.match(0, verb, split(path)),
+         {route, defaults} <- elem(entries, i) do
+      [route, Values.mh({:hash, Enum.reduce(found, defaults, fn [name, value], params -> Values.h_put(params, {:sym, name}, value) end)})]
+    else
+      _ -> nil
     end
   end
 

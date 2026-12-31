@@ -82,15 +82,16 @@ defmodule RuBEAM.Native.Params do
     end
   end
 
-  defp at({:hash, pairs}, k) do
+  @doc "a header of `env`, or nil"
+  def at({:hash, pairs}, k) do
     case :lists.keyfind(k, 1, pairs) do
       {_, v} -> v
       false -> nil
     end
   end
 
-  defp at({:mhash, m, _}, k), do: Map.get(m, k)
-  defp at(_, _), do: nil
+  def at({:mhash, m, _}, k), do: Map.get(m, k)
+  def at(_, _), do: nil
 
   # --- HashWithIndifferentAccess -----------------------------------------------
   @doc "`empty` (a new HashWithIndifferentAccess) with the pairs of a Hash of plain values"
