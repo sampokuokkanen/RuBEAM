@@ -561,6 +561,8 @@ defmodule RuBEAM.Lower do
     types = Enum.reduce(stmts, %{}, &class_spots(&1, [], &2))
     classes = types |> Map.keys() |> MapSet.new()
     Process.put({__MODULE__, :hook_classes}, types)
+    # (where each is first defined: `if defined?(Rails::Railtie)` asks what is by then)
+    first = stmts |> Enum.with_index() |> Enum.reduce(%{}, fn {st, i}, acc -> Map.merge(Map.new(class_spots(st, [], %{}), &{elem(&1, 0), i}), acc) end)
 
     sites =
       stmts
@@ -573,6 +575,7 @@ defmodule RuBEAM.Lower do
       stmts
       |> Enum.with_index()
       |> Enum.map_reduce([], fn {st, i}, moved ->
+        Process.put({__MODULE__, :defined_by_now}, &(is_map_key(first, &1) and first[&1] < i))
         {st, found} = take_hooks(st, [], sites)
         {defined, found} = Enum.split_with(found, &(elem(&1, 0) == :defined))
         {given, found} = Enum.split_with(found, &(elem(&1, 0) == :visibility))
@@ -725,14 +728,18 @@ defmodule RuBEAM.Lower do
     {put_in(n, ["arguments", "arguments", Access.at(3), "body", "body"], stmts), found}
   end
 
-  # `if defined?(ActiveSupport.on_load)` around it (chartkick): a program with the class has it
+  # `if defined?(ActiveSupport.on_load)` around it (chartkick): a program with the class has it.
+  # `require "gem/railtie" if defined?(Rails::Railtie)`, as most gems load theirs: with a class
+  # that's defined by then
   defp take_hooks(%{"type" => "if_node", "predicate" => %{"type" => "defined_node", "value" => v}, "statements" => %{"body" => stmts} = b} = n, path, sites) do
     active_support = case v do
       %{"name" => "on_load", "receiver" => r} -> r
       v -> v
     end
 
-    if match?(%{"type" => "constant_read_node", "name" => "ActiveSupport"}, active_support) do
+    name = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(v) || "", "::")
+
+    if match?(%{"type" => "constant_read_node", "name" => "ActiveSupport"}, active_support) or (path == [] and Process.get({__MODULE__, :defined_by_now}).(name)) do
       {stmts, found} = Enum.map_reduce(stmts, [], fn st, acc -> {st, f} = take_hooks(st, path, sites); {st, acc ++ f} end)
       {%{n | "statements" => %{b | "body" => stmts}}, found}
     else

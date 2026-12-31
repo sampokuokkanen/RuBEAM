@@ -599,7 +599,8 @@ defmodule RuBEAM.Compiler.Namespaces do
 
     by_class =
       Enum.reduce(top, %{}, fn c, acc ->
-        mods = (c["arguments"] && c["arguments"]["arguments"]) || []
+        # (`prepend P, Q` puts P before Q: Q goes in first)
+        mods = Enum.reverse((c["arguments"] && c["arguments"]["arguments"]) || [])
         Map.update(acc, path_name(c["receiver"]), mods, &(&1 ++ mods))
       end)
 
@@ -618,17 +619,17 @@ defmodule RuBEAM.Compiler.Namespaces do
           Enum.split_with(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
 
         mods =
-          for(st <- inline, m <- (st["arguments"] && st["arguments"]["arguments"]) || [], do: {m, stmt_lex(st, c)}) ++
+          for(st <- inline, m <- Enum.reverse((st["arguments"] && st["arguments"]["arguments"]) || []), do: {m, stmt_lex(st, c)}) ++
             for m <- Map.get(by_class, cname, []), do: {m, c["__lex"] || []}
 
+        # (nil: a module that isn't in the program, e.g. patched away: nothing to add.
+        # One that's prepended again stays where it is)
         body =
-          Enum.reduce(mods, body, fn {m, lex}, body ->
-            case resolve_mixin(path_name(m), lex, table) do
-              # a module that isn't in the program (e.g. patched away): nothing to add
-              nil -> body
-              full -> prepend_defs(body, table[full])
-            end
-          end)
+          mods
+          |> Enum.map(fn {m, lex} -> resolve_mixin(path_name(m), lex, table) end)
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+          |> Enum.reduce(body, &prepend_defs(&2, table[&1]))
 
         %{c | "body" => %{b | "body" => body}}
 
@@ -640,10 +641,14 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp prepend_defs(body, pdefs) do
     own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
 
+    # (a second module with the method: what the first one put there needs another name than
+    # the class's own version, which has this one)
+    kept = fn n -> Stream.iterate(2, &(&1 + 1)) |> Stream.map(&"__prepended_#{&1}_#{n}") |> then(&Stream.concat(["__prepended_" <> n], &1)) |> Enum.find(&(&1 not in own)) end
+
     renamed =
       Enum.map(body, fn
         %{"type" => "def_node", "receiver" => nil, "name" => n} = d ->
-          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => "__prepended_" <> n, "body" => pin_super(d["body"], n)}, else: d
+          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => kept.(n), "body" => pin_super(d["body"], n)}, else: d
 
         st ->
           st
@@ -653,7 +658,7 @@ defmodule RuBEAM.Compiler.Namespaces do
       Enum.map(pdefs, fn
         %{"type" => "def_node", "name" => n, "parameters" => ps} = d ->
           if MapSet.member?(own, n),
-            do: %{d | "body" => rewrite_super(d["body"], "__prepended_" <> n, forwarded_args(ps))},
+            do: %{d | "body" => rewrite_super(d["body"], kept.(n), forwarded_args(ps))},
             else: d
 
         st ->
@@ -671,9 +676,8 @@ defmodule RuBEAM.Compiler.Namespaces do
         {prepends, defs} = Enum.split_with(defs, &(&1["type"] == "__module_prepend"))
 
         defs =
-          for %{"mods" => mods, "__lex" => lex} <- prepends, m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, reduce: defs do
-            defs -> prepend_defs(defs, Enum.reject(table[full], &(&1["type"] == "__module_prepend")))
-          end
+          for(%{"mods" => mods, "__lex" => lex} <- prepends, m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, uniq: true, do: full)
+          |> Enum.reduce(defs, &prepend_defs(&2, Enum.reject(table[&1], fn d -> d["type"] == "__module_prepend" end)))
 
         Map.put(table, name, defs)
     end

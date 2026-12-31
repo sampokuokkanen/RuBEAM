@@ -161,6 +161,15 @@ class (`@client ||= Faraday.new(…)`) serves every request, each with a copy, s
 request in the copy that's kept. Tested with `faraday-retry` and `net_http`, on 2.16. Its `:test` adapter doesn't work
 yet: its stubs are shared objects.
 
+## Sentry
+
+Patches (`shims/patches/sentry*`) prepend and include at compile time what `Sentry.init` would at run time, and make the
+hub, scopes, spans, settings and transport holders. The main hub is published, so each thread and request clones it.
+What Sentry's server says about sending less is shared by all processes. Compared with CRuby on sentry-ruby 7.3 with its
+dummy transport: tags, users, scopes, breadcrumbs of Net::HTTP and Redis, an exception, a transaction with its spans.
+Not there: the counts of discarded events of all processes together, and its buffers for logs and metrics, which would
+be each process's own. Sending to a real server hasn't been tried.
+
 ## Two real gems: `text` and `diff-lcs`
 
 Both run from unmodified source, and the test suite checks their output against CRuby's:

@@ -23,6 +23,7 @@ module RuBEAM
     def key?(key) = __native__(:SharedTable, :key?, @id, key)
     def delete(key) = __native__(:SharedTable, :delete, @id, key)
     def keys = __native__(:SharedTable, :keys, @id)
+    def values = keys.map { |k| self[k] }
     def size = __native__(:SharedTable, :size, @id)
     def length = size
     def empty? = size == 0

@@ -59,7 +59,7 @@ then the rescue is taken.
 
 - `ActiveSupport.on_load(:x) { include … }` is a reopening of the class that runs the hook, placed after its definition
   (`Lower`). So are hooks in an `initializer` or `config.after_initialize`, `X.send :include, Y` when X runs the hook,
-  `if defined?(X)` around it, `X.send(:public, :y)` in the application's own initializers, and
+  `if defined?(X)` around it or around the `require` of its railtie, `X.send(:public, :y)` in the application's own initializers, and
   `Rails.autoloaders.main.on_load("X") { |c| … }` (`railtie_paths`, `railtie_startup`).
 - `X.include M` in a hook X runs, and `X.singleton_class.prepend(M)` in `config.to_prepare`, are compiled in.
 - `include`, `extend` and `attr_accessor` of a class at run time do nothing when it already has what they'd add,

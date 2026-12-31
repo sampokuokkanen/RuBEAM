@@ -3319,12 +3319,43 @@ defmodule RuBEAM.Builtins do
   defp arr(a, :sample, _, [n, {:hash, [{{:sym, "random"}, _}]} = kw], _, env) do
     n = RuBEAM.CoreArgs.int(n, env)
     if n < 0, do: err("ArgumentError", "negative sample number")
-    a |> arr(:shuffle, "shuffle", [kw], nil, env) |> Enum.take(n)
+    {:hash, [{_, r}]} = kw
+    len = length(a)
+    t = List.to_tuple(a)
+
+    # (which elements a generator's numbers choose is Ruby's way: up to 10, each number
+    # counts the elements not taken yet; more are swapped to the front)
+    if min(n, len) <= 10 do
+      1..min(n, len)//1
+      |> Enum.map(&random_index(r, len - &1 + 1, env))
+      |> Enum.map_reduce([], fn k, taken ->
+        k = Enum.reduce_while(taken, k, &if(&2 < &1, do: {:halt, &2}, else: {:cont, &2 + 1}))
+        {elem(t, k), Enum.sort([k | taken])}
+      end)
+      |> elem(0)
+    else
+      top = min(n, len)
+
+      0..(top - 1)
+      |> Enum.reduce(t, fn i, t ->
+        j = random_index(r, len - i, env) + i
+        x = elem(t, j)
+        t |> put_elem(j, elem(t, i)) |> put_elem(i, x)
+      end)
+      |> Tuple.to_list()
+      |> Enum.take(top)
+    end
   end
 
   defp arr(a, :shuffle, _, [{:hash, [{{:sym, "random"}, r}]}], _, env) do
-    {out, []} = Enum.map_reduce(length(a)..1//-1, a, fn n, left -> List.pop_at(left, random_index(r, n, env)) end)
-    out
+    # (from the end, each swapped with one before it, as Ruby does: a seed gives Ruby's order)
+    {left, out} =
+      Enum.reduce(length(a)..2//-1, {Map.new(Enum.with_index(a), fn {x, i} -> {i, x} end), []}, fn n, {left, out} ->
+        j = random_index(r, n, env)
+        {Map.put(left, j, Map.fetch!(left, n - 1)), [Map.fetch!(left, j) | out]}
+      end)
+
+    if a == [], do: [], else: [Map.fetch!(left, 0) | out]
   end
 
   defp arr([], :sample, _, [], _, _), do: nil

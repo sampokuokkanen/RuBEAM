@@ -124,7 +124,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   variables indexed in a loop. So does reading a large hash that has a default, by key.
 - A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError. `each`,
   `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
-- `Random.new(seed)` raises: the numbers wouldn't be Ruby's.
+- `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers.
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One raised
   in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby gives
