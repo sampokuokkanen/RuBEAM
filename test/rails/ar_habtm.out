@@ -1,0 +1,107 @@
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Label Create: INSERT INTO "labels" ("word") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Label Create: INSERT INTO "labels" ("word") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Label Create: INSERT INTO "labels" ("word") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Person Create: INSERT INTO "people" ("name") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Person Create: INSERT INTO "people" ("name") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe Create: INSERT INTO "recipes" ("title") VALUES (?) RETURNING "id"
+  Recipe::HABTM_Labels Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  Recipe::HABTM_Labels Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  TRANSACTION: COMMIT TRANSACTION
+-- end of create
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe::HABTM_Labels Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe::HABTM_Labels Delete All: DELETE FROM "labels_recipes" WHERE "labels_recipes"."recipe_id" = ? AND "labels_recipes"."label_id" = ?
+  TRANSACTION: COMMIT TRANSACTION
+["with quick", "with warm", "with green", "without quick"]
+["green", "warm"]
+[3, 2]
+-- end of add and remove
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe Create: INSERT INTO "recipes" ("title") VALUES (?) RETURNING "id"
+  Label::HABTM_Recipes Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  TRANSACTION: COMMIT TRANSACTION
+  Label Load: SELECT "labels".* FROM "labels" WHERE "labels"."id" = ? LIMIT ?
+  Recipe Load: SELECT "recipes".* FROM "recipes" INNER JOIN "labels_recipes" ON "recipes"."id" = "labels_recipes"."recipe_id" WHERE "labels_recipes"."label_id" = ?
+  Label Load: SELECT "labels".* FROM "labels" INNER JOIN "labels_recipes" ON "labels"."id" = "labels_recipes"."label_id" WHERE "labels_recipes"."recipe_id" = ?
+["Pie", "Tea"]
+["green"]
+  Person Load: SELECT "people".* FROM "people" INNER JOIN "cooks_dishes" ON "people"."id" = "cooks_dishes"."cook_id" WHERE "cooks_dishes"."dish_id" = ? ORDER BY "people"."name" ASC
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe::HABTM_Cooks Create: INSERT INTO "cooks_dishes" ("dish_id", "cook_id") VALUES (?, ?)
+  Recipe::HABTM_Cooks Create: INSERT INTO "cooks_dishes" ("dish_id", "cook_id") VALUES (?, ?)
+  TRANSACTION: COMMIT TRANSACTION
+  Recipe Load: SELECT "recipes".* FROM "recipes" WHERE "recipes"."id" = ? LIMIT ?
+  Person Load: SELECT "people".* FROM "people" INNER JOIN "cooks_dishes" ON "people"."id" = "cooks_dishes"."cook_id" WHERE "cooks_dishes"."dish_id" = ? ORDER BY "people"."name" ASC
+  Recipe Pluck: SELECT "recipes"."title" FROM "recipes" INNER JOIN "cooks_dishes" ON "recipes"."id" = "cooks_dishes"."dish_id" WHERE "cooks_dishes"."cook_id" = ?
+["Ann", "Bob"]
+["Tea"]
+  Recipe Load: SELECT "recipes".* FROM "recipes" ORDER BY "recipes"."id" ASC
+  HABTM_Labels Load: SELECT "labels_recipes".* FROM "labels_recipes" WHERE "labels_recipes"."recipe_id" IN (?, ?)
+  Label Load: SELECT "labels".* FROM "labels" WHERE "labels"."id" IN (?, ?)
+  HABTM_Cooks Load: SELECT "cooks_dishes".* FROM "cooks_dishes" WHERE "cooks_dishes"."dish_id" IN (?, ?)
+  Person Load: SELECT "people".* FROM "people" WHERE "people"."id" IN (?, ?) ORDER BY "people"."name" ASC
+[["Pie", ["green", "warm"], []], ["Tea", ["green"], ["Ann", "Bob"]]]
+-- end of includes
+  Recipe Pluck: SELECT "recipes"."title" FROM "recipes" INNER JOIN "labels_recipes" ON "labels_recipes"."recipe_id" = "recipes"."id" INNER JOIN "labels" ON "labels"."id" = "labels_recipes"."label_id" WHERE "labels"."word" = ?
+["Pie"]
+  Recipe Eager Load: SELECT "recipes"."id" AS t0_r0, "recipes"."title" AS t0_r1, "people"."id" AS t1_r0, "people"."name" AS t1_r1 FROM "recipes" LEFT OUTER JOIN "cooks_dishes" ON "cooks_dishes"."dish_id" = "recipes"."id" LEFT OUTER JOIN "people" ON "people"."id" = "cooks_dishes"."cook_id" WHERE "people"."name" = ?
+  Label Pluck: SELECT "labels"."word" FROM "labels" LEFT OUTER JOIN "labels_recipes" ON "labels_recipes"."label_id" = "labels"."id" LEFT OUTER JOIN "recipes" ON "recipes"."id" = "labels_recipes"."recipe_id" WHERE "recipes"."id" IS NULL
+["Tea"]
+["quick"]
+-- end of joins
+  Label Load: SELECT "labels".* FROM "labels" WHERE "labels"."id" IN (?, ?)
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe::HABTM_Labels Delete All: DELETE FROM "labels_recipes" WHERE "labels_recipes"."recipe_id" = ? AND "labels_recipes"."label_id" = ?
+  Recipe::HABTM_Labels Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  Recipe::HABTM_Labels Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  TRANSACTION: COMMIT TRANSACTION
+  Label Count: SELECT COUNT(*) FROM "labels" INNER JOIN "labels_recipes" ON "labels"."id" = "labels_recipes"."label_id" WHERE "labels_recipes"."recipe_id" = ? AND "labels"."word" = ?
+  Label Exists?: SELECT 1 AS one FROM "labels" INNER JOIN "labels_recipes" ON "labels"."id" = "labels_recipes"."label_id" WHERE "labels_recipes"."recipe_id" = ? AND "labels"."id" = ? LIMIT ?
+["quick", "warm"]
+true
+1
+false
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Recipe::HABTM_Cooks Delete All: DELETE FROM "cooks_dishes" WHERE "cooks_dishes"."dish_id" = ?
+  Recipe::HABTM_Labels Delete All: DELETE FROM "labels_recipes" WHERE "labels_recipes"."recipe_id" = ?
+  Recipe Destroy: DELETE FROM "recipes" WHERE "recipes"."id" = ?
+  TRANSACTION: COMMIT TRANSACTION
+-- end of destroy
+  Recipe Count: SELECT COUNT(*) FROM "recipes"
+  : SELECT COUNT(*) FROM cooks_dishes
+  : SELECT COUNT(*) FROM labels_recipes
+1
+0
+2
+:has_and_belongs_to_many
+"ActiveRecord::Reflection::HasAndBelongsToManyReflection"
+"labels_recipes"
+"recipe_id"
+"label_id"
+Label(id: integer, word: string)
+[[:has_and_belongs_to_many, :labels], [:has_and_belongs_to_many, :cooks]]
+"cooks_dishes"
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Soup Create: INSERT INTO "recipes" ("title") VALUES (?) RETURNING "id"
+  Recipe::HABTM_Labels Create: INSERT INTO "labels_recipes" ("recipe_id", "label_id") VALUES (?, ?)
+  TRANSACTION: COMMIT TRANSACTION
+:labels
+["green"]
+  Recipe::HABTM_Labels Delete All: DELETE FROM "labels_recipes" WHERE "labels_recipes"."recipe_id" = ? AND "labels_recipes"."label_id" IN (?, ?)
+  Recipe Load: SELECT "recipes".* FROM "recipes" WHERE "recipes"."id" = ? LIMIT ?
+  Label Load: SELECT "labels".* FROM "labels" INNER JOIN "labels_recipes" ON "labels"."id" = "labels_recipes"."label_id" WHERE "labels_recipes"."recipe_id" = ?
+0
+[]

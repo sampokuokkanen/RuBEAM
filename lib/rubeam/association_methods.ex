@@ -15,6 +15,16 @@ defmodule RuBEAM.AssociationMethods do
       has_many :memberships
 
   CollectionProxy.create (shims/patches) uses that class for the association.
+
+  `has_many :posts, after_add: :note`: the class attributes that Rails names as it runs are
+  declared before it.
+
+  `has_and_belongs_to_many :tags`: the model of the join table, which Rails makes with
+  Class.new, is written out too, and its builder (shims/patches) takes that one:
+
+      class HABTM_Tags < ActiveRecord::Base
+        extend ActiveRecord::Associations::Builder::HasAndBelongsToMany::JoinModel
+      end
   """
   alias RuBEAM.Compiler.Namespaces
 
@@ -28,7 +38,32 @@ defmodule RuBEAM.AssociationMethods do
 
   defp in_class(n), do: n
 
-  defp association(%{"type" => "call_node", "receiver" => nil, "name" => "has_many", "line" => l,
+  defp association(%{"type" => "call_node", "receiver" => nil, "name" => "has_and_belongs_to_many", "line" => l,
+                     "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | _]}} = c) do
+    join =
+      """
+      class HABTM_#{Macro.camelize(name)} < ::ActiveRecord::Base
+        extend ::ActiveRecord::Associations::Builder::HasAndBelongsToMany::JoinModel
+      end
+      """
+
+    parsed(join, l) ++ callbacks(c) ++ with_methods(c)
+  end
+
+  defp association(%{"type" => "call_node", "receiver" => nil, "name" => "has_many"} = c), do: callbacks(c) ++ with_methods(c)
+  defp association(st), do: [st]
+
+  # `has_many :posts, after_add: :x`: Rails keeps those in a class_attribute it names as it runs
+  defp callbacks(%{"line" => l, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | rest]}}) do
+    for %{"type" => "keyword_hash_node", "elements" => els} <- rest,
+        %{"key" => %{"unescaped" => cb}} when cb in ~w(before_add after_add before_remove after_remove) <- els,
+        st <- parsed("class_attribute :#{cb}_for_#{name}, instance_accessor: false, instance_predicate: false", l),
+        do: st
+  end
+
+  defp callbacks(_), do: []
+
+  defp with_methods(%{"type" => "call_node", "receiver" => nil, "line" => l,
                      "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | rest]} = args} = c) do
     {mods, rest} = extend_option(rest)
 
@@ -53,9 +88,7 @@ defmodule RuBEAM.AssociationMethods do
         end
         ::ActiveRecord::Associations::CollectionProxy.rubeam_extended(self, :#{name}, #{base}AssociationProxy)
         """
-        |> RuBEAM.Parser.parse_string!("(association methods)")
-        |> get_in(["statements", "body"])
-        |> reline(l)
+        |> parsed(l)
         |> Enum.map(fn
           %{"type" => "module_node"} = m -> %{m | "body" => %{"type" => "statements_node", "line" => l, "body" => block}}
           st -> st
@@ -65,7 +98,9 @@ defmodule RuBEAM.AssociationMethods do
     end
   end
 
-  defp association(st), do: [st]
+  defp with_methods(st), do: [st]
+
+  defp parsed(src, l), do: src |> RuBEAM.Parser.parse_string!("(association methods)") |> get_in(["statements", "body"]) |> reline(l)
 
   # {the modules of `extend: A` or `extend: [A, B]`, the arguments without it}
   defp extend_option(args) do

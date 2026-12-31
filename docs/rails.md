@@ -169,9 +169,10 @@ ActiveRecord runs on SQLite through exqlite (`ar_basics`). `enum` (`ar_enum`), t
 (`ar_commit_callbacks`), `includes` and `preload` for every kind of association (`ar_preload`), and `eager_load`,
 nested, through, scoped and self joins included (`ar_eager_load`), make CRuby's queries.
 
-Not supported: async queries, `pin_connection!`, and `has_and_belongs_to_many`, which raises: use `has_many :through`
-with a join model. A direct `set_callback(:commit, :after, on: …)` loses its `on:`; `after_create_commit` and the like
-keep theirs.
+Not supported: async queries and `pin_connection!`.
+
+`has_and_belongs_to_many :tags`: Rails makes the join table's model with `Class.new`; here it's written into the model's
+body when that's compiled (`RuBEAM.AssociationMethods`), and Rails' builder takes it. So it has to stand in the class's body.
 
 **The connection pool** is RuBEAM's own (`RuBEAM.Native.Pool`). When a process dies with a connection (`Thread#kill`, a
 request that's killed), its connection is closed, its place is free, and the next writer rolls back what it left open

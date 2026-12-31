@@ -13,4 +13,4 @@ end
 p Geo::POINT.new(1, 2).sum, Geo::POINT.new(1, 2), Geo::Pair.new(a: 1, b: 2), Geo::Box.new(w: 3).w, Geo::Tag.new("x").loud
 Local = ::Struct.new(:q)
 p Local.new(5)
-p Geo::POINT.new(1, 2) == Geo::POINT.new(1, 2), Geo::Box.superclass.superclass
+p Geo::POINT.new(1, 2) == Geo::POINT.new(1, 2), Geo::Box < ::Struct, Geo::Tag < ::Data
