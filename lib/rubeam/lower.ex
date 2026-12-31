@@ -2985,7 +2985,7 @@ defmodule RuBEAM.Lower do
     {getq, setq} =
       if thread?,
         do: {fn -> tget(owner, sym, l) end, fn val -> tset(owner, sym, val, l) end},
-        # (Rails sets it here, to nil without a default: subclasses share it. See Compiler.cvar_owner)
+        # (Rails sets it here, to nil without a default: subclasses share it. See Compiler.cvar_class)
         else: {fn -> get(owner, var, l) end, fn val -> owner |> set(var, val, l) |> Map.put("__declared", true) end}
 
     default =
