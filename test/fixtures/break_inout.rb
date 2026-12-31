@@ -3,9 +3,9 @@ class Reader
   attr_reader :lines, :sep
   def each_line(sep = nil, limit = 0)
     sep << "!" if sep
+    got = yield "from a reader"
     @lines = (@lines || 0) + 1
-    yield "from a reader"
-    @lines += 1
+    got
   end
 end
 
