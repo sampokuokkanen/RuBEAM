@@ -1,0 +1,32 @@
+"7f800000"
+"000000000000f07f"
+Infinity
+Infinity
+"ff800000"
+"000000000000f0ff"
+-Infinity
+-Infinity
+"7fc00000"
+"000000000000f87f"
+NaN
+NaN
+"3fc00000"
+"000000000000f83f"
+1.5
+1.5
+"7f800000"
+"9c7500883ce4377e"
+1.0e+300
+Infinity
+"80000000"
+"0000000000000080"
+-0.0
+-0.0
+Infinity
+-Infinity
+true
+Infinity
+"TypeError can't convert String into Float"
+"TypeError can't convert nil into Float"
+[nil]
+true

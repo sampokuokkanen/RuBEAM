@@ -66,7 +66,7 @@ defmodule RuBEAM.Pack do
           end
 
           {now, rest} = Enum.split(items, n)
-          {[out, for(f <- now, into: "", do: float_bin(d, f * 1.0))], rest}
+          {[out, for(f <- now, into: "", do: float_bin(d, if(is_number(f), do: f * 1.0, else: f)))], rest}
 
         {d, count, endian}, {out, items} ->
           {bin, items} = pack1(d, count, endian, items)
@@ -153,6 +153,16 @@ defmodule RuBEAM.Pack do
 
   # --- unpack -----------------------------------------------------------------
 
+  # (infinities and NaN aren't floats to the BEAM: their bits)
+  @single %{:infinity => 0x7F800000, :neg_infinity => 0xFF800000, {:nan} => 0x7FC00000}
+  @double %{:infinity => 0x7FF0000000000000, :neg_infinity => 0xFFF0000000000000, {:nan} => 0x7FF8000000000000}
+  defp float_bin(d, f) when is_map_key(@single, f) and d in ~c"eFf", do: <<@single[f]::little-32>>
+  defp float_bin(?g, f) when is_map_key(@single, f), do: <<@single[f]::big-32>>
+  defp float_bin(?G, f) when is_map_key(@double, f), do: <<@double[f]::big-64>>
+  defp float_bin(_, f) when is_map_key(@double, f), do: <<@double[f]::little-64>>
+  defp float_bin(_, x) when not is_float(x),
+    do: RubyError.raise!("TypeError", "can't convert #{if x in [nil, true, false], do: inspect(x), else: RuBEAM.Values.class_of(x)} into Float")
+
   defp float_bin(d, f) when d in ~c"EDd", do: <<f::float-little-64>>
   defp float_bin(?G, f), do: <<f::float-big-64>>
   defp float_bin(d, f) when d in ~c"eFf", do: <<f::float-little-32>>
@@ -162,7 +172,14 @@ defmodule RuBEAM.Pack do
   defp float_val(?G, <<f::float-big-64>>), do: f
   defp float_val(d, <<f::float-little-32>>) when d in ~c"eFf", do: f
   defp float_val(?g, <<f::float-big-32>>), do: f
-  defp float_val(_, _), do: nil
+  # (all ones in the exponent: an infinity, or NaN)
+  defp float_val(d, <<n::little-64>>) when d in ~c"EDd", do: special(<<n::64>>)
+  defp float_val(d, <<n::little-32>>) when d in ~c"eFf", do: special(<<n::32>>)
+  defp float_val(_, b), do: special(b)
+
+  defp special(<<s::1, _::8, 0::23>>), do: if(s == 0, do: :infinity, else: :neg_infinity)
+  defp special(<<s::1, _::11, 0::52>>), do: if(s == 0, do: :infinity, else: :neg_infinity)
+  defp special(_), do: {:nan}
 
   defp qp(<<>>, _len, n, _prev, acc), do: if(n > 0, do: [acc, "=\n"], else: acc)
 

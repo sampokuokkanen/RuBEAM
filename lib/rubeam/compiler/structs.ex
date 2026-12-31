@@ -346,6 +346,10 @@ defmodule RuBEAM.Compiler.Structs do
   end
 
   # Struct.new(:a, :b[, keyword_init: true]) [do ... end] -> {fields, kw?, block body}
+  # `::Struct.new(:a)`, where a module around has a Struct of its own
+  defp struct_call(%{"type" => "call_node", "receiver" => %{"type" => "constant_path_node", "parent" => nil, "name" => s} = r} = c) when s in ["Struct", "Data"],
+    do: struct_call(%{c | "receiver" => %{"type" => "constant_read_node", "name" => s, "line" => r["line"]}})
+
   defp struct_call(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Struct"}} = c) do
     args = (c["arguments"] && c["arguments"]["arguments"]) || []
     {syms, opts} = Enum.split_with(args, &(&1["type"] == "symbol_node"))

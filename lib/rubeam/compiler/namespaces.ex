@@ -33,6 +33,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
+    Process.put({__MODULE__, :handles}, handles(stmts))
     stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
   end
 
@@ -1714,8 +1715,10 @@ defmodule RuBEAM.Compiler.Namespaces do
   # (`%w(a b).each { |k| TABLE[k] = k.upcase }`): the statements become part of
   # the constant's initializer, working on a local, so the constant is assigned
   # once, complete.
+  # (not an object that's shared: a change further down is made on the same one, and may name
+  # constants that aren't there yet up here: the AWS gems' shapes)
   defp fold_const_builds([%{"type" => "constant_write_node", "name" => c} = cw | rest]) do
-    {builders, others} = Enum.split_with(rest, &(not definition_like?(&1) and mutates_const?(&1, c)))
+    {builders, others} = if handle?(cw["value"]), do: {[], rest}, else: Enum.split_with(rest, &(not definition_like?(&1) and mutates_const?(&1, c)))
 
     if builders == [] do
       [cw | fold_const_builds(rest)]
@@ -1746,6 +1749,42 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp fold_const_builds([st | rest]), do: [st | fold_const_builds(rest)]
   defp fold_const_builds([]), do: []
+
+  defp handle?(%{"type" => "call_node", "name" => "new", "receiver" => %{} = r}) do
+    name = path_name(r)
+    name != nil and MapSet.member?(Process.get({__MODULE__, :handles}, MapSet.new()), last_part(name))
+  end
+
+  defp handle?(_), do: false
+
+  # The last names of the classes that include RuBEAM::Shared, and of those under them. (What a
+  # name in a body means isn't known yet: one that another class has as well doesn't count)
+  defp handles(stmts) do
+    classes = class_facts(stmts, "", %{})
+    shared = for {n, facts} <- classes, :shared in facts, into: MapSet.new(), do: last_part(n)
+    if MapSet.size(shared) == 0, do: shared, else: handles_under(shared, classes)
+  end
+
+  defp handles_under(shared, classes) do
+    under? = fn facts -> :shared in facts or Enum.any?(facts, &match?({:sup, _}, &1)) and Enum.all?(facts, fn {:sup, s} -> s in shared end) end
+    {yes, no} = Enum.split_with(classes, fn {_, facts} -> under?.(facts) end)
+    more = MapSet.difference(MapSet.new(yes, &last_part(elem(&1, 0))), MapSet.new(no, &last_part(elem(&1, 0))))
+    if MapSet.subset?(more, shared), do: more, else: handles_under(MapSet.union(more, shared), classes)
+  end
+
+  defp class_facts(%{"type" => t, "constant_path" => cp, "body" => b} = n, outer, acc) when t in ["class_node", "module_node"] do
+    full = outer <> "::" <> (path_name(cp) || "?")
+    sup = n["superclass"] && (path_name(n["superclass"]) || "?")
+    shared? = Enum.any?(body_list(b), &match?(%{"type" => "call_node", "name" => "include", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "constant_path_node", "name" => "Shared", "parent" => %{"name" => "RuBEAM"}}]}}, &1))
+    facts = if(sup, do: [{:sup, last_part(sup)}], else: []) ++ if(shared?, do: [:shared], else: [])
+    class_facts(b, full, if(t == "class_node", do: Map.update(acc, full, facts, &(facts ++ &1)), else: acc))
+  end
+
+  defp class_facts(%{"type" => "statements_node", "body" => b}, outer, acc), do: class_facts(b, outer, acc)
+  defp class_facts(l, outer, acc) when is_list(l), do: Enum.reduce(l, acc, &class_facts(&1, outer, &2))
+  defp class_facts(_, _, acc), do: acc
+
+  defp last_part(name), do: name |> String.split("::") |> List.last()
 
   defp locals_for(others, readers, c) do
     writes = for %{"type" => "local_variable_write_node", "name" => n} = w <- others, not reads?(w["value"], "constant_read_node", c), do: {n, w}
