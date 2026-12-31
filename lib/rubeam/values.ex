@@ -99,6 +99,8 @@ defmodule RuBEAM.Values do
     {"Object", "BasicObject"},
     {"Regexp", "Object"},
     {"MatchData", "Object"},
+    {"Struct", "Object"},
+    {"Data", "Object"},
     {"Enumerator", "Object"},
     {"RegexpError", "StandardError"},
     {"Regexp::TimeoutError", "RegexpError"},

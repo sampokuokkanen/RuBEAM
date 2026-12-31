@@ -69,7 +69,7 @@ defmodule RuBEAM.Compiler.Structs do
       {fields, kw?, block_body} ->
         line = cw["line"]
         own = block_body |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
-        %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => nil,
+        %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => under(value),
           "body" => %{"type" => "statements_node", "line" => line, "body" => members(cw["name"], fields, kw?, own, line)}}
     end
   end
@@ -83,7 +83,7 @@ defmodule RuBEAM.Compiler.Structs do
         line = c["line"]
         own = c["body"] |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
         name = c["name"] || last_name(c["constant_path"])
-        %{c | "superclass" => nil, "body" => %{"type" => "statements_node", "line" => line, "body" => members(name, fields, kw?, own, line)}}
+        %{c | "superclass" => under(sup), "body" => %{"type" => "statements_node", "line" => line, "body" => members(name, fields, kw?, own, line)}}
     end
   end
 
@@ -93,6 +93,10 @@ defmodule RuBEAM.Compiler.Structs do
   def run(%{"type" => _} = n), do: walk(n)
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
+
+  # its superclass is Struct (or Data), as in Ruby: `value.is_a?(Struct)`
+  defp under(%{"receiver" => %{"name" => name}, "line" => l}) when name in ["Struct", "Data"], do: %{"type" => "constant_path_node", "parent" => nil, "name" => name, "line" => l}
+  defp under(_), do: nil
 
   # Forwardable, expanded to plain methods:
   #   def_delegators :@io, :read, :write     def read(*a, **k, &b) = @io.read(*a, **k, &b) ...
