@@ -108,6 +108,14 @@ defmodule RuBEAM.MethodTables do
 
   def exception?(m), do: m in ~w(backtrace backtrace_locations cause detailed_message exception full_message message set_backtrace)
 
+  @doc "The core exceptions that have this reader of their own"
+  def exceptions_with("name"), do: ["NameError"]
+  def exceptions_with("path"), do: ["LoadError"]
+  def exceptions_with("receiver"), do: ["KeyError"]
+  def exceptions_with("key"), do: ["KeyError", "NoMatchingPatternKeyError"]
+  def exceptions_with("matchee"), do: ["NoMatchingPatternKeyError"]
+  def exceptions_with(_), do: []
+
   # Object's, Kernel's and BasicObject's, private ones too
   @object MapSet.new(~w(! != !~ <=> == === Array Complex Float Hash Integer Pathname Rational String __callee__ __dir__ __id__
             __method__ __send__ ` abort at_exit autoload autoload? binding block_given? caller caller_locations catch

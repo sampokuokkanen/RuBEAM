@@ -1927,6 +1927,7 @@ defmodule RuBEAM.Interpreter do
   defp builtin_responds?(%Obj{ivars: %{__value__: inner}}, name, env), do: builtin_responds?(inner, name, env)
   defp builtin_responds?(%Obj{} = o, name, env) do
     (RuBEAM.MethodTables.exception?(name) and Values.is_a?(o, "Exception", env.program)) or
+      Enum.any?(RuBEAM.MethodTables.exceptions_with(name), &Values.is_a?(o, &1, env.program)) or
       # (what the class includes: a relation's `map`)
       (RuBEAM.MethodTables.responds?("Enumerable", name) and Values.is_a?(o, "Enumerable", env.program)) or
       (name in ~w(< <= > >= between? clamp) and Values.is_a?(o, "Comparable", env.program))

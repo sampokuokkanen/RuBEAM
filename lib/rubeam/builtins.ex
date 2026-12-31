@@ -3884,6 +3884,15 @@ defmodule RuBEAM.Builtins do
     if Values.is_a?(o, "NameError", env.program), do: o.ivars[:__name], else: generic(o, :name, n, [], nil, env)
   end
 
+  # LoadError#path: what a failed `require` looked for (the errors are made by the loader, as text)
+  defp obj(%Obj{ivars: %{__message: "cannot load such file -- " <> path}} = o, :path, n, [], _, env) do
+    if Values.is_a?(o, "LoadError", env.program), do: path, else: generic(o, :path, n, [], nil, env)
+  end
+
+  defp obj(%Obj{} = o, :path, n, [], _, env) do
+    if Values.is_a?(o, "LoadError", env.program), do: nil, else: generic(o, :path, n, [], nil, env)
+  end
+
   defp obj(%Obj{} = o, m, n, [], _, env) when m in [:key, :receiver, :matchee] do
     at = %{key: :__key, receiver: :__receiver, matchee: :__matchee}[m]
 
