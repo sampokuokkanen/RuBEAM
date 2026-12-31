@@ -1548,7 +1548,10 @@ defmodule RuBEAM.Lower do
         walk(%{"type" => "parentheses_node", "line" => n["line"], "body" => %{"type" => "statements_node", "line" => n["line"], "body" => [w, replace_base(n, base, read)]}}, owner)
 
       _ ->
-        walk(Map.put(n, "__chain", true), owner)
+        case class_variable?(base) && RuBEAM.Mutation.chain_of_adds(n) do
+          %{} = one_by_one -> walk(one_by_one, owner)
+          _ -> walk(Map.put(n, "__chain", true), owner)
+        end
     end
   end
 
@@ -1564,9 +1567,11 @@ defmodule RuBEAM.Lower do
         {tmp, res} = {"__cv#{u}", "__cvr#{u}"}
         rd = fn name -> %{"type" => "local_variable_read_node", "name" => name, "line" => l} end
         wr = fn name, val -> %{"type" => "local_variable_write_node", "name" => name, "value" => val, "line" => l} end
+        # (`@@list << add(:x).size`, where add changes @@list too: the arguments first)
+        {n, args} = if t == "call_node", do: RuBEAM.Mutation.arguments_first(n, "__cva#{u}", l), else: {n, []}
         inner = n |> replace_cvar_root(cv, rd.(tmp)) |> Map.put("__cv_local", true)
 
-        walk(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [
+        walk(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => args ++ [
           wr.(tmp, %{"type" => "class_variable_read_node", "name" => cv, "line" => l}),
           wr.(res, inner),
           %{"type" => "class_variable_write_node", "name" => cv, "value" => rd.(tmp), "line" => l},
@@ -2651,10 +2656,11 @@ defmodule RuBEAM.Lower do
 
   defp cvar_chain(%{"type" => "class_variable_read_node", "name" => cv}), do: {:ok, cv}
   defp cvar_chain(%{"type" => "call_node", "name" => "[]", "receiver" => r}), do: cvar_chain(r)
-  # (`@@list << a << b`: a chain on what holds the list meanwhile)
-  defp cvar_chain(%{"type" => "call_node", "name" => m, "receiver" => r, "block" => nil} = n) when is_map(r),
-    do: if(m in RuBEAM.Mutation.adds() and r["type"] in ["class_variable_read_node", "call_node"] and n["safe_navigation"] != true, do: cvar_chain(r), else: :error)
   defp cvar_chain(_), do: :error
+
+  defp class_variable?(%{"type" => "class_variable_read_node"}), do: true
+  defp class_variable?(%{"type" => "call_node", "name" => "[]", "receiver" => r}), do: class_variable?(r)
+  defp class_variable?(_), do: false
 
   defp replace_cvar_root(%{"type" => "class_variable_read_node", "name" => cv}, cv, local), do: local
   defp replace_cvar_root(%{"receiver" => r} = n, cv, local), do: %{n | "receiver" => replace_cvar_root(r, cv, local)}

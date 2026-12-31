@@ -48,3 +48,10 @@ p Named.private_method_defined?(:hidden, false), Lower.method_defined?(:base, tr
 p String.method_defined?(:upcase, false), Array.public_method_defined?(:map, false), Integer.method_defined?(:+, false), String.method_defined?(:none, false)
 module Plain; end
 p Plain.private_method_defined?(:initialize), Object.private_method_defined?(:initialize)
+module Has
+  private
+  def initialize(*) = super()
+end
+module Inc; include Has; end
+module No; end
+p Inc.private_method_defined?(:initialize), Has.private_method_defined?(:initialize), No.private_method_defined?(:initialize)

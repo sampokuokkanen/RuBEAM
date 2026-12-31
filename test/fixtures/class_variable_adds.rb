@@ -10,3 +10,24 @@ class Log
   def self.read = (@@l.push.size + (@@l + [1] << 2).size)
 end
 p Log.go, Log.str(1), Log.str(2), Log.el, Log.or, Log.read
+
+# arguments that change the variable, or raise
+class Busy
+  @@list = []
+  def self.add(x) = @@list << x
+  def self.three(x) = @@list << x << add(:inner).size
+  def self.one = @@list << add(:one).size
+  def self.thr = (@@list << 1 << Thread.new { add(:t).size }.value; @@list)
+  def self.exc = @@list << :e << (raise "boom")
+  def self.shift = @@list << 3 << @@list.shift
+  def self.l = @@list
+end
+Busy.three(3)
+p Busy.l
+Busy.one
+p Busy.l
+p Busy.thr
+begin; Busy.exc; rescue => e; p e.message; end
+p Busy.l
+Busy.shift
+p Busy.l

@@ -841,7 +841,7 @@ defmodule RuBEAM.Desugar do
   defp at_line(xs, l) when is_list(xs), do: Enum.map(xs, &at_line(&1, l))
   defp at_line(x, _), do: x
 
-  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node"], do: true
+  defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node", "constant_read_node", "constant_path_node"], do: true
   defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
   defp index_root?(_), do: false
 

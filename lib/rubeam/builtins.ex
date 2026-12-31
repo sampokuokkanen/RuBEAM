@@ -4508,9 +4508,9 @@ defmodule RuBEAM.Builtins do
 
   # how the first class or module that has the method has it; nil: none does
   defp visibility(c, n, env) when n in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?) do
-    k = env.program.classes[c]
-    # (every class has Object's; a module, only one of its own)
-    if Values.module?(c, env.program) and not (k != nil and (is_map_key(k.methods, n) or is_map_key(k.privates || %{}, n) or n in (k.own || []))), do: nil, else: :private
+    # (every class has Object's; a module, only its own or that of one it includes)
+    has? = fn a -> (k = env.program.classes[a]) != nil and (is_map_key(k.methods, n) or is_map_key(k.privates || %{}, n) or n in (k.own || [])) end
+    if Values.module?(c, env.program) and not Enum.any?(Values.ancestors(c, env.program), has?), do: nil, else: :private
   end
 
   defp visibility(c, n, env) do

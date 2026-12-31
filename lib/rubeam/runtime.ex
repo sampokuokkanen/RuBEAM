@@ -142,27 +142,20 @@ defmodule RuBEAM.Runtime do
   def adds_to?({:sym, _}), do: false
   def adds_to?(r), do: is_list(r) or is_binary(r) or is_map(r) or is_tuple(r)
 
-  @doc """
-  Is r, which an add to x returned, x or something x keeps (`def <<(v) = @list << v`)? What's added to that by a
-  method x doesn't have (`x.add(1).push(2)`) has nowhere to go.
-  """
-  def adds_on?(_, r, r, _), do: true
-
-  def adds_on?(env, r, %Obj{ivars: iv} = x, name) when is_list(r) or is_binary(r) or is_map(r) or is_tuple(r),
-    do: kept_in?(r, iv, 3) and (respond_to(env, x, name) == true or temp_mutation_error(name))
-
-  def adds_on?(_, _, _, _), do: false
+  @doc "r was x when the next argument was computed. Is there still something of its kind in x's place?"
+  def adds_on_still?(r, x), do: Values.class_of(r) == Values.class_of(x)
 
   @doc """
-  r was x when the next argument was computed. Is it still, now that x may have been changed (`@out << 1 << header`,
-  where header adds to @out, too), or is another object in its place (`h[:k] << 1 << (h[:k] = []; 2)`)?
+  An add to x returned r, which isn't x, and the next one in the chain changed r. When it's what x keeps
+  (`def <<(v) = @list << v`), Ruby changes it there; r is a copy.
   """
-  def adds_on_still?(r, r), do: true
-  def adds_on_still?(r, %Obj{}), do: adds_to?(r)
-  def adds_on_still?(r, x) when is_list(r) and is_list(x), do: List.starts_with?(x, r) or Enum.take(x, -length(r)) === r
-  def adds_on_still?(r, x) when is_binary(r) and is_binary(x), do: String.starts_with?(x, r) or String.ends_with?(x, r)
-  def adds_on_still?(r, x) when is_tuple(r) and is_tuple(x), do: Values.class_of(r) == Values.class_of(x)
-  def adds_on_still?(_, _), do: false
+  def adds_kept!(r, %Obj{ivars: iv}, name) when is_list(r) or is_binary(r) or is_map(r) or is_tuple(r) do
+    if kept_in?(r, iv, 3),
+      do: RubyError.raise!("ImmutableError", "can't call '#{name}' on what the call before it returned: it's a copy of what the object keeps, " <>
+                             "which wouldn't change. Write the calls as separate statements, or return self from the first")
+  end
+
+  def adds_kept!(_, _, _), do: nil
 
   defp kept_in?(r, iv, depth) do
     Enum.any?(RuBEAM.Holder.state(iv), fn
@@ -173,22 +166,30 @@ defmodule RuBEAM.Runtime do
   end
 
   @doc """
-  Can `x[k]` or the attribute `x.name` be set, so that reading it again gives the same? memo: the classes
-  whose `name` answers with a variable of theirs (`def self.list = @list ||= []`: `{:class, c}`).
+  Can the element `x[arg]` or the attribute `x.name` be set, so that reading it again gives the same? For an attribute,
+  arg: the classes whose `name` answers with a variable of theirs (`def self.list = @list ||= []`: `{:class, c}`).
   """
-  def keeps?(env, x, name, memo \\ [])
-  def keeps?(_env, x, "[]", _) when is_list(x) or (is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash]), do: true
-  def keeps?(env, x, name, memo), do: memo?(env, x, memo) or respond_to(env, x, name <> "=") == true or attr_reader?(env, x, name)
+  def keeps?(_env, x, "[]", i) when is_list(x), do: is_integer(i)
+  def keeps?(_env, x, "[]", _) when is_tuple(x) and elem(x, 0) in [:hash, :dhash, :mhash], do: true
+  def keeps?(env, %Obj{} = x, "[]", i), do: not match?({:range, _, _, _}, i) and respond_to(env, x, "[]=") == true
+  def keeps?(_env, _, "[]", _), do: false
 
-  defp memo?(_, _, []), do: false
-  defp memo?(env, {:class, c}, memo), do: Enum.any?(Values.ancestors(c, env.program), &({:class, &1} in memo))
-  defp memo?(env, x, memo), do: Enum.any?(Values.ancestors(Values.class_of(x), env.program), &(&1 in memo))
+  def keeps?(%{program: program} = env, x, name, memo) do
+    # (the reader that runs: a subclass's own, which computes something, may hide an attribute's)
+    has? = fn a, name -> (k = program.classes[a]) != nil and (is_map_key(k.methods, name) or attr?(k, name)) end
+    all = if(match?({:class, _}, x), do: [], else: Values.ancestors(Values.class_of(x), program))
 
-  defp attr_reader?(%{program: program}, x, name) do
-    Enum.any?(Values.ancestors(Values.class_of(x), program), fn a ->
-      match?(%{attrs: [_ | _]}, program.classes[a]) and Enum.any?(program.classes[a].attrs, &(elem(&1, 0) == name))
-    end)
+    case Enum.find(all, &has?.(&1, name)) do
+      nil -> class_keeps?(env, x, memo) or respond_to(env, x, name <> "=") == true
+      a -> attr?(program.classes[a], name) or a in memo or has?.(a, name <> "=")
+    end
   end
+
+  defp class_keeps?(env, {:class, c}, memo), do: Enum.any?(Values.ancestors(c, env.program), &({:class, &1} in memo))
+  defp class_keeps?(_, _, _), do: false
+
+  defp attr?(%{attrs: [_ | _] = attrs}, name), do: Enum.any?(attrs, fn {a, kind} -> a == name and kind != :writer end)
+  defp attr?(_, _), do: false
 
   @doc """
   `x.respond_to?(:name)` (Compiler): for an object, what its class's table

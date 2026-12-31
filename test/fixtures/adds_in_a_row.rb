@@ -1,12 +1,12 @@
 # `x << a << b`: what each add goes to
 class Log
-  attr_reader :items
-  def initialize = @items = []
-  def <<(x) = @items << x
+  attr_reader :items, :calls
+  def initialize = (@items = []; @calls = 0)
+  def <<(x) = (@calls += 1; @items << x; self)
 end
 log = Log.new
 log << 1 << 2 << 3
-p log.items
+p log.items, log.calls
 class Page
   def initialize = @log = Log.new
   def go = (@log << "a" << "b"; @log.items)
@@ -99,3 +99,53 @@ p Registry.list, Registry.one.kept, Registry.one.own, Registry.table[:a], Regist
 r = Registry.new
 r.own << 1 << 2
 p r.own
+
+# an argument that changes what's added to
+x = [1, 2]
+x << 3 << x.shift
+h = { q: [1, 2] }
+h[:q] << 3 << h[:q].shift
+p x, h
+class Rot
+  attr_accessor :v
+  def initialize = (@l = [1, 2]; @s = +"abc"; @v = [1, 2])
+  def rot(v) = (@l << v << @l.shift; @l)
+  def m(v) = (@l << v << take; @l)
+  def take = @l.pop
+  def str = (@s << "d" << @s.slice!(0); @s)
+end
+p Rot.new.rot(3), Rot.new.m(3), Rot.new.str
+r = Rot.new
+r.v << 3 << r.v.shift << 4
+p r.v
+r.v = [1]
+r.v << 2 << (r.v = [1, 2]; 3)
+p r.v
+LIST = [1, 2]
+def rotate = LIST << 3 << LIST.shift
+rotate
+p LIST
+
+# a new list, not an element
+class Grid; attr_accessor :a, :s; def initialize = (@a = [[], []]; @s = +"abc"); end
+g = Grid.new
+part = g.a[0..0] + [8]
+part << 9 << 10
+p part, g.a
+
+# a reader of its own in a subclass
+class Base; attr_accessor :v; def initialize(v) = @v = v; end
+class Twice < Base; def v = @v.map { |x| x * 2 }; end
+b = Twice.new([1])
+p b.v.push(4).push(5)
+
+# in a constant's Hash
+module Reg
+  ALL = {}
+  def self.one(k, v) = (ALL[k] ||= []) << v
+  def self.two(k, v) = (ALL[k] ||= []) << v << v
+end
+Reg.one(:a, 1)
+Reg.two(:a, 2)
+Reg.two(:b, 3)
+p Reg::ALL

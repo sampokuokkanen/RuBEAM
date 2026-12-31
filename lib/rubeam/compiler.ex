@@ -4549,17 +4549,26 @@ defmodule RuBEAM.Compiler do
     {quote(do: RT.adds_on_still?(unquote(rq), unquote(tq))), ctx}
   end
 
-  defp node("__adds_on", %{"value" => r, "next" => name, "place" => %{"type" => t} = to}, ctx) do
+  defp node("__adds_on", %{"value" => r, "place" => %{"type" => t} = to}, ctx) do
     {rq, ctx} = c(r, ctx)
     {tq, ctx} = c(to, ctx)
+    same = quote(do: unquote(rq) === unquote(tq))
 
     if t == "call_node" do
       {kept, ctx} = kept_places(to, ctx)
-      tests = [quote(do: RT.adds_to?(unquote(rq))) | kept] ++ [quote(do: RT.adds_on?(env(), unquote(rq), unquote(tq), unquote(name)))]
+      tests = [quote(do: RT.adds_to?(unquote(rq))) | kept] ++ [same]
       {Enum.reduce(Enum.reverse(tests), fn t, rest -> quote(do: unquote(t) and unquote(rest)) end), ctx}
     else
-      {quote(do: unquote(rq) === unquote(tq) or RT.adds_on?(env(), unquote(rq), unquote(tq), unquote(name))), ctx}
+      {same, ctx}
     end
+  end
+
+  # (x is asked for only when the add changed what the one before it returned)
+  defp node("__adds_kept", %{"value" => r, "changed" => t, "place" => to, "name" => name}, ctx) do
+    {rq, ctx} = c(r, ctx)
+    {tq, ctx} = c(t, ctx)
+    {xq, _} = c(to, ctx)
+    {quote(do: unquote(rq) === unquote(tq) or RT.adds_kept!(unquote(rq), unquote(xq), unquote(name))), ctx}
   end
 
   # `ENV["HOME"]`, `ENV.fetch("PORT", 80)`: one variable is asked for by its name,
@@ -5169,7 +5178,8 @@ defmodule RuBEAM.Compiler do
           do: {c, lit}
 
     # (`ALL << x` in a method, whichever ALL it means: read and written back as the program runs)
-    open = for {c, %{"type" => t}} when t in ["array_node", "string_node"] <- writes, is_map_key(lits, c), into: MapSet.new(), do: c |> String.split("::") |> List.last()
+    # (a frozen string stays a literal, and a change to it raises)
+    open = for {c, %{"type" => t} = v} when t in ["array_node", "string_node"] <- writes, is_map_key(lits, c), not is_map_key(v, "__frozen"), into: MapSet.new(), do: c |> String.split("::") |> List.last()
     changed = if MapSet.size(open) == 0, do: open, else: changed_consts(stmts, open, MapSet.new())
     if MapSet.size(changed) == 0, do: lits, else: Map.reject(lits, fn {c, _} -> MapSet.member?(changed, c |> String.split("::") |> List.last()) end)
   end
@@ -6136,10 +6146,11 @@ defmodule RuBEAM.Compiler do
   end
 
   # An element or an attribute is asked for again only where it can be set: `f[1] << 2 << 3` calls the Proc once
-  defp kept_places(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r}, ctx) when t != "self_node" do
+  defp kept_places(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r} = n, ctx) when t != "self_node" do
     {before, ctx} = kept_places(r, ctx)
     {rq, ctx} = c(r, ctx)
-    {before ++ [quote(do: RT.keeps?(env(), unquote(rq), unquote(name), unquote(if(name == "[]", do: [], else: memo_classes(ctx, name)))))], ctx}
+    {arg, ctx} = if name == "[]", do: c(hd(n["arguments"]["arguments"]), ctx), else: {memo_classes(ctx, name), ctx}
+    {before ++ [quote(do: RT.keeps?(env(), unquote(rq), unquote(name), unquote(arg)))], ctx}
   end
 
   defp kept_places(_, ctx), do: {[], ctx}
