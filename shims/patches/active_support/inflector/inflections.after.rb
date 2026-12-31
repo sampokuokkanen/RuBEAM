@@ -7,7 +7,16 @@ module ActiveSupport
     extend self
 
     class Inflections
+      class Uncountables
+        def __ready = (build_pattern if @pattern.nil?)
+      end
+
+      # (the pattern of the uncountable words is made here: `uncountable?` would keep it in
+      # the copy it was asked of, and make it again for each word, 30 us)
+      def __ready = @uncountables.__ready
+
       def self.__store(locale, inst)
+        inst.__ready
         if locale == :en
           @__en_instance__ = inst
         else
