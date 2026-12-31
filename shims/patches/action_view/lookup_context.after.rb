@@ -179,6 +179,22 @@ module I18n
   end
 end
 
+# (slim-i18n: the locale is the shared configuration's, kept for each fiber)
+if defined?(I18n::Config::Shared)
+  module I18n
+    class Config
+      class Shared
+        alias_method :__rails_fiber_locale=, :fiber_locale=
+
+        def fiber_locale=(value)
+          self.__rails_fiber_locale = value
+          ActionView::LookupContext.following&.__locale_changed
+        end
+      end
+    end
+  end
+end
+
 # RuBEAM: a request looks up the same few templates every time (its view, each
 # layout its controller may have, its partials), 2.5 us each: the details
 # merged and hashed, the prefixes gone through, the details compared. What a
