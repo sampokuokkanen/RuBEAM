@@ -189,6 +189,11 @@ connections, where it's 190 with 5. With 256 connections computing, four alterna
 
 Pages fit in a smaller heap and answer as many requests/s either way, with about 70 MB more under load.
 
+**A model's attribute methods.** Rails gives a model 21 methods for each column when it's first used. Each was a write of its own
+of all the class's methods, which copies them and makes the VM scan every process. They're now defined together, one write for a class
+(`Runtime.put_dyns`). 60 models of 25 string columns, defined at a server's start: 25.6-25.7 s before, 2.8-2.9 s now, and 193-195 MB
+after it instead of 689-692 (SQLite, M1 Max, two alternated rounds, load average 6-29).
+
 **The first server after a compile.** Rails defines a model's attribute methods when one is first used, so that server's first
 request compiles some (the next server finds them in the cache). It reads the compile context for that: 150 MB, which used to
 stay for as long as the server ran. It now goes 10 seconds after the last method was compiled, and is read back (0.3 s) each time
