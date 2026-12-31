@@ -13,3 +13,7 @@ true
 "No route matches {action: \"sho"
 "/about /about"
 "/about"
+302
+"http://shop.test/shops/3"
+302
+"http://shop.test/about"

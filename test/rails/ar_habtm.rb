@@ -8,6 +8,11 @@ ActiveRecord::Schema.define do
   create_table(:people) { |t| t.string :name }
   create_join_table(:recipes, :labels)
   create_table(:cooks_dishes, id: false) { |t| t.integer :dish_id; t.integer :cook_id }
+  create_table(:books) { |t| t.string :title }
+  create_table(:films) { |t| t.string :title }
+  create_table(:notes) { |t| t.references :about, polymorphic: true; t.string :text }
+  create_table(:book_fans, id: false) { |t| t.references :book; t.references :person }
+  create_table(:film_fans, id: false) { |t| t.references :film; t.references :person }
 end
 
 class Recipe < ActiveRecord::Base
@@ -26,6 +31,31 @@ end
 
 class Person < ActiveRecord::Base
   has_and_belongs_to_many :dishes, class_name: "Recipe", join_table: "cooks_dishes", foreign_key: :cook_id, association_foreign_key: :dish_id
+end
+
+# In a concern, whose methods the callbacks call
+module Rated
+  extend ActiveSupport::Concern
+  included do
+    has_and_belongs_to_many :fans, class_name: "Person", join_table: "#{table_name.singularize}_fans", after_add: :count_fan, before_remove: :lose_fan do
+      def names = map(&:name)
+    end
+    has_many :notes, as: :about, after_add: ->(o, n) { puts "note #{n.text} on #{o.class}" }
+  end
+  def count_fan(person) = puts("#{person.name} likes #{self.class}")
+  def lose_fan(person) = puts("#{person.name} no more")
+end
+
+class Note < ActiveRecord::Base
+  belongs_to :about, polymorphic: true
+end
+
+class Book < ActiveRecord::Base
+  include Rated
+end
+
+class Film < ActiveRecord::Base
+  include Rated
 end
 
 class Soup < Recipe
@@ -62,3 +92,12 @@ p Recipe.reflect_on_all_associations.map { |a| [a.macro, a.name] }, Recipe.refle
 p Soup.reflect_on_association(:labels).name, Soup.create!(title: "Leek", labels: [green]).labels.words
 pie.labels.clear
 p pie.labels.size, Recipe.find(pie.id).labels.to_a
+book, film = Book.create!(title: "B"), Film.create!(title: "F")
+book.fans << ann << bob
+film.fans = [bob]
+book.fans.delete(ann)
+p book.reload.fans.names, film.reload.fans.names, Book.joins(:fans).count
+film.notes.create!(text: "ok")
+p film.notes.map(&:text)
+book.destroy!
+p Film.connection.select_value("SELECT COUNT(*) FROM book_fans"), Film.connection.select_value("SELECT COUNT(*) FROM film_fans")

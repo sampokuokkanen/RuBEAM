@@ -1797,12 +1797,14 @@ defmodule RuBEAM.Loader do
     ancestors(ups ++ rest, anc, Map.put(seen, n, true), Enum.reduce(ups, all, &Map.put(&2, &1, true)))
   end
 
-  # `include Rails.application.routes.url_helpers`: a module Rails makes as the program runs, and one with a name here
+  # `include Rails.application.routes.url_helpers` (or mounted_helpers: `main_app`): a module Rails makes as the program runs, and one with a name here
   # (shims/patches/action_dispatch/routing/route_set.after.rb)
   defp application_helpers(%{"type" => "call_node", "receiver" => nil, "name" => "include", "line" => l,
-                             "arguments" => %{"arguments" => [%{"name" => "url_helpers", "arguments" => nil, "receiver" => %{"name" => "routes",
-                               "receiver" => %{"name" => "application", "receiver" => %{"type" => t, "name" => "Rails"}}}}]} = args} = n) when t in ["constant_read_node", "constant_path_node"] do
-    name = Enum.reduce(~w(ActionDispatch Routing RouteSet ApplicationUrlHelpers), nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
+                             "arguments" => %{"arguments" => [%{"name" => helpers, "arguments" => nil, "receiver" => %{"name" => "routes",
+                               "receiver" => %{"name" => "application", "receiver" => %{"type" => t, "name" => "Rails"}}}}]} = args} = n)
+       when t in ["constant_read_node", "constant_path_node"] and helpers in ["url_helpers", "mounted_helpers"] do
+    mod = if helpers == "url_helpers", do: "ApplicationUrlHelpers", else: "MountedHelpers"
+    name = Enum.reduce(["ActionDispatch", "Routing", "RouteSet", mod], nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
     %{n | "arguments" => %{args | "arguments" => [name]}}
   end
 
@@ -1815,7 +1817,7 @@ defmodule RuBEAM.Loader do
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
     ast = if src =~ ~r/^\s*devise :/m, do: RuBEAM.Devise.written_out(ast), else: ast
     ast = if src =~ ~r/^\s*(extend|include) (::)?FriendlyId\b|^\s*friendly_id[ (]/m, do: RuBEAM.FriendlyId.written_out(ast), else: ast
-    ast = if src =~ "routes.url_helpers", do: application_helpers(ast), else: ast
+    ast = if src =~ ~r/routes\.(url|mounted)_helpers/, do: application_helpers(ast), else: ast
     if src =~ "@@", do: note_settings(ast["statements"], [])
     ast = if src =~ ".constantize", do: set_superclasses(ast), else: ast
     ast = hook_constants(ast, src)

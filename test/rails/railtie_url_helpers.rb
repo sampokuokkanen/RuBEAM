@@ -23,3 +23,7 @@ rescue ActionController::UrlGenerationError => e
 end
 p Rack::MockRequest.new(Rails.application).get("/about").body
 p Rails.application.routes.url_helpers.about_path
+[:show, :about].each do |action|
+  status, headers, = Moved.action(action).call(Rack::MockRequest.env_for("http://shop.test/x"))
+  p status, headers["location"]
+end

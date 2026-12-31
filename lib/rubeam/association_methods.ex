@@ -36,6 +36,10 @@ defmodule RuBEAM.AssociationMethods do
     %{n | "body" => %{b | "body" => stmts}}
   end
 
+  # (a concern's `included do … end`, whose statements each class that includes it gets)
+  defp in_class(%{"type" => "call_node", "receiver" => nil, "name" => "included", "block" => %{"parameters" => nil, "body" => %{"type" => "statements_node", "body" => stmts} = b} = blk} = c),
+    do: %{c | "block" => %{blk | "body" => %{b | "body" => Enum.flat_map(stmts, &association/1)}}}
+
   defp in_class(n), do: n
 
   defp association(%{"type" => "call_node", "receiver" => nil, "name" => "has_and_belongs_to_many", "line" => l,

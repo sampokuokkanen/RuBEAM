@@ -38,7 +38,7 @@ module ActiveRecord::Associations::Builder # :nodoc:
       join_model = lhs_model.const_get(constant, false) if lhs_model.const_defined?(constant, false)
       unless join_model
         raise NotImplementedError, "has_and_belongs_to_many :#{association_name} isn't in the body of class #{lhs_model.name}: " \
-          "RuBEAM makes the join table's model when it compiles that. Write it there (not in a concern, a loop or a block)"
+          "RuBEAM makes the join table's model when it compiles that. Write it there, or in the `included do` of a concern"
       end
 
       join_model.habtm = self

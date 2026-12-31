@@ -186,7 +186,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - SQLite is the only database: there's nothing in place of the C extensions `pg` and `mysql2`.
 - Migrations and schemas written for Rails 7.0 or older (`ActiveRecord::Migration[6.1]`) raise: write them for 7.1 or
   later, or run them with CRuby.
-- `has_and_belongs_to_many` works in the body of the model, with a name written there; in a concern, a loop or a block it raises.
+- `has_and_belongs_to_many` works in the body of the model, or in the `included do` of a concern, with a name
+  written there; in a loop or a block it raises.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
 - A record, a job or a mailer made in one thread can't be used in another: its state stays in the process that made it,

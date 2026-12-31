@@ -105,3 +105,48 @@ Label(id: integer, word: string)
   Label Load: SELECT "labels".* FROM "labels" INNER JOIN "labels_recipes" ON "labels"."id" = "labels_recipes"."label_id" WHERE "labels_recipes"."recipe_id" = ?
 0
 []
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Book Create: INSERT INTO "books" ("title") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Film Create: INSERT INTO "films" ("title") VALUES (?) RETURNING "id"
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Book::HABTM_Fans Create: INSERT INTO "book_fans" ("book_id", "person_id") VALUES (?, ?)
+Ann likes Book
+  TRANSACTION: COMMIT TRANSACTION
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Book::HABTM_Fans Create: INSERT INTO "book_fans" ("book_id", "person_id") VALUES (?, ?)
+Bob likes Book
+  TRANSACTION: COMMIT TRANSACTION
+  Person Load: SELECT "people".* FROM "people" INNER JOIN "film_fans" ON "people"."id" = "film_fans"."person_id" WHERE "film_fans"."film_id" = ?
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Film::HABTM_Fans Create: INSERT INTO "film_fans" ("film_id", "person_id") VALUES (?, ?)
+Bob likes Film
+  TRANSACTION: COMMIT TRANSACTION
+Ann no more
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Book::HABTM_Fans Delete All: DELETE FROM "book_fans" WHERE "book_fans"."book_id" = ? AND "book_fans"."person_id" = ?
+  TRANSACTION: COMMIT TRANSACTION
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."id" = ? LIMIT ?
+  Person Load: SELECT "people".* FROM "people" INNER JOIN "book_fans" ON "people"."id" = "book_fans"."person_id" WHERE "book_fans"."book_id" = ?
+  Film Load: SELECT "films".* FROM "films" WHERE "films"."id" = ? LIMIT ?
+  Person Load: SELECT "people".* FROM "people" INNER JOIN "film_fans" ON "people"."id" = "film_fans"."person_id" WHERE "film_fans"."film_id" = ?
+  Book Count: SELECT COUNT(*) FROM "books" INNER JOIN "book_fans" ON "book_fans"."book_id" = "books"."id" INNER JOIN "people" ON "people"."id" = "book_fans"."person_id"
+["Bob"]
+["Bob"]
+1
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Note Create: INSERT INTO "notes" ("about_type", "about_id", "text") VALUES (?, ?, ?) RETURNING "id"
+note ok on Film
+  TRANSACTION: COMMIT TRANSACTION
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."about_id" = ? AND "notes"."about_type" = ?
+["ok"]
+  TRANSACTION: BEGIN immediate TRANSACTION
+  Book::HABTM_Fans Delete All: DELETE FROM "book_fans" WHERE "book_fans"."book_id" = ?
+  Book Destroy: DELETE FROM "books" WHERE "books"."id" = ?
+  TRANSACTION: COMMIT TRANSACTION
+  : SELECT COUNT(*) FROM book_fans
+  : SELECT COUNT(*) FROM film_fans
+0
+1
