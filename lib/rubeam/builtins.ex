@@ -699,6 +699,12 @@ defmodule RuBEAM.Builtins do
 
   # a large hash (Values.mh): writes and deletes by key on the map, the rest
   # on its pairs, which become a large hash again
+  # `list.send(:push, 1)`: what list.push(1) does to it
+  def mutate(r, n__m, _n, [m | rest], blk, env)
+      when n__m in [:send, :public_send, :__send__] and not is_struct(r, Obj) and not (is_tuple(r) and elem(r, 0) == :class) and
+             (is_binary(m) or (is_tuple(m) and elem(m, 0) == :sym)),
+      do: mutate(r, if(is_binary(m), do: m, else: elem(m, 1)), rest, blk, env)
+
   def mutate({:mhash, _, _} = h, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, Values.mh_put(h, k, v)}
 
   def mutate({:mhash, _, _} = h, :delete, _, [k], nil, _) do

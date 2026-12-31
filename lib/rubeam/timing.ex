@@ -11,6 +11,32 @@ defmodule RuBEAM.Timing do
     end
   end
 
+  @doc """
+  With RUBEAM_TIME: adds up how long the parts of something take that is done many times (compiling source text
+  as the program runs), and says so at every hundredth
+  """
+  def part(name, fun) do
+    if System.get_env("RUBEAM_TIME") do
+      {us, v} = :timer.tc(fun)
+      Process.put({__MODULE__, :parts}, Map.update(Process.get({__MODULE__, :parts}, %{}), name, us, &(&1 + us)))
+      v
+    else
+      fun.()
+    end
+  end
+
+  def parts(what) do
+    if System.get_env("RUBEAM_TIME") do
+      n = Process.get({__MODULE__, :count}, 0) + 1
+      Process.put({__MODULE__, :count}, n)
+
+      if rem(n, 100) == 0 do
+        parts = for {k, us} <- Enum.sort_by(Process.get({__MODULE__, :parts}, %{}), &-elem(&1, 1)), do: "#{k} #{Float.round(us / 1_000_000, 2)}s"
+        IO.puts(:stderr, "[time] #{n} #{what}: #{Enum.join(parts, ", ")}")
+      end
+    end
+  end
+
   @doc "A line on stderr when RUBEAM_TIME is set"
   def note(fun), do: if(System.get_env("RUBEAM_TIME"), do: IO.puts(:stderr, "[time] " <> fun.()))
 

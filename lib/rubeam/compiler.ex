@@ -4775,8 +4775,14 @@ defmodule RuBEAM.Compiler do
         (ctx.class != nil and ctx.kind == :class and find_method(ctx, ctx.class, name, :smethods) != nil) or
         (ctx.class != nil and ctx.kind == :instance and ctx.classes[ctx.class] != nil and ctx.classes[ctx.class].module?)
 
-    node("call_node", Map.put(n, "__builtin_recv", not user? and (name in @kernel_names or name in @kernel)), ctx)
+    node("call_node", Map.put(n, "__builtin_recv", not user? and (name in @kernel_names or name in @kernel or name in ["send", "public_send", "__send__"])), ctx)
   end
+
+  # (a class with a `send` of its own that changes it, REXML's functions: every other object's
+  # is Object's still, and RT.mutating looks at the object)
+  defp node("call_node", %{"name" => name, "receiver" => r} = n, ctx)
+       when name in ["send", "public_send", "__send__"] and is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__builtin_recv"),
+       do: node("call_node", Map.put(n, "__builtin_recv", true), ctx)
 
   defp node("call_node", %{"name" => name, "receiver" => r} = n, ctx)
        when is_map_key(ctx.mut, name) and r != nil and not is_map_key(n, "__builtin_recv") and

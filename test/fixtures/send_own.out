@@ -1,0 +1,17 @@
+6
+[1, 2, 3]
+:hidden
+9
+private method 'hidden' called 
+["a", [1]]
+"a"
+[1, 2, 3, 4, 5]
+1
+[2, 3, 4, 5]
+[4, 6, 8]
+{b: 2, c: 3}
+"XY"
+"xy"
+6
+Item
+[1, 0]

@@ -72,16 +72,19 @@ defmodule RuBEAM.Eval do
       nil -> RubyError.raise!("NotImplementedError", "module_eval of source text: no compile context")
       ctx -> compile_with(ctx, env.program.main, owner, src, file, line, ekey)
     end)
+    |> tap(fn _ -> RuBEAM.Timing.parts("texts compiled as the program ran") end)
   end
 
   defp compile_with(ctx, main, owner, src, file, line, ekey) do
     ast =
-      src
-      |> RuBEAM.Parser.parse_string!(file)
-      |> relined(line)
-      |> RuBEAM.Desugar.run()
-      |> RuBEAM.Lower.run()
-      |> own_cvars(if Map.has_key?(ctx.classes, owner), do: owner, else: "Object")
+      RuBEAM.Timing.part("parse and lower", fn ->
+        src
+        |> RuBEAM.Parser.parse_string!(file)
+        |> relined(line)
+        |> RuBEAM.Desugar.run()
+        |> RuBEAM.Lower.run()
+        |> own_cvars(if Map.has_key?(ctx.classes, owner), do: owner, else: "Object")
+      end)
 
     {defs, vis, other} = ast["statements"] |> body_list() |> declarations()
     # (the last of two of a name)
@@ -94,7 +97,7 @@ defmodule RuBEAM.Eval do
     if defs == [], do: RuBEAM.Cache.eval_compiled(main, ekey, [], [])
 
     if defs != [] do
-      {compiled, bangs} = RuBEAM.Cache.ctx_names(main, ctx)
+      {compiled, bangs} = RuBEAM.Timing.part("names", fn -> RuBEAM.Cache.ctx_names(main, ctx) end)
       RuBEAM.Mutation.put_defined_bangs(for %{"name" => n} <- defs, String.ends_with?(n, "!"), into: bangs, do: n)
       # A name already defined (compiled, or eval'd before) keeps its calling
       # convention: its methods return what that convention says, so code
@@ -109,7 +112,7 @@ defmodule RuBEAM.Eval do
       known? = &(MapSet.member?(compiled, &1) or Map.get(dyn, &1) == false)
 
       mut =
-        for {n, m} <- RuBEAM.Mutation.analyze_more(defs, ctx.mut), not known?.(n) or is_map_key(ctx.mut, n),
+        for {n, m} <- RuBEAM.Timing.part("mutation", fn -> RuBEAM.Mutation.analyze_more(defs, ctx.mut) end), not known?.(n) or is_map_key(ctx.mut, n),
             into: %{}, do: {n, Map.get(ctx.mut, n, m)}
 
       prev = RuBEAM.Mutation.get()
@@ -119,8 +122,12 @@ defmodule RuBEAM.Eval do
       owner_class = if Map.has_key?(ctx.classes, owner), do: owner
 
       try do
-        quoted = Compiler.pd_inline(Compiler.compile_fragment(Map.put(%{ctx | mut: mut}, :late, MapSet.new(Map.keys(mut) -- Map.keys(ctx.mut))), owner_class, mod, defs))
-        unit = RuBEAM.Cache.unit(quoted, file, @compiler_options)
+        quoted =
+          RuBEAM.Timing.part("to Elixir", fn ->
+            Compiler.pd_inline(Compiler.compile_fragment(Map.put(%{ctx | mut: mut}, :late, MapSet.new(Map.keys(mut) -- Map.keys(ctx.mut))), owner_class, mod, defs))
+          end)
+
+        unit = RuBEAM.Timing.part("cache key", fn -> RuBEAM.Cache.unit(quoted, file, @compiler_options) end)
         Process.put({__MODULE__, :unit}, unit)
         opts = Code.compiler_options()
         Code.compiler_options(@compiler_options)
@@ -132,10 +139,10 @@ defmodule RuBEAM.Eval do
               try do
                 case RuBEAM.Cache.eval_unit(main, unit) do
                   nil ->
-                    {:beams, Compiler.compile_one(quoted, file)}
+                    {:beams, RuBEAM.Timing.part("Elixir and Erlang", fn -> Compiler.compile_one(quoted, file) end)}
 
                   beams ->
-                    RuBEAM.Cache.load_beams(beams)
+                    RuBEAM.Timing.part("load", fn -> RuBEAM.Cache.load_beams(beams) end)
                     {:beams, beams}
                 end
               rescue
@@ -183,8 +190,8 @@ defmodule RuBEAM.Eval do
   defp own_cvars(x, _), do: x
 
   defp finish(main, owner, ekey, beams, entries, unit \\ nil) do
-    install(main, owner, entries)
-    RuBEAM.Cache.eval_compiled(main, ekey, beams, entries, unit)
+    RuBEAM.Timing.part("install", fn -> install(main, owner, entries) end)
+    RuBEAM.Timing.part("keep", fn -> RuBEAM.Cache.eval_compiled(main, ekey, beams, entries, unit) end)
     nil
   end
 
