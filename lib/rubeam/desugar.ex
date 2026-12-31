@@ -37,6 +37,13 @@ defmodule RuBEAM.Desugar do
       when op in ["==", "!=", "equal?"] and {a, b} in [{"current", "main"}, {"main", "current"}],
       do: %{"type" => if(op == "!=", do: "false_node", else: "true_node"), "line" => l}
 
+  # `Ractor.make_shareable(x)`, which some gems call without asking for a Ractor
+  # (ViewComponent): any process may read any value here, so what's left of it is that x is frozen
+  def run(%{"type" => "call_node", "name" => "make_shareable", "block" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"},
+            "arguments" => %{"arguments" => [%{"type" => t} = x]}} = n)
+      when t not in ["splat_node", "keyword_hash_node", "block_argument_node"],
+      do: run(%{n | "name" => "freeze", "receiver" => x, "arguments" => nil})
+
   # `(lookup_context).formats = v` (what `delegate :formats=` is written as): the
   # receiver without its parentheses, so that the change goes back to it
   def run(%{"type" => "call_node", "receiver" => %{"type" => "parentheses_node", "body" => %{"body" => [%{"type" => rt} = r]}}} = n)

@@ -28,6 +28,9 @@ defmodule RuBEAM.Regexp do
 
   # Cached as {raw :re pattern, group names}; hot paths call :re.run directly
   # (Regex.run/scan add option parsing and version checks on every call).
+  # (PCRE: a name may be given to several groups)
+  @twice "(?J)"
+
   def compile(re), do: elem(cached(re), 0)
 
   defp cached({:regex, src, flags}) do
@@ -41,7 +44,9 @@ defmodule RuBEAM.Regexp do
         pat = if foreign?, do: {:foreign, rx.re_pattern}, else: rx.re_pattern
         # (as they're written: Regex.names sorts them)
         names = Enum.sort_by(Regex.names(rx), &(case :binary.match(src, "?<" <> &1 <> ">") do {at, _} -> at; :nomatch -> 0 end))
-        entry = {pat, names, rx, if(String.valid?(src), do: literal(src, flags) || prog(src, flags))}
+        twice? = String.starts_with?(rx.source, @twice)
+        names = if twice?, do: {:twice, written_names(src)}, else: names
+        entry = {pat, names, rx, if(String.valid?(src) and not twice?, do: literal(src, flags) || prog(src, flags))}
         if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
         RuBEAM.Once.put(key, entry)
         entry
@@ -65,9 +70,14 @@ defmodule RuBEAM.Regexp do
         if(String.contains?(flags, "x"), do: [:extended], else: []) ++
         if(String.contains?(flags, "m"), do: [:dotall], else: [])
 
-    case Regex.compile(translate(src), opts) do
+    source = translate(src)
+
+    with {:error, {msg, _}} = e <- Regex.compile(source, opts),
+         {:error, _} <- if(to_string(msg) =~ "DUPNAMES", do: Regex.compile(@twice <> source, opts), else: e) do
+      {:error, {msg, pos}} = e
+      RubyError.raise!("RegexpError", "#{msg} at #{pos}: /#{src}/")
+    else
       {:ok, re} -> re
-      {:error, {msg, pos}} -> RubyError.raise!("RegexpError", "#{msg} at #{pos}: /#{src}/")
     end
   end
 
@@ -411,13 +421,20 @@ defmodule RuBEAM.Regexp do
 
     case first(entry, str, offset) do
       :nomatch -> nil
-      idxs -> {:match, str, idxs, named(entry, names, str, offset)}
+      idxs -> {:match, str, idxs, named(entry, names, str, offset, idxs)}
     end
   end
 
-  defp named(_pat, [], _str, _offset), do: []
+  defp named(_entry, [], _str, _offset, _idxs), do: []
 
-  defp named(entry, names, str, offset) do
+  # `(?<at>\d+)|(?<at>[a-z]+)`: the last of a name's groups that matched. (Only named
+  # groups capture in such a regexp, so they're numbered as they're written)
+  defp named(_entry, {:twice, names}, _str, _offset, [_ | groups]) do
+    all = names |> Enum.with_index() |> Enum.map(fn {n, i} -> {n, Enum.at(groups, i, {-1, 0})} end)
+    for n <- Enum.uniq(names), of = for({^n, at} <- all, do: at), do: {n, of |> Enum.reverse() |> Enum.find({-1, 0}, &(elem(&1, 0) >= 0))}
+  end
+
+  defp named(entry, names, str, offset, _idxs) do
     case re_run(str, entry, [{:offset, offset}, {:capture, names, :index}]) do
       {:match, idxs} -> Enum.zip(names, idxs)
       :nomatch -> []
@@ -658,7 +675,7 @@ defmodule RuBEAM.Regexp do
     else
       {out, pos} =
         Enum.reduce(matches, {[], 0}, fn [{b, l} | _] = idxs, {acc, pos} ->
-          m = {:match, s, idxs, named(entry, names, s, b)}
+          m = {:match, s, idxs, named(entry, names, s, b, idxs)}
           set_last(m)
           r = replacement(how, m, env)
           {[acc, binary_part(s, pos, b - pos), r], b + l}
@@ -731,7 +748,11 @@ defmodule RuBEAM.Regexp do
   def re(re, "to_s", [], _, _), do: to_s(re)
   def re(re, "inspect", [], _, _), do: inspect(re)
   def re({:regex, _, flags}, "casefold?", [], _, _), do: String.contains?(flags, "i")
-  def re(re, "names", [], _, _), do: elem(cached(re), 1)
+  def re({:regex, src, _} = re, "named_captures", [], _, _) do
+    if elem(cached(re), 1) == [], do: {:hash, []}, else: {:hash, src |> written_names() |> Enum.with_index(1) |> then(fn all -> for n <- all |> Enum.map(&elem(&1, 0)) |> Enum.uniq(), do: {n, for({^n, i} <- all, do: i)} end)}
+  end
+
+  def re(re, "names", [], _, _), do: (with {:twice, names} <- elem(cached(re), 1), do: Enum.uniq(names))
   def re(a, "==", [b], _, _), do: a == b
   def re(re, "freeze", [], _, _), do: re
   def re(re, n, _, _, _), do: RubyError.raise!("NoMethodError", "undefined method '#{n}' for #{inspect(re)}:Regexp")
@@ -811,9 +832,16 @@ defmodule RuBEAM.Regexp do
   def md(m, "post_match", [], _, _), do: post_match(m)
   def md(m, "to_s", [], _, _), do: group(m, 0)
   def md({:match, _, idxs, _}, n, [], _, _) when n in ["size", "length"], do: length(idxs)
-  def md({:match, s, idxs, _}, "begin", [n], _, _), do: (case Enum.at(idxs, n) do {b, _} when b >= 0 -> char_index(s, b); _ -> nil end)
-  def md({:match, s, idxs, _}, "end", [n], _, _), do: (case Enum.at(idxs, n) do {b, l} when b >= 0 -> char_index(s, b + l); _ -> nil end)
-  def md(m, "values_at", ns, _, _), do: Enum.map(ns, &group(m, &1))
+  def md({:match, s, _, _} = m, "begin", [n], _, _), do: (case place(m, n) do {b, _} when b >= 0 -> char_index(s, b); _ -> nil end)
+  def md({:match, s, _, _} = m, "end", [n], _, _), do: (case place(m, n) do {b, l} when b >= 0 -> char_index(s, b + l); _ -> nil end)
+  def md(m, "values_at", ns, _, _), do: Enum.map(ns, &group(m, with({:sym, n} <- &1, do: n)))
+
+  # (`in {year:, month:}`: up to the first name asked for that there isn't)
+  def md({:match, _, _, named} = m, "deconstruct_keys", [keys], _, _) do
+    names = if keys == nil, do: Enum.map(named, &elem(&1, 0)), else: keys |> Enum.map(&elem(&1, 1)) |> Enum.take_while(&List.keymember?(named, &1, 0))
+    {:hash, Enum.map(names, &{{:sym, &1}, group(m, &1)})}
+  end
+
   def md({:match, _, idxs, named} = m, "inspect", [], _, env) do
     # (which name is which group: by where they matched)
     {groups, _} =
@@ -828,4 +856,17 @@ defmodule RuBEAM.Regexp do
 
   # anything else is an Object method (nil?, is_a?, …): see Builtins.call
   def md(_, _, _, _, _), do: :__not_md__
+
+  # where a group matched, by its number or name
+  defp place({:match, _, idxs, _}, n) when is_integer(n), do: Enum.at(idxs, n)
+  defp place(m, {:sym, n}), do: place(m, n)
+
+  defp place({:match, _, _, named}, n) do
+    case List.keyfind(named, n, 0) do
+      {_, at} -> at
+      nil -> RubyError.raise!("IndexError", "undefined group name reference: #{n}")
+    end
+  end
+
+  defp written_names(src), do: Regex.scan(~r/(?<!\\)\(\?<([A-Za-z_]\w*)>/, src, capture: :all_but_first) |> List.flatten()
 end

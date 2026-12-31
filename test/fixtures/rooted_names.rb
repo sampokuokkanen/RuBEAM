@@ -17,3 +17,10 @@ module Outer
 end
 p Outer::Foreign::K.new.who, Outer::L.new.who, Outer::M.new.who
 p Ractor.current == Ractor.main, Ractor.main != Ractor.current
+
+# made shareable, without asking whether there's a Ractor: frozen
+module Limits
+  TABLE = Ractor.make_shareable({ low: [1, 2], high: "x" })
+  def self.names = @names ||= Ractor.make_shareable(TABLE.keys.map(&:to_s))
+end
+p Limits::TABLE, Limits::TABLE.frozen?, Limits.names, Limits.names.frozen?

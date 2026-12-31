@@ -4,3 +4,7 @@
 :nested
 true
 false
+{low: [1, 2], high: "x"}
+true
+["low", "high"]
+true

@@ -1,8 +1,10 @@
-# rubeam: files are loaded when the program is compiled, so the Active Model part is loaded with the gem, not once
-# Active Record is. An application that turns it off is told so. The rest is the gem's (2.4.0).
-require "active_model/naming"
-require "active_model/translation"
-require "gettext_i18n_rails/active_model"
+# rubeam: files are loaded when the program is compiled, so the Active Model part is loaded with the gem, in an
+# application with Active Record, not when that is loaded. One that turns it off is told so. The rest is the gem's (2.4.0).
+if defined?(ActiveRecord)
+  require "active_model/naming"
+  require "active_model/translation"
+  require "gettext_i18n_rails/active_model"
+end
 
 module GettextI18nRails
   class Railtie < ::Rails::Railtie
@@ -20,7 +22,7 @@ module GettextI18nRails
     end
 
     config.after_initialize do |app|
-      unless app.config.gettext_i18n_rails.use_for_active_record_attributes
+      if defined?(ActiveRecord) && !app.config.gettext_i18n_rails.use_for_active_record_attributes
         raise NotImplementedError, "config.gettext_i18n_rails.use_for_active_record_attributes = false isn't supported: the gem's " \
           "translations of model and attribute names are compiled in. Leave the setting out"
       end

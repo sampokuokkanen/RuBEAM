@@ -193,8 +193,15 @@ Patches (`shims/patches/sentry*`) prepend and include at compile time what `Sent
 hub, scopes, spans, settings and transport holders. The main hub is published, so each thread and request clones it.
 What Sentry's server says about sending less is shared by all processes. Compared with CRuby on sentry-ruby 7.3 with its
 dummy transport: tags, users, scopes, breadcrumbs of Net::HTTP and Redis, an exception, a transaction with its spans.
-Not there: the counts of discarded events of all processes together, and its buffers for logs and metrics, which would
+With sentry-rails 7.3: the controllers' transactions and spans, the breadcrumbs of Active Support's events, an exception
+in an action. Not there: the counts of discarded events of all processes together, and its buffers for logs and metrics, which would
 be each process's own. Sending to a real server hasn't been tried.
+
+## ar_lazy_preload
+
+It loads associations into records the program already holds, which are copies here. So its hooks are left out (a program
+that only has it in its Gemfile runs as before), and `lazy_preload`, `preload_associations_lazily` and
+`config.auto_preload = true` raise, naming `includes`.
 
 ## Two real gems: `text` and `diff-lcs`
 
