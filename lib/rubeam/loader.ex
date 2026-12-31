@@ -1290,13 +1290,14 @@ defmodule RuBEAM.Loader do
 
       modules =
         for path <- modules do
-          path
-          |> Enum.reverse()
-          |> Enum.reduce([], fn name, inner ->
-            [%{"type" => "module_node", "line" => l, "name" => name, "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
-               "body" => %{"type" => "statements_node", "line" => l, "body" => inner}}]
-          end)
-          |> hd()
+          # (`module Admin::Reports`: Admin may be a class, app/models/admin.rb's)
+          at =
+            Enum.reduce(path, nil, fn
+              name, nil -> %{"type" => "constant_read_node", "name" => name, "line" => l}
+              name, outer -> %{"type" => "constant_path_node", "parent" => outer, "name" => name, "line" => l}
+            end)
+
+          %{"type" => "module_node", "line" => l, "name" => List.last(path), "constant_path" => at, "body" => %{"type" => "statements_node", "line" => l, "body" => []}}
         end
 
       # (Rails puts the application's lib on $LOAD_PATH)

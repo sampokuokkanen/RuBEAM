@@ -4443,7 +4443,7 @@ defmodule RuBEAM.Compiler do
 
   defp node("class_node", n, ctx) do
     if Map.has_key?(ctx.classes, n["name"]) do
-      msg = "class #{n["name"]} is already defined: classes are closed in RuBEAM (no reopening, no monkey patching)"
+      msg = "class #{n["name"]} is already defined, and #{RuBEAM.Loader.location("line", n["line"])} reopens it inside a block, a method or a condition: do it at the top level (or in the class's own file)"
       {quote(do: RT.raise_error("ImmutableError", unquote(msg))), ctx}
     else
       unsupported(n, "class definition outside the top level")
