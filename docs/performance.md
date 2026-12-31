@@ -588,6 +588,8 @@ On a line of 46 characters, ns, load average 2.3-6.6:
 - **Lists are built in reverse** and turned round once (`Builtins.lmap`). `:lists.map` builds on the stack: a block over
   2,000,000 elements left that many frames, which every minor collection scanned, and took 482 ms where it takes 65 now
   (YJIT 62). A large default heap hid it.
+- **A large instance of a Hash subclass is a map**, as a large Hash is: with 4,000 keys, `h[k] = v` takes 0.5 µs where
+  it took 360 (load average 4). `fast_gettext` keeps a file's 5,000 texts in one: 0.7 s to read, from 3.8.
 - **`split` on whitespace** is a byte loop: 0.2 µs for `"alpha beta 7"` (YJIT 0.3).
 - **`tally` counts in the process dictionary**, as a small map copies its values at every write: 600,000 strings into 21
   keys, 46-55 ms (YJIT 29). Elements that may have an `eql?` of their own are counted in a map.

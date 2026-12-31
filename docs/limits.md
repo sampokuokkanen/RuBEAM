@@ -54,6 +54,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 - `break` out of a block given to a method whose name may change its receiver ends the call with the receiver as it was
   before the call: changes the method made before the break are lost for a plain object (a holder keeps them).
+- `break` out of the block of a core method that changes its receiver (`list.delete_if { break }`, `map!`) raises.
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
@@ -105,7 +106,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A String and an instance of a String subclass (a `SafeBuffer`) with the same text are `==`, but not the same key of a
   Hash, and Array's `-`, `|` and `&` can take them for two.
 - Reading an array by index takes longer the further in it is (an ivar's 8,000th element: 17 µs), but for local
-  variables indexed in a loop. So does reading a large hash that has a default or is of a Hash subclass, by key.
+  variables indexed in a loop. So does reading a large hash that has a default, by key.
 - A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError. `each`,
   `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
 - `Random.new(seed)` raises: the numbers wouldn't be Ruby's.
