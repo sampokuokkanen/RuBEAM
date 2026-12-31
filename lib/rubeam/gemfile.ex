@@ -90,11 +90,12 @@ defmodule RuBEAM.Gemfile do
     gems((body || %{})["body"] || [], of, path)
   end
 
-  defp gem_line(%{"type" => "call_node", "receiver" => nil, "name" => n}, _, _) when n in ~w(source git_source ruby), do: []
+  # (what an `override` did is in the lock: `slim-i18n` is there in place of `i18n`)
+  defp gem_line(%{"type" => "call_node", "receiver" => nil, "name" => n}, _, _) when n in ~w(source git_source ruby override), do: []
 
   defp gem_line(st, _, path) do
     raise RuBEAM.Loader.Error,
-      message: "#{path}:#{st["line"]}: the Gemfile is read, not run: only `gem`, `group`, `source`, `git_source` and `ruby` " <>
+      message: "#{path}:#{st["line"]}: the Gemfile is read, not run: only `gem`, `group`, `source`, `git_source`, `ruby` and `override` " <>
                  "with literal arguments are understood. Require the gems by name in place of Bundler.require"
   end
 
