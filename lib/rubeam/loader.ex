@@ -1770,6 +1770,7 @@ defmodule RuBEAM.Loader do
   defp parse(src, path, opts) do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
+    ast = if src =~ ~r/^\s*devise :/m, do: RuBEAM.Devise.written_out(ast), else: ast
     if src =~ "@@", do: note_settings(ast["statements"], [])
     ast = if src =~ ".constantize", do: set_superclasses(ast), else: ast
     ast = hook_constants(ast, src)
