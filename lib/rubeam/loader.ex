@@ -216,10 +216,13 @@ defmodule RuBEAM.Loader do
       end
 
     with %{"body" => [%{"type" => "call_node", "receiver" => nil, "name" => req, "block" => nil,
-                        "arguments" => %{"arguments" => [%{"type" => "local_variable_read_node", "name" => ^var}]}} = call]} when req in ["require", "require_relative"] <- body,
-         true <- Enum.all?(names, &(&1["type"] == "string_node")) do
-      for name <- names do
-        call = %{call | "arguments" => %{call["arguments"] | "arguments" => [Map.put(name, "line", c["line"])]}}
+                        "arguments" => %{"arguments" => [%{} = path]}} = call]} when req in ["require", "require_relative"] <- body,
+         true <- Enum.all?(names, &(&1["type"] == "string_node")),
+         # (also `require File.expand_path("../sawyer/#{f}", __FILE__)`)
+         paths = Enum.map(names, &static_string(path, %{var => &1["unescaped"]}, nil)),
+         true <- Enum.all?(paths) do
+      for path <- paths do
+        call = %{call | "arguments" => %{call["arguments"] | "arguments" => [%{"type" => "string_node", "unescaped" => path, "line" => c["line"]}]}}
         if optional?, do: Map.put(call, "__optional", true), else: call
       end
     else

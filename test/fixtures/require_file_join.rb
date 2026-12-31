@@ -8,4 +8,6 @@ begin
 rescue LoadError => e
   puts e.message.sub(File.expand_path(__dir__), "DIR")
 end
+%w(five six).each { |f| require File.expand_path("../require_paths/#{f}", __FILE__) }
+p Found::FIVE, Found::SIX
 p Found::ONE, Found::TWO, Found::THREE, Found::FOUR
