@@ -18,6 +18,8 @@ defmodule RuBEAM.Compiler do
   alias RuBEAM.Compiler.Namespaces
   alias RuBEAM.Runtime, as: RT
 
+  @adds RuBEAM.Mutation.adds()
+
   defmodule Unsupported do
     defexception [:message, :line]
   end
@@ -2929,12 +2931,19 @@ defmodule RuBEAM.Compiler do
         case RuBEAM.Mutation.root(r) do
           %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
           %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
-          _ -> s
+          # `cfg.lists[:k] << x`
+          nil -> r |> indexed() |> indexed_root_var(s)
         end
       %{"type" => "call_node"} = r -> reader_root_var(r, s)
       _ -> s
     end
   end
+
+  defp indexed(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r}), do: indexed(r)
+  defp indexed(r), do: r
+
+  defp indexed_root_var(%{"type" => "call_node", "name" => name, "arguments" => nil, "block" => nil} = r, s) when name != "[]", do: reader_root_var(r, s)
+  defp indexed_root_var(_, s), do: s
 
   # `v.public_send(m, self, x)` rebinds self and x (see c_mutating_cow)
   defp send_args_assigned(%{"name" => s, "arguments" => %{"arguments" => [_ | args]}}, set) when s in ["send", "public_send", "__send__"] do
@@ -3139,12 +3148,7 @@ defmodule RuBEAM.Compiler do
 
   defp assigned_call(%{"receiver" => %{"type" => "call_node", "name" => "[]"} = r, "name" => name} = node) do
     s = assigned_children(node)
-
-    case mutator?(name) && RuBEAM.Mutation.root(r) do
-      %{"type" => "local_variable_read_node", "name" => l} -> MapSet.put(s, l)
-      %{"type" => "instance_variable_read_node"} -> MapSet.put(s, "__self__")
-      _ -> s
-    end
+    if mutator?(name), do: receiver_assigned(r, s), else: s
   end
 
   defp assigned_call(%{"receiver" => %{"type" => "call_node", "arguments" => nil} = r, "name" => name} = node) do
@@ -3625,9 +3629,12 @@ defmodule RuBEAM.Compiler do
   defp c(%{"type" => t} = n, ctx)
        when t in ["array_node", "hash_node", "interpolated_string_node", "interpolated_symbol_node", "call_node", "super_node", "yield_node"] and
               not is_map_key(n, "__ordered") do
-    n = Map.put(n, "__ordered", true)
+    # (`x << a << b`: each add on its own, when it comes to that)
+    chain? = not is_map_key(n, "__plain_chain") and RuBEAM.Mutation.adds?(n)
+    n = if chain?, do: n, else: Map.put(n, "__ordered", true)
 
-    case ordered(n) do
+    case if(chain?, do: :chain, else: ordered(n)) do
+      :chain -> node(t, n, ctx)
       nil -> c(n, ctx)
       {sets, n2} -> c(%{"type" => "parentheses_node", "line" => n["line"], "body" => %{"type" => "statements_node", "line" => n["line"], "body" => sets ++ [n2]}}, ctx)
     end
@@ -4406,6 +4413,16 @@ defmodule RuBEAM.Compiler do
     {quote(do: RT.respond_to(env(), unquote(sq), unquote(name), unquote(Macro.escape(core_answers(ctx, name))))), ctx}
   end
 
+  # `x.items << a << b`: each add is one of its own (see Mutation.chain_of_adds), its arguments
+  # hoisted for it alone
+  defp node("call_node", %{"name" => m, "block" => nil, "receiver" => %{"type" => "call_node", "name" => m2, "block" => nil}} = n, ctx)
+       when m in @adds and m2 in @adds and not is_map_key(n, "__plain_chain") do
+    case RuBEAM.Mutation.chain_of_adds(n, &read_again?(&1, ctx)) do
+      nil -> n |> Map.merge(%{"__plain_chain" => true, "__adds" => true}) |> RuBEAM.Desugar.run() |> c(ctx)
+      rewritten -> c(rewritten, ctx)
+    end
+  end
+
   # Arguments that rebind variables (`p c.pop!, c.pop!`) are hoisted into
   # temporaries in order: Elixir doesn't share bindings between sibling args.
   # One that changes self is too when the call is on self (`via(name)`, where
@@ -4426,13 +4443,43 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => n} = call, ctx) when n in ["instance_eval", "instance_exec", "instance_variable_set", "remove_instance_variable"],
     do: node("call_node", %{call | "receiver" => %{"type" => "self_node", "line" => call["line"]}}, ctx)
 
-  # `a << x << y` -> `a << x; a << y; a` (see Mutation.append_chain)
-  defp node("call_node", %{"name" => "<<", "receiver" => %{"type" => "call_node", "name" => "<<"}} = n, ctx)
-       when not is_map_key(n, "__plain_chain") do
-    case RuBEAM.Mutation.append_chain(n) do
-      nil -> node("call_node", Map.put(n, "__plain_chain", true), ctx)
-      rewritten -> c(rewritten, ctx)
+  defp node("__adds_on", %{"value" => r, "place" => to, "after" => true}, ctx) do
+    {rq, ctx} = c(r, ctx)
+    {tq, ctx} = c(gently(to), ctx)
+    {quote(do: RT.adds_on_still?(unquote(rq), unquote(tq))), ctx}
+  end
+
+  defp node("__adds_on", %{"value" => r, "place" => %{"type" => t} = to}, ctx) do
+    {rq, ctx} = c(r, ctx)
+    {tq, ctx} = c(to, ctx)
+    same = quote(do: unquote(rq) === unquote(tq))
+
+    if t == "call_node" do
+      {kept, ctx} = kept_places(to, ctx)
+      tests = [quote(do: RT.adds_to?(unquote(rq))) | kept] ++ [same]
+      {Enum.reduce(Enum.reverse(tests), fn t, rest -> quote(do: unquote(t) and unquote(rest)) end), ctx}
+    else
+      {same, ctx}
     end
+  end
+
+  # (x is asked for only when the add changed what the one before it returned)
+  defp node("__adds_kept", %{"value" => r, "changed" => t, "place" => to, "name" => name}, ctx) do
+    {rq, ctx} = c(r, ctx)
+    {tq, ctx} = c(t, ctx)
+    {xq, _} = c(gently(to), ctx)
+    kept = quote(do: RT.adds_kept!(env(), unquote(rq), unquote(xq), unquote(name)))
+
+    # (a reader that computes what it gives: whether r is that isn't known)
+    kept =
+      if to["type"] == "call_node" do
+        {tests, _} = kept_places(gently(to), ctx)
+        Enum.reduce(Enum.reverse(tests), kept, fn t, rest -> quote(do: if(unquote(t), do: unquote(rest), else: RT.adds_lost!(unquote(rq), unquote(name)))) end)
+      else
+        kept
+      end
+
+    {quote(do: unquote(rq) === unquote(tq) or unquote(kept)), ctx}
   end
 
   # `ENV["HOME"]`, `ENV.fetch("PORT", 80)`: one variable is asked for by its name,
@@ -4468,17 +4515,7 @@ defmodule RuBEAM.Compiler do
        when not is_map_key(n, "__attr_chained") and attr != "[]" do
     rr = r["receiver"]
 
-    if RuBEAM.Mutation.mutator?(m) and r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and
-         Regex.match?(~r/\A[a-z_]\w*\z/, attr) and
-         # class-level state through any setter; an object's only through a plain
-         # attr_accessor (a custom `root=` on a shared Nokogiri node does more)
-         # (of the class itself when it's known: some other class's `config=`
-         # isn't ActiveRecord::Encryption's, whose mattr_reader :config goes
-         # back through write_through)
-         ((rr != nil and rr["type"] in ~w(constant_read_node constant_path_node) and
-             (if class_receiver(rr, ctx) != nil, do: static_smethod(rr, attr <> "=", ctx) != nil, else: setter_known?(ctx, attr))) or
-            ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr) and
-               own_attr_setter?(ctx, rr, attr))) do
+    if RuBEAM.Mutation.mutator?(m) and written_back?(r, ctx) do
       l = n["line"]
       u = RuBEAM.Fresh.id()
       {t, res} = {"__at#{u}", "__ar#{u}"}
@@ -5044,12 +5081,29 @@ defmodule RuBEAM.Compiler do
     mutated = for %{"type" => "__const_mutate", "const" => c} <- stmts, into: MapSet.new(), do: c
     counts = Enum.frequencies_by(writes, &elem(&1, 0))
 
-    for {c, v} <- writes,
-        counts[c] == 1 and not MapSet.member?(mutated, c),
-        {:ok, lit} <- [literal(v)],
-        into: %{},
-        do: {c, lit}
+    lits =
+      for {c, v} <- writes,
+          counts[c] == 1 and not MapSet.member?(mutated, c),
+          {:ok, lit} <- [literal(v)],
+          into: %{},
+          do: {c, lit}
+
+    # (`ALL << x` in a method, whichever ALL it means: read and written back as the program runs)
+    # (a frozen string stays a literal, and a change to it raises)
+    open = for {c, %{"type" => t} = v} when t in ["array_node", "string_node"] <- writes, is_map_key(lits, c), not is_map_key(v, "__frozen"), into: MapSet.new(), do: c |> String.split("::") |> List.last()
+    changed = if MapSet.size(open) == 0, do: open, else: changed_consts(stmts, open, MapSet.new())
+    if MapSet.size(changed) == 0, do: lits, else: Map.reject(lits, fn {c, _} -> MapSet.member?(changed, c |> String.split("::") |> List.last()) end)
   end
+
+  defp changed_consts(%{"receiver" => %{"type" => t, "name" => c}, "type" => type} = n, open, acc) when t in ["constant_read_node", "constant_path_node"] do
+    changed? = MapSet.member?(open, c) and (type != "call_node" or RuBEAM.Mutation.mutator?(n["name"]))
+    acc = if changed?, do: MapSet.put(acc, c), else: acc
+    changed_consts([n["receiver"]["parent"], n["arguments"], n["block"], n["value"]], open, acc)
+  end
+
+  defp changed_consts(%{} = n, open, acc), do: :maps.fold(fn _, v, acc -> if(is_map(v) or is_list(v), do: changed_consts(v, open, acc), else: acc) end, acc, n)
+  defp changed_consts(l, open, acc) when is_list(l), do: Enum.reduce(l, acc, &changed_consts(&1, open, &2))
+  defp changed_consts(_, _, acc), do: acc
 
   defp literal(%{"type" => "call_node", "name" => "freeze", "receiver" => r, "arguments" => nil, "block" => nil}), do: literal(r)
 
@@ -5987,6 +6041,57 @@ defmodule RuBEAM.Compiler do
   defp attr_setter?(ctx, attr) do
     not MapSet.member?(ctx.user_names, attr <> "=") and
       Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &match?({^attr, kind} when kind in [:accessor, :writer], &1)) end)
+  end
+
+  # Is what r (`cfg.items`) returns put back through its setter?
+  # - class-level state through any setter; an object's only through a plain
+  #   attr_accessor (a custom `root=` on a shared Nokogiri node does more)
+  # - of the class itself when it's known: some other class's `config=` isn't
+  #   ActiveRecord::Encryption's, whose mattr_reader :config goes back through write_through
+  defp written_back?(%{"name" => attr, "receiver" => rr} = r, ctx) do
+    reads?(r) and
+      ((rr != nil and rr["type"] in ~w(constant_read_node constant_path_node) and
+          (if class_receiver(rr, ctx) != nil, do: static_smethod(rr, attr <> "=", ctx) != nil, else: setter_known?(ctx, attr))) or
+         ((rr == nil or rr["type"] in ~w(local_variable_read_node instance_variable_read_node self_node)) and attr_setter?(ctx, attr) and
+            own_attr_setter?(ctx, rr, attr)))
+  end
+
+  # An element or an attribute is asked for again only where it can be set: `f[1] << 2 << 3` calls the Proc once
+  defp kept_places(%{"type" => "call_node", "name" => "__tl_get"}, ctx), do: {[], ctx}
+
+  defp kept_places(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r} = n, ctx) when t != "self_node" do
+    {before, ctx} = kept_places(r, ctx)
+    {rq, ctx} = c(r, ctx)
+    {arg, ctx} = if name == "[]", do: c(hd(n["arguments"]["arguments"]), ctx), else: {memo_classes(ctx, name), ctx}
+    {before ++ [quote(do: RT.keeps?(env(), unquote(rq), unquote(name), unquote(arg)))], ctx}
+  end
+
+  defp kept_places(_, ctx), do: {[], ctx}
+
+  # an argument may have taken away what holds the place (`x.h[:b][:c] << 1 << x.h.delete(:b).size`)
+  defp gently(%{"type" => "call_node", "receiver" => %{"type" => "call_node"} = r} = n), do: %{n | "receiver" => gently(r)} |> Map.put("safe_navigation", true)
+  defp gently(n), do: n
+
+  defp reads?(r), do: r["arguments"] in [nil, %{"arguments" => []}] and r["block"] == nil and Regex.match?(~r/\A[a-z_]\w*\z/, r["name"])
+
+  # ... or can it be asked for once more, being an attribute's? (`cfg.items << a << b`)
+  defp read_again?(%{"name" => attr, "receiver" => rr} = r, ctx) do
+    reads?(r) and
+      (rr == nil or rr["type"] in ~w(self_node constant_read_node constant_path_node) or RuBEAM.Mutation.place?(rr, &read_again?(&1, ctx))) and
+      (setter_known?(ctx, attr) or Enum.any?(ctx.classes, fn {_, k} -> Enum.any?(k[:attrs] || [], &(elem(&1, 0) == attr)) end) or
+         memo_classes(ctx, attr) != [])
+  end
+
+  # the classes with a method that answers with what it keeps: `def self.list = @list ||= []`, `def list = @list`
+  defp memo_classes(ctx, name) do
+    keeps? = fn
+      %{"type" => "def_node", "parameters" => nil, "body" => body} -> memo_body(body) != nil or match?(%{"body" => [%{"type" => "instance_variable_read_node"}]}, body)
+      _ -> false
+    end
+
+    Enum.flat_map(ctx.classes, fn {c, k} ->
+      if(keeps?.(k.smethods[name]), do: [{:class, c}], else: []) ++ if(keeps?.(k.methods[name]), do: [c], else: [])
+    end)
   end
 
   # self's writer is its class's (or, in a module, whatever includes it has)

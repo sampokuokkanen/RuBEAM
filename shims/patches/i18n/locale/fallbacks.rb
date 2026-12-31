@@ -1,3 +1,4 @@
+# gem: i18n
 # RuBEAM: I18n::Locale::Fallbacks with its mappings and defaults kept natively
 # (RuBEAM.Native.I18nFallbacks), under an id the object holds. The gem keeps
 # them in the object and caches what it computes in itself (it's a Hash), and

@@ -134,6 +134,8 @@ defmodule RuBEAM.Frozen do
     end
   end
 
+  # (a constant's string: `T << x` in a method raises, Compiler.const_lits)
+  defp temporaries(%{"type" => "constant_write_node", "value" => %{"type" => "string_node"} = v} = n, true), do: %{n | "value" => Map.put(v, "__frozen", true)}
   defp temporaries(%{} = n, lits?), do: each_part(n, lits?)
   defp temporaries(l, lits?) when is_list(l), do: Enum.map(l, &temporaries(&1, lits?))
   defp temporaries(x, _), do: x

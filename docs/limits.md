@@ -20,9 +20,12 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   `names.each { |s| s.upcase! }` leave the array as it was. So does changing what a variable was given
   (`p = points.first; p.x = 1`). Use `points.map! { |p| p.x += 1; p }` or `points[0].x = 1`. Objects that must be shared
   are holders, as Active Record's models are: `require "rubeam/holder"`, and `include RuBEAM::Holder` in the class.
-- Chaining calls on what a changing method returned (`builder.add(1).add(2)`, where `add` returns `self`) changes the
+- Chaining calls on what a changing method returned (`builder.with(1).with(2)`, where `with` returns `self`) changes the
   copy the first call returned: `builder` gets only the first change, unless it's a holder. Write the calls as separate
-  statements, or keep the result (`builder = builder.add(1).add(2)`).
+  statements, or keep the result (`builder = builder.with(1).with(2)`). A chain of `<<`, `push`, `append`, `concat`, `add`,
+  `prepend`, `unshift` and `insert` changes `builder`, when it starts at a variable, a constant, an element or an attribute.
+  Not from what another method returned (`h.fetch(:a) << 1 << 2`), nor when one of the calls has a block. When the first
+  returns something the object keeps (`def <<(x) = @list << x`), the next raises.
 - A method that changes its argument changes a variable, an ivar or an attribute, but not an element: after
   `add!(h[:k], 1)`, `h[:k]` is as it was. Nor does it when called through a Method object
   (`method(:add!).call(list, 1)`).

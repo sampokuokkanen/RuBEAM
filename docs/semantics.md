@@ -39,11 +39,11 @@ Rails decides which rules can stay: each has to hold up with Rails master run as
 | `private`, `protected`, `public_send`  | same as Ruby: a call with a receiver of a private method raises `NoMethodError` (or goes to `method_missing`), `self.x` is allowed, and `send` reaches everything. Only calls of names that are private somewhere are checked, by the receiver's class |
 | redefine in `Object`, `Kernel` or `BasicObject` a method every object has (`nil?`, `inspect`, `dup`), or `<`, `<=`, `>`, `>=` in `Comparable` | a `RuntimeError`, as in ZRuby: core values would have it at some calls and not at others. Adding methods there is fine |
 | `$globals`                             | don't exist, except read-only `$stdout`/`$stderr`/`$stdin` (and `STDOUT`/`STDERR`/`STDIN`), `$0`/`$PROGRAM_NAME`, and `$LOAD_PATH`/`$:` (the `-I` directories; changing it changes nothing loaded, as every require was resolved at compile time) |
-| `LIST << x`, `RENDERERS.target = @all` on a constant | in its module body, part of the constant's value; elsewhere the changed value is written back, and every process sees it (each write makes the VM scan every process: not per request). A constant bound to a literal is inlined where it's read, so a change to it raises |
+| `LIST << x`, `RENDERERS.target = @all` on a constant | in its module body, part of the constant's value; elsewhere the changed value is written back, and every process sees it (each write makes the VM scan every process: not per request). One that's a frozen literal is inlined where it's read, and a change to it raises |
 | `@@class_vars`, `@x` in a module body  | class-level state of their lexical owner, shared by every process like class ivars (see [ActiveSupport](rails.md#activesupport-and-compile-time-lowering)) |
 | `status, headers, body = response = app.call(env)` | `response` reads as `[status, headers, body]` afterwards, so `headers[k] = v` shows in it (the one aliasing idiom rewritten) |
 | `Proc#binding`, `eval`                 | raise a `NoMethodError` that says what to use instead (they would need a reified environment). `instance_variable_set` works, and so does `instance_eval(source)` in an instance, without the locals |
-| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` exist; with nothing else shared there's nothing to lock (but see [Objects shared by threads](#objects-shared-by-threads)), so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
+| Thread + Mutex                         | `spawn { }` → Future, `pmap`, all on BEAM processes. `Queue` and `SizedQueue` are shared, and `pop` waits. `Mutex`/`Monitor` lock what a class or module keeps, which is shared; elsewhere there's nothing to lock (but see [Objects shared by threads](#objects-shared-by-threads)), so `synchronize` just runs its block. `Concurrent::ThreadPoolExecutor` (and the fixed and cached pools) runs its tasks in processes of their own, on copies, like `Thread.new` |
 | `attr_reader` + `initialize`           | `attr_reader` alone gives a Data-style constructor             |
 
 Locals can still be rebound in their own scope, so `while` loops with `i += 1` work.
@@ -198,6 +198,15 @@ end
 An object a constant holds, of a class whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole
 program, as in Ruby: every thread and every request reads and changes the same one, and the class's locks do lock. No
 other object is: the lock is how a Ruby class says that threads share it (`Compiler.SharedObjects`).
+
+What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as well, so a lock it keeps is a real one
+too: `LOCK = Mutex.new`, `@lock = Mutex.new` or `self.lock = Mutex.new` in the class's body or in a method of the class,
+`@@lock = Mutex.new` anywhere, also as `@lock || Mutex.new`, `Mutex.new.freeze` or in an Array or a Hash written there. The
+compiler has to see it made there. These still lock nothing: `base.instance_variable_set(:@lock, Mutex.new)`, a class of your
+own that inherits from `Mutex`, and locks made one for each key or slot (`@locks[k] ||= Mutex.new`,
+`Hash.new { |h, k| h[k] = Mutex.new }`, `Array.new(8) { Mutex.new }`). A `ConditionVariable`, and a monitor's `new_cond`, let
+go of a real lock until they're signalled. Waiting with a lock that locks nothing raises, as no other thread could signal it,
+unless there's a timeout, which it waits for.
 
 Its instance variables are rows of an ETS table (`RuBEAM.Holder`). Each is a value: reading one copies it to the
 process that asks, except strings longer than 64 bytes, which are shared, so a cache of pages is cheap to read and one

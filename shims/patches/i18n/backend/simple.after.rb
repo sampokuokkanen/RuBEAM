@@ -1,3 +1,4 @@
+# gem: i18n
 
 # rubeam: hashes are values, so a translation table is read, merged and
 # written back (CRuby merges into the shared hash `translations[locale]`)
@@ -63,6 +64,12 @@ module I18n
         # A number that's another once the translations change, or the backend, for what's worked
         # out from them (ActiveSupport::NumberHelper). nil: not all are there.
         def translations_version = initialized? ? @__version : nil
+
+        # For a copy that finds its texts in another way: every process sees it from here on
+        def __new_version
+          @__version = Object.new.object_id
+          __native__(:Holder, :publish, self)
+        end
 
         def translations(do_init: false)
           init_translations if do_init && !initialized?

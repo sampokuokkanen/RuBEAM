@@ -243,6 +243,9 @@ module ActiveRecord
 
       def __own_inverse
         name, owner, key = @__inverse
+        # (the association has the owner from here on, or another one once it's assigned. A record that a
+        # class keeps is read by threads that each make their own association, and may again.)
+        @__inverse = nil unless __native__(:Kept, :shared?, self)
         return if @association_cache&.key?(name)
 
         reflection = self.class.__filled_reflection(name)

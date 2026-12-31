@@ -1,0 +1,8 @@
+:late
+time interval must not be negative
+:ok
+false
+NilClass
+#<Thread::ConditionVariable:0
+#<Thread::Co
+#<Pool
