@@ -70,6 +70,7 @@ defmodule RuBEAM.AssociationMethods do
   defp with_methods(%{"type" => "call_node", "receiver" => nil, "line" => l,
                      "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | rest]} = args} = c) do
     {mods, rest} = extend_option(rest)
+    mods = Enum.uniq(mods ++ scope_modules(rest))
 
     block =
       case c["block"] do
@@ -103,6 +104,16 @@ defmodule RuBEAM.AssociationMethods do
   end
 
   defp with_methods(st), do: [st]
+
+  # `has_many :posts, -> { order(:id).extending(Totals) }`: the proxy has them too
+  defp scope_modules(args), do: for(%{"type" => "lambda_node", "body" => b} <- args, m <- extendings(b), do: m)
+
+  defp extendings(%{"type" => "call_node", "name" => "extending", "arguments" => %{"arguments" => mods}} = c),
+    do: extendings(c["receiver"]) ++ for(m <- mods, name = Namespaces.path_name(m), do: name)
+
+  defp extendings(%{} = n), do: n |> Map.values() |> Enum.flat_map(&extendings/1)
+  defp extendings(l) when is_list(l), do: Enum.flat_map(l, &extendings/1)
+  defp extendings(_), do: []
 
   defp parsed(src, l), do: src |> RuBEAM.Parser.parse_string!("(association methods)") |> get_in(["statements", "body"]) |> reline(l)
 

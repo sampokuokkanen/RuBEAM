@@ -22,11 +22,14 @@ end
 
 class Shelf < ActiveRecord::Base
   has_many :books
+  has_many :counted, -> { where(pages: 1..).extending(Totals) }, class_name: "Book"
 end
 
 class Book < ActiveRecord::Base
   belongs_to :shelf
   def self.with_totals = all.extending(Totals)
+  scope :counted, -> { extending(Totals) }
+  scope :short, -> { where(pages: ..500) }
 end
 
 shelf = Shelf.create!(name: "a")
@@ -58,3 +61,5 @@ begin
 rescue ActiveRecord::RecordNotFound => e
   p e.message
 end
+p Book.short.merge(Book.counted).total, Book.counted.short.total, Book.where(id: 1).merge(Book.extending(Titles)).titles
+p shelf.counted.total, shelf.counted.where(pages: ..500).total, shelf.counted.size

@@ -73,8 +73,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 - A class method that includes or extends modules (`def acts_as_list; include Listed; … end`) works for those it always
   mixes in, by a constant, when a class calls it in its body. They are put there just before the call. One that depends on
-  a condition or a computed name raises NotImplementedError, and so does a module whose hook could ask for what the
-  method did before (`@options = options; include Listed`).
+  a condition or a computed name raises NotImplementedError, and so does one after a `return` or a question about the
+  module (`return if include?(Listed)`), or a module whose hook could ask for what the method did before
+  (`@options = options; include Listed`).
 - `Math.gamma` takes whole numbers only, and `Math.lgamma` is missing.
 - A class method that is compiled can't be redefined at run time, by `define_singleton_method` or
   `redefine_singleton_method`, on its own class or on one that inherits it: compiled code calls it directly. It raises

@@ -339,10 +339,14 @@ module ActiveRecord
         raise NotImplementedError, "extending { … }: a relation can't be given methods by a block here. Put them in a module and write extending(TheModule)"
       end
 
-      modules = modules.flatten
-      added = modules - extending_values
-      self.extending_values |= modules
-      added.reverse_each { |mod| self.__extend(mod) }
+      self.extending_values |= modules.flatten
+      __extend_by_values
+      self
+    end
+
+    # (the values of another relation come without its methods: see merge!)
+    def __extend_by_values
+      extending_values.reverse_each { |mod| self.__extend(mod) unless is_a?(mod) }
       self
     end
 

@@ -22,3 +22,9 @@ true
 "SELECT \"books\".* FROM \"books\""
 :total
 "Couldn't find Book with 'id'=99"
+410
+410
+["Dune"]
+1900
+400
+3

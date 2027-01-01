@@ -16,11 +16,21 @@ defmodule RuBEAM.MathFunctions do
   @doc "f of the arguments; nil when Math has no f"
   def call(f, [x]) when f in @one, do: if(x == {:nan}, do: if(f == "frexp", do: [{:nan}, 0], else: {:nan}), else: one(f, x))
   def call("hypot", [x, y]) when x in [:infinity, :neg_infinity] or y in [:infinity, :neg_infinity], do: :infinity
+  def call("ldexp", [_, n]) when is_atom(n) or n == {:nan}, do: RubyError.raise!("RangeError", "float #{Map.get(%{infinity: "Inf", neg_infinity: "-Inf"}, n, "NaN")} out of range of integer")
   def call(f, [x, y]) when f in @two, do: if({:nan} in [x, y], do: {:nan}, else: two(f, x, y))
   def call("log", [x]), do: if(x == {:nan}, do: x, else: log(x, "log"))
 
+  # (a zero, as Ruby has it: of whatever base, and as the base)
   def call("log", [x, b]) do
-    if {:nan} in [x, b], do: {:nan}, else: divide(log(x, "log"), log(b, "log"))
+    a = if(x == {:nan}, do: x, else: log(x, "log"))
+    if b != {:nan}, do: log(b, "log")
+
+    cond do
+      b == 0 -> if(x == 0, do: {:nan}, else: -0.0)
+      x == 0 -> :neg_infinity
+      a == {:nan} or b == {:nan} -> {:nan}
+      true -> divide(a, log(b, "log"))
+    end
   end
 
   def call(f, args) when f in @names do
@@ -64,6 +74,7 @@ defmodule RuBEAM.MathFunctions do
 
   defp one("sqrt", :infinity), do: :infinity
   defp one("sqrt", x) when x == :neg_infinity or x < 0, do: domain("sqrt")
+  defp one("sqrt", x) when x == 0, do: 0.0
   defp one("sqrt", x), do: :math.sqrt(x)
   defp one("cbrt", x) when is_atom(x), do: x
   defp one("cbrt", x) when x == 0, do: x * 1.0
@@ -105,6 +116,7 @@ defmodule RuBEAM.MathFunctions do
 
   defp one("expm1", x) when x > 700, do: with(u when is_float(u) <- one("exp", x), do: u - 1.0)
   defp one("expm1", x) when abs(x) <= 0.5, do: (u = :math.exp(x); if(u == 1.0, do: x * 1.0, else: (u - 1.0) * x / :math.log(u)))
+  defp one("expm1", x) when x < -700, do: -1.0
   defp one("expm1", x), do: 2 * :math.exp(x / 2) * :math.sinh(x / 2)
 
   defp one("erf", x), do: if(is_atom(x), do: signed(x, 1.0), else: :math.erf(x))
@@ -138,18 +150,25 @@ defmodule RuBEAM.MathFunctions do
     unit = fn v -> if(is_atom(v), do: signed(v, 1), else: 0) end
 
     case {unit.(y), unit.(x)} do
-      {0, 1} -> signed(y, 0.0)
-      {0, -1} -> signed(y, :math.pi())
+      {0, 1} -> signed(y * 1.0, 0.0)
+      {0, -1} -> if(negative?(y), do: -:math.pi(), else: :math.pi())
       {a, b} -> :math.atan2(a, b)
     end
   end
 
   defp two("atan2", y, x) when y == 0 and x == 0 and not (is_float(x) and <<x::float>> == <<-0.0::float>>), do: y * 1.0
   defp two("atan2", y, x), do: :math.atan2(y, x)
+
+  # (by the larger one: the square of 1e200 is past what a float holds, and that of 1e-170 is 0)
   defp two("hypot", x, y) do
-    :math.sqrt(x * x + y * y)
-  rescue
-    ArithmeticError -> :infinity
+    {x, y} = {abs(x * 1.0), abs(y * 1.0)}
+    {big, small} = {max(x, y), min(x, y)}
+
+    cond do
+      big == 0 -> 0.0
+      big < 1.0e150 and small > 1.0e-150 -> :math.sqrt(x * x + y * y)
+      true -> big |> times(:math.sqrt(1 + small / big * (small / big)))
+    end
   end
 
   defp two("ldexp", x, n) when is_atom(x) and is_number(n), do: x
@@ -174,6 +193,8 @@ defmodule RuBEAM.MathFunctions do
   rescue
     ArithmeticError -> over
   end
+
+  defp negative?(x), do: x < 0 or (is_float(x) and <<x::float>> == <<-0.0::float>>)
 
   defp signed(x, v) when x == :neg_infinity or (is_number(x) and x < 0), do: if(v == :infinity, do: :neg_infinity, else: -v)
   defp signed(x, +0.0) when is_float(x), do: if(<<x::float>> == <<-0.0::float>>, do: -0.0, else: 0.0)
