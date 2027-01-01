@@ -66,8 +66,18 @@ defmodule RuBEAM.Native.View do
   @doc "a string with & < > \" ' escaped (ERB::Util.html_escape)"
   # (one pass over the bytes, unchanged runs kept as sub-binaries, as Plug.HTML
   # does: `:binary.match` with a list compiled its pattern on every call, 1.4 µs
-  # for a title)
+  # for a title). The VM's own search, with its pattern kept, is 2 to 2.8 times as fast in a long text, and slower in a short one
+  def escape(s) when is_binary(s) and byte_size(s) > 48, do: s |> :binary.matches(special()) |> esc_at(s, 0, [])
   def escape(s) when is_binary(s), do: esc(s, s, 0, 0, [])
+
+  defp special do
+    with nil <- :persistent_term.get({__MODULE__, :special}, nil),
+      do: RuBEAM.Once.put({__MODULE__, :special}, :binary.compile_pattern(["<", ">", "&", "\"", "'"]))
+  end
+
+  defp esc_at([], s, 0, []), do: s
+  defp esc_at([], s, from, acc), do: IO.iodata_to_binary([acc | binary_part(s, from, byte_size(s) - from)])
+  defp esc_at([{at, _} | more], s, from, acc), do: esc_at(more, s, at + 1, [acc, binary_part(s, from, at - from) | ent(:binary.at(s, at))])
 
   defp esc(<<c, rest::binary>>, orig, from, len, acc) when c in [?&, ?<, ?>, ?", ?'],
     do: esc(rest, orig, from + len + 1, 0, [acc, binary_part(orig, from, len) | ent(c)])
@@ -362,6 +372,32 @@ defmodule RuBEAM.Native.View do
       _ -> @fallback
     end
   end
+
+  @doc """
+  link_to's string for a text and a String to link to, with the attributes of html_options as symbols (or as
+  strings) and then the href; nil for what Rails does with more: `remote`, `method`, an href of its own, a text
+  or a value of another kind
+  """
+  def link(name, url, options) when is_binary(url) do
+    with pairs when is_list(pairs) <- link_options(options),
+         c when is_binary(c) or is_list(c) <- tag_content(if(name in [nil, false], do: url, else: name), true),
+         types when types != nil <- :persistent_term.get({__MODULE__, :tag_types}, nil) do
+      try do
+        IO.iodata_to_binary(["<a", Enum.reduce(pairs, [], fn {k, v}, acc -> tag_option(k, v, true, types, acc) end), " href=\"", escape(url), "\">", c, "</a>"])
+      catch
+        :fallback -> nil
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  def link(_, _, _), do: nil
+
+  defp link_options(nil), do: []
+  defp link_options({:hash, [{{:sym, _}, _} | _] = pairs}), do: if(Enum.all?(pairs, &match?({{:sym, k}, _} when k not in ~w(remote method href data-remote), &1)), do: for({{:sym, k}, v} <- pairs, do: {k, v}))
+  defp link_options({:hash, pairs}) when is_list(pairs), do: if(Enum.all?(pairs, &match?({k, _} when is_binary(k) and k not in ~w(remote method href data-remote), &1)), do: pairs)
+  defp link_options(_), do: nil
 
   @doc "a SafeBuffer of a plain string, made from an empty one; nil for a string that's an object"
   def safe(s, %{ivars: %{__value__: ""} = iv} = empty) when is_binary(s), do: %{empty | ivars: %{iv | __value__: s}}

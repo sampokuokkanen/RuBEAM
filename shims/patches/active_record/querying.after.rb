@@ -171,6 +171,9 @@ module ActiveRecord
         plain ? [inheritance_column, attributes_builder, [primary_key, strict_loading_by_default, strict_loading_mode], name] : [])
     end
 
+    # no callback runs as its records are loaded
+    def __loads_plainly? = !__load_facts.empty? # :nodoc:
+
     def __build_records(result_set, builder, key) # :nodoc:
       rows, indexes = result_set.__rubeam_laid_out(builder.indexes)
       __native__(:Record, :build_rows, self, key, rows, builder.build_from_row(rows[0], indexes)) ||

@@ -410,14 +410,22 @@ Rails' key.
   the steps of the time zone's type (`ar_time_zones_read.rb`; M1 Pro, load average 3-8).
 - **Records loaded through an association note their owner** (`shop.products`) as its name and key, and take the owner's
   value when something asks `product.shop`. Setting the owner in each one built an association object a record: 20 products
-  through a shop 430 µs to 135 (CRuby 72). (`bench/rails/shop_pieces.rb`, this and the next two; M1 Max, load average 3-5.)
+  through a shop 430 µs to 135 (CRuby 72). They're noted in one pass when none has been changed (`ar_inverse_lists`). (`bench/rails/shop_pieces.rb`, this and the next two; M1 Max, load average 3-5.)
 
 ## Views and tags
 
 - **Tags natively** (`RuBEAM.Native.View`). `content_tag` and a tag's attributes are written in one call when names,
   keys and values are strings, `SafeBuffer`s, symbols, integers, booleans or nil. So are `data:` and `aria:` hashes of
-  such values. Hashes and arrays in those, class arrays, a textarea and anything else go to Rails. `link_to` takes 2.6 µs (CRuby 2.2).
+  such values. Hashes and arrays in those, class arrays, a textarea and anything else go to Rails.
   `test/rails/tag_helpers.rb` compares the results.
+- **Links in one call.** `link_to` with a text, a path and such attributes is written natively: 770 ns (CRuby 855), with a
+  class 990 (1,573), with `data:` 1,520 (2,816; M1 Max, load average 3-5). A block, `method:`, `remote:` or a record for its
+  path go Rails' way (`views_tag_hashes`).
+- **A path helper called in a view** (`shop_path(shop)`) goes from the compiled code to its route (`Native.Routes.quick`),
+  past `method_missing`, the route set and the helper, once a view has used it. A method defined or a route drawn since, or
+  a default changed, makes them be asked again (`railtie_paths_called_in_views`). The shop's page of 20 products, with its
+  links, prices and partials: 1,500 µs to 1,145 (CRuby 870).
+- **A long text is escaped by the VM's search** for the five characters, with a pattern kept compiled: 2,000 bytes 7.0 µs to 2.5.
 - **The CSRF tag** takes 15 µs (CRuby 8), 38 before: Base64, the mask and the token are native (M1 Pro, load average 3-8).
 - **Partial collections** are set up once, and each item only sets its locals and calls the template's compiled method:
   1.66 µs a row for an empty partial (CRuby 1.5). Only for templates compiled with the program, without a block or
@@ -439,7 +447,7 @@ Rails' key.
 - **`pluralize`** keeps the pattern of the uncountable words and up to 2,000 words' plurals: 20.8 µs to 2.0 (CRuby 3.0).
 - **Numbers:** `number_to_currency`, `number_with_delimiter`, `number_to_rounded` and `number_to_percentage` write an Integer, Float or
   BigDecimal natively (`RuBEAM.Native.Number`) when the options are the plain ones, with each locale's format kept until its
-  translations change: `number_to_currency` 55 µs to about 8 (CRuby 8.6). Other options (`significant`, `round_mode`, …) go Rails' way.
+  translations change: `number_to_currency` 55 µs to 5.8 (CRuby 11.2; M1 Pro, load average 4). Other options (`significant`, `round_mode`, …) go Rails' way.
   With the two above, 20 products rendered with a partial take 1.28 ms, 2.25 before (CRuby 0.41).
 
 ## Requests, events and logging

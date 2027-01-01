@@ -2,11 +2,11 @@
 module ActiveSupport
   module NumberHelper
     class NumberToDelimitedConverter
-      private
-        def __written
-          return unless number.is_a?(Integer) && kept = __format
-          __native__(:Number, :delimit, number, kept[5])
-        end
+      def self.__written(number, opts)
+        return unless equal?(NumberToDelimitedConverter)
+        return unless number.is_a?(Integer) && kept = __format(opts)
+        __native__(:Number, :delimit, number, kept[5])
+      end
     end
   end
 end
