@@ -14,8 +14,10 @@ shop = Shop.create!(name: "Shop <1>", slug: "shop-1")
 class PiecesController < ApplicationController
   def visits = 1
 end
-def view
-  controller = PiecesController.new
+class LocalePiecesController < PiecesController
+  def default_url_options = { locale: "ja" }
+end
+def view(controller = PiecesController.new)
   controller.request = ActionDispatch::Request.new("REQUEST_METHOD" => "GET", "HTTP_HOST" => "localhost", "rack.url_scheme" => "http", "SERVER_NAME" => "localhost", "SERVER_PORT" => "80")
   controller.view_context
 end
@@ -24,7 +26,7 @@ end
 def piece(name)
   return if ENV["PIECE"] && !name.include?(ENV["PIECE"])
   best = Thread.new do
-    v = view
+    v = name.include?("locale by default") ? view(LocalePiecesController.new) : view
     shop = Shop.first
     products = shop.products.order(:id).to_a
     yield(v, shop, products)
@@ -43,6 +45,9 @@ end
 
 piece("shop_path(shop)") { |v, shop, products| v.shop_path(shop) }
 piece("shop_product_path(shop, product)") { |v, shop, products| v.shop_product_path(shop, products[0]) }
+piece("shop_path(shop, page: 2)") { |v, shop, products| v.shop_path(shop, page: 2) }
+piece("guide_path(product), locale by default") { |v, shop, products| v.guide_path(products[0]) }
+piece("guide_path(product, locale:)") { |v, shop, products| v.guide_path(products[0], locale: "en") }
 piece("link_to text, path") { |v, shop, products| v.link_to("Shops", "/shops") }
 piece("link_to text, path, class:") { |v, shop, products| v.link_to("Shops", "/shops", class: "about") }
 piece("link_to text, path, class:, data:") { |v, shop, products| v.link_to("Shops", "/shops", class: "about", data: { id: 5 }) }

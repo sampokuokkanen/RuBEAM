@@ -25,6 +25,15 @@ module ActionDispatch
 
       # (a mailer and its views have the `_url` ones only: rubeam/mailer_routes.rb)
       def _path_helpers? = true
+
+      # What all paths written here have in common (RuBEAM.Native.Routes.base); false when Rails makes them.
+      # A view keeps it: rubeam/app_routes.rb
+      def __path_base
+        routes = _routes
+        return false unless routes.__plain_paths?
+        given = respond_to?(:default_url_options, true) && !default_url_options.empty?
+        __native__(:Routes, :base, url_options, routes.relative_url_root || "", given) || false
+      end
     end
 
     class RouteSet
@@ -72,13 +81,10 @@ module ActionDispatch
           @helper = helper
           @path = path
           @custom = custom
-          @parts = path && !custom && helper.__path_parts
+          @plan = path && !custom && helper.__path_plan
         end
 
         def call_for(target, name, args)
-          if @parts && (path = @helper.__path(target, @parts, args))
-            return path
-          end
           return @helper.call(target, args, @path) if @custom
 
           options = nil
@@ -88,53 +94,32 @@ module ActionDispatch
           end
           args = args[0...-1] if options
 
+          if @plan && (base = target.__path_base)
+            path = __native__(:Routes, :general, @plan, base, args, options)
+            path = __with_params(base, args, options) if path.nil?
+            return path if path
+          end
           @helper.call(target, name, args, options, @path ? PATH : UNKNOWN)
+        end
+
+        # (records, mostly: what their to_param gives)
+        def __with_params(base, args, options)
+          return if args.any? { |arg| arg.is_a?(Hash) || arg.is_a?(Array) }
+          return if options && options.any? { |_, value| value.is_a?(Hash) || value.is_a?(Array) || value.is_a?(ActionController::Parameters) }
+          __native__(:Routes, :general, @plan, base, args.map { |arg| arg.to_param }, options && options.transform_values { |value| value.to_param })
         end
       end
 
       class NamedRouteCollection
         include RuBEAM::Holder
 
-        # `posts_path(3)` with nothing but the route's segments is their text joined with the
-        # route's (RuBEAM.Native.Routes.path). What else can change a path goes Rails' way.
+        # A path made of strings, numbers and what to_param gives is written at once
+        # (RuBEAM.Native.Routes.general). What else can change a path goes Rails' way.
         class UrlHelper
-          def __path_parts = nil
-
-          class OptimizedUrlHelper < UrlHelper
-            IN_PATH = [:script_name, :original_script_name, :trailing_slash, :params, :anchor].freeze
-
-            # The path's pieces, an argument's as its index; nil when there's more to it
-            def __path_parts
-              return if @requirements || IN_PATH.any? { |key| @options.key?(key) }
-              @route.__path_parts(@required_parts)
-            end
-
-            def __path(target, parts, args)
-              return unless args.size == @arg_size && target.send(:optimize_routes_generation?)
-
-              routes = target._routes
-              return unless @options_optimizable || !default_url_options?(target)
-
-              options = target.url_options
-              defaults = routes.default_url_options
-              script_name = nil
-              unless options.empty? && defaults.empty?
-                return if options.key?(:original_script_name) || options.key?(:trailing_slash) || options.key?(:params) || options.key?(:anchor)
-                return if IN_PATH.any? { |key| defaults.key?(key) }
-                script_name = options[:script_name]
-              end
-              script_name ||= routes.relative_url_root || ""
-
-              if routes.__plain_params?
-                path = __native__(:Routes, :path, script_name, parts, args)
-                return path if path || args.empty?
-              end
-
-              # (a Hash at the end is options)
-              last = args.last
-              return if last.is_a?(Hash) || last.is_a?(ActionController::Parameters)
-              __native__(:Routes, :path, script_name, parts, args.map { |arg| arg.to_param })
-            end
+          def __path_plan
+            return if @route.glob? || !@route.path.requirements.empty?
+            template = @route.__path_template
+            template && __native__(:Routes, :plan, @segment_keys, @route.required_parts, @options, @route.scope_options.keys, template)
           end
         end
 
@@ -197,15 +182,20 @@ module ActionDispatch
         @router.__serve_matched(make_request(matched), route, {})
       end
 
-      # Are a number and a string their own parameters (no `Integer#to_param` in the program)?
-      def __plain_params? = @plain_params
+      # Can paths be written without asking Rails: is a number, a string and a symbol its own parameter (no
+      # `Integer#to_param` in the program), is this set no engine's, and has it no default that's part of a path?
+      def __plain_paths?
+        @plain_params && @script_namer.nil? && (default_url_options.empty? || default_url_options.each_key.all? { |key| OF_HOST.include?(key) })
+      end
+
+      OF_HOST = [:host, :protocol, :port, :subdomain, :domain, :tld_length, :only_path].freeze
 
       def finalize!
         return if @finalized
         @append.each { |blk| eval_block(blk) }
         @finalized = true
         @set.matcher
-        @plain_params = [1, ""].all? { |x| x.method(:to_param).owner.equal?(Object) }
+        @plain_params = [1, ""].all? { |x| x.method(:to_param).owner.equal?(Object) } && :a.to_param == "a"
         @formatter.eager_load!
         __native__(:Holder, :publish, self)
         nil

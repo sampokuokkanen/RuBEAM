@@ -23,5 +23,15 @@ module ActionView
 
     def self._routes = Rails.application.routes
     def _routes = Rails.application.routes
+
+    # (UrlFor's, which Rails includes in a view class of each controller's)
+    class_attribute :default_url_options, default: {}
+
+    # (a page's links are made for one request, whose url_options its controller keeps too)
+    def __path_base
+      return @__path_base if !@__path_base.nil? && @__path_base_for.equal?(@controller)
+      @__path_base_for = @controller
+      @__path_base = super
+    end
   end
 end
