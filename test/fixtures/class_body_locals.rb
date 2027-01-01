@@ -1,0 +1,36 @@
+# locals assigned within a statement of a class body, read further down
+class Body
+  x = 1
+  if ENV["HOME"]
+    x = 2
+    y = 3
+  end
+  p x, y
+  A1 = (z = 5) + 1
+  p z
+  p [(v = 7), 1].size, v
+  [1, 2].each { |i| x += i }
+  p x
+  i = 0
+  while i < 3
+    i += 1
+  end
+  p i
+  q = case i
+      when 3 then w = :three
+      else w = :no
+      end
+  p q, w
+  begin
+    r = Integer("x")
+  rescue ArgumentError
+    r = 0
+  end
+  p r
+  @made = (made = 3; made + 1)
+  p @made, made
+  %w[a b].each { |n| n += "x"; last = n }
+  define_method(:g) { w }
+  B1 = w
+end
+p Body.new.g, Body::B1, Body::A1

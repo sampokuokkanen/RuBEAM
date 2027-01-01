@@ -133,7 +133,7 @@ defmodule RuBEAM.Compiler.Conditional do
       case seen[k] do
         nil -> %{"type" => "forwarding_super_node", "line" => l, "block" => nil}
         :attr -> attribute(d, l)
-        %{} = before -> if(plain(before["parameters"]) == plain(d["parameters"]), do: before["body"] || %{"type" => "nil_node", "line" => l})
+        %{} = before -> body_for(before, d, l)
       end
 
     if other == nil do
@@ -160,6 +160,42 @@ defmodule RuBEAM.Compiler.Conditional do
   end
 
   defp definition(d, _, _, _, _, seen, _), do: {[d], seen}
+
+  # The body of `before` with the parameters called as in `d` (`def keep(_socket)`, `def keep(socket)`); nil when they
+  # aren't the same otherwise
+  defp body_for(before, d, l) do
+    {from, to} = {before["parameters"], d["parameters"]}
+    {theirs, ours} = {names(from), names(to)}
+
+    if length(theirs) == length(ours) do
+      renamed = Map.new(Enum.zip(theirs, ours))
+      # (a local of that body that has one of the new names already gets another)
+      taken = before["body"] |> locals(MapSet.new()) |> MapSet.difference(MapSet.new(theirs)) |> Enum.filter(&(&1 in ours))
+      renamed = Map.merge(renamed, Map.new(taken, &{&1, "#{&1}_#{RuBEAM.Fresh.id(l)}"}))
+      if plain(rename(from, renamed)) == plain(to), do: rename(before["body"], renamed) || %{"type" => "nil_node", "line" => l}
+    end
+  end
+
+  # (a keyword's name is the caller's too: it isn't changed)
+  defp names(nil), do: []
+  defp names(ps), do: for(k <- ["requireds", "optionals", "rest", "posts", "keyword_rest", "block"], %{"name" => n} when is_binary(n) <- List.wrap(ps[k]), do: n)
+
+  defp local?(t), do: String.starts_with?(t, "local_variable_") or (String.ends_with?(t, "_parameter_node") and t not in ["required_keyword_parameter_node", "optional_keyword_parameter_node"])
+
+  defp locals(%{"type" => t, "name" => x} = n, acc) when is_binary(x), do: n |> Map.values() |> locals(if(local?(t), do: MapSet.put(acc, x), else: acc))
+  defp locals(%{} = n, acc), do: n |> Map.values() |> locals(acc)
+  defp locals(l, acc) when is_list(l), do: Enum.reduce(l, acc, &locals/2)
+  defp locals(_, acc), do: acc
+
+  defp rename(%{"type" => "def_node"} = d, _), do: d
+
+  defp rename(%{} = n, names) do
+    n = Map.new(n, fn {k, v} -> {k, if(k in ["own", "__captures"] and is_list(v), do: Enum.map(v, &Map.get(names, &1, &1)), else: rename(v, names))} end)
+    if is_binary(n["type"]) and is_binary(n["name"]) and local?(n["type"]), do: %{n | "name" => Map.get(names, n["name"], n["name"])}, else: n
+  end
+
+  defp rename(l, names) when is_list(l), do: Enum.map(l, &rename(&1, names))
+  defp rename(x, _), do: x
 
   # the value of `attr_reader :x` and `attr_writer :x`
   defp attribute(%{"name" => name} = d, l) do
