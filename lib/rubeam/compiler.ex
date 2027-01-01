@@ -4913,16 +4913,17 @@ defmodule RuBEAM.Compiler do
           # `defined?(Rails.application.routes)`: nil when a call before the last
           # one isn't there, or raises
           %{"type" => "call_node"} = r ->
-            {before, _} = node("defined_node", %{"value" => r}, ctx)
-            {rq, _} = c(r, ctx)
+            chain =
+              defined_then(r, ctx, fn on, ctx ->
+                {rq, _} = c(on, ctx)
+                quote(do: if(RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method"))
+              end)
 
             {quote do
-               if unquote(before) do
-                 try do
-                   if RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method"
-                 rescue
-                   _ -> nil
-                 end
+               try do
+                 unquote(chain)
+               rescue
+                 _ -> nil
                end
              end, ctx}
 
@@ -6011,6 +6012,33 @@ defmodule RuBEAM.Compiler do
   end
 
   defp rev_append?(_, _), do: false
+
+  # what `then` makes of the variable that has r's value: each call of the chain is made once, when what's
+  # before it has such a method. nil otherwise
+  defp defined_then(%{"type" => "call_node", "name" => name, "line" => l} = r, ctx, then) do
+    kept = fn r, ctx ->
+      t = "__defined#{RuBEAM.Fresh.id(l)}"
+      {set, ctx} = c(%{"type" => "local_variable_write_node", "name" => t, "value" => r, "line" => l}, ctx)
+
+      quote do
+        unquote(set)
+        unquote(then.(%{"type" => "local_variable_read_node", "name" => t, "line" => l}, ctx))
+      end
+    end
+
+    case r["receiver"] do
+      %{"type" => "call_node"} = on ->
+        defined_then(on, ctx, fn on, ctx ->
+          {oq, ctx} = c(on, ctx)
+          quote(do: if(RuBEAM.Values.truthy(RT.respond_to(env(), unquote(oq), unquote(name))), do: unquote(kept.(%{r | "receiver" => on}, ctx))))
+        end)
+
+      # (a name alone, a constant's method, a variable's)
+      _ ->
+        {there, _} = node("defined_node", %{"value" => r}, ctx)
+        if there != nil, do: quote(do: if(unquote(there), do: unquote(kept.(r, ctx))))
+    end
+  end
 
   defp c_for(n, ctx) do
     idx = target_name(n["index"])

@@ -1943,7 +1943,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp declaration?(_), do: false
 
   # `if TESTING; SIZE = 1; def build = …; else def build = …; end` by a constant: each method
-  # asks it when called, and so does each constant's value. nil if it's not that simple
+  # asks it when called; the constants are set under it. nil if it's not that simple
   defp either_way(%{"type" => "if_node", "predicate" => %{"type" => "constant_read_node"} = p} = n, yes) do
     no = else_stmts(n)
     def? = &(&1["type"] == "def_node" and &1["receiver"] == nil)
@@ -1957,7 +1957,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         %{"type" => "if_node", "line" => l, "predicate" => p, "statements" => stmts_of(a, l), "subsequent" => %{"type" => "else_node", "line" => l, "statements" => stmts_of(b, l)}}
       end
 
-      Enum.map(yc, &%{&1 | "value" => pick.(&1["value"], %{"type" => "nil_node", "line" => &1["line"]}, &1["line"])}) ++
+      if(yc == [], do: [], else: [%{"type" => "if_node", "line" => n["line"], "predicate" => p, "statements" => %{"type" => "statements_node", "line" => n["line"], "body" => yc}, "subsequent" => nil}]) ++
         Enum.map(yd, fn d ->
           other = Enum.find(nd, &(&1["name"] == d["name"]))
           %{d | "body" => stmts_of(pick.(d["body"], other["body"], d["line"]), d["line"])}
