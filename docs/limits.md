@@ -97,7 +97,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   or of a reopened `Kernel`, nor a core class's subclass (`class Tags < Hash`) that of a reopened `Object`. One that
   isn't set reads as `nil`, with no NameError.
 - An alias that a class method makes as it runs (`def self.same(a, b) = alias_method(a, b)`) doesn't give back what the
-  method changed in an argument. Written in the class (`alias a b`, `alias_method :a, :b`), it does.
+  method changed in an argument. Written in the class (`alias a b`, `alias_method :a, :b`), it does, for the arguments that
+  have to be given: what an alias of an inherited method does to an optional one is lost.
 - In a module, a method with a `super` that is replaced and kept under another name (`alias_method :old_x, :x`, then a new
   `x`) raises NoMethodError when the old one gets to its `super`. Write the old body out in the new method.
 - A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and
@@ -109,6 +110,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `if ENV["X"]; def dump = …; end`, a condition known as the program runs: where it's false, calling the method calls the
   one defined before it, or the inherited one, or raises NoMethodError, as in Ruby. But `respond_to?(:dump)` and
   `instance_methods` still say it's there, and a method that the class has with other parameters can't be defined again so.
+  A `private :x` in such a branch, and an alias of a method that isn't written in the class, happen whatever the condition
+  is. So does all of a branch whose condition also asks about a method (`if ENV["X"] && respond_to?(:y)`).
 - A gem's initializer that leaves early (`next unless app.config.x.enabled`): an `include` after that raises if it's
   reached, but what an `on_load(:active_record) { include X }` after it adds is there even if it isn't reached.
 - `require_relative ENV["X"] == "1" ? "a" : "b"` is decided when compiling; another value of X compiles the program again.

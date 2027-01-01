@@ -56,3 +56,18 @@ begin
 rescue ArgumentError => e
   puts e.class
 end
+# the alias is the inherited method, also where a subclass overrides that with one that calls the alias
+class Above; def x(a) = [a]; def sum(l) = (l << 1; @s = 1); def s = @s; end
+class Middle < Above
+  alias y x
+  alias total sum
+end
+class Below < Middle
+  def x(a) = y(a) + [:below]
+  def sum(l, more) = total(l)
+end
+p Below.new.x(1), Below.new.y(1)
+below = Below.new
+l = []
+below.sum(l, 2)
+p l, below.s

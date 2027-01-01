@@ -57,3 +57,4 @@ class Dice < Random
   def roll = rand(1..6).between?(1, 6)
 end
 p Dice.new.roll, Dice.new.rand.between?(0, 1), Dice.new.bytes(3).bytesize
+p Dice.new.dup.rand(3).class, Dice.new.seed.class

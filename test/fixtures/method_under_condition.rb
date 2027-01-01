@@ -126,3 +126,54 @@ module Known
   end
 end
 p Known.which(:new), Known.const_defined?(:Old)
+# under a condition that's false: a definition after `private`, earlier aliases, the inherited method's own defaults
+class Saver
+  private def check(x) = "checked #{x}"
+  def run = check(1)
+  def bar(x) = "bar #{x}"
+  alias foo bar
+  alias_method :fool, :bar
+  attr_reader :size
+  alias length size
+  def initialize = @size = 4
+  if ENV["RUBEAM_NOT_SET"]
+    private def check(x) = "skipped"
+    def quiet = true
+    def foo(x) = 2
+    def fool(y) = 2
+    def length = 0
+    def bar_debug(x) = "debug"
+    alias_method :bar, :bar_debug
+  end
+end
+saver = Saver.new
+p saver.run, saver.foo(1), saver.fool(2), saver.length, saver.bar(3)
+class Given
+  def go(a = 5, *more, k: 1, **keys) = [a, more, k, keys]
+  def one(r, a = 2, b = a + 1) = [r, a, b]
+  def block(a = 1, &b) = b.call(a)
+end
+class Takes < Given
+  if ENV["RUBEAM_NOT_SET"]
+    def go(a = 1, *more, k: 2, **keys) = "debug"
+    def one(r, a = 0, b = 0) = "debug"
+    def block(a = 9, &b) = "debug"
+  end
+end
+t = Takes.new
+p t.go, t.go(1, 2, k: 3, z: 4), t.go(k: 7), t.one(1), t.one(1, 5), t.one(1, 5, 6), t.block { |x| x }, t.block(3) { |x| x }
+class Keyword
+  def k(sock) = [sock, [1].map { |io| io }]
+  if ENV["RUBEAM_NOT_SET"]
+    def k(io) = io
+  end
+  if Gem::Version.new(RUBY_VERSION) >= "3.4.0.pre" then def b = 1 else def b = 2 end
+end
+p Keyword.new.k(5), Keyword.new.b
+class Filled < Given
+  if ENV["HOME"]
+    def one(r, a = []) = (a << r; a.size)
+  end
+end
+list = []
+p Filled.new.one(1, list), Filled.new.one(1), list

@@ -1111,8 +1111,8 @@ defmodule RuBEAM.Lower do
 
     cond do
       name == nil or RuBEAM.Compiler.Namespaces.rooted?(r) or is_map_key(spots, Enum.join(path ++ [name], "::")) -> r
-      # (the scopes around it, then the classes above the one it's in)
-      found = Enum.find(Enum.map((length(path) - 1)..0//-1, &Enum.join(Enum.take(path, &1) ++ [name], "::")) ++ Enum.map(superclass_line(Enum.join(path, "::")), &(&1 <> "::" <> name)),
+      # (the scopes around it, then the classes above the one it's in, then the top)
+      found = Enum.find(Enum.map((length(path) - 1)..1//-1, &Enum.join(Enum.take(path, &1) ++ [name], "::")) ++ Enum.map(superclass_line(Enum.join(path, "::")), &(&1 <> "::" <> name)) ++ [name],
                         &is_map_key(spots, &1)) -> rooted_path(found, l)
       r["type"] == "constant_read_node" and RuBEAM.Values.builtin?(name) -> rooted_path(name, l)
       true -> r
@@ -2449,17 +2449,44 @@ defmodule RuBEAM.Lower do
   defp mixing(ast) do
     methods = ast |> class_side_defs("Object", :every, []) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
     methods = Map.filter(methods, fn {_, defs} -> Enum.any?(defs, &(elem(&1, 2) not in [[], :unclear])) end)
+    Process.put({__MODULE__, :making}, if(methods == %{}, do: %{}, else: making(ast, %{})))
+
     if methods == %{},
       do: %{methods: %{}, extended: %{}, made: MapSet.new(), open: MapSet.new(), named: MapSet.new()},
       else: %{methods: methods, extended: given_to(ast, "Object", %{}), made: made_names(ast, MapSet.new()), open: open_classes(ast, "Object", MapSet.new()),
               named: literals(ast, "Object", methods, MapSet.new())}
   end
 
+  @makers ~w(alias_method define_method define_singleton_method attr_reader attr_writer attr_accessor attr delegate def_delegator def_delegators class_attribute
+             mattr_accessor cattr_accessor mattr_reader cattr_reader scope singleton_class)
+
+  # the methods that make others, or may: `def self.make(n) = define_singleton_method(n) { … }`
+  defp making(%{"type" => "def_node", "name" => n, "body" => b}, acc), do: if(makes?(b), do: Map.put(acc, n, true), else: acc)
+  defp making(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &making/2)
+  defp making(l, acc) when is_list(l), do: Enum.reduce(l, acc, &making/2)
+  defp making(_, acc), do: acc
+
+  defp makes?(%{"type" => "call_node", "name" => n}) when n in @makers or n in ~w(class_eval module_eval instance_eval class_exec instance_exec eval send public_send __send__), do: true
+  defp makes?(%{} = n), do: Enum.any?(Map.values(n), &makes?/1)
+  defp makes?(l) when is_list(l), do: Enum.any?(l, &makes?/1)
+  defp makes?(_), do: false
+
   defp literals(%{"type" => t} = n, owner, methods, acc) when t in ["class_node", "module_node"],
     do: literals(List.wrap((n["body"] && n["body"]["body"]) || []), scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"]), methods, acc)
 
   defp literals(%{"type" => "def_node"}, _, _, acc), do: acc
-  defp literals(%{"type" => t, "unescaped" => x}, owner, methods, acc) when t in ["symbol_node", "string_node"], do: if(is_map_key(methods, x), do: MapSet.put(acc, {owner, x}), else: acc)
+
+  defp literals(%{"new_name" => %{"unescaped" => x}}, owner, methods, acc), do: if(is_map_key(methods, x), do: MapSet.put(acc, {owner, x}), else: acc)
+
+  # (what's given to a method that may make one of that name)
+  defp literals(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => args}} = c, owner, methods, acc) do
+    acc =
+      if n in @makers or is_map_key(Process.get({__MODULE__, :making}, %{}), n),
+        do: for(%{"type" => t, "unescaped" => x} when t in ["symbol_node", "string_node"] <- args, is_map_key(methods, x), into: acc, do: {owner, x}),
+        else: acc
+
+    literals([c["receiver"], args, c["block"]], owner, methods, acc)
+  end
   defp literals(%{} = n, owner, methods, acc), do: Enum.reduce(Map.values(n), acc, &literals(&1, owner, methods, &2))
   defp literals(l, owner, methods, acc) when is_list(l), do: Enum.reduce(l, acc, &literals(&1, owner, methods, &2))
   defp literals(_, _, _, acc), do: acc

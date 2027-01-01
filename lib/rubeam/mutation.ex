@@ -598,6 +598,10 @@ defmodule RuBEAM.Mutation do
     end
   end
 
+  # (an alias of an inherited method: `super` of another name)
+  defp local_mut_node?(%{"type" => "super_node", "__super_name" => name} = c, p, info) when is_map_key(info, name),
+    do: Enum.any?(:erlang.map_get(name, info).inout, &match?(%{"type" => "local_variable_read_node", "name" => ^p}, arg_at(c, &1)))
+
   defp local_mut_node?(_, _, _), do: false
 
   defp untyped_local_mut?(%{"name" => name, "receiver" => r} = c, p, info) do
@@ -663,6 +667,10 @@ defmodule RuBEAM.Mutation do
   def reassigned(body), do: writes(body, MapSet.new())
 
   defp writes(%{"type" => "local_variable_or_write_node"} = node, acc), do: writes_children(node, acc)
+  # (nor does a default that the body evaluates: `p = default if __rubeam_undef?(p)`, see Desugar)
+  defp writes(%{"type" => "if_node", "predicate" => %{"name" => "__rubeam_undef?", "arguments" => %{"arguments" => [%{"name" => p}]}},
+                "statements" => %{"body" => [%{"type" => "local_variable_write_node", "name" => p, "value" => v}]}}, acc), do: writes(v, acc)
+
   defp writes(%{"type" => t, "name" => n} = node, acc) when t in @local_writes, do: writes_children(node, MapSet.put(acc, n))
   defp writes(%{"type" => t}, acc) when t in ~w(def_node class_node module_node), do: acc
   defp writes(%{"type" => _} = node, acc), do: writes_children(node, acc)

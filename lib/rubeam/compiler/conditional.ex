@@ -13,6 +13,7 @@ defmodule RuBEAM.Compiler.Conditional do
   @questions ~w(method_defined? instance_methods public_method_defined? private_method_defined? instance_method respond_to? public_instance_methods)
   @declarations ~w(private public protected private_constant deprecate_constant module_function private_class_method public_class_method
                    ruby2_keywords alias_method)
+  @wraps ~w(private public protected module_function private_class_method public_class_method ruby2_keywords)
 
   @doc "decided: whether Namespaces decides a condition itself; left_out: reports what can't be compiled"
   def run(stmts, decided, left_out) do
@@ -48,7 +49,19 @@ defmodule RuBEAM.Compiler.Conditional do
        when a in ["attr_reader", "attr_writer", "attr_accessor"] do
     names = for %{"type" => t, "unescaped" => x} <- names, t in ["symbol_node", "string_node"], do: x
     made = if(a == "attr_writer", do: [], else: names) ++ if(a == "attr_reader", do: [], else: Enum.map(names, &(&1 <> "=")))
-    {[c], Enum.reduce(made, seen, &Map.put(&2, {path, single, &1}, :attr))}
+    {[c], Enum.reduce(made, seen, &Map.put(&2, {path, single, &1}, {:attr, &1}))}
+  end
+
+  # (`private def x`)
+  defp stmt(%{"type" => "call_node", "receiver" => nil, "name" => w, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]}} = c, path, single, seen, _, true) when w in @wraps,
+    do: {[c], Map.put(seen, key(d, path, single or w in ["private_class_method", "public_class_method"]), d)}
+
+  # an alias is the method that it names, as that is now
+  defp stmt(%{"type" => t} = c, path, single, seen, _, true) when t in ["alias_node", "alias_method_node"] or (t == "call_node" and :erlang.map_get("name", c) == "alias_method") do
+    case aliased(c) do
+      {new, old} -> {[c], Map.put(seen, {path, single, new}, named(seen[{path, single, old}], old))}
+      nil -> {[c], seen}
+    end
   end
 
   defp stmt(%{"type" => t, "predicate" => p, "statements" => %{}} = n, path, single, seen, env, true) when t in ["if_node", "unless_node"] do
@@ -129,20 +142,32 @@ defmodule RuBEAM.Compiler.Conditional do
     k = key(d, path, single)
     l = d["line"]
 
+    # {the parameters, the body where the condition is false}
     other =
       case seen[k] do
-        nil -> %{"type" => "forwarding_super_node", "line" => l, "block" => nil}
-        :attr -> attribute(d, l)
+        nil -> inherited(d, l)
+        {:attr, name} -> with %{} = body <- attribute(%{d | "name" => name}, l), do: {d["parameters"], body}
+        {:other, name} -> with %{} = body <- call_of(name, d["parameters"] || %{}, l), do: {d["parameters"], body}
         %{} = before -> body_for(before, d, l)
       end
 
-    if other == nil do
-      env.left_out.("a method defined again under a condition, with other parameters (#{d["name"]}): ask the condition in one definition", n)
-      {[d], Map.put(seen, k, d)}
-    else
-      d = %{d | "body" => %{"type" => "statements_node", "line" => l, "body" => [pick(given, stmts(d["body"]), stmts(other), l)]}}
-      {[d], Map.put(seen, k, d)}
+    case other do
+      nil ->
+        env.left_out.("a method defined again under a condition, with other parameters (#{d["name"]}): ask the condition in one definition", n)
+        {[d], Map.put(seen, k, d)}
+
+      {params, body} ->
+        # (what a later definition is compared with: the parameters as they're written. What an alias takes: all of it)
+        written = {d["parameters"]}
+        raw = {d}
+        d = %{d | "parameters" => params, "body" => %{"type" => "statements_node", "line" => l, "body" => [pick(given, defaults(d["parameters"], params, l) ++ stmts(d["body"]), stmts(body), l)]}}
+        {[d], Map.put(seen, k, Map.merge(d, %{"__written" => written, "__raw" => raw}))}
     end
+  end
+
+  defp definition(%{"type" => "call_node", "receiver" => nil, "name" => w, "arguments" => %{"arguments" => [%{"type" => "def_node"} = d]} = args} = c, given, n, path, single, seen, env) when w in @wraps do
+    {[d], seen} = definition(d, given, n, path, single or w in ["private_class_method", "public_class_method"], seen, env)
+    {[%{c | "arguments" => %{args | "arguments" => [d]}}], seen}
   end
 
   defp definition(%{"type" => "singleton_class_node", "body" => %{"body" => b} = ss} = c, given, n, path, _, seen, env) do
@@ -159,12 +184,102 @@ defmodule RuBEAM.Compiler.Conditional do
       else: c |> Map.update!("predicate", &pick(given, &1, bool(t == "unless_node", c["line"]), c["line"])) |> branches(nil, path, single, seen, env)
   end
 
-  defp definition(d, _, _, _, _, seen, _), do: {[d], seen}
+  # an alias of a method that's written in the class: a definition like that one
+  defp definition(c, given, n, path, single, seen, env) do
+    with {new, old} <- aliased(c), %{} = d <- seen[{path, single, old}], d = if(d["__raw"], do: elem(d["__raw"], 0), else: d), false <- supers?(d["body"]) do
+      definition(Map.merge(d, %{"name" => new, "line" => c["line"] || d["line"]}), given, n, path, single, seen, env)
+    else
+      _ -> {[c], seen}
+    end
+  end
 
-  # The body of `before` with the parameters called as in `d` (`def keep(_socket)`, `def keep(socket)`); nil when they
+  # (one that calls super means the super of its own name)
+  defp named(nil, old), do: {:other, old}
+  defp named(%{} = d, old), do: if(supers?(d["body"]), do: {:other, old}, else: d)
+  defp named(made, _), do: made
+
+  defp aliased(%{"type" => "call_node", "receiver" => nil, "name" => "alias_method", "arguments" => %{"arguments" => [new, old]}}), do: names_of(new, old)
+  defp aliased(%{"type" => t, "new_name" => new, "old_name" => old}) when t in ["alias_node", "alias_method_node"], do: names_of(new, old)
+  defp aliased(_), do: nil
+
+  defp names_of(a, b) do
+    with [a, b] when is_binary(a) and is_binary(b) <- Enum.map([a, b], &if(is_map(&1), do: &1["unescaped"] || &1["value"], else: &1)), do: {a, b}, else: (_ -> nil)
+  end
+
+  defp supers?(%{"type" => t}) when t in ["super_node", "forwarding_super_node"], do: true
+  defp supers?(%{} = n), do: n |> Map.values() |> supers?()
+  defp supers?(l) when is_list(l), do: Enum.any?(l, &supers?/1)
+  defp supers?(_), do: false
+
+  # The inherited method, given what the call gave: its own defaults count, not this one's
+  defp inherited(%{"parameters" => ps}, l) do
+    optional = (ps && ps["optionals"]) || []
+    keys = Enum.filter((ps && ps["keywords"]) || [], &(&1["type"] == "optional_keyword_parameter_node"))
+
+    cond do
+      optional == [] and keys == [] -> {ps, %{"type" => "forwarding_super_node", "line" => l, "block" => nil}}
+      optional != [] and (ps["posts"] || []) != [] -> nil
+      Enum.any?(ps["requireds"] || [], &(&1["type"] != "required_parameter_node")) or (ps["keyword_rest"] || %{"type" => "keyword_rest_parameter_node"})["type"] != "keyword_rest_parameter_node" -> nil
+      true -> given_only(ps, optional, keys, l)
+    end
+  end
+
+  # `def x(a, b = 1, k: 2)`: both default to a value that says nothing was given (as in Desugar, for defaults that assign
+  # locals), and where the condition is false it's
+  # `nothing?(b) ? super(a, **(nothing?(k) ? {} : {k: k})) : super(a, b, **…)`
+  defp given_only(ps, optional, keys, l) do
+    nothing = fn p -> if unset?(p["value"]), do: p, else: %{p | "value" => asked("__rubeam_undef", nil, l)} end
+    named = fn k, name -> ps[k] && Map.put(ps[k], "name", ps[k]["name"] || name) end
+    ps = %{ps | "optionals" => Enum.map(optional, nothing), "keywords" => Enum.map(ps["keywords"] || [], &if(&1 in keys, do: nothing.(&1), else: &1))}
+    ps = Map.merge(ps, %{"rest" => named.("rest", "__others"), "keyword_rest" => named.("keyword_rest", "__other_keys")})
+    first = Enum.map(ps["requireds"] || [], & &1["name"])
+    opt = Enum.map(optional, & &1["name"])
+
+    kws =
+      Enum.map(ps["keywords"], fn
+        %{"type" => "optional_keyword_parameter_node", "name" => k} -> "**(__rubeam_undef?(#{k}) ? {} : { #{k}: #{k} })"
+        %{"name" => k} -> "#{k}: #{k}"
+      end) ++ if(ps["keyword_rest"], do: ["**" <> ps["keyword_rest"]["name"]], else: [])
+
+    up = fn args -> "super(#{Enum.join(args ++ kws, ", ")})" end
+    full = up.(first ++ opt ++ if(ps["rest"], do: ["*" <> ps["rest"]["name"]], else: []))
+    text = opt |> Enum.with_index() |> Enum.reverse() |> Enum.reduce(full, fn {o, i}, acc -> "(__rubeam_undef?(#{o}) ? #{up.(first ++ Enum.take(opt, i))} : #{acc})" end)
+    names = first ++ opt ++ Enum.map(ps["keywords"], & &1["name"]) ++ for(k <- ["rest", "keyword_rest"], ps[k], do: ps[k]["name"])
+    [d] = RuBEAM.Parser.parse_string!("def x(#{Enum.join(names, ", ")})\n#{text}\nend", "(inherited)")["statements"]["body"]
+    {ps, at_line(d["body"], l)}
+  end
+
+  defp unset?(v), do: match?(%{"type" => "call_node", "name" => "__rubeam_undef"}, v)
+
+  defp asked(name, arg, l),
+    do: %{"type" => "call_node", "name" => name, "receiver" => nil, "block" => nil, "line" => l, "arguments" => arg && %{"type" => "arguments_node", "line" => l, "arguments" => [arg]}}
+
+  # the defaults as they're written, for the method itself
+  defp defaults(written, params, l) do
+    for k <- ["optionals", "keywords"], {w, p} <- Enum.zip((written && written[k]) || [], (params && params[k]) || []), unset?(p["value"]), not unset?(w["value"]) do
+      n = w["name"]
+      pick(asked("__rubeam_undef?", %{"type" => "local_variable_read_node", "name" => n, "line" => l}, l), %{"type" => "local_variable_write_node", "name" => n, "line" => l, "value" => w["value"]}, nil, l)
+    end
+  end
+
+  defp at_line(%{} = n, l), do: Map.new(n, fn {k, v} -> {k, if(k == "line", do: l, else: at_line(v, l))} end)
+  defp at_line(xs, l) when is_list(xs), do: Enum.map(xs, &at_line(&1, l))
+  defp at_line(x, _), do: x
+
+  # (a method that isn't written in the class, by its name: the parameters that have to be given)
+  defp call_of(name, ps, l) do
+    if (ps["optionals"] || []) == [] and (ps["posts"] || []) == [] and ps["rest"] == nil and (ps["keywords"] || []) == [] and ps["keyword_rest"] == nil and ps["block"] == nil and
+         Enum.all?(ps["requireds"] || [], &(&1["type"] == "required_parameter_node")) do
+      args = Enum.map(ps["requireds"] || [], &%{"type" => "local_variable_read_node", "name" => &1["name"], "line" => l})
+      %{"type" => "call_node", "receiver" => %{"type" => "self_node", "line" => l}, "name" => name, "block" => nil, "line" => l,
+        "arguments" => if(args != [], do: %{"type" => "arguments_node", "line" => l, "arguments" => args})}
+    end
+  end
+
+  # {the parameters, the body} of `before` with the parameters called as in `d` (`def keep(_socket)`, `def keep(socket)`); nil when they
   # aren't the same otherwise
   defp body_for(before, d, l) do
-    {from, to} = {before["parameters"], d["parameters"]}
+    {{from}, to} = {before["__written"] || {before["parameters"]}, d["parameters"]}
     {theirs, ours} = {names(from), names(to)}
 
     if length(theirs) == length(ours) do
@@ -172,9 +287,17 @@ defmodule RuBEAM.Compiler.Conditional do
       # (a local of that body that has one of the new names already gets another)
       taken = before["body"] |> locals(MapSet.new()) |> MapSet.difference(MapSet.new(theirs)) |> Enum.filter(&(&1 in ours))
       renamed = Map.merge(renamed, Map.new(taken, &{&1, "#{&1}_#{RuBEAM.Fresh.id(l)}"}))
-      if plain(rename(from, renamed)) == plain(to), do: rename(before["body"], renamed) || %{"type" => "nil_node", "line" => l}
+
+      # (a block in it with a keyword of such a name has to keep it)
+      if plain(rename(from, renamed)) == plain(to) and Enum.all?(keyword_names(before["body"]), &(Map.get(renamed, &1, &1) == &1 and &1 not in Map.values(Map.reject(renamed, fn {a, b} -> a == b end)))),
+        do: {if(before["__written"], do: rename(before["parameters"], renamed), else: to), rename(before["body"], renamed) || %{"type" => "nil_node", "line" => l}}
     end
   end
+
+  defp keyword_names(%{"type" => t, "name" => x}) when t in ["required_keyword_parameter_node", "optional_keyword_parameter_node"], do: [x]
+  defp keyword_names(%{} = n), do: n |> Map.values() |> keyword_names()
+  defp keyword_names(l) when is_list(l), do: Enum.flat_map(l, &keyword_names/1)
+  defp keyword_names(_), do: []
 
   # (a keyword's name is the caller's too: it isn't changed)
   defp names(nil), do: []
@@ -249,6 +372,8 @@ defmodule RuBEAM.Compiler.Conditional do
   defp defines?(%{"type" => "else_node", "statements" => st}), do: Enum.any?(stmts(st), &defines?/1)
   defp defines?(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"}, "body" => %{"body" => b}}), do: Enum.any?(b, &defines?/1)
   defp defines?(%{"type" => "def_node"}), do: true
+  defp defines?(%{"type" => "call_node", "receiver" => nil, "name" => w, "arguments" => %{"arguments" => [%{"type" => "def_node"}]}}) when w in @wraps, do: true
+  defp defines?(%{"type" => t} = c) when t in ["alias_node", "alias_method_node"] or (t == "call_node" and :erlang.map_get("name", c) == "alias_method"), do: true
   defp defines?(_), do: false
 
   defp definition?(%{"type" => t}) when t in ["def_node", "class_node", "module_node", "alias_method_node", "alias_node"], do: true

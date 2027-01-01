@@ -46,3 +46,12 @@ class Owning < Holding
   end
 end
 puts Spot.new(1, 2).to_s, Holding::Item.new.i, Blank.new.mix
+# the superclass's before the one at the top
+class Thing; def i = "top"; end
+class Keeps; class Thing; def i = "plain"; end; end
+class Owns < Keeps
+  Thing.class_eval do
+    def i = "patched"
+  end
+end
+puts Thing.new.i, Keeps::Thing.new.i
