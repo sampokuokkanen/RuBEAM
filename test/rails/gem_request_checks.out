@@ -16,3 +16,10 @@ GET "cross-site": passes
 403
 "in /b []"
 {"x-frame-options" => "SAMEORIGIN"}
+"in /shut []"
+"in /shut [:user]"
+"in /shut []"
+"\"x\"true"
+"{user: 1, tracking: {\"HTTP_USER_AGENT\" => \"a\"}}"
+"{user: 1, tracking: {\"HTTP_USER_AGENT\" => \"a\"}}"
+"{}"

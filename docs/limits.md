@@ -42,7 +42,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. So
   is one with a lock that a class keeps itself (`def self.instance = @instance ||= new`), and then every object of its class. An object with a lock of a class
   that no constant or class keeps one of is a copy: `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
-- `f.each { f.each { … } }`, where `each` changes f, raises: loop over a copy inside (`g = f`).
+- A block given to `f.each`, where f's own `each` changes f, can't change f as well (`f.each { f.count += 1 }`, `f.each { f.each { … } }`):
+  it raises. Loop over a copy (`g = f.dup; g.each { … f … }`).
 - In a Regexp that gives a name to several groups, `\k<name>` matches the first of them that's set, where Ruby tries each.
 - `instance` of a class with `include Singleton` keeps what's changed through it (`Conf.instance.add(1)`,
   `Conf.instance.v = 1`). A variable has a copy: after `c = Conf.instance`, what `c.add(2)` changes is in `c` only.

@@ -4159,6 +4159,15 @@ defmodule RuBEAM.Compiler do
   end
 
   # (made before the lock is taken: what makes it may wait for a thread that asks for it. The first one is kept)
+  # (see unchanged_in_block)
+  defp node("__unchanged", n, ctx) do
+    {vq, ctx} = c(n["value"], ctx)
+    {wq, _} = c(n["was"], ctx)
+    {nq, _} = c(n["now"], ctx)
+    t = tmp()
+    {block([quote(do: unquote(t) = unquote(vq)), quote(do: RT.unchanged!(unquote(wq), unquote(nq), unquote(n["name"]))), t]), ctx}
+  end
+
   defp node("__made_once", n, ctx) do
     {q, ctx} = c(n["value"], ctx)
     {cur, _} = node("instance_variable_read_node", n, ctx)
@@ -8759,16 +8768,12 @@ defmodule RuBEAM.Compiler do
     # (the call first: its block may rebind the variables returned next to its value)
     fctx = %{ctx | noloop: true, rev: MapSet.new()}
     held = held_receiver(n, ctx)
-    # (one within another of the same object: what the inner one changed would be lost when the outer one ends)
-    nested? = held != nil and changes_held?(b["body"], n["receiver"], ctx)
+    fallback_node = if held, do: unchanged_in_block(fallback_node, n), else: fallback_node
     # an `each` that changes its object: called on the variable that holds it, which gets the change
     {fb, _} = if held, do: c(Map.delete(%{fallback_node | "receiver" => n["receiver"]}, "__builtin_recv"), fctx), else: c_send(fallback_node, fctx)
     outs = vars ++ (List.wrap(held) -- names |> Enum.map(&v/1))
     t = tmp()
-    was = tmp()
-    fb = if nested?,
-      do: block([quote(do: unquote(was) = unquote(v(held))), quote(do: unquote(t) = unquote(fb)), quote(do: RT.unchanged!(unquote(was), unquote(v(held)), unquote(n["name"])))]),
-      else: block([quote(do: unquote(t) = unquote(fb))])
+    fb = block([quote(do: unquote(t) = unquote(fb))])
     # (a block of its own sees an array that an outer loop builds as it is)
     turned = for x <- names, MapSet.member?(ctx.rev, x), do: rev_q(x)
     fb = block(turned ++ [fb] ++ turned)
@@ -8800,12 +8805,27 @@ defmodule RuBEAM.Compiler do
 
   defp held_receiver(_, _), do: nil
 
-  defp changes_held?(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r} = n, held, ctx),
-    do: (is_map_key(ctx.mut, name) and t == held["type"] and r["name"] == held["name"]) or changes_held?(Map.values(n), held, ctx)
+  # `f.each { … f.n += 1 … }`, where `each` changes f: what the block does to f would be lost when `each` ends. So a block
+  # that calls something on f looks at the end whether it's as it was
+  defp unchanged_in_block(%{"block" => %{"body" => %{"type" => "statements_node", "body" => [_ | _] = stmts} = b} = blk} = node, %{"receiver" => r, "name" => name}) do
+    if calls_on?(stmts, r["type"], r["name"]) do
+      l = blk["line"] || node["line"]
+      was = "__was#{RuBEAM.Fresh.id(l)}"
+      {first, [last]} = Enum.split(stmts, -1)
+      keep = %{"type" => "local_variable_write_node", "name" => was, "line" => l, "value" => r}
+      check = %{"type" => "__unchanged", "line" => l, "value" => last, "was" => %{"type" => "local_variable_read_node", "name" => was, "line" => l}, "now" => r, "name" => name}
+      %{node | "block" => %{blk | "body" => %{b | "body" => [keep | first] ++ [check]}}}
+    else
+      node
+    end
+  end
 
-  defp changes_held?(%{} = n, held, ctx), do: changes_held?(Map.values(n), held, ctx)
-  defp changes_held?(l, held, ctx) when is_list(l), do: Enum.any?(l, &changes_held?(&1, held, ctx))
-  defp changes_held?(_, _, _), do: false
+  defp unchanged_in_block(node, _), do: node
+
+  defp calls_on?(%{"receiver" => %{"type" => t} = r} = n, t, name), do: r["name"] == name or calls_on?(Map.values(n), t, name)
+  defp calls_on?(%{} = n, t, name), do: calls_on?(Map.values(n), t, name)
+  defp calls_on?(l, t, name) when is_list(l), do: Enum.any?(l, &calls_on?(&1, t, name))
+  defp calls_on?(_, _, _), do: false
 
   # The body with the arrays that can be built in reverse; without them when a block in it was compiled as a function
   # after all, whose value could be the array.

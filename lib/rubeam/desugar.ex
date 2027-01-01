@@ -28,8 +28,33 @@ defmodule RuBEAM.Desugar do
   @doc "run/1 of a whole program: whether it has a `using` of its own, and the modules that refine, are known first"
   def program(ast) do
     Process.put({__MODULE__, :using}, using(ast, nil, %{own: false, refining: MapSet.new()}))
+    Process.put({__MODULE__, :renamed}, renamed(ast, [], %{}))
     run(ast)
   end
+
+  # Active Support's `deprecate_constant :DATE_FORMATS, "ActiveSupport::TimeFormats::DEPRECATED_LIST", deprecator: …`:
+  # "Time::DATE_FORMATS" => the other one's name
+  defp renamed(%{"type" => t, "constant_path" => c, "body" => b}, path, acc) when t in ["class_node", "module_node"],
+    do: renamed(b, path ++ [RuBEAM.Compiler.Namespaces.path_name(c) || "?"], acc)
+
+  defp renamed(%{"type" => "def_node"}, _, acc), do: acc
+  defp renamed(%{"type" => "call_node", "name" => "deprecate_constant"} = c, path, acc) do
+    case replaced(c) do
+      {old, new} -> Map.put(acc, Enum.map_join(path ++ [old], "::", &String.trim_leading(&1, "::")), new)
+      nil -> acc
+    end
+  end
+
+  defp renamed(%{} = n, path, acc), do: Enum.reduce(Map.values(n), acc, &renamed(&1, path, &2))
+  defp renamed(l, path, acc) when is_list(l), do: Enum.reduce(l, acc, &renamed(&1, path, &2))
+  defp renamed(_, _, acc), do: acc
+
+  # (Ruby's own takes names only, and has no `deprecator:`)
+  defp replaced(%{"receiver" => nil, "arguments" => %{"arguments" => [%{"type" => t, "unescaped" => old}, %{"type" => "string_node", "unescaped" => new}, %{"type" => "keyword_hash_node", "elements" => kws}]}})
+       when t in ["symbol_node", "string_node"],
+       do: if(Enum.any?(kws, &match?(%{"key" => %{"unescaped" => "deprecator"}}, &1)), do: {old, String.trim_leading(new, "::")})
+
+  defp replaced(_), do: nil
 
   defp using(%{"type" => "def_node", "name" => "using"}, _, acc), do: %{acc | own: true}
   defp using(%{"type" => "def_node"}, _, acc), do: acc
@@ -274,10 +299,22 @@ defmodule RuBEAM.Desugar do
   end
 
   # `deprecate_constant "Old", "New::Path", deprecator: …` (Active Support's, which answers const_missing): Old is the
-  # other one's name still, without the warning
-  def run(%{"type" => "call_node", "name" => "deprecate_constant", "receiver" => nil, "line" => l,
-            "arguments" => %{"arguments" => [%{"type" => t, "unescaped" => old}, %{"type" => "string_node", "unescaped" => new} | _]}}) when t in ["symbol_node", "string_node"] do
-    RuBEAM.Parser.parse_string!("#{old} = ::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
+  # other one's name still, without the warning. `Time::DATE_FORMATS[:x] = …` is a change of the other one
+  def run(%{"type" => "call_node", "name" => "deprecate_constant", "receiver" => nil, "line" => l} = c) do
+    case replaced(c) do
+      {old, new} -> RuBEAM.Parser.parse_string!("#{old} = ::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
+      nil -> Map.new(c, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
+  def run(%{"type" => "constant_path_node", "parent" => p, "line" => l} = n) do
+    renamed = Process.get({__MODULE__, :renamed}, %{})
+    name = renamed != %{} && RuBEAM.Compiler.Namespaces.path_name(n)
+
+    case name && renamed[String.trim_leading(name, "::")] do
+      new when is_binary(new) -> RuBEAM.Parser.parse_string!("::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
+      _ -> %{n | "parent" => run(p)}
+    end
   end
 
   def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,

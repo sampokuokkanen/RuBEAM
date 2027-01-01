@@ -21,24 +21,45 @@ module Rack
         end
       end
 
-      def default_reaction(env) = send(__default_reaction, env)
+      # (the gem's own by name: that's how a change of env is known to come back from them, which `send` of a name that's
+      # only known as it runs doesn't tell. The last line gives back what a reaction of one's own changed, too)
+      def default_reaction(env)
+        case reaction = __default_reaction
+        when :deny then deny(env)
+        when :drop_session then drop_session(env)
+        when :report then report(env)
+        else send(reaction, env)
+        end
+      end
+
+      def react(env)
+        reaction = options[:reaction]
+        result = reaction == :default_reaction ? default_reaction(env) : __react(reaction, env)
+        result if (Array === result) && (result.size == 3)
+      end
+
+      def __react(reaction, env)
+        case reaction
+        when :drop_session then drop_session(env)
+        when :report then report(env)
+        else send(reaction, env)
+        end
+      end
 
       def __default_reaction
         by = self.class.ancestors.take_while { |c| c != Base }.find { |c| c.is_a?(Class) && c.own_default_reaction }
         by ? by.own_default_reaction : :deny
       end
 
-      # (env, and a session that's a Hash, are values: what the reaction, called by its name, did to its own is done here)
-      def call(env)
-        unless accepts? env
-          instrument env
-          result = react env
-          reaction = options[:reaction] == :default_reaction ? __default_reaction : options[:reaction]
-          key = options[:session_key]
-          env[key] = {} if reaction == :drop_session && env[key].instance_of?(Hash)
-          env[options[:report_key]] = true if reaction == :report
-        end
-        result or app.call(env)
+      # (a session that's a Hash is a copy when a method returns it: emptied in env. Rack's sessions are objects)
+      def drop_session(env)
+        return unless session? env
+
+        if session(env).instance_of?(Hash) then env[options[:session_key]] = {} else session(env).clear end
+
+        return if ["1", "true"].include?(ENV["RACK_PROTECTION_SILENCE_DROP_SESSION_WARNING"])
+
+        warn env, "session dropped by #{self.class}"
       end
     end
   end
