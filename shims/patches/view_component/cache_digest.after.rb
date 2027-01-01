@@ -8,7 +8,7 @@ ActionView::Digestor.singleton_class.prepend(ViewComponent::CacheDigest::Digesto
 module ViewComponent
   module CacheDigest
     CONSTANT_IN_TEXT = /(?<![\w:.])(?:::)?[A-Z]\w*(?:::[A-Z]\w*)*/
-    NAMESPACE_IN_TEXT = /^\s*(?:class|module)\s+((?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
+    NAMESPACE_IN_TEXT = /^([ \t]*)(?:class|module)\s+((?:::)?[A-Z]\w*(?:::[A-Z]\w*)*)/
     # (the word in a path, "shared/render", or in a name isn't a call)
     RENDER_IN_TEXT = /(?<![\w\/"'.:@$-])(?=render(?:_to_string)?\b(?![\w\/:"']))/
     STRING_IN_TEXT = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/
@@ -31,12 +31,17 @@ module ViewComponent
 
       private
 
-      # (a name in a class's body may be one of that class's own: tried in each that the text opens, which may be in
-      # those opened before it)
+      # (a name in a class's body may be one of that class's own: tried in each that the text opens. The indentation says
+      # which are still open there; in a text without any, those opened before it are tried too)
       def components_in_text(source, nesting)
-        scopes = source.scan(NAMESPACE_IN_TEXT).flatten.reduce([]) do |found, scope|
-          opened = resolve_constant(scope, found + nesting)
-          opened.is_a?(Module) && !found.include?(opened) ? [opened, *found] : found
+        scopes = []
+        open = []
+        source.scan(NAMESPACE_IN_TEXT) do |indent, name|
+          open = open.drop_while { |at, _| at >= indent.size }
+          around = open.map(&:last)
+          found = [around, scopes].map { |within| resolve_constant(name, within + nesting) }.grep(Module).uniq
+          open = [[indent.size, found.first], *open] if found.any?
+          scopes = found | scopes
         end
         names = source.scan(CONSTANT_IN_TEXT).uniq
         ([nesting] + scopes.map { |scope| [scope, *nesting] }).flat_map do |scope|

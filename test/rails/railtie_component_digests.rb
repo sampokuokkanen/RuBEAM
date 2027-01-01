@@ -7,6 +7,11 @@ require "view_component"
 ActionController::Base.prepend_view_path(File.join(__dir__, "component_views"))
 
 module UI
+  module Other
+    module Cards
+    end
+  end
+
   module Cards
     class ItemComponent < ViewComponent::Base
       def call = "item"
@@ -25,6 +30,8 @@ end
 paths = ActionController::Base.view_paths
 {
   nested: "module UI\n  module Cards\n    class CardComponent < ViewComponent::Base\n      def call = render(ItemComponent.new)\n    end\n  end\nend\n",
+  after_another: "module UI\n  module Other\n    module Cards\n    end\n  end\n\n  module Cards\n    class CardComponent < ViewComponent::Base\n      def call = render(ItemComponent.new)\n    end\n  end\nend\n",
+  unindented: "module UI\nmodule Cards\nclass CardComponent < ViewComponent::Base\ndef call = render(ItemComponent.new)\nend\nend\nend\n",
   word_in_path: %(render "shared/render"\n),
   word_in_partial: %(render partial: "shared/render"\n),
   to_string: %(x = render_to_string(partial: "shared/box")\n),

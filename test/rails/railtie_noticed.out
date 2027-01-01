@@ -11,6 +11,7 @@ CommentNotifier::Notification(id: integer, type: string, event_id: integer, reci
 false
 1
 [1]
+"something, and more"
 PlainNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)
 "something"
 true

@@ -34,6 +34,8 @@ n.mark_as_read!
 p Noticed::Notification.unread.count, Noticed::Notification.read.map(&:recipient_id)
 PlainNotifier.deliver(bob)
 m = bob.notifications.last
+require_relative "noticed_app/support/notification"
+p m.added
 p m.class, m.message, m.is_a?(ApplicationNotifier::Notification), m.respond_to?(:url)
 p CommentNotifier::Notification.ancestors.take_while { |a| a != Noticed::Notification }.grep(Class)
 begin

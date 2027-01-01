@@ -1,4 +1,6 @@
 nested: [["view_component/cache_digest/ui/cards/card_component", "view_component/cache_digest/ui/cards/item_component"], []]
+after_another: [["view_component/cache_digest/ui/cards/card_component", "view_component/cache_digest/ui/cards/item_component"], []]
+unindented: [["view_component/cache_digest/ui/cards/card_component", "view_component/cache_digest/ui/cards/item_component"], []]
 word_in_path: [[], ["shared/render"]]
 word_in_partial: [[], ["shared/render"]]
 to_string: [[], ["shared/box"]]
