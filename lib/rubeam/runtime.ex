@@ -1220,7 +1220,7 @@ defmodule RuBEAM.Runtime do
   end
 
   def obj_builtin(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = r, "[]", [k], nil, _blk) do
-    case Values.h_find(p, k) do
+    case Values.held_find(p, k) do
       {_, v} -> v
       nil -> hash_default(env, r, k)
     end
@@ -1234,7 +1234,7 @@ defmodule RuBEAM.Runtime do
   end
 
   def obj_builtin(_env, %Obj{ivars: %{__value__: {:dhash, p, _}}}, name, [k], nil, _blk) when name in ["key?", "has_key?", "include?", "member?"],
-    do: Values.h_key?(p, k)
+    do: Values.held_find(p, k) != nil
 
   def obj_builtin(_env, %Obj{ivars: %{__value__: {:hash, p}}}, name, [k], nil, _blk) when name in ["key?", "has_key?", "include?", "member?"],
     do: Values.h_key?(p, k)
@@ -1292,7 +1292,7 @@ defmodule RuBEAM.Runtime do
 
   # (a Hash with a default, InheritableOptions': a key it has needs no default)
   def value_super(env, %Obj{ivars: %{__value__: {:dhash, p, _}}} = s, "[]", [k], nil, blk) do
-    case Values.h_find(p, k) do
+    case Values.held_find(p, k) do
       {_, v} -> {v, s}
       nil -> value_super_general(env, s, "[]", [k], nil, blk)
     end
@@ -1328,7 +1328,7 @@ defmodule RuBEAM.Runtime do
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   defp value_size({:hash, p}) when is_list(p), do: length(p)
-  defp value_size({:dhash, p, _}) when is_list(p), do: length(p)
+  defp value_size({:dhash, p, _}), do: Values.held_size(p)
   defp value_size({:mhash, m, _}), do: map_size(m)
   defp value_size(_), do: nil
 
@@ -1700,7 +1700,7 @@ defmodule RuBEAM.Runtime do
   # what Ruby's own `send` does, whatever the class has of that name
   defp sent(env, %Obj{mod: m} = recv, name, rest, kw, blk) do
     {args, kw} =
-      case {kw, List.last(rest)} do
+      case {kw, Values.hn(List.last(rest))} do
         # (keywords that came as a trailing hash, as Builtins.mutate takes them)
         {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
         _ -> {rest, kw}
@@ -2326,16 +2326,23 @@ defmodule RuBEAM.Runtime do
   def to_list(v), do: Values.to_list(v)
   def splat(env, v), do: I.splat(v, env)
 
-  def hash(pairs), do: {:hash, Enum.reduce(pairs, [], fn {k, v}, acc -> Values.h_put(acc, k, v) end)}
+  def hash(pairs), do: Values.from_pairs(pairs)
+
+  @doc "keyword arguments, or the pairs of a literal, as the Hash they are"
+  def kw_hash(nil), do: {:hash, []}
+  def kw_hash(pairs), do: Values.mh({:hash, pairs})
+
+  def kw_args(none) when none in [nil, []], do: []
+  def kw_args(pairs), do: [Values.mh({:hash, pairs})]
 
   @doc "`**other`: an object gives its to_hash (`User.create!(**params, role: :bot)`)"
   def hash_merge(env, pairs, %Obj{ivars: ivars} = o) when not is_map_key(ivars, :__value__), do: hash_merge(pairs, RuBEAM.Builtins.as_hash(o, env))
   def hash_merge(_env, pairs, other), do: hash_merge(pairs, other)
 
   def hash_merge([], {:hash, other}), do: other
-  def hash_merge(pairs, {:hash, other}), do: Enum.reduce(other, pairs, fn {k, v}, acc -> Values.h_put(acc, k, v) end)
+  def hash_merge(pairs, {:hash, other}), do: elem(Values.hn(Values.merge_pairs({:hash, pairs}, other)), 1)
   # `**options` of a hash with a default, or of a Hash subclass's instance: its entries
-  def hash_merge(pairs, {:dhash, other, _}), do: hash_merge(pairs, {:hash, other})
+  def hash_merge(pairs, {:dhash, other, _}), do: hash_merge(pairs, {:hash, Values.held(other)})
   def hash_merge(pairs, {:mhash, _, _} = h), do: hash_merge(pairs, Values.hn(h))
   def hash_merge(pairs, %Obj{ivars: %{__value__: v}}) when elem(v, 0) in [:hash, :dhash, :mhash], do: hash_merge(pairs, v)
   def hash_merge(pairs, nil), do: pairs
@@ -2430,7 +2437,7 @@ defmodule RuBEAM.Runtime do
   def undef, do: @undef
 
   def bind(name, args, kw, nreq, nopt, rest?, kw?) do
-    {args, kw} = if not kw? and kw != nil, do: {args ++ [{:hash, kw}], nil}, else: {args, kw}
+    {args, kw} = if not kw? and kw != nil, do: {args ++ [kw_hash(kw)], nil}, else: {args, kw}
     n = length(args)
 
     if n < nreq or (not rest? and n > nreq + nopt) do
@@ -2458,7 +2465,7 @@ defmodule RuBEAM.Runtime do
 
   @doc "`**opts`: the keyword arguments not named by the method, as a Hash"
   # (in the order given: `tag.input("required" => …, selected: …)` writes the attributes in that order)
-  def kw_rest(pairs, known), do: {:hash, Enum.reject(pairs, fn {k, _} -> match?({:sym, _}, k) and elem(k, 1) in known end)}
+  def kw_rest(pairs, known), do: Values.mh({:hash, Enum.reject(pairs, fn {k, _} -> match?({:sym, _}, k) and elem(k, 1) in known end)})
 
   def kwget(pairs, name) do
     case List.keyfind(pairs, {:sym, name}, 0) do
@@ -2494,8 +2501,9 @@ defmodule RuBEAM.Runtime do
     base = RuBEAM.Values.value_base(sup, env.program) || RuBEAM.Values.class_of(v)
 
     new =
-      case {RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env), Values.hn(v)} do
+      case {RuBEAM.Builtins.new_builtin(base, wk(args, kw || []), blk, env), v} do
         {{:dhash, [], d}, {:hash, p}} -> {:dhash, p, d}
+        {{:dhash, [], d}, {:mhash, _, _} = h} -> {:dhash, h, d}
         {{:dhash, [], d}, {:dhash, p, _}} -> {:dhash, p, d}
         {n, _} -> n
       end
@@ -2787,7 +2795,7 @@ defmodule RuBEAM.Runtime do
   def blank?(n) when is_number(n), do: false
   def blank?(l) when is_list(l), do: l == []
   def blank?({:hash, p}), do: p == []
-  def blank?({:dhash, p, _}), do: p == []
+  def blank?({:dhash, p, _}), do: Values.held_size(p) == 0
   def blank?({:mhash, m, _}), do: map_size(m) == 0
   def blank?({:sym, s}), do: s == ""
   def blank?(""), do: true

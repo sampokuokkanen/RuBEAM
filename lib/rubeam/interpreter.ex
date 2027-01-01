@@ -960,7 +960,7 @@ defmodule RuBEAM.Interpreter do
   def with_kw(args, nil), do: args
   # `**opts` with nothing in it passes nothing (as in Ruby)
   def with_kw(args, []), do: args
-  def with_kw(args, kw), do: args ++ [{:hash, kw}]
+  def with_kw(args, kw), do: args ++ [Values.mh({:hash, kw})]
 
   defp make_block(nil, env), do: {nil, nil, env}
 
@@ -1654,7 +1654,7 @@ defmodule RuBEAM.Interpreter do
   end
 
   defp bind(ps, args, kw, blk, env, mode, name) do
-    {args, kw} = if (ps.kw == [] and ps.kwrest == nil) and kw != nil, do: {args ++ [{:hash, kw}], nil}, else: {args, kw}
+    {args, kw} = if (ps.kw == [] and ps.kwrest == nil) and kw != nil, do: {args ++ [Values.mh({:hash, kw})], nil}, else: {args, kw}
     nreq = length(ps.req)
     nopt = length(ps.opt)
 
@@ -1697,7 +1697,7 @@ defmodule RuBEAM.Interpreter do
     env =
       if ps.kwrest do
         known = Enum.map(ps.kw, &{:sym, elem(&1, 0)})
-        put_local(env, ps.kwrest, {:hash, Enum.reject(kw || [], fn {k, _} -> k in known end)})
+        put_local(env, ps.kwrest, Values.mh({:hash, Enum.reject(kw || [], fn {k, _} -> k in known end)}))
       else
         env
       end

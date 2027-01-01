@@ -179,7 +179,7 @@ defmodule RuBEAM.Native.JSON do
   defp plain?({:sym, _}), do: true
   defp plain?(l) when is_list(l), do: Enum.all?(l, &plain?/1)
   defp plain?({:hash, p}), do: Enum.all?(p, fn {k, v} -> (is_binary(k) or match?({:sym, _}, k)) and plain?(v) end)
-  defp plain?({:dhash, p, _}), do: plain?({:hash, p})
+  defp plain?({:dhash, p, _}), do: plain?({:hash, RuBEAM.Values.held(p)})
   defp plain?({:mhash, _, _} = h), do: plain?(RuBEAM.Values.hn(h))
   defp plain?(%Obj{class: c, ivars: %{__value__: v}}) when c in ["ActiveSupport::SafeBuffer", "ActiveSupport::HashWithIndifferentAccess"], do: plain?(v)
   defp plain?(_), do: false
@@ -209,7 +209,7 @@ defmodule RuBEAM.Native.JSON do
   defp enc({:sym, s}), do: str(s)
   defp enc(l) when is_list(l), do: ["[", Enum.map_intersperse(l, ",", &enc/1), "]"]
   defp enc({:hash, pairs}), do: ["{", Enum.map_intersperse(pairs, ",", fn {k, v} -> [key(k), ":", enc(v)] end), "}"]
-  defp enc({:dhash, pairs, _}), do: enc({:hash, pairs})
+  defp enc({:dhash, p, _}), do: enc({:hash, RuBEAM.Values.held(p)})
   defp enc({:mhash, _, _} = h), do: enc(RuBEAM.Values.hn(h))
   defp enc(%Obj{class: "JSON::Fragment", ivars: %{"@json": j}}), do: j
   # (a String or Hash of a class of its own: SafeBuffer, HashWithIndifferentAccess)
@@ -226,7 +226,7 @@ defmodule RuBEAM.Native.JSON do
     ["{\n", Enum.map_intersperse(pairs, ",\n", fn {k, v} -> [ind, key(k), ": ", pretty(v, d + 1)] end), "\n", indent(d), "}"]
   end
 
-  defp pretty({:dhash, pairs, _}, d), do: pretty({:hash, pairs}, d)
+  defp pretty({:dhash, p, _}, d), do: pretty({:hash, RuBEAM.Values.held(p)}, d)
   defp pretty({:mhash, _, _} = h, d), do: pretty(RuBEAM.Values.hn(h), d)
   defp pretty(v, _d), do: enc(v)
 

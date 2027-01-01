@@ -98,16 +98,18 @@ writes to the hash is lost, so a class that remembers its answers defines `[]`.
 ## Hashes: pairs, and a map once large
 
 A Hash is a list of `{key, value}` pairs in insertion order (`{:hash, pairs}`): small hashes are
-most of them, and a scan of a few pairs is as fast as a map lookup. A write that takes a hash past 24
-keys makes it `{:mhash, map, keys}`: an Erlang map, with its keys newest first for Ruby's
-insertion order (`Values.mh`). Reads and writes by key (`[]`, `[]=`, `fetch`, `key?`, `delete`,
-`size`), compiled inline or in `Builtins`, use the map; every other method takes the hash as pairs
-(`Values.hn`), and a write through one of them makes it a large hash again. Keys compare as
-`eql?`, so `1` and `1.0` are two keys (in a pair list they are still one).
+most of them, and a scan of a few pairs is as fast as a map lookup. A hash of more than 24
+keys is `{:mhash, map, keys}`: an Erlang map, with its keys newest first for Ruby's
+insertion order (`Values.mh`), whether writes took it there or a method made it (`to_h`, `group_by`,
+`select`, `Hash[]`, a literal, `**options`), and one that loses keys is pairs again: two with the same pairs in the same order
+are the same term, which is how a Hash is found as a key. Reads and writes by key (`[]`, `[]=`, `fetch`, `key?`, `delete`, `values_at`,
+`size`) and `merge`, compiled inline or in `Builtins`, use the map; every other method takes the hash as pairs
+(`Values.hn`), and what it gives is a large hash again (`Builtins.made`). Keys compare as
+`eql?`, so `1` and `1.0` are two keys, and `0.0` and `-0.0` one.
 
 An instance of a Hash subclass (`HashWithIndifferentAccess`) holds its Hash in either form, by its size alone
 (`Values.sized`: also when it has lost keys), so that two with the same pairs are the same term. A hash with a
-default (`Hash.new(0)`) stays pairs at any size, so reading a large one by key is slow. Native functions take a large hash where
+default (`Hash.new(0)`) is `{:dhash, pairs or a large hash, default}` (`Values.held`). Native functions take a large hash where
 they take hashes at all: converting every argument to pairs at the boundary cost 55 µs a page.
 
 ## Core methods and their arguments

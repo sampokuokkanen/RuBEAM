@@ -32,20 +32,14 @@ defmodule RuBEAM.Equal do
   defp same_hashes?(a, b, env) do
     with p when p != nil <- pairs(a), q when q != nil <- pairs(b), true <- length(p) == length(q) do
       Enum.sort(p) === Enum.sort(q) or
-        Enum.all?(p, fn {k, v} ->
-          case RuBEAM.Values.h_find(q, k) do
-            {k1, _} when is_number(k) and k !== k1 -> false
-            {_, w} -> same?(v, w, env)
-            nil -> false
-          end
-        end)
+        (get = RuBEAM.Values.finder(q); Enum.all?(p, fn {k, v} -> case(get.(k), do: ({:ok, w} -> same?(v, w, env); _ -> false)) end))
     else
       _ -> false
     end
   end
 
   defp pairs({:hash, p}), do: p
-  defp pairs({:dhash, p, _}), do: p
+  defp pairs({:dhash, p, _}), do: RuBEAM.Values.held(p)
   defp pairs({:mhash, _, _} = h), do: elem(RuBEAM.Values.hn(h), 1)
   # (an instance of a class that extends Hash)
   defp pairs(%Obj{ivars: %{__value__: h}}) when is_tuple(h), do: pairs(h)
@@ -65,12 +59,7 @@ defmodule RuBEAM.Equal do
     q = pairs(b)
 
     q != nil and length(p) == length(q) and
-      Enum.all?(p, fn {k, v} ->
-        case RuBEAM.Values.h_find(q, k) do
-          {k1, w} -> not (is_number(k) and k !== k1) and eql?(v, w)
-          nil -> false
-        end
-      end)
+      (get = RuBEAM.Values.finder(q); Enum.all?(p, fn {k, v} -> case(get.(k), do: ({:ok, w} -> eql?(v, w); _ -> false)) end))
   end
 
   def eql?(_, _), do: false

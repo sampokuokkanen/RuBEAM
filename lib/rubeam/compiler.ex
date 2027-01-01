@@ -2522,7 +2522,7 @@ defmodule RuBEAM.Compiler do
 
       kw_clause =
         quote do
-          def unquote(fun)(s, a, kw, b) when kw != nil, do: unquote(fun)(s, a ++ [{:hash, kw}], nil, b)
+          def unquote(fun)(s, a, kw, b) when kw != nil, do: unquote(fun)(s, a ++ [RT.kw_hash(kw)], nil, b)
         end
 
       arity_clause =
@@ -2638,7 +2638,7 @@ defmodule RuBEAM.Compiler do
 
     kw_clause =
       quote do
-        def unquote(fun)(s, a, kw, b) when kw != nil, do: unquote(fun)(s, a ++ [{:hash, kw}], nil, b)
+        def unquote(fun)(s, a, kw, b) when kw != nil, do: unquote(fun)(s, a ++ [RT.kw_hash(kw)], nil, b)
       end
 
     arity_clause =
@@ -3811,7 +3811,7 @@ defmodule RuBEAM.Compiler do
 
   defp c_args_value(args, ctx) do
     {aq, kw, ctx} = c_args(args, ctx)
-    {if(kw, do: quote(do: unquote(aq) ++ [{:hash, unquote(kw)}]), else: aq), ctx}
+    {if(kw, do: quote(do: unquote(aq) ++ [unquote(pairs_hash(kw))]), else: aq), ctx}
   end
 
   # ===================================================================
@@ -4011,7 +4011,7 @@ defmodule RuBEAM.Compiler do
 
   defp node(t, n, ctx) when t in ["hash_node", "keyword_hash_node"] do
     {q, ctx} = c_pairs(n["elements"], ctx)
-    {if(distinct_keys?(q), do: {:hash, q}, else: quote(do: RT.hash(unquote(q)))), ctx}
+    {if(distinct_keys?(q), do: pairs_hash(q), else: quote(do: RT.hash(unquote(q)))), ctx}
   end
 
   defp node("range_node", n, ctx) do
@@ -5099,7 +5099,13 @@ defmodule RuBEAM.Compiler do
 
   defp node("yield_node", n, ctx) do
     {aq, kw, ctx} = c_args(n["arguments"], ctx)
-    args = if kw, do: quote(do: unquote(aq) ++ [{:hash, unquote(kw)}]), else: aq
+    # (`yield(*args, **options)` without options: nothing more is given)
+    args =
+      cond do
+        kw == nil -> aq
+        is_list(kw) -> quote(do: unquote(aq) ++ [unquote(pairs_hash(kw))])
+        true -> quote(do: unquote(aq) ++ RT.kw_args(unquote(kw)))
+      end
 
     # (`yield i += 1`: what an argument assigns wouldn't leave the case's branch)
     {pre, args} =
@@ -5679,6 +5685,21 @@ defmodule RuBEAM.Compiler do
         {quote(do: RT.hash_merge(env(), unquote(acc), unquote(q))), ctx}
     end)
   end
+
+  # the Hash of these pairs, in the form its size asks for (Values.mh). A table written out is made here
+  defp pairs_hash(q) when is_list(q) do
+    cond do
+      not RuBEAM.Values.large?(q) -> {:hash, q}
+      data?(q) -> Macro.escape(RuBEAM.Values.mh({:hash, q}))
+      true -> quote(do: RT.kw_hash(unquote(q)))
+    end
+  end
+
+  defp pairs_hash(q), do: quote(do: RT.kw_hash(unquote(q)))
+
+  defp data?(l) when is_list(l), do: Enum.all?(l, &data?/1)
+  defp data?({a, b}), do: data?(a) and data?(b)
+  defp data?(x), do: is_atom(x) or is_binary(x) or is_number(x)
 
   # A hash whose keys are written out and differ (`{ sql: sql, name: name }`) is its
   # pairs as they are: put in one by one, each key was looked for among those before it.
@@ -8100,6 +8121,13 @@ defmodule RuBEAM.Compiler do
     {block(pre ++ [quote(do: unquote(r) = unquote(rq)), {:case, [], [r, [do: direct ++ core ++ other]]}]), ctx}
   end
 
+  # (1 and 1.0 are two keys: Values.h_pair. Text and a symbol are only themselves)
+  defp pair_of(p, k) do
+    if const_q?(k) and not is_number(k),
+      do: quote(do: List.keyfind(unquote(p), unquote(k), 0)),
+      else: quote(do: RuBEAM.Values.h_pair(unquote(p), unquote(k)))
+  end
+
   # A key that isn't in the hash as it is, looked up inline: an object (or an
   # Array, which may hold one) may have its own eql?, which the library asks
   defp own_miss(k, other, h, name, args) do
@@ -8120,7 +8148,7 @@ defmodule RuBEAM.Compiler do
     quote do
       case unquote(x) do
         {:hash, p} ->
-          case List.keyfind(p, unquote(k), 0) do
+          case unquote(pair_of(quote(do: p), k)) do
             {_, v} -> v
             nil -> unquote(own_miss(k, nil, x, "[]", [k]))
           end
@@ -8147,7 +8175,7 @@ defmodule RuBEAM.Compiler do
     quote do
       case unquote(x) do
         {:hash, p} ->
-          case List.keyfind(p, unquote(k), 0) do
+          case unquote(pair_of(quote(do: p), k)) do
             {_, v} -> v
             nil -> unquote(own_miss(k, d, x, "fetch", cargs))
           end
@@ -8167,7 +8195,7 @@ defmodule RuBEAM.Compiler do
   defp core_typed("Hash", n, x, [k], nil, _) when n in ["key?", "has_key?", "include?", "member?"] do
     quote do
       case unquote(x) do
-        {:hash, p} -> List.keymember?(p, unquote(k), 0) or unquote(own_miss(k, false, x, n, [k]))
+        {:hash, p} -> unquote(pair_of(quote(do: p), k)) != nil or unquote(own_miss(k, false, x, n, [k]))
         {:mhash, m, _} -> is_map_key(m, unquote(k)) or unquote(own_miss(k, false, x, n, [k]))
         _ -> RuBEAM.Builtins.call(unquote(x), unquote(String.to_atom(n)), unquote(n), [unquote(k)], nil, env())
       end
@@ -8227,7 +8255,7 @@ defmodule RuBEAM.Compiler do
 
                 _ ->
                   quote do
-                    case List.keyfind(unquote(p), unquote(k), 0) do
+                    case unquote(pair_of(p, k)) do
                       {_, v} -> v
                       nil -> unquote(own_miss(k, nil, {:hash, p}, "[]", [k]))
                     end
@@ -8256,7 +8284,7 @@ defmodule RuBEAM.Compiler do
           {"fetch", [k, d]} ->
             quote do
               {:hash, unquote(p)} ->
-                {case List.keyfind(unquote(p), unquote(k), 0) do
+                {case unquote(pair_of(p, k)) do
                    {_, v} -> v
                    nil -> unquote(own_miss(k, d, {:hash, p}, "fetch", [k, d]))
                  end, unquote_splicing(kept)}
@@ -8279,7 +8307,7 @@ defmodule RuBEAM.Compiler do
 
           {n, [k]} ->
             quote do
-              {:hash, unquote(p)} -> {List.keymember?(unquote(p), unquote(k), 0) or unquote(own_miss(k, false, {:hash, p}, n, [k])), unquote_splicing(kept)}
+              {:hash, unquote(p)} -> {unquote(pair_of(p, k)) != nil or unquote(own_miss(k, false, {:hash, p}, n, [k])), unquote_splicing(kept)}
               {:mhash, unquote(mm), _} = h -> {is_map_key(unquote(mm), unquote(k)) or unquote(own_miss(k, false, quote(do: h), n, [k])), unquote_splicing(kept)}
             end
         end

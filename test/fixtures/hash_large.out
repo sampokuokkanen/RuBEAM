@@ -1,0 +1,773 @@
+to_h 0 Hash 0 nil nil nil nil nil false false true
+to_h block Hash 0 nil nil nil nil nil false false true
+twice Hash 0 nil nil nil nil nil false false true
+Hash[] Hash 0 nil nil nil nil nil false false true
+Hash[flat] Hash 0 nil nil nil nil nil false false true
+Hash[h] Hash 0 nil nil nil nil nil false false true
+group_by Hash 0 nil nil nil nil nil false false true
+tally Hash 0 nil nil nil nil nil false false true
+zip Hash 0 nil nil nil nil nil false false true
+invert Hash 0 nil nil nil nil nil false false true
+select Hash 0 nil nil nil nil nil false false true
+filter_map Hash 0 nil nil nil nil nil false false true
+reject Hash 0 nil nil nil nil nil false false true
+transform_keys Hash 0 nil nil nil nil nil false false true
+transform_keys hash Hash 0 nil nil nil nil nil false false true
+transform_keys same Hash 0 nil nil nil nil nil false false true
+transform_values Hash 0 nil nil nil nil nil false false true
+merge Hash 0 nil nil nil nil nil false false true
+merge 2 Hash 2 "k1" "z" 2 2 nil true false true
+merge block Hash 1 "k2" "k2" 5 nil nil true false true
+slice Hash 0 nil nil nil nil nil false false true
+except Hash 0 nil nil nil nil nil false false true
+compact Hash 0 nil nil nil nil nil false false true
+sort_by Hash 0 nil nil nil nil nil false false true
+min_by Hash 0 nil nil nil nil nil false false true
+freeze Hash 0 nil nil nil nil nil false false true
+true
+true
+true
+true
+false
+[nil, nil, nil]
+nil
+"KeyError: key not found: \"k0\""
+["nonenone"]
+1
+"KeyError: key not found: \"none\""
+true
+true
+true
+false
+true
+false
+to_h 1 Hash 1 "k0" "k0" "K0" nil nil true false true
+to_h block Hash 1 :k0 :k0 "k0" nil nil true false true
+twice Hash 1 "k0" "k0" 1 nil nil true false true
+Hash[] Hash 1 "k0" "k0" "K0" nil nil true false true
+Hash[flat] Hash 1 "k0" "k0" "K0" nil nil true false true
+Hash[h] Hash 1 "k0" "k0" "K0" nil nil true false true
+group_by Hash 1 0 0 ["k0"] nil nil true false true
+tally Hash 1 "k0" "k0" 2 nil nil true false true
+zip Hash 1 "k0" "k0" [0, 1] nil nil true false true
+invert Hash 1 "K0" "K0" "k0" nil nil true false true
+select Hash 1 "k0" "k0" "K0" nil nil true false true
+filter_map Hash 1 "K0" "K0" "k0" nil nil true false true
+reject Hash 0 nil nil nil nil nil false false true
+transform_keys Hash 1 :k0 :k0 "K0" nil nil true false true
+transform_keys hash Hash 1 "k0" "k0" "K0" nil nil true false true
+transform_keys same Hash 1 2 2 "K0" nil nil true false true
+transform_values Hash 1 "k0" "k0" 2 nil nil true false true
+merge Hash 2 "k0" "k0b" 1 1 nil true false true
+merge 2 Hash 3 "k0" "z" 2 1 nil true false true
+merge block Hash 2 "k0" "k2" 5 5 nil true false true
+slice Hash 1 "k0" "k0" "K0" nil nil true false true
+except Hash 1 "k0" "k0" "K0" nil nil true false true
+compact Hash 1 "k0" "k0" "K0" nil nil true false true
+sort_by Hash 1 "k0" "k0" "K0" nil nil true false true
+min_by Hash 0 nil nil nil nil nil false false true
+freeze Hash 1 "k0" "k0" "K0" nil nil true false true
+true
+true
+true
+true
+false
+[nil, nil, "K0"]
+nil
+"KeyError: key not found: \"none\""
+["nonenone"]
+"K0"
+"KeyError: key not found: \"none\""
+true
+true
+true
+false
+true
+false
+to_h 24 Hash 24 "k0" "k23" "K23" "K1" nil true false true
+to_h block Hash 24 :k0 :k23 "k23" "k1" nil true false true
+twice Hash 24 "k0" "k23" 47 25 nil true false true
+Hash[] Hash 24 "k0" "k23" "K23" "K1" nil true false true
+Hash[flat] Hash 24 "k0" "k23" "K23" "K1" nil true false true
+Hash[h] Hash 24 "k0" "k23" "K23" "K1" nil true false true
+group_by Hash 15 0 "k23" ["k23"] ["k10"] nil true false true
+tally Hash 24 "k0" "k23" 2 2 nil true false true
+zip Hash 24 "k0" "k23" [23, nil] [1, 2] nil true false true
+invert Hash 24 "K0" "K23" "k23" "k1" nil true false true
+select Hash 23 "k0" "k23" "K23" "K1" nil true false true
+filter_map Hash 23 "K0" "K23" "k23" "k1" nil true false true
+reject Hash 23 "k1" "k23" "K23" "K2" nil true false true
+transform_keys Hash 24 :k0 :k23 "K23" "K1" nil true false true
+transform_keys hash Hash 23 "k0" "k23" "K23" "K2" nil true false true
+transform_keys same Hash 2 2 3 "K23" "K23" nil true false true
+transform_values Hash 24 "k0" "k23" 3 2 nil true false true
+merge Hash 48 "k0" "k23b" 1 "K1" nil true false true
+merge 2 Hash 25 "k0" "z" 2 1 nil true false true
+merge block Hash 24 "k0" "k23" "k23K231" "k1K11" nil true false true
+slice Hash 24 "k5" "k23" "K23" "K1" nil true false true
+except Hash 23 "k0" "k23" "K23" "K1" nil true false true
+compact Hash 23 "k0" "k23" "K23" "K2" nil true false true
+sort_by Hash 24 "k0" "k9" "K9" "K1" nil true false true
+min_by Hash 11 "k3" "k23" "K23" "K4" nil true false true
+freeze Hash 24 "k0" "k23" "K23" "K1" nil true false true
+true
+true
+true
+true
+false
+["K1", nil, "K0"]
+"K1"
+"KeyError: key not found: \"none\""
+["nonenone"]
+"K0"
+"KeyError: key not found: \"none\""
+true
+true
+true
+false
+true
+false
+to_h 25 Hash 25 "k0" "k24" "K24" "K1" nil true false true
+to_h block Hash 25 :k0 :k24 "k24" "k1" nil true false true
+twice Hash 25 "k0" "k24" 49 26 nil true false true
+Hash[] Hash 25 "k0" "k24" "K24" "K1" nil true false true
+Hash[flat] Hash 25 "k0" "k24" "K24" "K1" nil true false true
+Hash[h] Hash 25 "k0" "k24" "K24" "K1" nil true false true
+group_by Hash 16 0 "k24" ["k24"] ["k10"] nil true false true
+tally Hash 25 "k0" "k24" 2 2 nil true false true
+zip Hash 25 "k0" "k24" [24, nil] [1, 2] nil true false true
+invert Hash 25 "K0" "K24" "k24" "k1" nil true false true
+select Hash 24 "k0" "k24" "K24" "K1" nil true false true
+filter_map Hash 24 "K0" "K24" "k24" "k1" nil true false true
+reject Hash 24 "k1" "k24" "K24" "K2" nil true false true
+transform_keys Hash 25 :k0 :k24 "K24" "K1" nil true false true
+transform_keys hash Hash 24 "k0" "k24" "K24" "K2" nil true false true
+transform_keys same Hash 2 2 3 "K24" "K24" nil true false true
+transform_values Hash 25 "k0" "k24" 3 2 nil true false true
+merge Hash 50 "k0" "k24b" 1 "K1" nil true false true
+merge 2 Hash 26 "k0" "z" 2 1 nil true false true
+merge block Hash 25 "k0" "k24" "k24K241" "k1K11" nil true false true
+slice Hash 25 "k5" "k24" "K24" "K1" nil true false true
+except Hash 24 "k0" "k24" "K24" "K1" nil true false true
+compact Hash 24 "k0" "k24" "K24" "K2" nil true false true
+sort_by Hash 25 "k0" "k9" "K9" "K1" nil true false true
+min_by Hash 12 "k3" "k24" "K24" "K4" nil true false true
+freeze Hash 25 "k0" "k24" "K24" "K1" nil true false true
+true
+true
+true
+true
+false
+["K1", nil, "K0"]
+"K1"
+"KeyError: key not found: \"none\""
+["nonenone"]
+"K0"
+"KeyError: key not found: \"none\""
+true
+true
+true
+false
+true
+false
+to_h 26 Hash 26 "k0" "k25" "K25" "K1" nil true false true
+to_h block Hash 26 :k0 :k25 "k25" "k1" nil true false true
+twice Hash 26 "k0" "k25" 51 27 nil true false true
+Hash[] Hash 26 "k0" "k25" "K25" "K1" nil true false true
+Hash[flat] Hash 26 "k0" "k25" "K25" "K1" nil true false true
+Hash[h] Hash 26 "k0" "k25" "K25" "K1" nil true false true
+group_by Hash 17 0 "k25" ["k25"] ["k10"] nil true false true
+tally Hash 26 "k0" "k25" 2 2 nil true false true
+zip Hash 26 "k0" "k25" [25, nil] [1, 2] nil true false true
+invert Hash 26 "K0" "K25" "k25" "k1" nil true false true
+select Hash 25 "k0" "k25" "K25" "K1" nil true false true
+filter_map Hash 25 "K0" "K25" "k25" "k1" nil true false true
+reject Hash 25 "k1" "k25" "K25" "K2" nil true false true
+transform_keys Hash 26 :k0 :k25 "K25" "K1" nil true false true
+transform_keys hash Hash 25 "k0" "k25" "K25" "K2" nil true false true
+transform_keys same Hash 2 2 3 "K25" "K25" nil true false true
+transform_values Hash 26 "k0" "k25" 3 2 nil true false true
+merge Hash 52 "k0" "k25b" 1 "K1" nil true false true
+merge 2 Hash 27 "k0" "z" 2 1 nil true false true
+merge block Hash 26 "k0" "k25" "k25K251" "k1K11" nil true false true
+slice Hash 26 "k5" "k25" "K25" "K1" nil true false true
+except Hash 25 "k0" "k25" "K25" "K1" nil true false true
+compact Hash 25 "k0" "k25" "K25" "K2" nil true false true
+sort_by Hash 26 "k0" "k9" "K9" "K1" nil true false true
+min_by Hash 13 "k3" "k25" "K25" "K4" nil true false true
+freeze Hash 26 "k0" "k25" "K25" "K1" nil true false true
+true
+true
+true
+true
+false
+["K1", nil, "K0"]
+"K1"
+"KeyError: key not found: \"none\""
+["nonenone"]
+"K0"
+"KeyError: key not found: \"none\""
+true
+true
+true
+false
+true
+false
+to_h 60 Hash 60 "k0" "k59" "K59" "K1" nil true false true
+to_h block Hash 60 :k0 :k59 "k59" "k1" nil true false true
+twice Hash 60 "k0" "k59" 119 61 nil true false true
+Hash[] Hash 60 "k0" "k59" "K59" "K1" nil true false true
+Hash[flat] Hash 60 "k0" "k59" "K59" "K1" nil true false true
+Hash[h] Hash 60 "k0" "k59" "K59" "K1" nil true false true
+group_by Hash 51 0 "k59" ["k59"] ["k10"] nil true false true
+tally Hash 60 "k0" "k59" 2 2 nil true false true
+zip Hash 60 "k0" "k59" [59, nil] [1, 2] nil true false true
+invert Hash 60 "K0" "K59" "k59" "k1" nil true false true
+select Hash 59 "k0" "k59" "K59" "K1" nil true false true
+filter_map Hash 59 "K0" "K59" "k59" "k1" nil true false true
+reject Hash 59 "k1" "k59" "K59" "K2" nil true false true
+transform_keys Hash 60 :k0 :k59 "K59" "K1" nil true false true
+transform_keys hash Hash 59 "k0" "k59" "K59" "K2" nil true false true
+transform_keys same Hash 2 2 3 "K59" "K59" nil true false true
+transform_values Hash 60 "k0" "k59" 3 2 nil true false true
+merge Hash 120 "k0" "k59b" 1 "K1" nil true false true
+merge 2 Hash 61 "k0" "z" 2 1 nil true false true
+merge block Hash 60 "k0" "k59" "k59K591" "k1K11" nil true false true
+slice Hash 60 "k5" "k59" "K59" "K1" nil true false true
+except Hash 59 "k0" "k59" "K59" "K1" nil true false true
+compact Hash 59 "k0" "k59" "K59" "K2" nil true false true
+sort_by Hash 60 "k0" "k9" "K9" "K1" nil true false true
+min_by Hash 47 "k3" "k59" "K59" "K4" nil true false true
+freeze Hash 60 "k0" "k59" "K59" "K1" nil true false true
+true
+true
+true
+true
+false
+["K1", nil, "K0"]
+"K1"
+"KeyError: key not found: \"none\""
+["nonenone"]
+"K0"
+"KeyError: key not found: \"none\""
+true
+true
+true
+false
+true
+false
+== in place
+true
+1
+0
+[[0, 0], nil, nil]
+0
+nil
+nil
+5
+:eight
+nil
+1
+[[1102, 2], [1008, :eight]]
+true
+5318
+[1102, 2]
+[5]
+{}
+0
+true
+nil
+true
+2
+0
+[[0, 0], [1, 1], nil]
+0
+nil
+nil
+5
+:eight
+nil
+1
+[[1102, 2], [1008, :eight]]
+true
+5318
+[1102, 2]
+[5]
+{}
+0
+true
+nil
+true
+25
+0
+[[0, 0], [1, 1], [2, 2]]
+22
+[3, 3]
+24
+22
+:eight
+nil
+1
+[[1101, 1], [1102, 2]]
+true
+22580
+[1102, 2]
+[20, 2]
+{}
+0
+true
+nil
+true
+26
+0
+[[0, 0], [1, 1], [2, 2]]
+23
+[3, 3]
+25
+23
+:eight
+nil
+1
+[[1101, 1], [1102, 2]]
+true
+23605
+[1102, 2]
+[20, 3]
+{}
+0
+true
+nil
+true
+27
+0
+[[0, 0], [1, 1], [2, 2]]
+24
+[3, 3]
+26
+24
+:eight
+nil
+1
+[[1101, 1], [1102, 2]]
+true
+24631
+[1102, 2]
+[20, 4]
+{}
+0
+true
+nil
+true
+61
+0
+[[0, 0], [1, 1], [2, 2]]
+58
+[3, 3]
+60
+58
+:eight
+nil
+1
+[[1101, 1], [1102, 2]]
+true
+60110
+[1102, 2]
+[20, 20, 18]
+{}
+0
+true
+nil
+== with a default
+count 0 Hash 0 nil nil nil 0 0 false false true
+0
+0
+0
+false
+nil
+"no zz"
+0
+1
+"no zz"
+["no k0", "no y"]
+0
+"no zz"
+"no zz"
+"no zz"
+nil
+nil
+false
+false
+0
+0
+true
+false
+nil
+0
+true
+"no zz"
+"no zz"
+5
+5
+nil
+nil
+0
+0
+nil
+nil
+0
+nil
+0
+3
+"4"
+3
+true
+true
+3
+["m", "4"]
+1
+nil
+0
+nil
+{}
+3
+1
+nil
+nil
+count 1 Hash 1 "k0" "k0" 2 0 0 true false true
+2
+1
+0
+false
+"all"
+"no zz"
+1
+1
+"no zz"
+["k0", "no y"]
+1
+"no zz"
+"no zz"
+"no zz"
+nil
+nil
+false
+false
+1
+1
+false
+true
+nil
+1
+true
+"no zz"
+"no zz"
+5
+5
+nil
+nil
+1
+1
+nil
+nil
+1
+["k0", "k0"]
+0
+3
+"4"
+3
+true
+true
+3
+["m", "4"]
+1
+nil
+0
+nil
+{}
+3
+2
+nil
+nil
+count 24 Hash 24 "k0" "k23" 2 2 0 true false true
+25
+24
+[1]
+false
+"k23"
+"no zz"
+24
+1
+"no zz"
+["k0", "no y"]
+24
+"no zz"
+"no zz"
+"no zz"
+nil
+nil
+false
+true
+24
+24
+false
+true
+["k1", "k1"]
+24
+true
+"no zz"
+"no zz"
+5
+5
+nil
+nil
+24
+24
+"k1"
+nil
+23
+["k0", "k0"]
+22
+24
+"4"
+24
+true
+true
+24
+["k10", "k10"]
+1
+nil
+0
+nil
+{}
+3
+25
+nil
+nil
+count 25 Hash 25 "k0" "k24" 2 2 0 true false true
+26
+25
+[1]
+false
+"k24"
+"no zz"
+25
+1
+"no zz"
+["k0", "no y"]
+25
+"no zz"
+"no zz"
+"no zz"
+nil
+nil
+false
+true
+25
+25
+false
+true
+["k1", "k1"]
+25
+true
+"no zz"
+"no zz"
+5
+5
+nil
+nil
+25
+25
+"k1"
+nil
+24
+["k0", "k0"]
+23
+25
+"4"
+25
+true
+true
+25
+["k10", "k10"]
+1
+nil
+0
+nil
+{}
+3
+26
+nil
+nil
+count 26 Hash 26 "k0" "k25" 2 2 0 true false true
+27
+26
+[1]
+false
+"k25"
+"no zz"
+26
+1
+"no zz"
+["k0", "no y"]
+26
+"no zz"
+"no zz"
+"no zz"
+nil
+nil
+false
+true
+26
+26
+false
+true
+["k1", "k1"]
+26
+true
+"no zz"
+"no zz"
+5
+5
+nil
+nil
+26
+26
+"k1"
+nil
+25
+["k0", "k0"]
+24
+26
+"4"
+26
+true
+true
+26
+["k10", "k10"]
+1
+nil
+0
+nil
+{}
+3
+27
+nil
+nil
+count 60 Hash 60 "k0" "k59" 2 2 0 true false true
+61
+60
+[1]
+false
+"k59"
+"no zz"
+60
+1
+"no zz"
+["k0", "no y"]
+60
+"no zz"
+"no zz"
+"no zz"
+nil
+nil
+false
+true
+60
+60
+false
+true
+["k1", "k1"]
+60
+true
+"no zz"
+"no zz"
+5
+5
+nil
+nil
+60
+60
+"k1"
+nil
+59
+["k0", "k0"]
+58
+60
+"4"
+60
+true
+true
+60
+["k10", "k10"]
+1
+nil
+0
+nil
+{}
+3
+61
+nil
+nil
+== keys
+3
+false
+40
+30
+K4
+{K1 => 1}
+1
+4
+30
+26
+28
+2
+0
+60
+:int
+:float
+{1 => :int, 1.0 => :float}
+60
+true
+60
+:i
+:f
+:d
+Mine
+30
+Hash
+Mine
+30
+3
+Hash
+Hash
+"4040"
+30
+30
+"4242"
+"4242"
+false
+1
+[1, "7777"]
+false
+30
+30
+true
+{1 => :int, 2 => 2}
+:int
+:float
+nil
+false
+3
+{1 => :i, 1.0 => :float, 2 => 2, 2.0 => :f}
+true
+:float
+{1 => :int, 2 => 2}
+1
+nil
+false
+false
+{1 => 2, 1.0 => 1}
+{1 => [1], 1.0 => [1.0]}
+{1 => :a, 1.0 => :b}
+{2.0 => 3}
+:no

@@ -4,8 +4,6 @@ design	hash/assoc	Hash#assoc returns nil if the argument is not a key of the Has
 fails	hash/clear	Hash#clear raises a FrozenError if called on a frozen instance
 design	hash/clone	Hash#clone copies instance variable but not the objects they refer to
 fails	hash/compact	Hash#compact retains compare_by_identity flag
-fails	hash/compact	Hash#compact retains the default value
-fails	hash/compact	Hash#compact retains the default_proc
 fails	hash/compact	Hash#compact! on frozen instance keeps pairs and raises a FrozenError
 fails	hash/compare_by_identity	Hash#compare_by_identity causes future comparisons on the receiver to be made by identity
 fails	hash/compare_by_identity	Hash#compare_by_identity doesn't regard two hashes equal when they differ only by compare_by_identity
@@ -46,7 +44,6 @@ fails	hash/each_pair	*
 fails	hash/each_value	Hash#each_value (:each_value) returns an Enumerator if called on a frozen instance
 fails	hash/each_value	Hash#each_value (:each_value) returns an Enumerator if called on a non-empty hash without a block
 fails	hash/each_value	Hash#each_value (:each_value) returns an Enumerator if called on an empty hash without a block
-fails	hash/element_reference	Hash#[] compares keys with eql? semantics
 design	hash/element_reference	Hash#[] does not create copies of the immediate default value
 runner	hash/element_reference	Hash#[] does not dispatch to hash for Boolean, Integer, Float, String, or Symbol
 fails	hash/element_reference	Hash#[] returns the default (dynamic) value for missing keys
@@ -83,7 +80,6 @@ fails	hash/has_value	Hash#has_value? is an alias of Hash#value?
 fails	hash/hash	Hash#hash generates a hash for recursive hash structures
 fails	hash/hash	Hash#hash returns the same hash for recursive hashes
 fails	hash/hash	Hash#hash returns the same hash for recursive hashes through arrays
-fails	hash/include	Hash#include? returns true if argument is a key
 fails	hash/initialize	Hash#initialize can be used to reset default_proc
 fails	hash/initialize	Hash#initialize can be used to reset the default value
 fails	hash/initialize	Hash#initialize does not change the storage, only the default value or proc
@@ -97,7 +93,6 @@ fails	hash/inspect	Hash#inspect does not call #to_str on the object returned fro
 fails	hash/inspect	Hash#inspect does not call #to_str on the object returned from #to_s when it is not a String
 fails	hash/inspect	Hash#inspect does not raise if inspected result is not default external encoding
 fails	hash/inspect	Hash#inspect handles hashes with recursive values
-fails	hash/invert	Hash#invert compares new keys with eql? semantics
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on a frozen instance
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on a non-empty hash without a block
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on an empty hash without a block
@@ -130,10 +125,7 @@ fails	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on an 
 fails	hash/reject	Hash#reject! raises a FrozenError if called on a frozen instance that is modified
 fails	hash/reject	Hash#reject! raises a FrozenError if called on a frozen instance that would not be modified
 fails	hash/replace	Hash#replace calls to_hash on hash subclasses
-fails	hash/replace	Hash#replace does not retain the default value
-fails	hash/replace	Hash#replace does not retain the default_proc
 fails	hash/replace	Hash#replace raises a FrozenError if called on a frozen instance that would not be modified
-fails	hash/replace	Hash#replace transfers compare_by_identity flag of an argument
 fails	hash/ruby2_keywords_hash	*
 fails	hash/select	Hash#select (:select) returns an Enumerator if called on a frozen instance
 fails	hash/select	Hash#select (:select) returns an Enumerator if called on a non-empty hash without a block
@@ -152,7 +144,6 @@ fails	hash/shift	Hash#shift raises a FrozenError if called on a frozen instance
 design	hash/shift	Hash#shift returns nil if the Hash is empty
 fails	hash/slice	*
 fails	hash/store	Hash#store is an alias of Hash#[]=
-fails	hash/to_h	Hash#to_h when called on a subclass of Hash retains compare_by_identity flag
 fails	hash/to_h	Hash#to_h with block coerces returned pair to Array with #to_ary
 fails	hash/to_h	Hash#to_h with block does not coerce returned pair to Array with #to_a
 fails	hash/to_h	Hash#to_h with block does not retain the default value

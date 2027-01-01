@@ -142,8 +142,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   (`x = 1.5; y = 0.0; x / y`). Elsewhere it's Infinity or NaN, as in Ruby.
 - A String and an instance of a String subclass (a `SafeBuffer`) with the same text are `==`, but not the same key of a
   Hash, and Array's `-`, `|` and `&` can take them for two.
+- Two hashes with the same pairs in another order are `==` and `eql?`, but not the same key of a Hash, nor one element to `uniq`.
 - Reading an array by index takes longer the further in it is (an ivar's 8,000th element: 17 µs), but for local
-  variables indexed in a loop. So does reading a large hash that has a default, by key.
+  variables indexed in a loop.
 - A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError. `each`,
   `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
 - `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers. `Marshal`

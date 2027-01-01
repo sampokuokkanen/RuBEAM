@@ -87,7 +87,7 @@ defmodule RuBEAM.Values do
     Symbol        -> {:sym, "s"}   (never atoms: the BEAM atom table isn't GC'd)
     Array         -> list          Hash   -> {:hash, [{k, v}, ...]} (insertion ordered)
                                           or {:mhash, %{k => v}, [k, ...]} (keys newest first),
-                                          for a hash grown past @big by writes (see mh/1)
+                                          for a hash of more than @big keys (see mh/1)
     Range         -> {:range, first, last, exclusive?}
     Class         -> {:class, "Name"}      Future -> {:future, pid}
     Object        -> %RuBEAM.Obj{}       Proc   -> %RuBEAM.Proc{} | {:symproc, name}
@@ -446,8 +446,28 @@ defmodule RuBEAM.Values do
   def empty_value("String"), do: ""
 
   # --- ordered hash helpers ---
-  def h_get(pairs, k) do
+  # (1 and 1.0 are two keys, which the VM's search takes for one. 0.0 and -0.0 are one)
+  def h_pair(pairs, k) when is_number(k) do
     case List.keyfind(pairs, k, 0) do
+      {k1, _} when is_float(k1) != is_float(k) -> Enum.find(pairs, fn {x, _} -> number?(x, k) end)
+      pair -> pair
+    end
+  end
+
+  # (`[1]` and `[1.0]`, `1..2` and `1.0..2.0` too)
+  def h_pair(pairs, k) when is_list(k) or is_tuple(k) do
+    case List.keyfind(pairs, k, 0) do
+      {k1, _} when k1 !== k -> Enum.find(pairs, fn {x, _} -> x === k end)
+      pair -> pair
+    end
+  end
+
+  def h_pair(pairs, k), do: List.keyfind(pairs, k, 0)
+
+  defp number?(x, k), do: x == k and is_float(x) == is_float(k)
+
+  def h_get(pairs, k) do
+    case h_pair(pairs, k) do
       {_, v} -> {:ok, v}
       nil -> own_get(pairs, k)
     end
@@ -466,17 +486,35 @@ defmodule RuBEAM.Values do
 
   @doc "List.keyfind by Ruby's eql?"
   def h_find(pairs, k) do
-    with nil <- List.keyfind(pairs, k, 0),
+    with nil <- h_pair(pairs, k),
          {:ok, v} <- own_get(pairs, k),
          do: {k, v},
          else: (:error -> nil; pair -> pair)
   end
 
-  def h_key?(pairs, k), do: List.keymember?(pairs, k, 0) or own_get(pairs, k) != :error
+  def h_key?(pairs, k), do: h_pair(pairs, k) != nil or own_get(pairs, k) != :error
+
+  def h_put(pairs, k, v) when is_number(k) do
+    case List.keyfind(pairs, k, 0) do
+      nil -> pairs ++ [{k, v}]
+      {^k, _} -> List.keyreplace(pairs, k, 0, {k, v})
+      _ ->
+        case h_pair(pairs, k) do
+          nil -> pairs ++ [{k, v}]
+          {k1, _} -> Enum.map(pairs, fn {x, _} = pair -> if(x === k1, do: {k1, v}, else: pair) end)
+        end
+    end
+  end
+
+  def h_put(pairs, k, v) when is_binary(k) or is_atom(k) do
+    if List.keymember?(pairs, k, 0), do: List.keyreplace(pairs, k, 0, {k, v}), else: pairs ++ [{k, v}]
+  end
 
   def h_put(pairs, k, v) do
-    if List.keymember?(pairs, k, 0) do
-      List.keyreplace(pairs, k, 0, {k, v})
+    pair = h_pair(pairs, k)
+
+    if pair != nil do
+      if hd_pair?(pairs, k), do: List.keyreplace(pairs, k, 0, {k, v}), else: Enum.map(pairs, &if(&1 === pair, do: {k, v}, else: &1))
     else
       # (the key that's there stays, as in Ruby)
       case if(is_struct(k, RuBEAM.Obj) or is_list(k), do: own_key(pairs, k), else: :error) do
@@ -486,10 +524,16 @@ defmodule RuBEAM.Values do
     end
   end
 
+  # is the first that the VM's search finds the same, and not `[1]` for `[1.0]`
+  defp hd_pair?(pairs, k), do: (case List.keyfind(pairs, k, 0) do {^k, _} -> true; _ -> false end)
+
+  def h_delete(pairs, k) when is_number(k), do: Enum.reject(pairs, fn {x, _} -> number?(x, k) end)
+
   def h_delete(pairs, k) do
-    case List.keymember?(pairs, k, 0) or own_key(pairs, k) do
+    case h_pair(pairs, k) || own_key(pairs, k) do
       {:ok, k1} -> List.keydelete(pairs, k1, 0)
-      _ -> List.keydelete(pairs, k, 0)
+      {k1, _} -> if(hd_pair?(pairs, k1), do: List.keydelete(pairs, k1, 0), else: Enum.reject(pairs, fn {x, _} -> x === k1 end))
+      :error -> pairs
     end
   end
 
@@ -499,7 +543,9 @@ defmodule RuBEAM.Values do
   # hash that writes take past @big keys becomes {:mhash, map, keys newest
   # first}; the keys keep Ruby's insertion order. Only reads and writes by key
   # are done on it (Builtins, compiled fast paths); everything else takes it
-  # as pairs (hn/1). Keys compare as eql?, Ruby's: 1 and 1.0 are two.
+  # as pairs (hn/1), and what a core method makes of them is a large hash again
+  # when it has that many (Builtins.hsh_call). Keys compare as eql?, Ruby's: 1 and 1.0 are two.
+  # A Hash with a default holds either form: {:dhash, pairs | {:mhash, …}, default} (held/1).
   @big 24
   def big, do: @big
 
@@ -524,9 +570,52 @@ defmodule RuBEAM.Values do
 
   @doc "a Hash in the form its size asks for, also one that has lost keys"
   def sized({:hash, _} = h), do: mh(h)
-  # (with 1 and 1.0 both, which are one key in pairs, it stays a map)
-  def sized({:mhash, m, rev} = h) when is_list(rev) and map_size(m) <= @big, do: if(Enum.any?(rev, &is_float/1), do: h, else: hn(h))
+  def sized({:mhash, m, rev} = h) when is_list(rev) and map_size(m) <= @big, do: hn(h)
   def sized(v), do: v
+
+  @doc "a Hash in the large form, whatever its size"
+  def large({:hash, p}), do: mh_from(p)
+  def large(h), do: h
+
+  @doc "the Hash of a map and its keys, the newest first"
+  def gathered(m, rev) when map_size(m) > @big, do: {:mhash, m, rev}
+  def gathered(m, rev), do: {:hash, mh_pairs(m, rev)}
+
+  @doc "the same, of `f` of each value"
+  def gathered(m, rev, f) when map_size(m) > @big, do: {:mhash, :maps.map(fn _, v -> f.(v) end, m), rev}
+  def gathered(m, rev, f), do: {:hash, :lists.foldl(fn k, acc -> [{k, f.(:erlang.map_get(k, m))} | acc] end, [], rev)}
+
+  @doc "are these pairs more than a list holds?"
+  def large?(pairs), do: length(pairs) > @big
+
+  @doc "the pairs that a Hash with a default holds"
+  def held(p) when is_list(p), do: p
+  def held(h), do: elem(hn(h), 1)
+
+  @doc "what a Hash with a default holds, as a Hash without one"
+  def whole(p) when is_list(p), do: {:hash, p}
+  def whole(h), do: h
+
+  @doc "a function that reads these pairs, which many keys are asked of: {:ok, value} or :error"
+  def finder(p), do: if(large?(p), do: (h = mh_from(p); &mh_get(h, &1)), else: &h_get(p, &1))
+
+  @doc "what a Hash with a default holds to be this Hash"
+  def holding(h) do
+    case sized(h) do
+      {:hash, p} -> p
+      h -> h
+    end
+  end
+
+  def held_size(p) when is_list(p), do: length(p)
+  def held_size({:mhash, m, _}), do: map_size(m)
+
+  # {the key, the value}, or nil
+  def held_find(p, k) when is_list(p), do: h_find(p, k)
+  def held_find(h, k), do: with({:ok, v} <- mh_get(h, k), do: {k, v}, else: (_ -> nil))
+
+  def held_put(p, k, v) when is_list(p), do: holding({:hash, h_put(p, k, v)})
+  def held_put(h, k, v), do: mh_put(h, k, v)
 
   def identity({:hash, p}) do
     {:mhash, m, rev} = mh_from(p)
@@ -541,20 +630,39 @@ defmodule RuBEAM.Values do
     case m do
       %{^k => v} -> {:ok, v}
       _ when is_list(rev) and (is_struct(k, RuBEAM.Obj) or is_list(k)) -> with({:ok, k1} <- RuBEAM.Equal.find(rev, k), do: {:ok, :erlang.map_get(k1, m)})
+      _ when is_float(k) and k == 0.0 -> Map.fetch(m, -k)
       _ -> :error
     end
   end
 
+  # (0.0 and -0.0 are one key, which are two to the VM's maps)
+  defp zeros?(m), do: is_map_key(m, 0.0) and is_map_key(m, -0.0)
+
   def mh_from(p) do
     # (one call of the VM's, unless a key is there twice: 41 pairs took 14 us, one at a time)
     m = :maps.from_list(p)
-    if map_size(m) == length(p), do: {:mhash, m, keys_reversed(p, [])}, else: mh_from_each(p)
+    if map_size(m) == length(p) and not zeros?(m), do: {:mhash, m, keys_reversed(p, [])}, else: mh_from_each(p)
   end
 
   defp keys_reversed([{k, _} | p], acc), do: keys_reversed(p, [k | acc])
   defp keys_reversed([], acc), do: acc
 
   @doc "`h.merge(q)`, q a Hash's pairs: as large as it gets, a large hash at once"
+  # (a large one, as it is: an app's settings into each request's env)
+  def merge_pairs({:mhash, m, rev}, {:mhash, m2, rev2}) when is_list(rev) and is_list(rev2) do
+    all = Map.merge(m, m2)
+
+    cond do
+      zeros?(all) -> merge_each({:mhash, m, rev}, mh_pairs(m2, rev2))
+      Enum.any?(rev2, &(is_struct(&1, RuBEAM.Obj) or is_list(&1))) -> merge_pairs({:mhash, m, rev}, mh_pairs(m2, rev2))
+      map_size(all) == map_size(m) + map_size(m2) -> {:mhash, all, rev2 ++ rev}
+      true -> {:mhash, all, List.foldr(rev2, rev, fn k, rev -> if(is_map_key(m, k), do: rev, else: [k | rev]) end)}
+    end
+  end
+
+  def merge_pairs({:hash, p}, {:mhash, _, rev} = o) when is_list(rev), do: p |> mh_from() |> merge_pairs(o) |> sized()
+  def merge_pairs(h, {:mhash, _, _} = o), do: merge_pairs(h, elem(hn(o), 1))
+
   def merge_pairs({:hash, p}, q) do
     if length(p) + length(q) > @big,
       do: p |> mh_from() |> merge_pairs(q) |> sized(),
@@ -563,14 +671,17 @@ defmodule RuBEAM.Values do
 
   def merge_pairs({:mhash, m, rev} = h, q) when is_list(rev) do
     # (what has an eql? of its own is looked for among the keys)
-    if length(q) < 8 or Enum.any?(q, fn {k, _} -> is_struct(k, RuBEAM.Obj) or is_list(k) end),
-      do: Enum.reduce(q, h, fn {k, v}, h -> mh_put(h, k, v) end),
+    if length(q) < 8 or Enum.any?(q, fn {k, _} -> is_struct(k, RuBEAM.Obj) or is_list(k) or (is_float(k) and k == 0.0) end),
+      do: merge_each(h, q),
       else: {:mhash, Map.merge(m, :maps.from_list(q)), Enum.reduce(q, rev, fn {k, _}, rev -> if(is_map_key(m, k), do: rev, else: [k | rev]) end)}
   end
+
+  defp merge_each(h, q), do: Enum.reduce(q, h, fn {k, v}, h -> mh_put(h, k, v) end)
 
   defp mh_from_each(p) do
     {m, rev} =
       List.foldl(p, {%{}, []}, fn {k, v}, {m, rev} ->
+        k = if is_float(k) and k == 0.0 and is_map_key(m, -k), do: -k, else: k
         if is_map_key(m, k), do: {Map.put(m, k, v), rev}, else: {Map.put(m, k, v), [k | rev]}
       end)
 
@@ -583,8 +694,17 @@ defmodule RuBEAM.Values do
     case is_map_key(m, k) or ((is_struct(k, RuBEAM.Obj) or is_list(k)) and RuBEAM.Equal.find(rev, k)) do
       true -> {:mhash, Map.put(m, k, v), rev}
       {:ok, k1} -> {:mhash, Map.put(m, k1, v), rev}
+      _ when is_float(k) and k == 0.0 and is_map_key(m, -k) -> {:mhash, Map.put(m, -k, v), rev}
       _ -> {:mhash, Map.put(m, k, v), [k | rev]}
     end
+  end
+
+  @doc "the oldest pair of a large hash, and the hash without it"
+  def mh_shift({:mhash, m, keys}) do
+    {rev, id?} = if is_list(keys), do: {keys, false}, else: {elem(keys, 1), true}
+    k = :lists.last(rev)
+    rev = :lists.droplast(rev)
+    {[k, :erlang.map_get(k, m)], {:mhash, Map.delete(m, k), if(id?, do: {:id, rev}, else: rev)}}
   end
 
   def mh_delete({:mhash, m, {:id, rev}} = h, k) do
@@ -597,18 +717,32 @@ defmodule RuBEAM.Values do
   def mh_delete({:mhash, m, rev} = h, k) do
     case m do
       %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), :lists.delete(k, rev)}}
+      _ when is_float(k) and k == 0.0 and is_map_key(m, -k) -> mh_delete(h, -k)
       _ -> with({:ok, k1} <- RuBEAM.Equal.find(rev, k), do: mh_delete(h, k1), else: (_ -> {:error, h}))
     end
   end
 
-  def h_from_lists(lists), do: Enum.reduce(lists, [], fn [k, v], acc -> h_put(acc, k, v) end)
+  @doc "the Hash of these [key, value]: the last value of a key, where the first was"
+  def from_lists(lists), do: from_pairs(Enum.map(lists, fn [k, v] -> {k, v} end))
+
+  def from_pairs(p) do
+    cond do
+      length(p) <= @big -> {:hash, if(distinct?(p), do: p, else: Enum.reduce(p, [], fn {k, v}, acc -> h_put(acc, k, v) end))}
+      # (one that may be eql? to another that isn't the same)
+      Enum.any?(p, fn {k, _} -> RuBEAM.Equal.own?(k) end) -> p |> Enum.reduce({:mhash, %{}, []}, fn {k, v}, h -> mh_put(h, k, v) end) |> sized()
+      true -> p |> mh_from() |> sized()
+    end
+  end
+
+  defp distinct?([{k, _} | rest]), do: h_pair(rest, k) == nil and not RuBEAM.Equal.own?(k) and distinct?(rest)
+  defp distinct?([]), do: true
 
   # (a String subclass stays what it is: Rails' SqlLiteral)
   def to_list(%RuBEAM.Obj{ivars: %{__value__: v}} = o), do: if(is_binary(v), do: [o], else: to_list(v))
   def to_list(v) when is_list(v), do: v
   def to_list(nil), do: []
   def to_list({:hash, pairs}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
-  def to_list({:dhash, pairs, _}), do: Enum.map(pairs, fn {k, v} -> [k, v] end)
+  def to_list({:dhash, p, _}), do: Enum.map(held(p), fn {k, v} -> [k, v] end)
   def to_list({:mhash, _, _} = h), do: to_list(hn(h))
   def to_list({:enum, a, _}), do: a
 
