@@ -30,6 +30,7 @@ defmodule RuBEAM.Builtins do
   defp no_hash(o), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into Hash")
 
   # (a Hash subclass instance, HashWithIndifferentAccess; a default isn't merged, only the entries)
+  defp merged(h, others, env), do: Enum.reduce(others, h, fn other, h -> Values.merge_pairs(h, merged_pairs(other, env)) end)
   defp merged_pairs({:hash, q}, _), do: q
   defp merged_pairs({:dhash, q, _}, _), do: q
   defp merged_pairs({:mhash, _, _} = h, _), do: elem(Values.hn(h), 1)
@@ -915,6 +916,8 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  def mutate({:hash, _} = h, op__m, _op, others, nil, env) when op__m in [:merge!, :update], do: (n = merged(h, others, env); {n, n})
+
   def mutate({:hash, _} = h, op__m, _op, others, blk, env) when op__m in [:merge!, :update],
     do: (n = Values.mh(call(h, :merge, "merge", others, blk, env)); {n, n})
 
@@ -1507,9 +1510,7 @@ defmodule RuBEAM.Builtins do
     do: (Enum.each(Values.mh_keys(h), &I.call_block(blk, [[&1, :erlang.map_get(&1, m)]], env)); h)
 
   def call({:mhash, _, rev} = h, :merge, _, others, nil, env) when is_list(rev) do
-    Enum.reduce(others, h, fn other, h ->
-      Enum.reduce(merged_pairs(other, env), h, fn {k, v}, h -> Values.mh_put(h, k, v) end)
-    end)
+    Enum.reduce(others, h, fn other, h -> Values.merge_pairs(h, merged_pairs(other, env)) end)
   end
 
   def call({:mhash, _, _} = h, name__m, name, args, blk, env), do: call(Values.hn(h), name__m, name, args, blk, env)
@@ -3833,6 +3834,9 @@ defmodule RuBEAM.Builtins do
 
   defp hsh({:hash, _}, :default, _, [_], _, _), do: nil
   defp hsh({:hash, _}, n__m, _n, [], _, _) when n__m in [:default, :default_proc], do: nil
+
+  # (pairs, whatever its size: those who call this put a default or an object around them)
+  defp hsh({:hash, _} = h, :merge, _, others, nil, env), do: h |> merged(others, env) |> Values.hn()
 
   defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =

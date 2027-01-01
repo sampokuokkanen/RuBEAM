@@ -546,6 +546,29 @@ defmodule RuBEAM.Values do
   end
 
   def mh_from(p) do
+    # (one call of the VM's, unless a key is there twice: 41 pairs took 14 us, one at a time)
+    m = :maps.from_list(p)
+    if map_size(m) == length(p), do: {:mhash, m, keys_reversed(p, [])}, else: mh_from_each(p)
+  end
+
+  defp keys_reversed([{k, _} | p], acc), do: keys_reversed(p, [k | acc])
+  defp keys_reversed([], acc), do: acc
+
+  @doc "`h.merge(q)`, q a Hash's pairs: as large as it gets, a large hash at once"
+  def merge_pairs({:hash, p}, q) do
+    if length(p) + length(q) > @big,
+      do: p |> mh_from() |> merge_pairs(q) |> sized(),
+      else: {:hash, Enum.reduce(q, p, fn {k, v}, acc -> h_put(acc, k, v) end)}
+  end
+
+  def merge_pairs({:mhash, m, rev} = h, q) when is_list(rev) do
+    # (what has an eql? of its own is looked for among the keys)
+    if length(q) < 8 or Enum.any?(q, fn {k, _} -> is_struct(k, RuBEAM.Obj) or is_list(k) end),
+      do: Enum.reduce(q, h, fn {k, v}, h -> mh_put(h, k, v) end),
+      else: {:mhash, Map.merge(m, :maps.from_list(q)), Enum.reduce(q, rev, fn {k, _}, rev -> if(is_map_key(m, k), do: rev, else: [k | rev]) end)}
+  end
+
+  defp mh_from_each(p) do
     {m, rev} =
       List.foldl(p, {%{}, []}, fn {k, v}, {m, rev} ->
         if is_map_key(m, k), do: {Map.put(m, k, v), rev}, else: {Map.put(m, k, v), [k | rev]}
