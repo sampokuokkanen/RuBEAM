@@ -37,8 +37,8 @@ module ViewComponent
       end
 
       def partials_in_text(source, name, view_paths)
-        # (Rails' tracker looks in ERB's tags: each `render` with its arguments, a few lines of them, in one)
-        calls = source.split(/(?=\brender\b)/).drop(1).map { |text| "<% #{text.lines.first(4).join.gsub("%>", "")} %>" }
+        # (Rails' tracker looks in ERB's tags: each `render` with its arguments, a dozen lines of them, in one)
+        calls = source.split(/(?=\brender\b)/).drop(1).map { |text| "<% #{text.lines.first(12).join.gsub("%>", "")} %>" }
         return [] if calls.empty?
 
         ActionView::DependencyTracker::ERBTracker.call(name, ScannedText.new(calls.join("\n")), view_paths).uniq

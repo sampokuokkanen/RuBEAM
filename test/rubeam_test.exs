@@ -558,6 +558,26 @@ defmodule RuBEAMTest do
     assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "give 1 or more"
   end
 
+  test "a loop that changes its object, within one over the same object, raises" do
+    code = """
+    class Feed
+      def initialize(l) = (@l = l; @n = 0)
+      def each
+        @n += 1
+        @l.each { |x| yield x }
+      end
+    end
+    f = Feed.new([1, 2])
+    begin
+      f.each { |x| f.each { |y| p y } }
+    rescue NotImplementedError => e
+      puts e.message
+    end
+    """
+
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "Feed#each changes its object"
+  end
+
   test "a patch for one gem isn't another's that has the same files" do
     for {root, patched} <- [{"i18n-1.15.2", true}, {"i18n-1.15.2-java", true}, {"i18n-0a1b2c3d4e5f", true}, {"i18n", true}, {"slim-i18n-0.1.0", false}, {"slim-i18n", false}] do
       {replacement, nil} = RuBEAM.Native.patch("/ruby/lib/gems/#{root}/lib/i18n/locale/fallbacks.rb")

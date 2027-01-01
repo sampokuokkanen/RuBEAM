@@ -15,3 +15,4 @@ b.send(:push, 4)
 m = :reject!
 b.send(m) { |x| x == 2 }
 p b
+t { a.send("push", 2) }

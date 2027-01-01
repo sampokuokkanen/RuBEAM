@@ -259,6 +259,13 @@ defmodule RuBEAM.Desugar do
       else: run(Map.put(n, "__kept", true))
   end
 
+  # `deprecate_constant "Old", "New::Path", deprecator: …` (Active Support's, which answers const_missing): Old is the
+  # other one's name still, without the warning
+  def run(%{"type" => "call_node", "name" => "deprecate_constant", "receiver" => nil, "line" => l,
+            "arguments" => %{"arguments" => [%{"type" => t, "unescaped" => old}, %{"type" => "string_node", "unescaped" => new} | _]}}) when t in ["symbol_node", "string_node"] do
+    RuBEAM.Parser.parse_string!("#{old} = ::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
+  end
+
   def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,
             "arguments" => %{"arguments" => [%{"type" => t}]}}) when t in ["constant_read_node", "constant_path_node"],
       do: %{"type" => "nil_node", "line" => l}

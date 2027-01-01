@@ -1,0 +1,8 @@
+[:a, :b]
+[:c]
+[:tap]
+[:x, :y]
+[:sub, :d, :e]
+Sub
+[:a, :b]
+true

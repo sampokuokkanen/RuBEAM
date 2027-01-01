@@ -24,7 +24,7 @@ Rails decides which rules can stay: each has to hold up with Rails master run as
 | `[1].push(2).push(3)`                  | `ImmutableError`: no variable to rebind                        |
 | `a << x << y`                          | same as Ruby: `<<` returns its receiver, so it's `a << x; a << y` |
 | `(h[k] \|\|= []) << x`, `Thread.current[:k] << x` | same as Ruby: the element is read again through `h` (a variable or `Thread.current`, with a plain key) and goes back into it |
-| `x.freeze`                             | x: a value is nobody else's to change. A change to what the source shows is frozen raises FrozenError, at no cost at run time: `"a".freeze << "b"`, a constant, or a local variable assigned once, with a literal frozen there, by `# frozen_string_literal: true`, or by `x.freeze` before the call. A frozen instance variable, parameter or object can still be changed |
+| `x.freeze`                             | x: a value is nobody else's to change. A change to what the source shows is frozen raises FrozenError, at no cost at run time: `"a".freeze << "b"`, a constant, or a local variable assigned once, with a literal frozen there, by `# frozen_string_literal: true`, or by `x.freeze` before the call (also by `a.send(:push, 1)`, not by `a.send(m)`). A frozen instance variable, parameter or object can still be changed |
 | blocks close over variables            | a block passed to a call (`map`, `each_pair_of(s) { h[k] = v }`, `super { }`) may rebind the caller's locals and, in a mutating method, `self`: the writes come back when the call returns. Escaping lambdas/procs close over **values**; reassigning an outer local raises, and so does a block that changes one after its call has returned (a callback kept in an ivar) |
 | `return` in a lambda                   | ends the lambda, as in Ruby (in a block or a proc: the method) |
 | `1 / 0.0`, `Float::NAN`                | Infinity and NaN, as in Ruby, though the BEAM's floats have neither. Except between values known to be floats while compiling (typed parameters, `x = 1.5`), which are divided natively: ZeroDivisionError |
@@ -196,8 +196,13 @@ end
 ```
 
 An object a constant holds, or a class in a variable of its own (`def self.cache = @cache ||= PageCache.new`), of a class
-whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole program, as in Ruby: every thread and every request reads and changes the same one, and the class's locks do lock. No
-other object is: the lock is how a Ruby class says that threads share it (`Compiler.SharedObjects`).
+whose `initialize` makes a `Mutex` or a `Monitor`, is one object for the whole program, as in Ruby: every thread and every
+request reads and changes the same one, and the class's locks do lock. So is every other object of that class and of those
+under it, wherever it's made; nothing frees them, so make few. No other object is: the lock is how a Ruby class says that
+threads share it (`Compiler.SharedObjects`).
+
+`@cache ||= PageCache.new` in a class method may make two when two threads come first at once, as in Ruby, but all of them
+get the first.
 
 What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as well, so a lock it keeps is a real one
 too: `LOCK = Mutex.new`, `@lock = Mutex.new` or `self.lock = Mutex.new` in the class's body or in a method of the class,

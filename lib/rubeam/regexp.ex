@@ -45,7 +45,7 @@ defmodule RuBEAM.Regexp do
         # (as they're written: Regex.names sorts them)
         names = Enum.sort_by(Regex.names(rx), &(case :binary.match(src, "?<" <> &1 <> ">") do {at, _} -> at; :nomatch -> 0 end))
         twice? = String.starts_with?(rx.source, @twice)
-        names = if twice?, do: {:twice, written_names(src)}, else: names
+        names = if twice?, do: {:twice, all_written(src, flags, elem(rx.re_pattern, 1))}, else: names
         entry = {pat, names, rx, if(String.valid?(src) and not twice?, do: literal(src, flags) || prog(src, flags))}
         if String.valid?(src) and utf8_only?(src, flags), do: :persistent_term.put({:rubeam_re_utf8, rx.re_pattern}, true)
         RuBEAM.Once.put(key, entry)
@@ -750,8 +750,8 @@ defmodule RuBEAM.Regexp do
   def re(re, "to_s", [], _, _), do: to_s(re)
   def re(re, "inspect", [], _, _), do: inspect(re)
   def re({:regex, _, flags}, "casefold?", [], _, _), do: String.contains?(flags, "i")
-  def re({:regex, src, _} = re, "named_captures", [], _, _) do
-    if elem(cached(re), 1) == [], do: {:hash, []}, else: {:hash, src |> written_names() |> Enum.with_index(1) |> then(fn all -> for n <- all |> Enum.map(&elem(&1, 0)) |> Enum.uniq(), do: {n, for({^n, i} <- all, do: i)} end)}
+  def re({:regex, src, flags} = re, "named_captures", [], _, _) do
+    if elem(cached(re), 1) == [], do: {:hash, []}, else: {:hash, src |> written_names(String.contains?(flags, "x")) |> Enum.with_index(1) |> then(fn all -> for n <- all |> Enum.map(&elem(&1, 0)) |> Enum.uniq(), do: {n, for({^n, i} <- all, do: i)} end)}
   end
 
   def re(re, "names", [], _, _), do: (with {:twice, names} <- elem(cached(re), 1), do: Enum.uniq(names))
@@ -870,5 +870,31 @@ defmodule RuBEAM.Regexp do
     end
   end
 
-  defp written_names(src), do: Regex.scan(~r/(?<!\\)\(\?<([A-Za-z_]\w*)>/, src, capture: :all_but_first) |> List.flatten()
+  # (their places are the groups' numbers: a name missed here would read another group)
+  defp all_written(src, flags, count) do
+    names = written_names(src, String.contains?(flags, "x"))
+    if length(names) != count, do: RubyError.raise!("NotImplementedError", "a name given to several groups of /#{src}/, whose groups RuBEAM can't tell apart: give each its own name")
+    names
+  end
+
+  # The names of a pattern's groups, as they're written: not those in a class, a comment or after a backslash
+  defp written_names(src, x?), do: group_names(src, x?, 0, [])
+
+  defp group_names(<<>>, _, _, acc), do: Enum.reverse(acc)
+  defp group_names(<<?\\, _::utf8, rest::binary>>, x?, class, acc), do: group_names(rest, x?, class, acc)
+  defp group_names("[" <> rest, x?, class, acc), do: group_names(rest, x?, class + 1, acc)
+  defp group_names("]" <> rest, x?, class, acc) when class > 0, do: group_names(rest, x?, class - 1, acc)
+  defp group_names("(?#" <> rest, x?, 0, acc), do: rest |> after_first(")") |> group_names(x?, 0, acc)
+  defp group_names("#" <> rest, true, 0, acc), do: rest |> after_first("\n") |> group_names(true, 0, acc)
+
+  defp group_names("(?<" <> rest, x?, 0, acc) do
+    case rest do
+      <<c, _::binary>> when c in [?=, ?!] -> group_names(rest, x?, 0, acc)
+      _ -> (case :binary.split(rest, ">") do [name, rest] -> group_names(rest, x?, 0, [name | acc]); [_] -> Enum.reverse(acc) end)
+    end
+  end
+
+  defp group_names(<<_, rest::binary>>, x?, class, acc), do: group_names(rest, x?, class, acc)
+
+  defp after_first(s, sep), do: (case :binary.split(s, sep) do [_, rest] -> rest; [_] -> "" end)
 end

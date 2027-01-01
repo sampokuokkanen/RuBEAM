@@ -21,9 +21,24 @@ module Rack
         end
       end
 
-      def default_reaction(env)
+      def default_reaction(env) = send(__default_reaction, env)
+
+      def __default_reaction
         by = self.class.ancestors.take_while { |c| c != Base }.find { |c| c.is_a?(Class) && c.own_default_reaction }
-        by ? send(by.own_default_reaction, env) : deny(env)
+        by ? by.own_default_reaction : :deny
+      end
+
+      # (env, and a session that's a Hash, are values: what the reaction, called by its name, did to its own is done here)
+      def call(env)
+        unless accepts? env
+          instrument env
+          result = react env
+          reaction = options[:reaction] == :default_reaction ? __default_reaction : options[:reaction]
+          key = options[:session_key]
+          env[key] = {} if reaction == :drop_session && env[key].instance_of?(Hash)
+          env[options[:report_key]] = true if reaction == :report
+        end
+        result or app.call(env)
       end
     end
   end

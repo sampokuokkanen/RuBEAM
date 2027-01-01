@@ -1124,6 +1124,14 @@ defmodule RuBEAM.Runtime do
     RuBEAM.RubyError.raise!("NotImplementedError", "a block written in a method of #{use.class}, that #{what}, was run with #{Values.shown_class(Values.class_of(recv))}'s self by instance_exec or as a method: RuBEAM compiled it for its own. Give the block the object as a parameter (`{ |o| o.name }`), or `include RuBEAM::Holder` in a class whose objects it changes")
   end
 
+  @doc "A loop over an object whose block runs one over the same object: neither may change it"
+  def unchanged!(was, now, _) when was === now, do: :ok
+
+  def unchanged!(was, _, name) do
+    RuBEAM.RubyError.raise!("NotImplementedError", "#{Values.shown_class(Values.class_of(was))}##{name} changes its object, and was called on it within its own block: one of the changes would be lost. " <>
+      "Loop over a copy inside (`o = obj; o.#{name} { … }`), or `include RuBEAM::Holder` in the class")
+  end
+
   defp run_as_method(env, recv, b, args), do: on_self(env, recv, b, args)
 
   def mutating_dyn(env, recv, {:block, b}, args, kw, _blk) do

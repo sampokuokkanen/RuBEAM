@@ -46,13 +46,18 @@ fi
 
 run_one() {
   local f=$1 I from=$SECONDS
-  # `# needs the gem noticed`: one that can't be in test/Gemfile with the others (it wants another
-  # version of something). Its script runs where it's installed
-  local gem=$(sed -n 's/^# needs the gem //p' test/rails/$f.rb | head -1) at
-  if [ -n "$gem" ]; then
-    at=(${^${(s.:.)GEM_PATH}}/gems/$gem-[0-9]*(N))
-    if [ $#at -eq 0 ]; then echo "$f skipped: the gem $gem isn't installed"; return; fi
-  fi
+  # `# needs the gem noticed 2.9.3`, a line for each: gems that aren't in test/Gemfile (one wants another version of
+  # something that's there). CI installs them for the script; here it runs where they are
+  local gem at
+  for gem in ${(f)"$(sed -n 's/^# needs the gem //p' test/rails/$f.rb)"}; do
+    at=(${^${(s.:.)GEM_PATH}}/gems/${gem/ /-}(N))
+    (( $#at )) && continue
+    if [ -n "$CI" ]; then
+      gem install ${gem% *} -v ${gem#* } --ignore-dependencies --no-document -i ${GEM_PATH%%:*} >/dev/null && continue
+      echo "$f DIFFERENT: the gem $gem couldn't be installed"; touch $OUT/$f.failed; return
+    fi
+    echo "$f skipped: the gem $gem isn't installed"; return
+  done
   case $f in
     am_*|i18n*|arel*|concern*|class_attr|ar_*) I=$AR ;;
     rails_json|event_silencing|controller_runtime) I="-I $V/activerecord/lib $AP" ;;
@@ -65,6 +70,7 @@ run_one() {
     railtie_mailer) I="-I $V/activejob/lib -I $V/actionmailer/lib $AP -I $V/railties/lib" ;;
     railtie_job_hook|railtie_jobs|railtie_signed_ids|railtie_solid_queue|railtie_noticed|railtie_api_only) I="-I $V/activerecord/lib -I $V/activejob/lib $AP -I $V/railties/lib" ;;
     railtie_*) I="$AP -I $V/railties/lib" ;;
+    gem_hashie_geocoder) I=$AR ;;
     gem_views) I="-I test/rails/gem_views_gem/lib $AP" ;;
     *) I=$AP ;;
   esac

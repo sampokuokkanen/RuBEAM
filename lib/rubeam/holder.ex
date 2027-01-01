@@ -65,23 +65,10 @@ defmodule RuBEAM.Holder do
   defp renew(v, _ids), do: v
 
   # --- an object every process shares --------------------------------------
-  # (Compiler.SharedObjects: one a constant holds, with a lock of its own.) Its
+  # (RuBEAM::Shared, and Compiler.SharedObjects: classes with a lock whose object a constant or a class keeps.) Its
   # id is `{:shared, ref}` and its instance variables are rows of a table:
   # `{{ref, name}, value}`. Reading one copies it out, but for strings longer
   # than 64 bytes, which processes share.
-
-  @doc "The object `make` creates of that class (its first) is every process's"
-  def sharing(class, make) do
-    PD.put(:rubeam_sharing, class)
-    make.()
-  after
-    PD.delete(:rubeam_sharing)
-  end
-
-  @doc "new/0, for a class whose objects may be shared"
-  def new_of(class) do
-    if PD.get(:rubeam_sharing) == class, do: (PD.delete(:rubeam_sharing); new_shared()), else: new()
-  end
 
   @doc "new/0, for a class that includes RuBEAM::Shared"
   def new_shared do

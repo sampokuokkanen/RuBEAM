@@ -693,10 +693,6 @@ defmodule RuBEAM.Compiler do
 
   # a class/module body's constant: its value is computed with self = the
   # class (`X = @list` reads the module's @list, `BASE = new`)
-  # (see Compiler.SharedObjects)
-  defp const_init(%{"__shared" => c} = val, lex, ctx),
-    do: quote(do: RuBEAM.Holder.sharing(unquote(c), fn -> unquote(const_init(Map.delete(val, "__shared"), lex, ctx)) end))
-
   defp const_init(val, [owner | _] = lex, ctx) when is_map_key(ctx.classes, owner) do
     {q, _} = c(val, %{ctx | lex: lex, kind: :class, class: owner, module: ctx.classes[owner].mod, method: nil})
     quote(do: (fn rb_self -> _ = rb_self; unquote(q) end).({:class, unquote(owner)}))
@@ -1883,7 +1879,7 @@ defmodule RuBEAM.Compiler do
         Enum.any?(chain(ctx, info.name), &("RuBEAM::Shared" in &1.includes)) ->
           quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_shared()})
 
-        RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new_of(unquote(info.name))})
+        RuBEAM.Holder.mode() and holder_class?(ctx, info.name) -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__, ivars: RuBEAM.Holder.new()})
         true -> quote(do: %RuBEAM.Obj{class: unquote(info.name), mod: __MODULE__})
       end
 
@@ -4154,14 +4150,20 @@ defmodule RuBEAM.Compiler do
   # Memoization outside initialize (`@x ||= e`, `@cache[k] ||= e`) reads through
   # without storing: objects are values, and for a pure `e` the result is the same.
   # class-level memoization stores (class state is shared, see RT.civar)
-  defp node("instance_variable_or_write_node", n, %{kind: kind} = before) when kind != :instance do
-    {cur, ctx} = node("instance_variable_read_node", n, before)
-    {q, ctx} = c(n["value"], ctx)
-    {set, ctx} = set_ivar(n["name"], q, ctx)
+  # (as an or_node, whose branches carry what the value's locals are after it)
+  defp node("instance_variable_or_write_node", n, %{kind: kind} = ctx) when kind != :instance do
+    read = %{"type" => "instance_variable_read_node", "name" => n["name"], "line" => n["line"]}
+    write = %{n | "type" => if(n["__made_once"], do: "__made_once", else: "instance_variable_write_node")}
+    node("or_node", %{"type" => "or_node", "left" => read, "right" => write, "line" => n["line"]}, ctx)
+  end
 
-    if n["__made_once"],
-      do: {quote(do: unquote(cur) || RuBEAM.Native.Lock.with_lock({:made_once, rb_self, unquote(n["name"])}, fn -> unquote(cur) || unquote(set) end)), before},
-      else: {quote(do: unquote(cur) || unquote(set)), ctx}
+  # (made before the lock is taken: what makes it may wait for a thread that asks for it. The first one is kept)
+  defp node("__made_once", n, ctx) do
+    {q, ctx} = c(n["value"], ctx)
+    {cur, _} = node("instance_variable_read_node", n, ctx)
+    made = tmp()
+    {set, _} = set_ivar(n["name"], made, ctx)
+    {block([quote(do: unquote(made) = unquote(q)), quote(do: RuBEAM.Native.Lock.with_lock({:made_once, rb_self, unquote(n["name"])}, fn -> unquote(cur) || unquote(set) end))]), ctx}
   end
 
   defp node("instance_variable_or_write_node", n, %{init?: false, mut?: false} = ctx) do
@@ -4328,7 +4330,7 @@ defmodule RuBEAM.Compiler do
     lex = n["__lex"]
 
     {q, ctx} =
-      if is_map_key(val, "__shared") or (lex not in [nil, []] and is_map_key(ctx.classes, hd(lex))) do
+      if lex not in [nil, []] and is_map_key(ctx.classes, hd(lex)) do
         {const_init(val, lex, ctx), ctx}
       else
         # (`G = (g = 3; -> { g })`: g is there after it)
@@ -4577,12 +4579,6 @@ defmodule RuBEAM.Compiler do
     else
       _ -> {quote(do: RuBEAM.Native.call(unquote(aq))), ctx}
     end
-  end
-
-  # an object that the class keeps, for every thread (Compiler.SharedObjects)
-  defp node("call_node", %{"__shared" => c} = n, ctx) do
-    {q, after_it} = c(Map.delete(n, "__shared"), ctx)
-    {quote(do: RuBEAM.Holder.sharing(unquote(c), fn -> unquote(q) end)), %{ctx | vars: after_it.vars}}
   end
 
   defp node("call_node", %{"name" => n, "block" => nil} = c, %{quiet: true} = ctx) when n in ["=~", "!~", "===", "match"] and not is_map_key(c, "__loud") do
@@ -8757,11 +8753,16 @@ defmodule RuBEAM.Compiler do
     # (the call first: its block may rebind the variables returned next to its value)
     fctx = %{ctx | noloop: true, rev: MapSet.new()}
     held = held_receiver(n, ctx)
+    # (one within another of the same object: what the inner one changed would be lost when the outer one ends)
+    nested? = held != nil and changes_held?(b["body"], n["receiver"], ctx)
     # an `each` that changes its object: called on the variable that holds it, which gets the change
     {fb, _} = if held, do: c(Map.delete(%{fallback_node | "receiver" => n["receiver"]}, "__builtin_recv"), fctx), else: c_send(fallback_node, fctx)
     outs = vars ++ (List.wrap(held) -- names |> Enum.map(&v/1))
     t = tmp()
-    fb = block([quote(do: unquote(t) = unquote(fb))])
+    was = tmp()
+    fb = if nested?,
+      do: block([quote(do: unquote(was) = unquote(v(held))), quote(do: unquote(t) = unquote(fb)), quote(do: RT.unchanged!(unquote(was), unquote(v(held)), unquote(n["name"])))]),
+      else: block([quote(do: unquote(t) = unquote(fb))])
     # (a block of its own sees an array that an outer loop builds as it is)
     turned = for x <- names, MapSet.member?(ctx.rev, x), do: rev_q(x)
     fb = block(turned ++ [fb] ++ turned)
@@ -8792,6 +8793,13 @@ defmodule RuBEAM.Compiler do
   end
 
   defp held_receiver(_, _), do: nil
+
+  defp changes_held?(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => t} = r} = n, held, ctx),
+    do: (is_map_key(ctx.mut, name) and t == held["type"] and r["name"] == held["name"]) or changes_held?(Map.values(n), held, ctx)
+
+  defp changes_held?(%{} = n, held, ctx), do: changes_held?(Map.values(n), held, ctx)
+  defp changes_held?(l, held, ctx) when is_list(l), do: Enum.any?(l, &changes_held?(&1, held, ctx))
+  defp changes_held?(_, _, _), do: false
 
   # The body with the arrays that can be built in reverse; without them when a block in it was compiled as a function
   # after all, whose value could be the array.

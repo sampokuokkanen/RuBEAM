@@ -11,12 +11,14 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   Under value semantics each reader of the constant or of the class's variable, and each request, had a copy
   of its own, and what one wrote was lost. Such a class becomes a holder
-  (`RuBEAM.Holder`), and the object made there keeps its instance variables in a
+  (`RuBEAM.Holder`), and its objects keep their instance variables in a
   table every process reads and writes. The class's locks then have something to
   guard, and do (`RuBEAM::SharedMutex`, shims/thread.rb).
 
-  Both are needed: an object kept there without a lock is a value as ever, and
-  one with a lock made anywhere else keeps its state in its own process.
+  Both are needed: an object kept there without a lock is a value as ever. Of a class with one
+  that is kept there, and of those under it, every object is shared, wherever it's made (as with
+  `RuBEAM::Shared`, and never freed, as those aren't): which of them gets there isn't known as it's
+  made (`new.tap { … }`, `new(Cache.new(nil))`), and another that's given to a thread is used there too.
 
   What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as
   well, so a lock kept there is a real one too: `LOCK = Mutex.new`, `@lock = Mutex.new` in
@@ -58,7 +60,7 @@ defmodule RuBEAM.Compiler.SharedObjects do
     # (a lock a superclass makes, too)
     locks = for c <- shared, a <- line(c, sups), into: MapSet.new(), do: a
 
-    if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, kept, shared, locks)
+    if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, shared, locks)
   end
 
   @class_writes ~w(constant_write_node constant_or_write_node __cvar_set)
@@ -123,7 +125,8 @@ defmodule RuBEAM.Compiler.SharedObjects do
     c = made(n, lex, classes)
 
     if c != nil and MapSet.member?(lockers, c),
-      do: (Process.put({__MODULE__, :kept}, MapSet.put(Process.get({__MODULE__, :kept}), c)); Map.put(n, "__shared", c)),
+      # (changed, for the `||=` it's in)
+      do: (Process.put({__MODULE__, :kept}, MapSet.put(Process.get({__MODULE__, :kept}), c)); Map.put(n, "__kept_object", true)),
       else: n
   end
 
@@ -173,14 +176,11 @@ defmodule RuBEAM.Compiler.SharedObjects do
     end
   end
 
-  defp mark(stmts, kept, shared, locks) do
+  defp mark(stmts, shared, locks) do
     Enum.map(stmts, fn
-      %{"type" => "constant_write_node", "name" => name} = w when is_map_key(kept, name) ->
-        Map.put(w, "value", Map.put(w["value"], "__shared", kept[name]))
-
       %{"type" => "class_node", "name" => c, "body" => %{"body" => body} = b} = n when is_list(body) ->
         n = if MapSet.member?(locks, c), do: %{n | "body" => %{b | "body" => locks(body)}}, else: n
-        if MapSet.member?(shared, c), do: Map.put(n, "__includes", Enum.uniq(["RuBEAM::Holder" | n["__includes"] || []])), else: n
+        if MapSet.member?(shared, c), do: Map.put(n, "__includes", Enum.uniq(["RuBEAM::Shared", "RuBEAM::Holder" | n["__includes"] || []])), else: n
 
       st ->
         st

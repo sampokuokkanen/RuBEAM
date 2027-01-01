@@ -1,0 +1,18 @@
+POST "same-origin": passes
+POST "cross-site": refused
+POST "none": refused
+POST nil: refused
+GET "cross-site": passes
+[200, {}, "in /open [:user]"]
+[200, {}, "in /shut []"]
+[200, {}, "in /open [:user]"]
+[403, {}, "No."]
+"reported: true"
+"reported: nil"
+[403, {}, "Forbidden"]
+[200, {}, "in /x []"]
+[403, {}, "Forbidden"]
+[200, {}, "in /x [:csrf]"]
+403
+"in /b []"
+{"x-frame-options" => "SAMEORIGIN"}

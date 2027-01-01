@@ -41,9 +41,10 @@ sessions_cookies 137
 boot_order 136
 flash_types 136
 views_buffers 131
+railtie_noticed 130
 views_basic 130
-views_runtime 129
 railtie_paths 129
+views_runtime 129
 gem_views 125
 railtie_signed_ids 123
 controller_config 120
@@ -59,7 +60,10 @@ tag_helpers 81
 routes_dsl 69
 lookup_details 65
 routes_basics 64
+aj_async 60
 cable_basics 60
+gem_hashie_geocoder 60
+gem_request_checks 60
 views_sanitize_html5 56
 current_attributes 55
 ar_enum 52
@@ -71,6 +75,7 @@ i18n_basics 43
 core_names 40
 notifications 40
 tagged_logging 40
+tls_clients 40
 redis_cache 39
 concern_singletons 38
 memory_store 38
@@ -79,7 +84,5 @@ class_attr 35
 execution_state 35
 json_encode 34
 concern_base 32
-am_delegate_writer 10
-aj_async 60
-tls_clients 40
 digest_deps 20
+am_delegate_writer 10

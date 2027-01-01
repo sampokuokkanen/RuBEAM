@@ -40,8 +40,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy: what's changed
   in it that way is lost. One whose `initialize` makes a `Mutex` or a `Monitor` is shared instead
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. So
-  is one with a lock that a class keeps itself (`def self.instance = @instance ||= new`). An object with a lock made
-  anywhere else is a copy: `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
+  is one with a lock that a class keeps itself (`def self.instance = @instance ||= new`), and then every object of its class. An object with a lock of a class
+  that no constant or class keeps one of is a copy: `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
+- `f.each { f.each { … } }`, where `each` changes f, raises: loop over a copy inside (`g = f`).
+- In a Regexp that gives a name to several groups, `\k<name>` matches the first of them that's set, where Ruby tries each.
 - `instance` of a class with `include Singleton` keeps what's changed through it (`Conf.instance.add(1)`,
   `Conf.instance.v = 1`). A variable has a copy: after `c = Conf.instance`, what `c.add(2)` changes is in `c` only.
 - An object an app keeps in its instance variables doesn't carry over from one request to the next
