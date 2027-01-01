@@ -888,7 +888,7 @@ defmodule RuBEAM.Regexp do
 
   # `\k<x>` where several groups are named x: Ruby takes the last of them that fits, PCRE the first that matched
   defp any_of_name(source, names) do
-    Regex.replace(~r/\\(?:k(?:<(\w+)>|'(\w+)')|.)/su, source, fn all, a, b ->
+    Regex.replace(~r/\\(?:k(?:<([^>\\()]+)>|'([^'\\()]+)')|.)/su, source, fn all, a, b ->
       case for({n, i} <- Enum.with_index(names, 1), n == a <> b, do: "\\g{#{i}}") do
         [_, _ | _] = several -> "(?>#{several |> Enum.reverse() |> Enum.join("|")})"
         _ -> all
@@ -897,26 +897,41 @@ defmodule RuBEAM.Regexp do
   end
 
   # The names of a pattern's groups, as they're written: not those in a class, a comment or after a backslash
-  defp written_names(src, x?), do: group_names(src, x?, 0, [])
+  defp written_names(src, x?), do: group_names(src, x?, 0, [], [])
 
-  defp group_names(<<>>, _, _, acc), do: Enum.reverse(acc)
-  defp group_names(<<?\\, _::utf8, rest::binary>>, x?, class, acc), do: group_names(rest, x?, class, acc)
-  defp group_names("[" <> rest, x?, class, acc), do: group_names(rest, x?, class + 1, acc)
-  defp group_names("]" <> rest, x?, class, acc) when class > 0, do: group_names(rest, x?, class - 1, acc)
-  defp group_names("(?#" <> rest, x?, 0, acc), do: rest |> after_first(")") |> group_names(x?, 0, acc)
-  defp group_names("#" <> rest, true, 0, acc), do: rest |> after_first("\n") |> group_names(true, 0, acc)
+  # (outer: whether whitespace and comments are left out, in each group that's open: `(?-x:…)`, `(?x)`)
+  defp group_names(<<>>, _, _, _, acc), do: Enum.reverse(acc)
+  defp group_names(<<?\\, _::utf8, rest::binary>>, x?, class, outer, acc), do: group_names(rest, x?, class, outer, acc)
+  defp group_names("[" <> rest, x?, class, outer, acc), do: group_names(rest, x?, class + 1, outer, acc)
+  defp group_names("]" <> rest, x?, class, outer, acc) when class > 0, do: group_names(rest, x?, class - 1, outer, acc)
+  defp group_names("(?#" <> rest, x?, 0, outer, acc), do: rest |> after_first(")") |> group_names(x?, 0, outer, acc)
+  defp group_names("#" <> rest, true, 0, outer, acc), do: rest |> after_first("\n") |> group_names(true, 0, outer, acc)
 
-  defp group_names("(?'" <> rest, x?, 0, acc),
-    do: (case :binary.split(rest, "'") do [name, rest] -> group_names(rest, x?, 0, [name | acc]); [_] -> Enum.reverse(acc) end)
+  defp group_names("(?'" <> rest, x?, 0, outer, acc),
+    do: (case :binary.split(rest, "'") do [name, rest] -> group_names(rest, x?, 0, [x? | outer], [name | acc]); [_] -> Enum.reverse(acc) end)
 
-  defp group_names("(?<" <> rest, x?, 0, acc) do
+  defp group_names("(?<" <> rest, x?, 0, outer, acc) do
     case rest do
-      <<c, _::binary>> when c in [?=, ?!] -> group_names(rest, x?, 0, acc)
-      _ -> (case :binary.split(rest, ">") do [name, rest] -> group_names(rest, x?, 0, [name | acc]); [_] -> Enum.reverse(acc) end)
+      <<c, _::binary>> when c in [?=, ?!] -> group_names(rest, x?, 0, [x? | outer], acc)
+      _ -> (case :binary.split(rest, ">") do [name, rest] -> group_names(rest, x?, 0, [x? | outer], [name | acc]); [_] -> Enum.reverse(acc) end)
     end
   end
 
-  defp group_names(<<_, rest::binary>>, x?, class, acc), do: group_names(rest, x?, class, acc)
+  defp group_names("(" <> rest, x?, 0, outer, acc) do
+    case Regex.run(~r/\A\?([a-z]*)(?:-([a-z]*))?([:)])/, rest) do
+      [all, on, off, ends] ->
+        now = if String.contains?(off, "x"), do: false, else: x? or String.contains?(on, "x")
+        rest = binary_part(rest, byte_size(all), byte_size(rest) - byte_size(all))
+        # (`(?x)`: to the end of the group it's in)
+        group_names(rest, now, 0, if(ends == ":", do: [x? | outer], else: outer), acc)
+
+      nil ->
+        group_names(rest, x?, 0, [x? | outer], acc)
+    end
+  end
+
+  defp group_names(")" <> rest, _, 0, [before | outer], acc), do: group_names(rest, before, 0, outer, acc)
+  defp group_names(<<_, rest::binary>>, x?, class, outer, acc), do: group_names(rest, x?, class, outer, acc)
 
   defp after_first(s, sep), do: (case :binary.split(s, sep) do [_, rest] -> rest; [_] -> "" end)
 end

@@ -924,6 +924,8 @@ defmodule RuBEAM.Lower do
 
   defp leaves?(%{"type" => t}) when t in ["next_node", "return_node", "break_node"], do: true
   defp leaves?(%{"type" => t}) when t in ["def_node", "lambda_node", "class_node", "module_node"], do: false
+  # (a loop's own `break` and `next`)
+  defp leaves?(%{"type" => t} = n) when t in ["while_node", "until_node", "for_node"], do: returns?(n)
   # (a `next` in a block of its own ends that)
   defp leaves?(%{"type" => "block_node", "body" => b}), do: returns?(b)
   defp leaves?(%{} = n), do: Enum.any?(Map.values(n), &leaves?/1)
@@ -2495,7 +2497,7 @@ defmodule RuBEAM.Lower do
   # {methods: %{name => [{the class or module, :own | :instance, its mixins}]}, extended: %{class or module => [modules]},
   #  made: the names given to define_method and define_singleton_method, or in a text that's evaluated,
   #  open: the classes whose body makes class methods by computed names, or that answer any name, and modules that give such,
-  #  named: {class or module, a name of `methods` that its body has as a literal} (`make "audited"`, `alias_method :audited, :x`)}
+  #  named: {class or module, :object or :class, a name of `methods` that its body has as a literal} (`make "audited"`, `alias_method :audited, :x`)}
   defp mixing(ast) do
     methods = ast |> class_side_defs("Object", :every, []) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
     methods = Map.filter(methods, fn {_, defs} -> Enum.any?(defs, &(elem(&1, 2) not in [[], :unclear])) end)
@@ -2504,7 +2506,7 @@ defmodule RuBEAM.Lower do
     if methods == %{},
       do: %{methods: %{}, extended: %{}, made: MapSet.new(), open: MapSet.new(), named: MapSet.new()},
       else: %{methods: methods, extended: given_to(ast, "Object", %{}), made: made_names(ast, MapSet.new()), open: open_classes(ast, "Object", MapSet.new()),
-              named: literals(ast, "Object", methods, MapSet.new())}
+              named: literals(ast, "Object", [:object, :class], methods, MapSet.new())}
   end
 
   @makers ~w(alias_method define_method define_singleton_method attr_reader attr_writer attr_accessor attr delegate def_delegator def_delegators class_attribute
@@ -2521,25 +2523,34 @@ defmodule RuBEAM.Lower do
   defp makes?(l) when is_list(l), do: Enum.any?(l, &makes?/1)
   defp makes?(_), do: false
 
-  defp literals(%{"type" => t} = n, owner, methods, acc) when t in ["class_node", "module_node"],
-    do: literals(List.wrap((n["body"] && n["body"]["body"]) || []), scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"]), methods, acc)
+  @object_makers ~w(alias_method define_method attr_reader attr_writer attr_accessor attr delegate def_delegator def_delegators)
 
-  defp literals(%{"type" => "def_node"}, _, _, acc), do: acc
+  # (side: whose methods those made there are, the class's objects' or its own. Both where a block may run on either)
+  defp literals(%{"type" => t} = n, owner, _, methods, acc) when t in ["class_node", "module_node"],
+    do: literals(List.wrap((n["body"] && n["body"]["body"]) || []), scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"]), [:object], methods, acc)
 
-  defp literals(%{"new_name" => %{"unescaped" => x}}, owner, methods, acc), do: if(is_map_key(methods, x), do: MapSet.put(acc, {owner, x}), else: acc)
+  defp literals(%{"type" => "singleton_class_node", "body" => b}, owner, _, methods, acc), do: literals(b, owner, [:class], methods, acc)
+  defp literals(%{"type" => "def_node"}, _, _, _, acc), do: acc
+
+  defp literals(%{"new_name" => %{"unescaped" => x}}, owner, sides, methods, acc),
+    do: if(is_map_key(methods, x), do: for(s <- sides, into: acc, do: {owner, s, x}), else: acc)
 
   # (what's given to a method that may make one of that name)
-  defp literals(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => args}} = c, owner, methods, acc) do
+  defp literals(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => args}} = c, owner, sides, methods, acc) do
+    sides_of = if n in @object_makers and c["receiver"] == nil, do: sides, else: [:object, :class]
+
     acc =
       if n in @makers or is_map_key(Process.get({__MODULE__, :making}, %{}), n),
-        do: for(%{"type" => t, "unescaped" => x} when t in ["symbol_node", "string_node"] <- args, is_map_key(methods, x), into: acc, do: {owner, x}),
+        do: for(%{"type" => t, "unescaped" => x} when t in ["symbol_node", "string_node"] <- args, is_map_key(methods, x), s <- sides_of, into: acc, do: {owner, s, x}),
         else: acc
 
-    literals([c["receiver"], args, c["block"]], owner, methods, acc)
+    literals([c["receiver"], args, c["block"]], owner, sides, methods, acc)
   end
-  defp literals(%{} = n, owner, methods, acc), do: Enum.reduce(Map.values(n), acc, &literals(&1, owner, methods, &2))
-  defp literals(l, owner, methods, acc) when is_list(l), do: Enum.reduce(l, acc, &literals(&1, owner, methods, &2))
-  defp literals(_, _, _, acc), do: acc
+
+  defp literals(%{"type" => "block_node"} = n, owner, _, methods, acc), do: Enum.reduce(Map.values(n), acc, &literals(&1, owner, [:object, :class], methods, &2))
+  defp literals(%{} = n, owner, sides, methods, acc), do: Enum.reduce(Map.values(n), acc, &literals(&1, owner, sides, methods, &2))
+  defp literals(l, owner, sides, methods, acc) when is_list(l), do: Enum.reduce(l, acc, &literals(&1, owner, sides, methods, &2))
+  defp literals(_, _, _, _, acc), do: acc
 
   defp open_classes(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
     full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
@@ -2712,7 +2723,7 @@ defmodule RuBEAM.Lower do
       extends = fn c -> Enum.find_value(extended[{c, "extend"}] || [], &instance_def(&1, defs, extended, [])) end
       given = fn c -> given_modules(extended[{c, "extend"}] || [], extended, []) end
       # (a class, or a module that it's extended with, that may have made a method of this name in another way)
-      own_way = fn c -> if(Enum.any?([c | given.(c)], &({&1, name} in named)), do: :unclear) end
+      own_way = fn c -> if({c, :class, name} in named or Enum.any?(given.(c), &({&1, :object, name} in named)), do: :unclear) end
 
       mixins =
         Enum.find_value(line, &(own.(&1) || own_way.(&1) || extends.(&1))) ||
@@ -2990,8 +3001,9 @@ defmodule RuBEAM.Lower do
       full == nil ->
         body_stmt_plain(c, owner)
 
-      Enum.any?(superclass_line(owner), &includes?(&1, full, had, [])) and not own_included_hook?(full) ->
-        []
+      Enum.any?(superclass_line(owner), &includes?(&1, full, had, [])) ->
+        # (the hook alone: Namespaces leaves the methods where they are)
+        if own_included_hook?(full), do: body_stmt_plain(Map.put(c, "__there", true), owner), else: []
 
       true ->
         Process.put({__MODULE__, :included}, Map.update(had, owner, [full], &[full | &1]))

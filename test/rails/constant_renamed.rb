@@ -29,3 +29,14 @@ class Old
   deprecate_constant "LAST", "FIRST"
 end
 p Old::LAST, Old::FIRST
+# another Shop, in a module of its own: its MAX is no old name
+module Outer
+  module Shop
+    MAX = 9
+  end
+  def self.max = [Shop::MAX, ::Shop::MAX]
+end
+class Outer::Inner
+  def max = Shop::MAX
+end
+p Outer.max, Outer::Shop::MAX, Outer::Inner.new.max

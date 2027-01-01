@@ -1,0 +1,14 @@
+hook Base
+hook Child
+:base
+:base
+:module_other
+:base
+[:module_other]
+:ok
+hooked AfterSub
+hooked After
+hooked AfterLow
+"Hooked"
+"low Hooked"
+[AfterSub, Hooked, After]

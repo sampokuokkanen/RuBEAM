@@ -46,6 +46,7 @@ module Psych
       @raw = src.to_s.lines.map(&:chomp)
       # (in a local first, which is built in linear time: an Array is a list here)
       lines = []
+      @flow = 0
       @raw.each_with_index do |raw, i|
         text = strip_comment(raw)
         next if text.strip.empty?
@@ -95,8 +96,15 @@ module Psych
 
     private
 
+    # What's before a quote, or a bracket, that begins a value: `--- `, `- `, `key: `, a tag or an anchor. (Another is a
+    # character of a plain value: `a: foo "bar`.) Within brackets a comma too
+    PROPS = /(?:[&!]\S*\s+)*/
+    VALUE_OPENS = /\A\s*(?:---\s+)?(?:[-?]\s+)*#{PROPS}(?:(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^\s"'\[{](?:(?!:\s).)*):\s+)?#{PROPS}\z/
+    FLOW_OPENS = /(?:\A|[\[{,]|:\s|["']\s*:)\s*#{PROPS}\z/
+
     def strip_comment(s)
-      return s unless s.include?("#")
+      # (without a comment all there is to know is whether its brackets go on in the next line)
+      return s if !s.include?("#") && @flow == 0 && !s.match?(/[\[{][^\]}]*\z/)
       return "" if s.lstrip.start_with?("#")
 
       quote = nil
@@ -113,7 +121,11 @@ module Psych
             closed = i
           end
         elsif c == '"' || c == "'"
-          quote = c if i == 0 || s[i - 1] =~ /[\s\[{,:-]/
+          quote = c if s[0...i].match?(@flow > 0 ? FLOW_OPENS : VALUE_OPENS)
+        elsif c == "[" || c == "{"
+          @flow += 1 if @flow > 0 || s[0...i].match?(VALUE_OPENS)
+        elsif (c == "]" || c == "}") && @flow > 0
+          @flow -= 1
         elsif c == "#" && i > 0 && (s[i - 1] =~ /\s/ || closed == i - 1) # ('a'# comment)
           return s[0...i]
         end

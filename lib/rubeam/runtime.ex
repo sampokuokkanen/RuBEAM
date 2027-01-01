@@ -1125,10 +1125,12 @@ defmodule RuBEAM.Runtime do
     RuBEAM.RubyError.raise!("NotImplementedError", "a block written in a method of #{use.class}, that #{what}, was run with #{Values.shown_class(Values.class_of(recv))}'s self by instance_exec or as a method: RuBEAM compiled it for its own. Give the block the object as a parameter (`{ |o| o.name }`), or `include RuBEAM::Holder` in a class whose objects it changes")
   end
 
-  @doc "At the end of a block given to an object's own loop that changes the object: what the block did to it would be lost"
-  def unchanged!(was, now, _) when was === now, do: :ok
+  @doc "A method changed the object it was called on, whose variable the block given to it changed as well: one of the two would be lost"
+  def one_changed!(was, now, _) when was === now, do: :ok
+  def one_changed!(was, {t, _} = now, name) when t == :vt, do: one_changed!(was, unvec(now), name)
+  def one_changed!(was, {:pv, _, _, _} = now, name), do: one_changed!(was, unvec(now), name)
 
-  def unchanged!(was, _, name) do
+  def one_changed!(was, _, name) do
     RuBEAM.RubyError.raise!("NotImplementedError", "#{Values.shown_class(Values.class_of(was))}##{name} changes its object, and so did the block it was given: one of the changes would be lost. " <>
       "Loop over a copy (`o = obj.dup; o.#{name} { … obj … }`), or `include RuBEAM::Holder` in the class")
   end
@@ -1314,6 +1316,15 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (an object's own `public_send` that ends in Ruby's, whose method may change it)
+  def value_super(env, %Obj{mod: m} = s, name, [meth | rest], kw, blk) when m != nil and name in ["send", "public_send", "__send__"] do
+    meth = method_name(meth, env)
+
+    if name != "public_send" or public?(env, s, meth),
+      do: (({v, new, _} = sent(env, s, meth, rest, kw, blk)); {v, new}),
+      else: {hidden_call(env, nil, s, meth, rest, kw, blk), s}
+  end
+
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   defp value_size({:hash, p}) when is_list(p), do: length(p)
@@ -1359,7 +1370,7 @@ defmodule RuBEAM.Runtime do
   @doc "super_dyn from a method that may change self: {value, self}"
   def super_dyn_mut(env, s, owner, name, args, kw, blk) do
     case dyn_after(env, s, owner, name) do
-      nil when name in @object_changers -> value_super(env, s, name, args, kw, blk)
+      nil when name in @object_changers or name in ["send", "public_send"] -> value_super(env, s, name, args, kw, blk)
 
       nil ->
         {obj_builtin(env, s, name, args, kw, blk), s}
@@ -1673,19 +1684,7 @@ defmodule RuBEAM.Runtime do
     if exported?(m, Map.fetch!(@sends, s)) do
       mutating_named(env, recv, s, [meth | rest], kw, blk)
     else
-      name = if is_binary(meth), do: meth, else: elem(meth, 1)
-
-      {args, kw} =
-        case {kw, List.last(rest)} do
-          # (keywords that came as a trailing hash, as Builtins.mutate takes them)
-          {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
-          _ -> {rest, kw}
-        end
-
-      # (initialize returns the object: its own clause above)
-      if name == "initialize",
-        do: mutating(env, recv, name, args, kw, blk),
-        else: top_mutating(env, recv, name, args, kw, blk) || send_named(env, recv, m, name, args, kw, blk)
+      sent(env, recv, if(is_binary(meth), do: meth, else: elem(meth, 1)), rest, kw, blk)
     end
   end
 
@@ -1696,6 +1695,21 @@ defmodule RuBEAM.Runtime do
       nil -> core_mutating(env, recv, name, args, kw, blk)
       {e, args} -> mutating_dyn(env, recv, e, args, kw, blk)
     end
+  end
+
+  # what Ruby's own `send` does, whatever the class has of that name
+  defp sent(env, %Obj{mod: m} = recv, name, rest, kw, blk) do
+    {args, kw} =
+      case {kw, List.last(rest)} do
+        # (keywords that came as a trailing hash, as Builtins.mutate takes them)
+        {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
+        _ -> {rest, kw}
+      end
+
+    # (initialize returns the object: its own clause of mutating)
+    if name == "initialize",
+      do: mutating(env, recv, name, args, kw, blk),
+      else: top_mutating(env, recv, name, args, kw, blk) || send_named(env, recv, m, name, args, kw, blk)
   end
 
   # (kept like send_named's answer, for the methods compiled with the program)
@@ -1921,21 +1935,31 @@ defmodule RuBEAM.Runtime do
   def block_arg({:__rubeam_block__, blk, args}), do: {blk, args}
   def block_arg(args), do: {nil, args}
 
-  @doc "send_inout/5 in a program where a class has a `send` of its own (or `public_send`, `__send__`: s)"
-  def own_send_inout(env, recv, s, args, kw, blk) do
-    if (is_struct(recv, Obj) or match?({:class, _}, recv)) and I.user_method(recv, s, env.program, true) != nil do
-      case Map.get(apply(env.program.main, :__mut__, []), s) || [] do
-        [] ->
-          {v, new, kind} = mutating(env, recv, s, args, kw, blk)
-          {v, new, kind, tl(args)}
-
-        inout ->
-          {v, new, outs} = mcall(env, recv, s, args, kw, blk, inout)
-          args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
-          {v, new, if(new !== recv, do: :mutated, else: :same), tl(args)}
-      end
+  @doc "mutating/6 and send_inout/5 in a program where a class has a `send` of its own (or `public_send`, `__send__`: s)"
+  def own_send(env, recv, s, args, kw, blk) do
+    if own_send?(env, recv, s) do
+      {v, new, kind, _} = called_by_name(env, recv, s, args, kw, blk)
+      {v, new, kind}
     else
-      send_inout(env, recv, args, kw, blk)
+      mutating(env, recv, s, args, kw, blk)
+    end
+  end
+
+  def own_send_inout(env, recv, s, args, kw, blk),
+    do: if(own_send?(env, recv, s), do: called_by_name(env, recv, s, args, kw, blk), else: send_inout(env, recv, args, kw, blk))
+
+  defp own_send?(env, recv, s), do: (is_struct(recv, Obj) or match?({:class, _}, recv)) and I.user_method(recv, s, env.program, true) != nil
+
+  # (RT.mutating takes the name for Ruby's)
+  defp called_by_name(env, recv, s, args, kw, blk) do
+    case Map.get(apply(env.program.main, :__mut__, []), s) do
+      nil ->
+        {call(env, recv, s, args, kw, blk), recv, :same, Enum.drop(args, 1)}
+
+      inout ->
+        {v, new, outs} = mcall(env, recv, s, args, kw, blk, inout)
+        args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
+        {v, new, if(new !== recv, do: :mutated, else: :same), Enum.drop(args, 1)}
     end
   end
 
@@ -2519,12 +2543,30 @@ defmodule RuBEAM.Runtime do
   end
 
   def const_set(main, name, v) do
-    if const_read(main, name) != @undef,
-      do: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
+    now = const_read(main, name)
+
+    if now != @undef do
+      # (a class body's local variable is a hidden constant: Namespaces.locals_to_consts. In a branch that wasn't taken
+      # it has the value it had)
+      case now !== v and Regex.run(~r/\A(?:(.*)::)?LOCAL__(\w+?)__\w+\z/, name) do
+        false ->
+          if String.contains?(name, "LOCAL__"), do: :same, else: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
+
+        [_, in_class, l] ->
+          RubyError.raise!("ImmutableError", "the local variable #{l} of #{if in_class == "", do: "the program", else: in_class}'s body is assigned again after a block that may run later (a method's, a lambda) has read it, " <>
+            "and the block would have the old value. Give the new value a variable of its own")
+
+        nil ->
+          RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
+      end
+    end
 
     put_const(main, name, v)
     v
   end
+
+  @doc "a constant that a statement before has set, or not"
+  def const_published(main, name), do: (v = const_read(main, name); if(v == @undef, do: nil, else: v))
 
   # A constant Hash of many pairs keeps a map of them beside it, for
   # `CONST[key]` (const_aref): Rack::Headers::KNOWN_HEADERS, 150 pairs, is read
@@ -2626,6 +2668,11 @@ defmodule RuBEAM.Runtime do
     if const_read(main, name) == @undef, do: :persistent_term.put({main, :lazy, name}, f)
     :ok
   end
+
+  def const_set?(main, name), do: const_read(main, name) != @undef or const_pending?(main, name)
+
+  @doc "whether a constant has an initializer that hasn't run yet"
+  def const_pending?(main, name), do: const_read(main, name) == @undef and :persistent_term.get({main, :lazy, name}, nil) != nil
 
   def const_force(main, name) do
     case const_read(main, name) do

@@ -51,11 +51,25 @@ defmodule RuBEAM.Noticed do
   defp parent(full, {classes, roots} = all, seen \\ []) do
     with {%{} = sup, lex} <- classes[full], false <- full in seen or is_map_key(roots, full),
          path when path != nil <- Namespaces.path_name(sup) do
-      around = if Namespaces.rooted?(sup), do: [], else: lex
+      # (the scopes around it, then the superclasses of the innermost one)
+      around = if Namespaces.rooted?(sup), do: [], else: lex ++ superclasses(List.first(lex), classes, [])
       found = Enum.find(Enum.map(around, &(&1 <> "::" <> path)) ++ [String.trim_leading(path, "::")], &is_map_key(classes, &1))
       if found && (is_map_key(roots, found) or parent(found, all, [full | seen]) != nil), do: found
     else
       _ -> nil
+    end
+  end
+
+  defp superclasses(full, classes, seen) do
+    with {%{} = sup, lex} <- classes[full], false <- full in seen, path when path != nil <- Namespaces.path_name(sup) do
+      around = if Namespaces.rooted?(sup), do: [], else: lex
+
+      case Enum.find(Enum.map(around, &(&1 <> "::" <> path)) ++ [String.trim_leading(path, "::")], &is_map_key(classes, &1)) do
+        nil -> []
+        up -> [up | superclasses(up, classes, [full | seen])]
+      end
+    else
+      _ -> []
     end
   end
 

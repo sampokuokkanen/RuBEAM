@@ -576,10 +576,50 @@ defmodule RuBEAMTest do
     end
     """
 
-    for change <- ["f.each { |y| p y }", "f.n += 1", "f.l[x] = 1", "f.n = 2"] do
+    for change <- ["f.each { |y| p y }", "f.n += 1", "f.l[x] = 1", "f.n = 2", "f.n += 1; next", "next if x == 2; f.n += 1"] do
       code = String.replace(code, "CHANGE", change)
       assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "Feed#each changes its object"
     end
+  end
+
+  # (docs/limits.md: the block has the object as it was before its `each`)
+  test "a block that reads the object whose each called it sees it as it was before" do
+    code = """
+    class Counter
+      attr_reader :n
+      def initialize = @n = 0
+      def each = (@n += 10; yield 1; yield 2)
+    end
+    f = Counter.new
+    seen = []
+    f.each { |x| seen << f.n }
+    f.each { |x| seen << f.n }
+    p seen, f.n
+    """
+
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "[0, 0, 10, 10]\n20\n"
+  end
+
+  test "an object in an instance variable that its own each and the block both change raises" do
+    code = """
+    class Feed
+      attr_accessor :n
+      def initialize = @n = 0
+      def each = (@n += 10; yield 1)
+    end
+    class Reader
+      def initialize = @feed = Feed.new
+      def run = @feed.each { |x| @feed.n += 1 }
+    end
+    Reader.new.run
+    """
+
+    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "Feed#each changes its object"
+  end
+
+  test "an autoload whose path isn't known when the program is compiled raises" do
+    code = "module Kit; path = 'a'; path = 'b' if ENV['HOME']; autoload :Thing, path; end"
+    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "autoload :Thing in Kit, with a path that isn't known"
   end
 
   test "a class method that mixes in a module where that can't be told ahead raises, with what to write instead" do
@@ -603,6 +643,13 @@ defmodule RuBEAMTest do
                  "def acts_as_listed(o = {}); include Listed if o[:column]; end",
                  "def acts_as_listed(o = {}); @options = o; include Listed; end"] do
       assert refused.(body) =~ "in the class's body"
+    end
+  end
+
+  test "a class body's local assigned again after a block that may run later has read it raises" do
+    for block <- ["F = (x = 1; -> { x })", "x = 1; define_method(:value) { x }", "x = 1; F = -> { x }"] do
+      code = "class Held; #{block}; x = 2; end"
+      assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "the local variable x of Held's body is assigned again after a block"
     end
   end
 

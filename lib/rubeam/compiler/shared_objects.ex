@@ -57,8 +57,8 @@ defmodule RuBEAM.Compiler.SharedObjects do
     Process.delete({__MODULE__, :find})
 
     shared = for c <- always ++ Map.values(kept) ++ MapSet.to_list(Process.delete({__MODULE__, :kept})), into: MapSet.new(), do: c
-    # (a lock a superclass makes, too)
-    locks = for c <- shared, a <- line(c, sups), into: MapSet.new(), do: a
+    # (a lock a superclass makes, too, and one of a subclass, whose objects are shared as well)
+    locks = for c <- classes, line = line(c, sups), Enum.any?(line, &MapSet.member?(shared, &1)), a <- line, into: MapSet.new(), do: a
 
     if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, shared, locks)
   end

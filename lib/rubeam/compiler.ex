@@ -4174,15 +4174,6 @@ defmodule RuBEAM.Compiler do
   end
 
   # (made before the lock is taken: what makes it may wait for a thread that asks for it. The first one is kept)
-  # (see unchanged_in_block)
-  defp node("__unchanged", n, ctx) do
-    {vq, ctx} = c(n["value"], ctx)
-    {wq, _} = c(n["was"], ctx)
-    {nq, _} = c(n["now"], ctx)
-    t = tmp()
-    {block([quote(do: unquote(t) = unquote(vq)), quote(do: RT.unchanged!(unquote(wq), unquote(nq), unquote(n["name"]))), t]), ctx}
-  end
-
   defp node("__made_once", n, ctx) do
     {q, ctx} = c(n["value"], ctx)
     {cur, _} = node("instance_variable_read_node", n, ctx)
@@ -4363,7 +4354,14 @@ defmodule RuBEAM.Compiler do
         {q, %{ctx | vars: after_it.vars}}
       end
 
-    {quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q))), ctx}
+    {if(n["__published"], do: quote(do: RT.const_published(unquote(ctx.main), unquote(name))), else: quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q)))), ctx}
+  end
+
+  # (see Namespaces.constants_now)
+  defp node("__const_now", %{"name" => name} = n, ctx) do
+    {q, ctx} = c(n["value"], ctx)
+    t = tmp()
+    {block([quote(do: unquote(t) = unquote(q)), quote(do: RT.put_const(unquote(ctx.main), unquote(if(ctx.kind == :class, do: ctx.class <> "::" <> name, else: name)), unquote(t))), t]), ctx}
   end
 
   # `ActiveStorage::VIPS_AVAILABLE = true` inside begin or if
@@ -4926,7 +4924,9 @@ defmodule RuBEAM.Compiler do
           name != nil and
             (Map.has_key?(ctx.classes, name) or MapSet.member?(ctx.consts, name) or RuBEAM.Values.core_const?(name))
 
-        {if(known, do: "constant"), ctx}
+        # (one that's set in a condition, or in a `begin` that may have failed: whether it was)
+        maybe? = known and MapSet.member?(ctx.consts, name) and not Map.has_key?(ctx.classes, name) and not RuBEAM.Values.core_const?(name) and !Process.get({:rubeam_flag, {:lazy_const, name}})
+        {if(maybe?, do: quote(do: if(RT.const_set?(unquote(ctx.main), unquote(name)), do: "constant")), else: if(known, do: "constant")), ctx}
 
       "yield_node" ->
         {quote(do: if(rb_blk != nil, do: "yield")), ctx}
@@ -7731,7 +7731,7 @@ defmodule RuBEAM.Compiler do
             if MapSet.member?(ctx.captured, l),
               do: [quote(do: if(unquote(new) !== unquote(given || v(l)), do: RT.captured_error(unquote(l))))],
               else: [if(given,
-                do: quote(do: unquote(v(l)) = if(unquote(new) === unquote(given), do: unquote(v(l)), else: unquote(revec(l, new, ctx)))),
+                do: quote(do: unquote(v(l)) = if(unquote(new) === unquote(given), do: unquote(v(l)), else: (RT.one_changed!(unquote(given), unquote(v(l)), unquote(name)); unquote(revec(l, new, ctx))))),
                 else: quote(do: unquote(v(l)) = unquote(revec(l, new, ctx))))]
 
           # where ivars can't be assigned, only a call that really changed the
@@ -7740,7 +7740,10 @@ defmodule RuBEAM.Compiler do
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [unless_holder(new, given || cur, elem(set_receiver_ivar(n, iv, new, ctx), 0))]
+              set = elem(set_receiver_ivar(n, iv, new, ctx), 0)
+              # (`@c.each { @c.n += 1 }`, as above)
+              set = if given && block_writes?(recv, n["block"]), do: block([quote(do: RT.one_changed!(unquote(given), unquote(cur), unquote(name))), set]), else: set
+              [unless_holder(new, given || cur, set)]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
               [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(given || cur), do: unquote(elem(set_receiver_ivar(n, iv, new, ctx), 0))))]
@@ -8788,7 +8791,6 @@ defmodule RuBEAM.Compiler do
     # (the call first: its block may rebind the variables returned next to its value)
     fctx = %{ctx | noloop: true, rev: MapSet.new()}
     held = held_receiver(n, ctx)
-    fallback_node = if held, do: unchanged_in_block(fallback_node, n), else: fallback_node
     # an `each` that changes its object: called on the variable that holds it, which gets the change
     {fb, _} = if held, do: c(Map.delete(%{fallback_node | "receiver" => n["receiver"]}, "__builtin_recv"), fctx), else: c_send(fallback_node, fctx)
     outs = vars ++ (List.wrap(held) -- names |> Enum.map(&v/1))
@@ -8824,28 +8826,6 @@ defmodule RuBEAM.Compiler do
   end
 
   defp held_receiver(_, _), do: nil
-
-  # `f.each { … f.n += 1 … }`, where `each` changes f: what the block does to f would be lost when `each` ends. So a block
-  # that calls something on f looks at the end whether it's as it was
-  defp unchanged_in_block(%{"block" => %{"body" => %{"type" => "statements_node", "body" => [_ | _] = stmts} = b} = blk} = node, %{"receiver" => r, "name" => name}) do
-    if calls_on?(stmts, r["type"], r["name"]) do
-      l = blk["line"] || node["line"]
-      was = "__was#{RuBEAM.Fresh.id(l)}"
-      {first, [last]} = Enum.split(stmts, -1)
-      keep = %{"type" => "local_variable_write_node", "name" => was, "line" => l, "value" => r}
-      check = %{"type" => "__unchanged", "line" => l, "value" => last, "was" => %{"type" => "local_variable_read_node", "name" => was, "line" => l}, "now" => r, "name" => name}
-      %{node | "block" => %{blk | "body" => %{b | "body" => [keep | first] ++ [check]}}}
-    else
-      node
-    end
-  end
-
-  defp unchanged_in_block(node, _), do: node
-
-  defp calls_on?(%{"receiver" => %{"type" => t} = r} = n, t, name), do: r["name"] == name or calls_on?(Map.values(n), t, name)
-  defp calls_on?(%{} = n, t, name), do: calls_on?(Map.values(n), t, name)
-  defp calls_on?(l, t, name) when is_list(l), do: Enum.any?(l, &calls_on?(&1, t, name))
-  defp calls_on?(_, _, _), do: false
 
   # The body with the arrays that can be built in reverse; without them when a block in it was compiled as a function
   # after all, whose value could be the array.
@@ -9372,7 +9352,9 @@ defmodule RuBEAM.Compiler do
           end
 
         _ ->
-          q = quote(do: RT.mutating(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq)))
+          # (where a class has a `send` of its own, the object may be one of its)
+          to = if n["name"] in ["send", "public_send", "__send__"] and MapSet.member?(ctx.user_names, n["name"]), do: :own_send, else: :mutating
+          q = quote(do: RT.unquote(to)(env(), unquote(rq), unquote(n["name"]), unquote(aq), unquote(kw), unquote(bq)))
           if apart == [], do: with_break(q, tag, broke), else: q
       end
 

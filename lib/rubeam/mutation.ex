@@ -501,7 +501,7 @@ defmodule RuBEAM.Mutation do
     body = d["body"]
     # `super` from a mutating method (`def []=(k, v) = super(k.downcase, v)`)
     # mutates self as the overridden method does
-    writes? = mutates_self?(body, info) or (mutator?(d["name"]) and any?(body, &(&1["type"] in ["super_node", "forwarding_super_node"]))) or
+    writes? = mutates_self?(body, info) or ((mutator?(d["name"]) or d["name"] in ["send", "public_send"]) and any?(body, &(&1["type"] in ["super_node", "forwarding_super_node"]))) or
         any?(body, &(&1["type"] == "super_node" and is_binary(&1["__super_name"]) and mutator?(&1["__super_name"])))
     reassigned = writes(body, MapSet.new())
 
