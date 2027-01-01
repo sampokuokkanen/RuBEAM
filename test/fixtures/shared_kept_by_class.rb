@@ -58,3 +58,19 @@ end
 a, b = Holder.new, Holder.new
 a.store.fetch(1) { 1 }
 p b.store.size
+
+# made by whichever thread comes first, once
+class Late
+  def self.made = @made ||= new
+  def self.lock = @lock ||= Mutex.new
+  def self.count = @count ||= 0
+  def self.add = lock.synchronize { @count = count + 1 }
+  def initialize
+    @lock = Mutex.new
+    @items = {}
+  end
+  def put(k) = @lock.synchronize { @items[k] = 1 }
+  def size = @items.size
+end
+4.times.map { |i| Thread.new { 50.times { |j| Late.made.put([i, j]); Late.add } } }.each(&:join)
+p Late.made.size, Late.count

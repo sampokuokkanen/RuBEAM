@@ -77,8 +77,12 @@ defmodule RuBEAM.Compiler.SharedObjects do
   defp class_locks(n), do: kept_locks(n, :object, :object)
 
   # defs: whose instance variables a `def` here writes; at: whose this code writes
-  defp kept_locks(%{"type" => t, "value" => %{} = v} = n, defs, at) when t in @class_writes or (t in @ivar_writes and at == :self),
-    do: %{n | "value" => kept_value(v, defs, at)}
+  defp kept_locks(%{"type" => t, "value" => %{} = v} = n, defs, at) when t in @class_writes or (t in @ivar_writes and at == :self) do
+    kept = kept_value(v, defs, at)
+    # (`@lock ||= Mutex.new`: two threads that come first at once must get the same one)
+    n = if t == "instance_variable_or_write_node" and kept != v, do: Map.put(n, "__made_once", true), else: n
+    %{n | "value" => kept}
+  end
 
   # `self.lock = Mutex.new`
   defp kept_locks(%{"type" => "call_node", "receiver" => %{"type" => "self_node"}, "name" => name, "arguments" => %{"arguments" => [v]} = args} = n, defs, :self) do
@@ -133,7 +137,7 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   defp makes_lock?(%{"type" => "def_node", "receiver" => nil, "name" => "initialize", "body" => body}), do: lock_ivar?(body)
   # (one that a prepended module's comes before)
-  defp makes_lock?(%{"type" => "def_node", "name" => "__prepended_initialize" <> _, "body" => body}), do: lock_ivar?(body)
+  defp makes_lock?(%{"type" => "def_node", "name" => "__prepended_" <> n, "body" => body}), do: String.ends_with?(n, "initialize") and lock_ivar?(body)
   defp makes_lock?(_), do: false
 
   defp lock_ivar?(%{"type" => "instance_variable_write_node", "value" => v}), do: lock_new(v) != nil

@@ -738,14 +738,18 @@ defmodule RuBEAM.Lexer do
   defp def_params?([_ | rest], d), do: def_params?(rest, d)
   defp def_params?([], _), do: false
 
-  # `y /z`, with y assigned above in this method: a division, as Ruby decides by the locals
-  defp divides?(%{sp: true, toks: [{:ident, n, _, _} | before]}, _), do: assigned?(before, n)
+  # `y /z`, with y a parameter or assigned above in this method: a division, as Ruby decides by the locals
+  defp divides?(%{sp: true, toks: [{:ident, n, _, _} | before]}, _), do: assigned?(before, n, [])
   defp divides?(_, _), do: false
 
-  defp assigned?([{:kw, "def", _, _} | _], _), do: false
-  defp assigned?([{:op, o, _, _}, {:ident, n, _, _} | _], n) when o in ["=", "+=", "-=", "*=", "||="], do: true
-  defp assigned?([_ | rest], n), do: assigned?(rest, n)
-  defp assigned?([], _), do: false
+  # (`since`: what comes after the token, for the def's parameters)
+  defp assigned?([{:kw, "def", _, _} | _], n, since) do
+    since |> Enum.take_while(&(not match?({:op, ")", _, _}, &1) and elem(&1, 0) != :nl)) |> Enum.drop(1) |> Enum.any?(&match?({t, ^n, _, _} when t in [:ident, :label], &1))
+  end
+
+  defp assigned?([{:op, o, _, _}, {:ident, n, _, _} | _], n, _) when o in ["=", "+=", "-=", "*=", "||="], do: true
+  defp assigned?([t | rest], n, since), do: assigned?(rest, n, [t | since])
+  defp assigned?([], _, _), do: false
 
   # Can a literal (regex, %w, heredoc, :op symbol, unary op) start here?
   defp literal_ok?(st, next) do

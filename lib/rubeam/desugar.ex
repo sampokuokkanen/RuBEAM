@@ -379,10 +379,10 @@ defmodule RuBEAM.Desugar do
     do: run(%{"type" => "constant_write_node", "name" => name, "value" => v, "line" => n["line"]})
 
   # `for x in xs; break if …; end`: a `while` over the elements (without `break` or `next`
-  # it's a fold, which is faster). Its value is xs, or nil after a break.
+  # it's a fold, which is faster). Its value is xs, or what a break gives.
   def run(%{"type" => "for_node", "index" => %{"type" => "local_variable_target_node", "name" => x}, "collection" => coll, "statements" => body, "line" => l} = n) do
     if jumps?(body) do
-      [all, els, i, done] = for k <- ~w(all els i done), do: "__for_#{k}#{RuBEAM.Fresh.id(l)}"
+      [all, els, i, done, got] = for k <- ~w(all els i done got), do: "__for_#{k}#{RuBEAM.Fresh.id(l)}"
 
       %{"statements" => %{"body" => [set | rest]}} =
         RuBEAM.Parser.parse_string!("""
@@ -390,15 +390,16 @@ defmodule RuBEAM.Desugar do
         #{els} = #{all}.to_a
         #{i} = 0
         #{done} = false
+        #{got} = nil
         while #{i} < #{els}.length || (#{done} = true; false)
           #{x} = #{els}[#{i}]
           #{i} += 1
         end
-        #{done} ? #{all} : nil
+        #{done} ? #{all} : #{got}
         """, "for")
 
       {before, [loop, value]} = Enum.split(rest, -2)
-      loop = put_in(loop, ["statements", "body"], loop["statements"]["body"] ++ body["body"])
+      loop = put_in(loop, ["statements", "body"], loop["statements"]["body"] ++ break_with(body["body"], got))
       relined = fn ns -> Enum.map(ns, &at_line(&1, l)) end
       [set] = relined.([set])
       stmts = [%{set | "value" => coll}] ++ relined.(before) ++ [%{loop | "line" => l}] ++ relined.([value])
@@ -1313,6 +1314,18 @@ defmodule RuBEAM.Desugar do
   defp next_with(%{"type" => _} = n, acc), do: Map.new(n, fn {k, v} -> {k, next_with(v, acc)} end)
   defp next_with(list, acc) when is_list(list), do: Enum.map(list, &next_with(&1, acc))
   defp next_with(other, _acc), do: other
+
+  # `break x` in a loop's body: `(got = x; break)`
+  defp break_with(%{"type" => "break_node", "arguments" => %{"arguments" => [_ | _] = args}, "line" => l} = n, got) do
+    value = case args, do: ([%{"type" => t} = v] when t != "splat_node" -> v; _ -> %{"type" => "array_node", "elements" => args, "line" => l})
+    set = %{"type" => "local_variable_write_node", "name" => got, "value" => value, "line" => l}
+    %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [set, %{n | "arguments" => nil}]}}
+  end
+
+  defp break_with(%{"type" => t} = n, _) when t in ~w(block_node lambda_node while_node until_node for_node def_node class_node module_node), do: n
+  defp break_with(%{} = n, got), do: Map.new(n, fn {k, v} -> {k, break_with(v, got)} end)
+  defp break_with(l, got) when is_list(l), do: Enum.map(l, &break_with(&1, got))
+  defp break_with(x, _), do: x
 
   defp local_writes(%{"type" => "local_variable_write_node", "name" => n} = w, acc), do: local_writes(w["value"], [n | acc])
   defp local_writes(%{} = m, acc), do: Enum.reduce(Map.values(m), acc, &local_writes/2)

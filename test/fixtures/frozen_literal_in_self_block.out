@@ -1,0 +1,5 @@
+can't modify frozen String: "  hello  "
+can't modify frozen String: "a"
+can't modify frozen String: "  hello  "
+can't modify frozen Array: [3, 1]
+can't modify frozen String: "-x"

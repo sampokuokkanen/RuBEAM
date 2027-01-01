@@ -4154,11 +4154,14 @@ defmodule RuBEAM.Compiler do
   # Memoization outside initialize (`@x ||= e`, `@cache[k] ||= e`) reads through
   # without storing: objects are values, and for a pure `e` the result is the same.
   # class-level memoization stores (class state is shared, see RT.civar)
-  defp node("instance_variable_or_write_node", n, %{kind: kind} = ctx) when kind != :instance do
-    {cur, ctx} = node("instance_variable_read_node", n, ctx)
+  defp node("instance_variable_or_write_node", n, %{kind: kind} = before) when kind != :instance do
+    {cur, ctx} = node("instance_variable_read_node", n, before)
     {q, ctx} = c(n["value"], ctx)
     {set, ctx} = set_ivar(n["name"], q, ctx)
-    {quote(do: unquote(cur) || unquote(set)), ctx}
+
+    if n["__made_once"],
+      do: {quote(do: unquote(cur) || RuBEAM.Native.Lock.with_lock({:made_once, rb_self, unquote(n["name"])}, fn -> unquote(cur) || unquote(set) end)), before},
+      else: {quote(do: unquote(cur) || unquote(set)), ctx}
   end
 
   defp node("instance_variable_or_write_node", n, %{init?: false, mut?: false} = ctx) do
@@ -4936,16 +4939,17 @@ defmodule RuBEAM.Compiler do
           # `defined?(Rails.application.routes)`: nil when a call before the last
           # one isn't there, or raises
           %{"type" => "call_node"} = r ->
-            {before, _} = node("defined_node", %{"value" => r}, ctx)
-            {rq, _} = c(r, ctx)
+            chain =
+              defined_then(r, ctx, fn on, ctx ->
+                {rq, _} = c(on, ctx)
+                quote(do: if(RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method"))
+              end)
 
             {quote do
-               if unquote(before) do
-                 try do
-                   if RuBEAM.Values.truthy(RT.respond_to(env(), unquote(rq), unquote(name))), do: "method"
-                 rescue
-                   _ -> nil
-                 end
+               try do
+                 unquote(chain)
+               rescue
+                 _ -> nil
                end
              end, ctx}
 
@@ -6051,6 +6055,33 @@ defmodule RuBEAM.Compiler do
 
   defp rev_append?(_, _), do: false
 
+  # what `then` makes of the variable that has r's value: each call of the chain is made once, when what's
+  # before it has such a method. nil otherwise
+  defp defined_then(%{"type" => "call_node", "name" => name, "line" => l} = r, ctx, then) do
+    kept = fn r, ctx ->
+      t = "__defined#{RuBEAM.Fresh.id(l)}"
+      {set, ctx} = c(%{"type" => "local_variable_write_node", "name" => t, "value" => r, "line" => l}, ctx)
+
+      quote do
+        unquote(set)
+        unquote(then.(%{"type" => "local_variable_read_node", "name" => t, "line" => l}, ctx))
+      end
+    end
+
+    case r["receiver"] do
+      %{"type" => "call_node"} = on ->
+        defined_then(on, ctx, fn on, ctx ->
+          {oq, ctx} = c(on, ctx)
+          quote(do: if(RuBEAM.Values.truthy(RT.respond_to(env(), unquote(oq), unquote(name))), do: unquote(kept.(%{r | "receiver" => on}, ctx))))
+        end)
+
+      # (a name alone, a constant's method, a variable's)
+      _ ->
+        {there, _} = node("defined_node", %{"value" => r}, ctx)
+        if there != nil, do: quote(do: if(unquote(there), do: unquote(kept.(r, ctx))))
+    end
+  end
+
   defp c_for(n, ctx) do
     idx = target_name(n["index"])
     names = threadable(MapSet.put(assigned(n["statements"]), idx), ctx)
@@ -6958,6 +6989,8 @@ defmodule RuBEAM.Compiler do
   # runs on: `ActiveSupport.on_load(:action_controller) { include X }` is run
   # with ActionController::Base as self)
   defp resolvable?(name, _ctx) when name in ["include", "extend", "prepend"], do: false
+  # (what the compiler itself writes, as for a frozen literal)
+  defp resolvable?("__rubeam_" <> _, _ctx), do: true
 
   defp resolvable?(name, ctx) do
     name in @kernel_names or Map.has_key?(ctx.top, name) or

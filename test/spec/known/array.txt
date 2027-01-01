@@ -34,8 +34,6 @@ fails	array/cycle	Array#cycle when no block is given returned Enumerator size sh
 design	array/delete	Array#delete removes elements that are #== to object
 fails	array/delete_at	Array#delete_at tries to convert the passed argument to an Integer using #to_int
 fails	array/delete_if	Array#delete_if (:delete_if) returns an Enumerator if no block given
-fails	array/delete_if	Array#delete_if (:delete_if) updates the receiver after all blocks
-fails	array/delete_if	Array#delete_if (:delete_if) when no block is given returned Enumerator size returns the enumerable size
 fails	array/detect	Array#detect is an alias of Array#find
 fails	array/difference	Array#difference (:difference) does not call #hash for small arrays
 fails	array/difference	Array#difference (:difference) does not call to_ary on array subclasses
@@ -122,7 +120,21 @@ design	array/find_index	Array#find_index returns the index of the first element 
 design	array/first	Array#first properly handles recursive arrays
 fails	array/first	Array#first raises a RangeError when count is a Bignum
 fails	array/first	Array#first raises an ArgumentError when count is negative
-fails	array/flatten	*
+runner	array/flatten	Array#flatten does not call flatten on elements
+fails	array/flatten	Array#flatten flattens any element which responds to #to_ary, using the return value of said method
+fails	array/flatten	Array#flatten performs respond_to? and method_missing-aware checks when coercing elements to array
+fails	array/flatten	Array#flatten raises an ArgumentError on recursive arrays
+design	array/flatten	Array#flatten returns dup when the level of recursion is 0
+runner	array/flatten	Array#flatten with a non-Array object in the Array calls #method_missing if defined
+design	array/flatten	Array#flatten with a non-Array object in the Array calls #to_ary if not defined when #respond_to_missing? returns true
+design	array/flatten	Array#flatten with a non-Array object in the Array calls respond_to_missing?(:to_ary, true) to try coercing
+design	array/flatten	Array#flatten with a non-Array object in the Array does not call #to_ary if not defined when #respond_to_missing? returns false
+fails	array/flatten	Array#flatten with a non-Array object in the Array does not raise an exception if #to_ary returns nil
+fails	array/flatten	Array#flatten with a non-Array object in the Array raises a TypeError if #to_ary does not return an Array
+runner	array/flatten	Array#flatten! does not call flatten! on elements
+fails	array/flatten	Array#flatten! flattens any elements which responds to #to_ary, using the return value of said method
+fails	array/flatten	Array#flatten! raises a FrozenError on frozen arrays when the array would not be modified
+design	array/flatten	Array#flatten! raises an ArgumentError on recursive arrays
 fails	array/frozen	Array#frozen? returns false for an array being sorted by #sort
 fails	array/frozen	Array#frozen? returns true if array is frozen
 design	array/hash	Array#hash calls to_int on result of calling hash on each element
@@ -173,16 +185,16 @@ fails	array/intersection	Array#intersection (:intersection) uses #hash unless bo
 design	array/join	*
 fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects raises a FrozenError on a frozen array only during iteration if called without a block
 fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects returns an Enumerator if no block is given
+fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with falsy block keeps elements after any exception
 fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with falsy block raises a FrozenError
+fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with truthy block keeps elements after any exception
 fails	array/keep_if	Array#keep_if (:keep_if) on frozen objects with truthy block raises a FrozenError
-fails	array/keep_if	Array#keep_if (:keep_if) when no block is given returned Enumerator size returns the enumerable size
 design	array/last	Array#last properly handles recursive arrays
 fails	array/last	Array#last raises an ArgumentError when count is negative
 fails	array/length	Array#length is an alias of Array#size
 fails	array/map	Array#map (:map) tolerates increasing an array size during iteration
 fails	array/map	Array#map returns an Enumerator when no block given
 fails	array/map	Array#map! (:map!) tolerates increasing an array size during iteration
-fails	array/map	Array#map! (:map!) when no block is given returned Enumerator size returns the enumerable size
 fails	array/map	Array#map! only changes elements before error is raised, keeping the element which raised an error.
 fails	array/map	Array#map! returns an Enumerator when no block given, and the enumerator can modify the original array
 fails	array/map	Array#map! returns the evaluated value of block but its contents is partially modified, if it broke in the block
@@ -244,8 +256,6 @@ fails	array/reject	Array#reject does not retain instance variables
 fails	array/reject	Array#reject properly handles recursive arrays
 design	array/reject	Array#reject returns a new array without elements for which block is true
 fails	array/reject	Array#reject! (:reject!) returns an Enumerator if no block given
-fails	array/reject	Array#reject! (:reject!) updates the receiver after all blocks
-fails	array/reject	Array#reject! (:reject!) when no block is given returned Enumerator size returns the enumerable size
 fails	array/reject	Array#reject! only removes elements for which the block returns true, keeping the element which raised an error.
 fails	array/reject	Array#reject! raises a FrozenError on a frozen array
 fails	array/reject	Array#reject! raises a FrozenError on a frozen array only during iteration if called without a block
@@ -278,23 +288,21 @@ fails	array/rindex	Array#rindex tolerates increasing an array size during iterat
 design	array/rotate	Array#rotate does not return self
 fails	array/rotate	Array#rotate with an argument n raises a TypeError if not passed an integer-like argument
 fails	array/rotate	Array#rotate! with an argument n raises a TypeError if not passed an integer-like argument
-fails	array/sample	Array#sample returns a single value when not passed a count and a Random is given
-fails	array/sample	Array#sample returns nil for an empty array when called without n and a Random is given
 fails	array/sample	Array#sample with options raises a NoMethodError if an object passed for the RNG does not define #rand
 fails	array/select	Array#select (:select) returns an Enumerator if no block given
 fails	array/select	Array#select (:select) tolerates increasing an array size during iteration
 fails	array/select	Array#select properly handles recursive arrays
 fails	array/select	Array#select! (:select!) on frozen objects raises a FrozenError on a frozen array only during iteration if called without a block
 fails	array/select	Array#select! (:select!) on frozen objects returns an Enumerator if no block is given
+fails	array/select	Array#select! (:select!) on frozen objects with falsy block keeps elements after any exception
 fails	array/select	Array#select! (:select!) on frozen objects with falsy block raises a FrozenError
+fails	array/select	Array#select! (:select!) on frozen objects with truthy block keeps elements after any exception
 fails	array/select	Array#select! (:select!) on frozen objects with truthy block raises a FrozenError
-fails	array/select	Array#select! (:select!) when no block is given returned Enumerator size returns the enumerable size
 design	array/shift	Array#shift passed a number n as an argument does not return subclass instances with Array subclass
 design	array/shift	Array#shift passed a number n as an argument returns a new empty array if there are no more elements
 fails	array/shift	Array#shift properly handles recursive arrays
 fails	array/shift	Array#shift raises a FrozenError on an empty frozen array
 fails	array/shuffle	Array#shuffle raises a NoMethodError if an object passed for the RNG does not define #rand
-fails	array/shuffle	Array#shuffle! matches CRuby with random:
 fails	array/shuffle	Array#shuffle! matches CRuby with srand
 fails	array/shuffle	Array#shuffle! raises a FrozenError on a frozen array
 chance	array/shuffle	Array#shuffle! returns the same values, in a usually different order
@@ -310,7 +318,6 @@ runner	array/sort	Array#sort uses the sign of Integer block results as the sort 
 fails	array/sort	Array#sort! makes some modification even if finished sorting when it would break in the given block
 fails	array/sort	Array#sort! raises a FrozenError on a frozen array
 fails	array/sort_by	Array#sort_by! (:sort_by!) tolerates increasing an array size during iteration
-fails	array/sort_by	Array#sort_by! (:sort_by!) when no block is given returned Enumerator size returns the enumerable size
 fails	array/sort_by	Array#sort_by! makes some modification even if finished sorting when it would break in the given block
 fails	array/sort_by	Array#sort_by! raises a FrozenError on a frozen array
 fails	array/sort_by	Array#sort_by! raises a FrozenError on a frozen array only during iteration if called without a block

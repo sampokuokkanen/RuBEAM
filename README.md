@@ -196,8 +196,7 @@ lists every case that still differs from CRuby without raising.
 
 **Is it ready for production?**
 No. The built-in server has no TLS, so it needs a proxy in front. Gems that change other libraries'
-classes while the program runs, such as Sentry's SDK, don't work. [Not yet](docs/limits.md) lists the
-rest.
+classes while the program runs don't work without a patch. [Not yet](docs/limits.md) lists the rest.
 
 **Do I need Ruby installed?**
 Not to run a program. A Rails app does need its gems on disk, and those are installed with Bundler,

@@ -141,6 +141,11 @@ defmodule RuBEAM.Frozen do
   defp temporaries(x, _), do: x
   defp each_part(n, lits?), do: Map.new(n, fn {k, v} -> {k, temporaries(v, lits?)} end)
 
+  # `a.send(:push, 1)` is a.push(1)
+  defp changes?(class, %{"type" => "call_node", "name" => send, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => m} | _]}} = n)
+       when send in ["send", "public_send", "__send__"],
+       do: changes?(class, %{n | "name" => m, "arguments" => nil})
+
   defp changes?(class, n) do
     m = if n["type"] == "call_node", do: n["name"], else: "[]="
 

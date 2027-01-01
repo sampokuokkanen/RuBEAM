@@ -617,10 +617,9 @@ defmodule RuBEAM.Compiler.Namespaces do
           "body" => %{"type" => "statements_node", "body" => [], "line" => 0}}
       end
 
-    Enum.map(nodes ++ extra, fn
-      %{"type" => "class_node", "name" => cname, "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
-        {inline, body} =
-          Enum.split_with(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
+    found =
+      for %{"type" => "class_node", "name" => cname, "body" => %{"body" => body}} = c when not is_map_key(c, "__module") <- nodes ++ extra, into: %{} do
+        inline = Enum.filter(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
 
         mods =
           for(st <- inline, m <- Enum.reverse((st["arguments"] && st["arguments"]["arguments"]) || []), do: {m, stmt_lex(st, c)}) ++
@@ -628,26 +627,30 @@ defmodule RuBEAM.Compiler.Namespaces do
 
         # (nil: a module that isn't in the program, e.g. patched away: nothing to add.
         # One that's prepended again stays where it is)
-        body =
-          mods
-          |> Enum.map(fn {m, lex} -> resolve_mixin(path_name(m), lex, table) end)
-          |> Enum.reject(&is_nil/1)
-          |> Enum.uniq()
-          |> Enum.reduce(body, &prepend_defs(&2, table[&1]))
+        {cname, for({m, lex} <- mods, full = resolve_mixin(path_name(m), lex, table), uniq: true, do: full)}
+      end
 
-        %{c | "body" => %{b | "body" => body}}
+    Enum.map(nodes ++ extra, fn
+      %{"type" => "class_node", "name" => cname, "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
+        body = Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
+        above = above(cname, found)
+        %{c | "body" => %{b | "body" => Enum.reduce(found[cname], body, &prepend_defs(&2, table[&1], above))}}
 
       other ->
         other
     end)
   end
 
-  defp prepend_defs(body, pdefs) do
+  # how many modules the classes above this one have prepended: their hidden methods' names are
+  # taken (one of the same name here would override it, and be called by its module's super)
+  defp above(cname, found), do: cname |> superclasses([]) |> Enum.map(&length(found[&1] || [])) |> Enum.sum()
+
+  defp prepend_defs(body, pdefs, above \\ 0) do
     own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
 
     # (a second module with the method: what the first one put there needs another name than
     # the class's own version, which has this one)
-    kept = fn n -> Stream.iterate(2, &(&1 + 1)) |> Stream.map(&"__prepended_#{&1}_#{n}") |> then(&Stream.concat(["__prepended_" <> n], &1)) |> Enum.find(&(&1 not in own)) end
+    kept = fn n -> Stream.iterate(above + 1, &(&1 + 1)) |> Stream.map(&if(&1 == 1, do: "__prepended_" <> n, else: "__prepended_#{&1}_#{n}")) |> Enum.find(&(&1 not in own)) end
 
     renamed =
       Enum.map(body, fn
@@ -992,7 +995,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         fulls =
           for %{"mods" => mods, "__lex" => lex} <- before[name], m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, uniq: true, do: full
 
-        body = fulls |> Enum.with_index() |> Enum.reduce(body, fn {full, i}, body -> prepend_singleton(body, table[full], "__prepended#{i}_") end)
+        body = fulls |> Enum.with_index(above(name, before)) |> Enum.reduce(body, fn {full, i}, body -> prepend_singleton(body, table[full], "__prepended#{i}_") end)
         c |> Map.put("body", %{b | "body" => body}) |> Map.update("__extends", fulls, &Enum.uniq(fulls ++ &1))
 
       n ->
@@ -1953,7 +1956,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp declaration?(_), do: false
 
   # `if TESTING; SIZE = 1; def build = …; else def build = …; end` by a constant: each method
-  # asks it when called, and so does each constant's value. nil if it's not that simple
+  # asks it when called; the constants are set under it. nil if it's not that simple
   defp either_way(%{"type" => "if_node", "predicate" => %{"type" => "constant_read_node"} = p} = n, yes) do
     no = else_stmts(n)
     def? = &(&1["type"] == "def_node" and &1["receiver"] == nil)
@@ -1967,7 +1970,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         %{"type" => "if_node", "line" => l, "predicate" => p, "statements" => stmts_of(a, l), "subsequent" => %{"type" => "else_node", "line" => l, "statements" => stmts_of(b, l)}}
       end
 
-      Enum.map(yc, &%{&1 | "value" => pick.(&1["value"], %{"type" => "nil_node", "line" => &1["line"]}, &1["line"])}) ++
+      if(yc == [], do: [], else: [%{"type" => "if_node", "line" => n["line"], "predicate" => p, "statements" => %{"type" => "statements_node", "line" => n["line"], "body" => yc}, "subsequent" => nil}]) ++
         Enum.map(yd, fn d ->
           other = Enum.find(nd, &(&1["name"] == d["name"]))
           %{d | "body" => stmts_of(pick.(d["body"], other["body"], d["line"]), d["line"])}

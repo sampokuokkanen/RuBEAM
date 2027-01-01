@@ -1,26 +1,19 @@
 fails	string/allocate	String.allocate returns a binary String
 fails	string/allocate	String.allocate returns a fully-formed String
-fails	string/append	String#<< (:<<) concatenates the given argument to self and returns self
 fails	string/append	String#<< (:<<) raises a FrozenError when self is frozen
-fails	string/append	String#<< (:<<) returns a String when given a subclass instance
-fails	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
-fails	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings uses self's encoding if both are ASCII-only
-fails	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings uses self's encoding if the argument is ASCII-only
-fails	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings uses the argument's encoding if self is ASCII-only
-fails	string/append	String#<< (:<<) when self is BINARY and argument is US-ASCII uses BINARY encoding
-fails	string/append	String#<< (:<<) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding raises Encoding::CompatibilityError if neither are empty
+design	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
+design	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings uses self's encoding if both are ASCII-only
+design	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings uses self's encoding if the argument is ASCII-only
+design	string/append	String#<< (:<<) when self and the argument are in different ASCII-compatible encodings uses the argument's encoding if self is ASCII-only
+design	string/append	String#<< (:<<) when self is BINARY and argument is US-ASCII uses BINARY encoding
+design	string/append	String#<< (:<<) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding raises Encoding::CompatibilityError if neither are empty
 fails	string/append	String#<< (:<<) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses self's encoding if both are empty
 fails	string/append	String#<< (:<<) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses self's encoding if the argument is empty
-fails	string/append	String#<< (:<<) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses the argument's encoding if self is empty
-fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding raises Encoding::CompatibilityError if neither are empty
-fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses self's encoding if both are empty
-fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses self's encoding if the argument is empty
-fails	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
-fails	string/append	String#<< (:<<) with Integer concatenates the argument interpreted as a codepoint
-fails	string/append	String#<< (:<<) with Integer raises RangeError if the argument is an invalid codepoint for self's encoding
-fails	string/append	String#<< (:<<) with Integer raises RangeError if the argument is negative
-fails	string/append	String#<< (:<<) with Integer raises a FrozenError when self is frozen
-fails	string/append	String#<< (:<<) with Integer returns a BINARY string if self is US-ASCII and the argument is between 128-255 (inclusive)
+design	string/append	String#<< (:<<) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses the argument's encoding if self is empty
+design	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding raises Encoding::CompatibilityError if neither are empty
+design	string/append	String#<< (:<<) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
+design	string/append	String#<< (:<<) with Integer raises RangeError if the argument is an invalid codepoint for self's encoding
+design	string/append	String#<< (:<<) with Integer returns a BINARY string if self is US-ASCII and the argument is between 128-255 (inclusive)
 fails	string/append_as_bytes	String#append_bytes accepts variadic String or Integer arguments
 fails	string/append_as_bytes	String#append_bytes allows creating broken strings in UTF8
 fails	string/append_as_bytes	String#append_bytes allows creating broken strings in UTF_32
@@ -183,14 +176,36 @@ fails	string/chars	String#chars (:chars) returns individual chars for dummy enco
 design	string/chars	String#chars (:chars) returns self
 fails	string/chars	String#chars (:chars) uses the String's encoding to determine what characters it contains
 fails	string/chilled_string	*
-design	string/chomp	*
+fails	string/chomp	String#chomp removes the final carriage return, newline from a non-ASCII String
+design	string/chomp	String#chomp removes the final carriage return, newline from a non-ASCII String when the record separator is changed
+design	string/chomp	String#chomp when passed nil returns a copy of the String
+design	string/chomp	String#chomp when passed no argument does not modify a String with no trailing carriage return or newline
+design	string/chomp	String#chomp when passed no argument removes one trailing carriage return
+design	string/chomp	String#chomp when passed no argument removes one trailing carriage return, newline pair
+design	string/chomp	String#chomp when passed no argument removes one trailing newline
+design	string/chomp	String#chomp when passed no argument removes one trailing newline for string with invalid encoding
+design	string/chomp	String#chomp when passed no argument removes trailing characters that match $/ when it has been assigned a value
+design	string/chomp	String#chomp when passed no argument returns String instances when called on a subclass
+design	string/chomp	String#chomp when passed no argument returns a String in the same encoding as self
+design	string/chomp	String#chomp when passed no argument returns a copy of the String when it is not modified
+design	string/chomp	String#chomp when passed no argument returns an empty String when self is empty
+fails	string/chomp	String#chomp! removes the final carriage return, newline from a non-ASCII String
+design	string/chomp	String#chomp! removes the final carriage return, newline from a non-ASCII String when the record separator is changed
+design	string/chomp	String#chomp! when passed no argument modifies self
+design	string/chomp	String#chomp! when passed no argument removes one trailing carriage return
+design	string/chomp	String#chomp! when passed no argument removes one trailing carriage return, newline pair
+design	string/chomp	String#chomp! when passed no argument removes one trailing newline
+design	string/chomp	String#chomp! when passed no argument removes trailing characters that match $/ when it has been assigned a value
+design	string/chomp	String#chomp! when passed no argument returns nil if self is not modified
+design	string/chomp	String#chomp! when passed no argument returns nil when self is empty
+design	string/chomp	String#chomp! when passed no argument returns subclass instances when called on a subclass
 fails	string/chop	String#chop removes the final carriage return, newline from a non-ASCII String
 design	string/chop	String#chop returns a new string when applied to an empty string
 fails	string/chop	String#chop! removes the final carriage return, newline from a non-ASCII String
 design	string/chr	String#chr returns a copy of self
 fails	string/clear	String#clear preserves its encoding
 fails	string/clear	String#clear raises a FrozenError if self is frozen
-fails	string/clone	*
+design	string/clone	*
 fails	string/codepoints	String#codepoints (:codepoints) raises an ArgumentError if self's encoding is invalid and a block is given
 fails	string/codepoints	String#codepoints (:codepoints) raises an ArgumentError when self has an invalid encoding and a method is called on the returned Enumerator
 fails	string/codepoints	String#codepoints (:codepoints) returns individual bytes for dummy encodings UTF-16 and UTF-32
@@ -205,27 +220,20 @@ fails	string/comparison	String#<=> with String compares the indices of the encod
 fails	string/comparison	String#<=> with String ignores encoding difference
 fails	string/comparison	String#<=> with String returns 0 when comparing 2 empty strings but one is not ASCII-compatible
 fails	string/comparison	String#<=> with String returns 0 with identical ASCII-compatible bytes of different encodings
-fails	string/concat	String#concat (:concat) concatenates the given argument to self and returns self
 fails	string/concat	String#concat (:concat) raises a FrozenError when self is frozen
-fails	string/concat	String#concat (:concat) returns a String when given a subclass instance
-fails	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
-fails	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings uses self's encoding if both are ASCII-only
-fails	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings uses self's encoding if the argument is ASCII-only
-fails	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings uses the argument's encoding if self is ASCII-only
-fails	string/concat	String#concat (:concat) when self is BINARY and argument is US-ASCII uses BINARY encoding
-fails	string/concat	String#concat (:concat) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding raises Encoding::CompatibilityError if neither are empty
+design	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings raises Encoding::CompatibilityError if neither are ASCII-only
+design	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings uses self's encoding if both are ASCII-only
+design	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings uses self's encoding if the argument is ASCII-only
+design	string/concat	String#concat (:concat) when self and the argument are in different ASCII-compatible encodings uses the argument's encoding if self is ASCII-only
+design	string/concat	String#concat (:concat) when self is BINARY and argument is US-ASCII uses BINARY encoding
+design	string/concat	String#concat (:concat) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding raises Encoding::CompatibilityError if neither are empty
 fails	string/concat	String#concat (:concat) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses self's encoding if both are empty
 fails	string/concat	String#concat (:concat) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses self's encoding if the argument is empty
-fails	string/concat	String#concat (:concat) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses the argument's encoding if self is empty
-fails	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding raises Encoding::CompatibilityError if neither are empty
-fails	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses self's encoding if both are empty
-fails	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses self's encoding if the argument is empty
-fails	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
-fails	string/concat	String#concat (:concat) with Integer concatenates the argument interpreted as a codepoint
-fails	string/concat	String#concat (:concat) with Integer raises RangeError if the argument is an invalid codepoint for self's encoding
-fails	string/concat	String#concat (:concat) with Integer raises RangeError if the argument is negative
-fails	string/concat	String#concat (:concat) with Integer raises a FrozenError when self is frozen
-fails	string/concat	String#concat (:concat) with Integer returns a BINARY string if self is US-ASCII and the argument is between 128-255 (inclusive)
+design	string/concat	String#concat (:concat) when self is in an ASCII-incompatible encoding incompatible with the argument's encoding uses the argument's encoding if self is empty
+design	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding raises Encoding::CompatibilityError if neither are empty
+design	string/concat	String#concat (:concat) when the argument is in an ASCII-incompatible encoding incompatible with self's encoding uses the argument's encoding if self is empty
+design	string/concat	String#concat (:concat) with Integer raises RangeError if the argument is an invalid codepoint for self's encoding
+design	string/concat	String#concat (:concat) with Integer returns a BINARY string if self is US-ASCII and the argument is between 128-255 (inclusive)
 fails	string/count	String#count raises an ArgumentError when the sequence is invalid
 fails	string/count	String#count raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/crypt	String#crypt calls #to_str to converts the salt arg to a String
@@ -259,7 +267,7 @@ fails	string/downcase	String#downcase! full Unicode case mapping adapted for Tur
 fails	string/dump	String#dump does not take into account if a string is frozen
 fails	string/dump	String#dump includes .force_encoding(name) if the encoding isn't ASCII compatible
 fails	string/dump	String#dump returns a String in the same encoding as self
-fails	string/dup	*
+design	string/dup	*
 fails	string/each_byte	String#each_byte keeps iterating from the old position (to new string end) when self changes
 design	string/each_byte	String#each_byte returns self
 fails	string/each_byte	String#each_byte when no block is given returns an enumerator
@@ -302,8 +310,6 @@ fails	string/element_reference	String#[] with Range (:[]) calls to_int on range 
 fails	string/element_reference	String#[] with Range (:[]) raises a RangeError if one of the bound is too big
 fails	string/element_reference	String#[] with Range (:[]) raises a type error if a range is passed with a length
 fails	string/element_reference	String#[] with Range (:[]) works with Range subclasses
-fails	string/element_reference	String#[] with Regexp, group (:[]) returns the innermost capture for nested duplicate names
-fails	string/element_reference	String#[] with Regexp, group (:[]) returns the last capture for duplicate names
 fails	string/element_reference	String#[] with Regexp, index (:[]) returns nil if the index is larger than the number of captures
 design	string/element_reference	String#[] with String (:[]) doesn't set $~
 fails	string/element_reference	String#[] with index, length (:[]) raises a RangeError if the index or length is too big
@@ -474,10 +480,7 @@ fails	string/plus	String#+ converts any non-String argument with #to_str
 fails	string/prepend	String#prepend converts the given argument to a String using to_str
 fails	string/prepend	String#prepend raises a TypeError if the given argument can't be converted to a String
 fails	string/replace	String#replace (:replace) carries over the encoding invalidity
-fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance that is modified
 fails	string/replace	String#replace (:replace) raises a FrozenError on a frozen instance when self-replacing
-fails	string/replace	String#replace (:replace) replaces the content of self with other
-fails	string/replace	String#replace (:replace) returns self
 fails	string/rindex	String#rindex with Regexp raises an Encoding::CompatibilityError if the encodings are incompatible
 fails	string/rindex	String#rindex with Regexp supports \G which matches at the given start offset
 runner	string/rindex	String#rindex with Regexp tries to convert start_offset to an integer via to_int
@@ -494,8 +497,6 @@ design	string/rpartition	String#rpartition with String returns new object if doe
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an ArgumentError when the sequence is invalid
 fails	string/rstrip	String#rstrip when given character selectors arguments raises an Encoding::CompatibilityError when the encodings are incompatible
 fails	string/rstrip	String#rstrip! raises an Encoding::CompatibilityError if the last non-space codepoint is invalid
-fails	string/scan	String#scan sets $~ to MatchData of last match and nil when there's none
-fails	string/scan	String#scan with pattern and block sets $~ to MatchData of last match and nil when there's none for access from outside
 fails	string/scrub	String#scrub with a block replaces invalid byte sequences
 fails	string/scrub	String#scrub with a block replaces invalid byte sequences using a custom encoding
 fails	string/scrub	String#scrub with a custom replacement raises ArgumentError for replacements with an invalid encoding
@@ -517,7 +518,19 @@ design	string/slice	String#slice! with String doesn't set $~
 fails	string/slice	String#slice! with String returns a subclass instance when given a subclass instance
 runner	string/slice	String#slice! with index calls to_int on index
 runner	string/slice	String#slice! with index, length calls to_int on idx and length
-design	string/split	*
+design	string/split	String#split with Regexp defaults to $; when regexp isn't given or nil
+design	string/split	String#split with Regexp doesn't set $~
+fails	string/split	String#split with Regexp includes all captures in the result array
+fails	string/split	String#split with Regexp raises a TypeError when not called with nil, String, or Regexp
+fails	string/split	String#split with Regexp returns an ArgumentError if an invalid UTF-8 string is supplied
+fails	string/split	String#split with Regexp throws an ArgumentError if the string is not a valid
+design	string/split	String#split with String defaults to $; when string isn't given or nil
+design	string/split	String#split with String doesn't set $~
+fails	string/split	String#split with String raises a RangeError when the limit is larger than int
+fails	string/split	String#split with String splits between characters when its argument is an empty string
+fails	string/split	String#split with String throws an ArgumentError if the pattern is not a valid string
+fails	string/split	String#split with String throws an ArgumentError if the string is not a valid
+runner	string/split	String#split with String when $; is not nil warns
 fails	string/squeeze	String#squeeze raises an ArgumentError when the sequence is invalid
 fails	string/squeeze	String#squeeze raises an Encoding::CompatibilityError when the encodings are incompatible
 design	string/squeeze	String#squeeze! raises an ArgumentError when the parameter is out of sequence

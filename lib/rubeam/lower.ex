@@ -2417,17 +2417,31 @@ defmodule RuBEAM.Lower do
   # `acts_as_list` in a class, where a class method `def acts_as_list; include Listed; … end` is given to
   # it by a gem: Ruby includes the module as the method runs, which is too late for a compiled class. So
   # its modules are included by the class's body, just before the call, which finds them there.
-  # {methods: %{name => [{the class or module, :own | :instance, its mixins}]}, extended: %{class or module => [modules]}}
+  # {methods: %{name => [{the class or module, :own | :instance, its mixins}]}, extended: %{class or module => [modules]},
+  #  made: the names given to define_method and define_singleton_method}
   defp mixing(ast) do
-    methods = ast |> class_side_defs("Object", :instance, []) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    methods = ast |> class_side_defs("Object", :every, []) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
     methods = Map.filter(methods, fn {_, defs} -> Enum.any?(defs, &(elem(&1, 2) not in [[], :unclear])) end)
-    %{methods: methods, extended: if(methods == %{}, do: %{}, else: given_to(ast, "Object", %{}))}
+    if methods == %{},
+      do: %{methods: %{}, extended: %{}, made: MapSet.new()},
+      else: %{methods: methods, extended: given_to(ast, "Object", %{}), made: made_names(ast, MapSet.new())}
   end
 
+  defp made_names(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | _]}} = c, acc)
+       when n in ["define_method", "define_singleton_method"],
+       do: c |> Map.delete("name") |> made_names(MapSet.put(acc, name))
+
+  defp made_names(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &made_names/2)
+  defp made_names(l, acc) when is_list(l), do: Enum.reduce(l, acc, &made_names/2)
+  defp made_names(_, acc), do: acc
+
   # every method a class may have as a class method: its own, and those of modules
+  @every_class ~w(Module Class Object Kernel BasicObject)
   defp class_side_defs(%{"type" => t} = n, owner, _, acc) when t in ["class_node", "module_node"] do
     full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
-    class_side_defs((n["body"] && n["body"]["body"]) || [], full, if(t == "module_node", do: :instance, else: :none), acc)
+    # (an instance method of Module is every class's)
+    kind = if full in @every_class, do: :every, else: if(t == "module_node", do: :instance, else: :none)
+    class_side_defs((n["body"] && n["body"]["body"]) || [], full, kind, acc)
   end
 
   defp class_side_defs(%{"type" => "singleton_class_node", "body" => %{"body" => b}}, owner, _, acc), do: class_side_defs(b, owner, :own, acc)
@@ -2455,11 +2469,29 @@ defmodule RuBEAM.Lower do
       end
     end)
 
-    clear? = fn {m, before} -> Enum.all?(before, &(&1["type"] == "local_variable_write_node")) or quiet_hook?(m, owner) end
+    # (a `return` before it, or a question whether it's there: `return if include?(Listed)`, `self < Listed`)
+    clear? = fn {m, before} ->
+      not Enum.any?(before, &(returns?(&1) or names_mixin?(&1, m))) and
+        (Enum.all?(before, &(&1["type"] == "local_variable_write_node")) or quiet_hook?(m, owner))
+    end
+
     if Enum.all?(found, clear?), do: Enum.map(found, &elem(&1, 0)), else: :unclear
   end
 
   defp its_mixins(_, _), do: []
+
+  defp returns?(%{"type" => "return_node"}), do: true
+  defp returns?(%{"type" => t}) when t in ["def_node", "lambda_node"], do: false
+  defp returns?(%{} = n), do: Enum.any?(Map.values(n), &returns?/1)
+  defp returns?(l) when is_list(l), do: Enum.any?(l, &returns?/1)
+  defp returns?(_), do: false
+
+  defp names_mixin?(st, %{"arguments" => %{"arguments" => mods}}), do: Enum.any?(mods, &names_const?(st, RuBEAM.Compiler.Namespaces.path_name(&1)))
+
+  defp names_const?(%{"type" => t} = n, name) when t in ["constant_read_node", "constant_path_node"], do: RuBEAM.Compiler.Namespaces.path_name(n) == name
+  defp names_const?(%{} = n, name), do: Enum.any?(Map.values(n), &names_const?(&1, name))
+  defp names_const?(l, name) when is_list(l), do: Enum.any?(l, &names_const?(&1, name))
+  defp names_const?(_, _), do: false
 
   defp mixins_of(%{"type" => "call_node", "name" => k, "block" => nil, "arguments" => %{"arguments" => [_ | _] = mods}} = c) when k in ["include", "extend"] do
     if (c["receiver"] == nil or c["receiver"]["type"] == "self_node") and Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"])),
@@ -2469,7 +2501,8 @@ defmodule RuBEAM.Lower do
 
   # `include Listed unless include?(Listed)`, `… included_modules.include?(Listed)`
   defp mixins_of(%{"type" => "unless_node", "predicate" => %{"type" => "call_node", "name" => "include?", "receiver" => r, "arguments" => %{"arguments" => [m]}}, "statements" => %{"body" => stmts}}) do
-    if r == nil or r["type"] == "self_node" or r["name"] == "included_modules",
+    # (with something else in it, which runs the first time only: the module would be there already)
+    if (r == nil or r["type"] == "self_node" or r["name"] == "included_modules") and Enum.all?(stmts, &(mixins_of(&1) != [])),
       do: Enum.flat_map(stmts, &mixins_of/1) |> Enum.filter(&match?([one] when one != nil, for(a <- &1["arguments"]["arguments"], do: RuBEAM.Compiler.Namespaces.path_name(a) == RuBEAM.Compiler.Namespaces.path_name(m) || nil))),
       else: []
   end
@@ -2511,7 +2544,7 @@ defmodule RuBEAM.Lower do
   # the mixins of the class method `name` as owner has it, that it hasn't yet; nil when it isn't one, or it
   # can't be told which of several it is
   defp mixed_in(name, owner) do
-    %{methods: methods, extended: extended} = Process.get({__MODULE__, :mixing}, %{methods: %{}, extended: %{}})
+    %{methods: methods, extended: extended, made: made} = Process.get({__MODULE__, :mixing}, %{methods: %{}, extended: %{}, made: MapSet.new()})
 
     with [_ | _] = defs <- methods[name] do
       line = [owner | superclass_line(owner)]
@@ -2520,8 +2553,11 @@ defmodule RuBEAM.Lower do
 
       mixins =
         Enum.find_value(line, &(own.(&1) || extends.(&1))) ||
+          Enum.find_value(defs, fn {_, :every, ms} -> ms; _ -> nil end) ||
           case defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() do
-            [one] -> one
+            # (given to the class in a way that isn't seen here: a gem's load hook. But not where it's
+            # Ruby's own method, or one made as the program runs)
+            [one] -> if(RuBEAM.MethodTables.class?(name) or RuBEAM.MethodTables.object?(name) or name in made, do: :unclear, else: one)
             _ -> :unclear
           end
 

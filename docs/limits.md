@@ -42,9 +42,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. So
   is one with a lock that a class keeps itself (`def self.instance = @instance ||= new`). An object with a lock made
   anywhere else is a copy: `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
-- `instance` of a class with `include Singleton` is a new object at each call, so what a method changes
-  (`Conf.instance.add(1)`) is lost, and `Conf.instance.v = 1` raises. Write `def self.instance = @instance ||= new`, in
-  a class that includes `RuBEAM::Shared`.
+- `instance` of a class with `include Singleton` keeps what's changed through it (`Conf.instance.add(1)`,
+  `Conf.instance.v = 1`). A variable has a copy: after `c = Conf.instance`, what `c.add(2)` changes is in `c` only.
 - An object an app keeps in its instance variables doesn't carry over from one request to the next
   ([gems.md](gems.md#rack-and-the-http-server)).
 - A StringIO is a value: an object given one (`Zlib::GzipWriter.new(io)`) writes to a copy of its own. Take the result
@@ -74,8 +73,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 - A class method that includes or extends modules (`def acts_as_list; include Listed; … end`) works for those it always
   mixes in, by a constant, when a class calls it in its body. They are put there just before the call. One that depends on
-  a condition or a computed name raises NotImplementedError, and so does a module whose hook could ask for what the
-  method did before (`@options = options; include Listed`).
+  a condition or a computed name raises NotImplementedError, and so does one after a `return` or a question about the
+  module (`return if include?(Listed)`), or a module whose hook could ask for what the method did before
+  (`@options = options; include Listed`).
 - `Math.gamma` takes whole numbers only, and `Math.lgamma` is missing.
 - A class method that is compiled can't be redefined at run time, by `define_singleton_method` or
   `redefine_singleton_method`, on its own class or on one that inherits it: compiled code calls it directly. It raises
@@ -247,7 +247,6 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - bcrypt (`has_secure_password`) works, but for `$2x$` hashes, a crypt_blowfish bug's from before 2011: checking one
   raises.
 - `rubyzip`, `jwt` and `web-push` load; reading and writing archives, and signing, don't work yet.
-- Sentry's Ruby SDK doesn't start: it adds its modules to other libraries' classes at run time.
 
 ## The compiler and the VM
 

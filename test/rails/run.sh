@@ -46,6 +46,13 @@ fi
 
 run_one() {
   local f=$1 I from=$SECONDS
+  # `# needs the gem noticed`: one that can't be in test/Gemfile with the others (it wants another
+  # version of something). Its script runs where it's installed
+  local gem=$(sed -n 's/^# needs the gem //p' test/rails/$f.rb | head -1) at
+  if [ -n "$gem" ]; then
+    at=(${^${(s.:.)GEM_PATH}}/gems/$gem-[0-9]*(N))
+    if [ $#at -eq 0 ]; then echo "$f skipped: the gem $gem isn't installed"; return; fi
+  fi
   case $f in
     am_*|i18n*|arel*|concern*|class_attr|ar_*) I=$AR ;;
     rails_json|event_silencing|controller_runtime) I="-I $V/activerecord/lib $AP" ;;

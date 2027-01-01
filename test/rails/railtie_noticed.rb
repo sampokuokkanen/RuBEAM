@@ -1,4 +1,5 @@
 # Noticed: a notifier's own Notification class, its methods, params and deliveries
+# needs the gem noticed
 ENV["DATABASE_URL"] = "sqlite3::memory:"
 require_relative "noticed_app/config/application"
 Rails.application.initialize!
