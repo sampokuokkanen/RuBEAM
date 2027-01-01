@@ -17,3 +17,6 @@ false
 NoMethodError
 setting up
 1
+[[1, 2], "mine", 3]
+2
+[1, 2]

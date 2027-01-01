@@ -85,3 +85,24 @@ class Once
   end
 end
 p Once.new.limit
+# branches whose methods call their parameters by other names
+class Branches
+  if ENV["RUBEAM_NOT_SET"]
+    def keep(socket, *rest, &block) = [socket, rest, block]
+  elsif ENV["HOME"]
+    def keep(io, *all, &blk)
+      socket = "mine"
+      all.each { |rest| io << rest }
+      [io, socket, blk&.call]
+    end
+  else
+    def keep(_io, *_all, &_)
+    end
+  end
+  def two(a, b) = a - b
+  if ENV["RUBEAM_NOT_SET"]
+    def two(b, a) = [a, b]
+  end
+end
+list = []
+p Branches.new.keep(list, 1, 2) { 3 }, Branches.new.two(5, 3), list
