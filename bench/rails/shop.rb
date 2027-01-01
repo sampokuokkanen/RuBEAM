@@ -62,6 +62,9 @@ puts "#{Rails.application.routes.routes.size} routes"
 PAGES.each do |path, more|
   next if ENV["P"] && ENV["P"] != path
   timed(path, more, (ENV["W"] || "100").to_i)
+  # (RuBEAM publishes what dispatch found half a second after the last of it, as a server soon has it)
+  sleep 1.1
+  timed(path, more, 20)
   rounds = (ENV["ROUNDS"] || "5").to_i.times.map do
     t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     timed(path, more, n)
