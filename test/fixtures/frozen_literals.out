@@ -33,3 +33,6 @@ FrozenError: can't modify frozen String: "a"
 "aa"
 nil
 nil
+FrozenError: can't modify frozen String: "x"
+FrozenError: can't modify frozen Array: [1]
+[1, 2]

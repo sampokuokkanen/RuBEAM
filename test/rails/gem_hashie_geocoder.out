@@ -1,0 +1,29 @@
+"Ann"
+"Oslo"
+1
+nil
+true
+false
+{"name" => "Ann", "at" => #<Hashie::Mash city="Oslo" tags=#<Hashie::Array [#<Hashie::Mash id=1>]>>}
+"a@example.org"
+"0150"
+true
+"Oslo"
+"Bo"
+"Ann"
+true
+"ann"
+true
+"github"
+OmniAuth::AuthHash::InfoHash
+false
+[59.9, 10.7]
+false
+303.9
+2
+["Nowhere"]
+"Norway"
+[60.4, 5.3]
+111.19
+[59.9, 10.7]
+59.9

@@ -21,9 +21,45 @@ module Rack
         end
       end
 
+      # (the gem's own by name: that's how a change of env is known to come back from them, which `send` of a name that's
+      # only known as it runs doesn't tell. The last line gives back what a reaction of one's own changed, too)
       def default_reaction(env)
+        case reaction = __default_reaction
+        when :deny then deny(env)
+        when :drop_session then drop_session(env)
+        when :report then report(env)
+        else send(reaction, env)
+        end
+      end
+
+      def react(env)
+        reaction = options[:reaction]
+        result = reaction == :default_reaction ? default_reaction(env) : __react(reaction, env)
+        result if (Array === result) && (result.size == 3)
+      end
+
+      def __react(reaction, env)
+        case reaction
+        when :drop_session then drop_session(env)
+        when :report then report(env)
+        else send(reaction, env)
+        end
+      end
+
+      def __default_reaction
         by = self.class.ancestors.take_while { |c| c != Base }.find { |c| c.is_a?(Class) && c.own_default_reaction }
-        by ? send(by.own_default_reaction, env) : deny(env)
+        by ? by.own_default_reaction : :deny
+      end
+
+      # (a session that's a Hash is a copy when a method returns it: emptied in env. Rack's sessions are objects)
+      def drop_session(env)
+        return unless session? env
+
+        if session(env).instance_of?(Hash) then env[options[:session_key]] = {} else session(env).clear end
+
+        return if ["1", "true"].include?(ENV["RACK_PROTECTION_SILENCE_DROP_SESSION_WARNING"])
+
+        warn env, "session dropped by #{self.class}"
       end
     end
   end

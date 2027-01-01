@@ -199,7 +199,12 @@ defmodule RuBEAM.Native.Files do
   def mtime(path), do: stat!(path).mtime |> NaiveDateTime.from_erl!() |> NaiveDateTime.diff(~N[1970-01-01 00:00:00])
 
   @doc "File.x / Dir.x: paths may be Pathnames or String subclasses, as Ruby's to_path / to_str take them"
-  def call(c, name, args), do: file_call(c, name, Enum.map(args, &path_arg/1))
+  def call(c, name, args) do
+    with :none <- find(c, name, args), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for class #{c}")
+  end
+
+  @doc "the same, or :none for a method that isn't one of theirs (Object's and Class's)"
+  def find(c, name, args), do: file_call(c, name, Enum.map(args, &path_arg/1))
 
   @doc "File.stat and File.lstat's answers, for File::Stat (shims/file_stat.rb)"
   def stat(path, link?) do
@@ -332,7 +337,7 @@ defmodule RuBEAM.Native.Files do
   defp file_call("Dir", "tmpdir", []), do: System.tmp_dir!()
   defp file_call("Dir", "home", []), do: System.user_home!()
 
-  defp file_call(c, name, _args), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for class #{c}")
+  defp file_call(_, _, _), do: :none
 
   @dotmatch 4
 

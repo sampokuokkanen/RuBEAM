@@ -180,6 +180,22 @@ defmodule RuBEAM.CacheTest do
     end)
   end
 
+  test "a changed program takes what the boot compiled, change after change", %{dir: dir} do
+    src = &"class A\n  def base = 40\nend\nA.class_eval(\"def more = base + 2\")\np A.new.more + #{&1}\n"
+    write(dir, %{"main.rb" => src.(0)})
+    assert {"42\n", first} = run(dir)
+    [%{unit: unit, beams: beams}] = Map.values(first.evals)
+
+    # (the entry before is there until the boot has read from it)
+    for n <- 1..3 do
+      :persistent_term.erase(:rubeam_eval_run)
+      write(dir, %{"main.rb" => src.(n)})
+      out = "#{42 + n}\n"
+      assert {^out, again} = run(dir)
+      assert RuBEAM.Cache.eval_unit(again.main, unit) == beams
+    end
+  end
+
   test "RUBEAM_SHIMS: the shims there, noticed when edited", %{dir: dir} do
     shims = Path.join(dir, "shims")
     forget = fn -> for k <- [{RuBEAM.Native, :all}, :rubeam_build_id], do: :persistent_term.erase(k) end

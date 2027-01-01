@@ -139,6 +139,11 @@ defmodule RuBEAM.GemfileTest do
     lib = Path.join(root, "app/vendor/bundle/ruby/4.0.0/gems/text-1.2.0/lib")
     File.mkdir_p!(lib)
     assert {"text", "1.2.0", ^lib} = List.keyfind(Gemfile.libs([]), "text", 0)
+    assert Gemfile.directory_of("text") == Path.dirname(lib)
+    assert Gemfile.directory_of("absent") == nil
+    # one of assets alone
+    File.mkdir_p!(Path.join(root, "app/vendor/bundle/ruby/4.0.0/gems/absent-2.0.0/app"))
+    assert Gemfile.directory_of("absent") == Path.join(root, "app/vendor/bundle/ruby/4.0.0/gems/absent-2.0.0")
   end
 
   test "no lock" do

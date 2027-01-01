@@ -44,8 +44,25 @@ if [ -n "$SHARD" ]; then
   names=($part)
 fi
 
+# (as Ruby looks for gems without it)
+[ -z "$GEM_PATH" ] && export GEM_PATH=$(ruby -e 'print Gem.path.join(":")')
+
 run_one() {
   local f=$1 I from=$SECONDS
+  # `# needs the gem noticed 2.9.3`, a line for each: gems that aren't in test/Gemfile (one wants another version of
+  # something that's there). CI installs them for the script; here it runs where they are. On the load path by hand: a
+  # Gemfile.lock that's read (BUNDLE_GEMFILE) doesn't have them
+  local gem at own=
+  for gem in ${(f)"$(sed -n 's/^# needs the gem //p' test/rails/$f.rb)"}; do
+    at=(${^${(s.:.)GEM_PATH}}/gems/${gem/ /-}(N))
+    (( $#at )) && { own+=" -I $at[1]/lib"; continue; }
+    if [ -n "$CI" ]; then
+      gem install ${gem% *} -v ${gem#* } --ignore-dependencies --no-document -i ${GEM_PATH%%:*} >/dev/null &&
+        { own+=" -I ${GEM_PATH%%:*}/gems/${gem/ /-}/lib"; continue; }
+      echo "$f DIFFERENT: the gem $gem couldn't be installed"; touch $OUT/$f.failed; return
+    fi
+    echo "$f skipped: the gem $gem isn't installed"; return
+  done
   case $f in
     am_*|i18n*|arel*|concern*|class_attr|ar_*) I=$AR ;;
     rails_json|event_silencing|controller_runtime) I="-I $V/activerecord/lib $AP" ;;
@@ -56,14 +73,15 @@ run_one() {
     railtie_engine_helpers) I="-I test/rails/helpers_engine/lib $AP -I $V/railties/lib" ;;
     railtie_responses) I="-I $V/actioncable/lib $AP -I $V/railties/lib" ;;
     railtie_mailer) I="-I $V/activejob/lib -I $V/actionmailer/lib $AP -I $V/railties/lib" ;;
-    railtie_job_hook|railtie_jobs|railtie_signed_ids|railtie_solid_queue|railtie_api_only) I="-I $V/activerecord/lib -I $V/activejob/lib $AP -I $V/railties/lib" ;;
+    railtie_job_hook|railtie_jobs|railtie_signed_ids|railtie_solid_queue|railtie_noticed|railtie_api_only) I="-I $V/activerecord/lib -I $V/activejob/lib $AP -I $V/railties/lib" ;;
     railtie_*) I="$AP -I $V/railties/lib" ;;
+    gem_hashie_geocoder) I=$AR ;;
     gem_views) I="-I test/rails/gem_views_gem/lib $AP" ;;
     *) I=$AP ;;
   esac
   # (a script with a schema cache beside it is compiled with its readers: RuBEAM.SchemaReaders)
   local sc=; [ -f test/rails/$f.schema_cache.yml ] && sc=test/rails/$f.schema_cache.yml
-  RUBEAM_SCHEMA_CACHE=$sc ./rubeam --compile $=I test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
+  RUBEAM_SCHEMA_CACHE=$sc ./rubeam --compile $=I $=own test/rails/$f.rb </dev/null 2>$OUT/$f.err | grep -v "^$" > $OUT/$f.out
   if [ -f test/rails/$f.out ] && grep -v "^$" test/rails/$f.out | diff -q - $OUT/$f.out >/dev/null; then
     echo "$f same $((SECONDS - from)) s"
   else

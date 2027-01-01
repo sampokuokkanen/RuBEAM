@@ -1,0 +1,45 @@
+["::1", "80", ["address", "port"], {"address" => "::1", "port" => "80"}, ["::1", nil, "80"], ["[::1]:80", "::1", nil, "80"], 1, [1, 4], ["::1", "80"], {address: "::1"}]
+"::1"
+["a.b", nil, ["address", "port"], {"address" => "a.b", "port" => nil}, [nil, "a.b", nil], ["a.b", nil, "a.b", nil], 0, [0, 3], ["a.b", nil], {address: "a.b"}]
+"a.b"
+["a.b", "7", ["address", "port"], {"address" => "a.b", "port" => "7"}, [nil, "a.b", "7"], ["a.b:7", nil, "a.b", "7"], 0, [0, 3], ["a.b", "7"], {address: "a.b"}]
+"a.b"
+nil
+["address", "port"]
+{"address" => [1, 2], "port" => [3]}
+"b"
+"<a><b>-<b><a>"
+[["a", nil], [nil, "b"]]
+"b"
+"x[b]"
+true
+"2"
+{"x" => "2"}
+["2026", "01"]
+undefined group name reference: y
+"a"
+"1"
+"a"
+"b"
+"2"
+"b"
+"b"
+[["c", "3"]]
+"3"
+[]
+nil
+"x1y"
+"x"
+[true, true, false]
+[true, true, false]
+"b"
+{"x" => "a"}
+"a"
+{a: "a"}
+{}
+{a: "a"}
+{}
+{}
+{}
+wrong argument type String (expected Symbol)
+wrong argument type Integer (expected Array)

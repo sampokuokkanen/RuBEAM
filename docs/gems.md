@@ -161,6 +161,13 @@ class (`@client ||= Faraday.new(…)`) serves every request, each with a copy, s
 request in the copy that's kept. Tested with `faraday-retry` and `net_http`, on 2.16. Its `:test` adapter doesn't work
 yet: its stubs are shared objects.
 
+## Noticed
+
+Notifiers run from the installed gem (2.9, `test/rails/railtie_noticed.rb`), stored or ephemeral. The gem makes a class
+for each notifier's notifications with `Class.new`; here `class Notification` is written into the notifier's body as it's
+compiled, with the methods of `notification_methods do … end` (`RuBEAM.Noticed`). So that call has to stand in the
+notifier's body: elsewhere it raises.
+
 ## FriendlyId
 
 `extend FriendlyId` and `friendly_id :title, use: [:slugged, :history]` run from the installed gem
@@ -186,8 +193,29 @@ Patches (`shims/patches/sentry*`) prepend and include at compile time what `Sent
 hub, scopes, spans, settings and transport holders. The main hub is published, so each thread and request clones it.
 What Sentry's server says about sending less is shared by all processes. Compared with CRuby on sentry-ruby 7.3 with its
 dummy transport: tags, users, scopes, breadcrumbs of Net::HTTP and Redis, an exception, a transaction with its spans.
-Not there: the counts of discarded events of all processes together, and its buffers for logs and metrics, which would
+With sentry-rails 7.3: the controllers' transactions and spans, the breadcrumbs of Active Support's events, an exception
+in an action. Not there: the counts of discarded events of all processes together, and its buffers for logs and metrics, which would
 be each process's own. Sending to a real server hasn't been tried.
+
+## ar_lazy_preload
+
+It loads associations into records the program already holds, which are copies here. So its hooks are left out (a program
+that only has it in its Gemfile runs as before), and `lazy_preload`, `preload_associations_lazily` and
+`config.auto_preload = true` raise, naming `includes`.
+
+## ViewComponent
+
+4.25 runs with a few patches: components in templates of their own or inline, slots, collections, variants, inheritance.
+A component and its slots are holders, as a view is: the block given to `render` changes the one that's rendering.
+What a component's digest depends on (for `cache` blocks) is found in the text of its files, as there's no Prism: a
+component named in a comment counts too, which only makes the digest change more often. The files must be there at run
+time for that, as in Rails.
+
+## DeviceDetector
+
+1.1 answers as on CRuby. Its 18,000 regexps are parsed once, at the first question (1.2 s, in a process of its own), and
+read by every request where they are; a user agent seen before takes 0.2 ms (both with a quick compile, at a load
+average of 7).
 
 ## Two real gems: `text` and `diff-lcs`
 

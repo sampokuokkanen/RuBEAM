@@ -558,6 +558,30 @@ defmodule RuBEAMTest do
     assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "give 1 or more"
   end
 
+  test "a loop that changes its object, within one over the same object, raises" do
+    code = """
+    class Feed
+      attr_accessor :n, :l
+      def initialize(l) = (@l = l; @n = 0)
+      def each
+        @n += 1
+        @l.each { |x| yield x }
+      end
+    end
+    f = Feed.new([1, 2])
+    begin
+      f.each { |x| CHANGE }
+    rescue NotImplementedError => e
+      puts e.message
+    end
+    """
+
+    for change <- ["f.each { |y| p y }", "f.n += 1", "f.l[x] = 1", "f.n = 2"] do
+      code = String.replace(code, "CHANGE", change)
+      assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "Feed#each changes its object"
+    end
+  end
+
   test "a class method that mixes in a module where that can't be told ahead raises, with what to write instead" do
     refused = fn body ->
       code = """

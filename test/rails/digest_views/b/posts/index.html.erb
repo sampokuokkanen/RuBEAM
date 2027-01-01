@@ -1,0 +1,6 @@
+<% cache "list" do %>
+<%= render "post", post: 1 %>
+<%= render partial: "shared/box", locals: { a: 1 } %>
+<%= render "shared/tree", n: 2 %>
+<% end %>
+<%# Template Dependency: shared/named %>

@@ -1,0 +1,15 @@
+a posts/index 9c405f3ef907f898e1a5bef3b397d349
+a posts/_post 67268d0b7c8dff3d31ba08328982ec20
+a posts/show 625d8135047fed07c8ea88283879f87d
+a shared/_box b7d76011386f8e02a0da701059fb3bb2
+a shared/_tree ca6a90974771a0b15678f12c9ce8c533
+a shared/_named 5b7929cfb343ae6a86125e7af4557dc9
+a shared/_pair 4c18f354fbf3c97d97ea18441b913413
+a shared/_pong e1327312717c7b9fbed2736787855a7f
+{"posts/index" => [{"posts/post" => ["shared/box"]}, "shared/box", {"shared/tree" => ["shared/tree"]}, "shared/named"]}
+b posts/index 3017cc0bd92ec9cad5ca0f6c85e23cd8
+b posts/_post e3f0a0f9cf1a83c5edb3a77b1fb9443f
+b shared/_box 48aac47cf77c50cef877703f691bb862
+b shared/_tree ca6a90974771a0b15678f12c9ce8c533
+b shared/_named 5b7929cfb343ae6a86125e7af4557dc9
+{"posts/index" => [{"posts/post" => ["shared/box"]}, "shared/box", {"shared/tree" => ["shared/tree"]}, "shared/named"]}

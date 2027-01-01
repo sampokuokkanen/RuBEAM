@@ -1,0 +1,8 @@
+answered 200
+here
+request.action_dispatch / true
+request.action_dispatch GET true
+answered 200
+here
+request.action_dispatch / true
+request.action_dispatch GET true

@@ -1,0 +1,12 @@
+File: true true true true false false true false true false File Class true true false File
+Dir: true true true true false false true false false true Dir Class true true false Dir
+Math: true false false false true false true false false false Math Module nil true false Math
+IO: true true true true false false true false false false IO Class true true false IO
+Comparable: true false false false true false true false false false Comparable Module nil true false Comparable
+Process: true false false false true false true false false false Process Module nil true false Process
+String: true true true true false false true false false false String Class true true false String
+true
+true
+2.0
+"a/b"
+undefined method 'nothing' for class File

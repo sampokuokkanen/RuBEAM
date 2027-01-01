@@ -1,0 +1,18 @@
+[[Leaf, [[:keyreq, :kind], [:keyrest, :more]]], [Middle, [[:keyrest, :opts]]], [Sized, [[:key, :size], [:keyrest, :rest]]], [Base, [[:keyreq, :name], [:keyrest, :**]]], [BasicObject, []]]
+[[Leaf, [[:req, :a], [:opt, :b]]], [Sized, [[:req, :short]]], [Base, []]]
+[[Sized, [[:req, :short]]], [Base, []]]
+nil
+1
+1
+"base"
+"leaf"
+[2, "n"]
+8
+"leaf's"
+bind argument must be an instance of Leaf
+Kept
+Kept
+Kept
+BasicObject
+0
+[]

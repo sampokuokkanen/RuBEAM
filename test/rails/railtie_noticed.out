@@ -1,0 +1,33 @@
+mail to Ann: something new: a rather lon (21 long)
+CommentNotifier(id: integer, type: string, record_type: string, record_id: integer, params: json, notifications_count: integer, created_at: datetime, updated_at: datetime)
+2
+{text: "a rather long comment"}
+CommentNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)
+"CommentNotifier::Notification"
+"something new: a rather lon"
+"SOMETHING NEW: A RATHER LON"
+"/posts/1"
+#<Post id: 1, title: "One">
+false
+1
+[1]
+"something, and more"
+PlainNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)
+"something"
+true
+false
+[CommentNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime), ApplicationNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)]
+"Param `text` is required for CommentNotifier."
+[]
+{}
+[:print]
+1
+ping to Ann: ping 3 at PingNotifier (3)
+ping to Bob: ping 3 at PingNotifier (3)
+Noticed::Ephemeral::Notification
+2
+Admin::Reports::WeeklyNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)
+"weekly, something"
+"WEEKLY, SOMETHING"
+ApplicationNotifier(id: integer, type: string, record_type: string, record_id: integer, params: json, notifications_count: integer, created_at: datetime, updated_at: datetime)
+Object

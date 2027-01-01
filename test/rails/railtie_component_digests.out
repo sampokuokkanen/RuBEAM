@@ -1,0 +1,13 @@
+nested: [["view_component/cache_digest/ui/cards/card_component", "view_component/cache_digest/ui/cards/item_component"], []]
+after_another: [["view_component/cache_digest/ui/cards/card_component", "view_component/cache_digest/ui/cards/item_component"], []]
+unindented: [["view_component/cache_digest/ui/cards/card_component", "view_component/cache_digest/ui/cards/item_component"], []]
+word_in_path: [[], ["shared/render"]]
+word_in_partial: [[], ["shared/render"]]
+to_string: [[], ["shared/box"]]
+long: [[], ["shared/box"]]
+then_a_hash: [[], ["shared/box"]]
+relative: [[], ["view_component/relative_partial/box_body", "shared/box"]]
+component: [["view_component/cache_digest/box_component"], []]
+missing: [[], []]
+<b>own x</b>
+item

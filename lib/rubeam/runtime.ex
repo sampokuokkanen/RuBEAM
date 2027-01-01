@@ -1125,6 +1125,14 @@ defmodule RuBEAM.Runtime do
     RuBEAM.RubyError.raise!("NotImplementedError", "a block written in a method of #{use.class}, that #{what}, was run with #{Values.shown_class(Values.class_of(recv))}'s self by instance_exec or as a method: RuBEAM compiled it for its own. Give the block the object as a parameter (`{ |o| o.name }`), or `include RuBEAM::Holder` in a class whose objects it changes")
   end
 
+  @doc "At the end of a block given to an object's own loop that changes the object: what the block did to it would be lost"
+  def unchanged!(was, now, _) when was === now, do: :ok
+
+  def unchanged!(was, _, name) do
+    RuBEAM.RubyError.raise!("NotImplementedError", "#{Values.shown_class(Values.class_of(was))}##{name} changes its object, and so did the block it was given: one of the changes would be lost. " <>
+      "Loop over a copy (`o = obj.dup; o.#{name} { … obj … }`), or `include RuBEAM::Holder` in the class")
+  end
+
   defp run_as_method(env, recv, b, args), do: on_self(env, recv, b, args)
 
   def mutating_dyn(env, recv, {:block, b}, args, kw, _blk) do
@@ -1912,6 +1920,24 @@ defmodule RuBEAM.Runtime do
   # what a block with a `&blk` parameter is called with: {its block, its arguments}
   def block_arg({:__rubeam_block__, blk, args}), do: {blk, args}
   def block_arg(args), do: {nil, args}
+
+  @doc "send_inout/5 in a program where a class has a `send` of its own (or `public_send`, `__send__`: s)"
+  def own_send_inout(env, recv, s, args, kw, blk) do
+    if (is_struct(recv, Obj) or match?({:class, _}, recv)) and I.user_method(recv, s, env.program, true) != nil do
+      case Map.get(apply(env.program.main, :__mut__, []), s) || [] do
+        [] ->
+          {v, new, kind} = mutating(env, recv, s, args, kw, blk)
+          {v, new, kind, tl(args)}
+
+        inout ->
+          {v, new, outs} = mcall(env, recv, s, args, kw, blk, inout)
+          args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
+          {v, new, if(new !== recv, do: :mutated, else: :same), tl(args)}
+      end
+    else
+      send_inout(env, recv, args, kw, blk)
+    end
+  end
 
   # `obj.public_send(m, record, ...)`: the method may update its arguments as
   # well as obj (inout parameters, see RuBEAM.Mutation). Returns

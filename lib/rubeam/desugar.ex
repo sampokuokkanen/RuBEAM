@@ -28,8 +28,49 @@ defmodule RuBEAM.Desugar do
   @doc "run/1 of a whole program: whether it has a `using` of its own, and the modules that refine, are known first"
   def program(ast) do
     Process.put({__MODULE__, :using}, using(ast, nil, %{own: false, refining: MapSet.new()}))
-    run(ast)
+    renamed = renamed(ast, [], %{})
+    Process.put({__MODULE__, :renamed}, renamed)
+    ractors = for {{:ractor, scope}, _} <- renamed, into: MapSet.new(), do: scope
+    run(if(MapSet.size(ractors) == 0, do: ast, else: own_ractors(ast, [], ractors, MapSet.member?(ractors, []))))
   end
+
+  # (a program's own Outer::Ractor is what the name means in Outer)
+  defp own_ractors(%{"type" => "constant_read_node", "name" => "Ractor"} = n, _, _, own?), do: if(own?, do: Map.put(n, "__own", true), else: n)
+
+  defp own_ractors(%{"type" => t, "constant_path" => c} = n, path, all, own?) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(c) || "?"]
+    Map.update!(n, "body", &own_ractors(&1, path, all, own? or MapSet.member?(all, path)))
+  end
+
+  defp own_ractors(%{} = n, path, all, own?), do: Map.new(n, fn {k, v} -> {k, own_ractors(v, path, all, own?)} end)
+  defp own_ractors(l, path, all, own?) when is_list(l), do: Enum.map(l, &own_ractors(&1, path, all, own?))
+  defp own_ractors(x, _, _, _), do: x
+
+  # Active Support's `deprecate_constant :DATE_FORMATS, "ActiveSupport::TimeFormats::DEPRECATED_LIST", deprecator: …`:
+  # "Time::DATE_FORMATS" => the other one's name. And {:ractor, scope} for each that has a Ractor of its own
+  defp renamed(%{"type" => t, "constant_path" => c, "body" => b}, path, acc) when t in ["class_node", "module_node"] do
+    name = RuBEAM.Compiler.Namespaces.path_name(c) || "?"
+    renamed(b, path ++ [name], if(name == "Ractor", do: Map.put(acc, {:ractor, path}, true), else: acc))
+  end
+
+  defp renamed(%{"type" => "def_node"}, _, acc), do: acc
+  defp renamed(%{"type" => "call_node", "name" => "deprecate_constant"} = c, path, acc) do
+    case replaced(c) do
+      {old, new} -> Map.put(acc, Enum.map_join(path ++ [old], "::", &String.trim_leading(&1, "::")), new)
+      nil -> acc
+    end
+  end
+
+  defp renamed(%{} = n, path, acc), do: Enum.reduce(Map.values(n), acc, &renamed(&1, path, &2))
+  defp renamed(l, path, acc) when is_list(l), do: Enum.reduce(l, acc, &renamed(&1, path, &2))
+  defp renamed(_, _, acc), do: acc
+
+  # (Ruby's own takes names only, and has no `deprecator:`)
+  defp replaced(%{"receiver" => nil, "arguments" => %{"arguments" => [%{"type" => t, "unescaped" => old}, %{"type" => "string_node", "unescaped" => new}, %{"type" => "keyword_hash_node", "elements" => kws}]}})
+       when t in ["symbol_node", "string_node"],
+       do: if(Enum.any?(kws, &match?(%{"key" => %{"unescaped" => "deprecator"}}, &1)), do: {old, String.trim_leading(new, "::")})
+
+  defp replaced(_), do: nil
 
   defp using(%{"type" => "def_node", "name" => "using"}, _, acc), do: %{acc | own: true}
   defp using(%{"type" => "def_node"}, _, acc), do: acc
@@ -46,10 +87,17 @@ defmodule RuBEAM.Desugar do
   # one that all code runs in, and `defined?(Ractor)` is nil. (Only the two compared: a
   # program may have a Ractor of its own)
   def run(%{"type" => "call_node", "name" => op, "line" => l,
-            "receiver" => %{"type" => "call_node", "name" => a, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => nil, "block" => nil},
+            "receiver" => %{"type" => "call_node", "name" => a, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"} = r, "arguments" => nil, "block" => nil},
             "arguments" => %{"arguments" => [%{"type" => "call_node", "name" => b, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => nil, "block" => nil}]}})
-      when op in ["==", "!=", "equal?"] and {a, b} in [{"current", "main"}, {"main", "current"}],
+      when op in ["==", "!=", "equal?"] and {a, b} in [{"current", "main"}, {"main", "current"}] and not is_map_key(r, "__own"),
       do: %{"type" => if(op == "!=", do: "false_node", else: "true_node"), "line" => l}
+
+  # `Ractor.make_shareable(x)`, which some gems call without asking for a Ractor
+  # (ViewComponent): any process may read any value here, so what's left of it is that x is frozen
+  def run(%{"type" => "call_node", "name" => "make_shareable", "block" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"} = r,
+            "arguments" => %{"arguments" => [%{"type" => t} = x]}} = n)
+      when t not in ["splat_node", "keyword_hash_node", "block_argument_node"] and not is_map_key(r, "__own"),
+      do: run(%{n | "name" => "freeze", "receiver" => x, "arguments" => nil})
 
   # `(lookup_context).formats = v` (what `delegate :formats=` is written as): the
   # receiver without its parentheses, so that the change goes back to it
@@ -264,6 +312,25 @@ defmodule RuBEAM.Desugar do
     if Enum.all?(body, &(match?(%{"type" => "def_node", "receiver" => nil}, &1) and not has.(&1["name"]))),
       do: run(%{n | "name" => "class_eval", "receiver" => %{"type" => "constant_path_node", "parent" => nil, "name" => c, "line" => l}, "arguments" => nil}),
       else: run(Map.put(n, "__kept", true))
+  end
+
+  # `deprecate_constant "Old", "New::Path", deprecator: …` (Active Support's, which answers const_missing): Old is the
+  # other one's name still, without the warning. `Time::DATE_FORMATS[:x] = …` is a change of the other one
+  def run(%{"type" => "call_node", "name" => "deprecate_constant", "receiver" => nil, "line" => l} = c) do
+    case replaced(c) do
+      {old, new} -> RuBEAM.Parser.parse_string!("#{old} = ::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
+      nil -> Map.new(c, fn {k, v} -> {k, run(v)} end)
+    end
+  end
+
+  def run(%{"type" => "constant_path_node", "parent" => p, "line" => l} = n) do
+    renamed = Process.get({__MODULE__, :renamed}, %{})
+    name = renamed != %{} && RuBEAM.Compiler.Namespaces.path_name(n)
+
+    case name && renamed[String.trim_leading(name, "::")] do
+      new when is_binary(new) -> RuBEAM.Parser.parse_string!("::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
+      _ -> %{n | "parent" => run(p)}
+    end
   end
 
   def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,

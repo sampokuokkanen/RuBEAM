@@ -302,7 +302,8 @@ defmodule RuBEAM.Cache do
   end
 
   defp eager?, do: System.get_env("RUBEAM_EAGER_LOAD") not in [nil, "", "0"] or profiled?()
-  defp profiled?, do: System.get_env("RUBEAM_PROFILE") != nil
+  # (one that only samples can do with those a run loads itself; a very big app's don't fit in the VM all at once)
+  defp profiled?, do: System.get_env("RUBEAM_PROFILE") != nil and Enum.any?(~w(CALLS CALLERS MEMORY SITES), &System.get_env("RUBEAM_PROFILE_" <> &1))
 
   # (this VM's last run of the program had another directory)
   defp on_path(main, d) do
@@ -314,7 +315,7 @@ defmodule RuBEAM.Cache do
 
   defp reusable(key) do
     {units, evals} =
-      for p <- entries(program(key)), %{version: @version} = e <- [index(p)], d = Path.join(dir(), e.dir), mark(d) == :ok, reduce: {%{}, %{}} do
+      for p <- Enum.reverse(entries(program(key))), %{version: @version} = e <- [index(p)], d = Path.join(dir(), e.dir), mark(d) == :ok, reduce: {%{}, %{}} do
         {units, evals} ->
           files = Map.new(e.mods)
 
@@ -623,11 +624,11 @@ defmodule RuBEAM.Cache do
 
   @doc "After a run, or when its server starts: adds the modules its boot compiled to the entry"
   def store_evals(main, key \\ Process.get({__MODULE__, :entry})) do
-    new = :persistent_term.get({:rubeam_eval_new, main}, %{})
+    new = for {{^main, k}, ev} <- :ets.tab2list(table(:rubeam_eval_new)), into: %{}, do: {k, ev}
 
     with true <- is_binary(key) and new != %{},
          %{version: @version} = e <- index(path(key)) do
-      :persistent_term.erase({:rubeam_eval_new, main})
+      for {k, _} <- new, do: :ets.delete(table(:rubeam_eval_new), {main, k})
 
       try do
         d = Path.join(dir(), e.dir)
@@ -654,7 +655,7 @@ defmodule RuBEAM.Cache do
   def store_served(main, every \\ 2000) do
     if key = Process.get({__MODULE__, :entry}) do
       # (made here: of two processes that make a table at once, one waits up to 250 ms)
-      for t <- [:rubeam_eval_run, :rubeam_ctx_users, :rubeam_ctx_answers], do: table(t)
+      for t <- [:rubeam_eval_run, :rubeam_eval_new, :rubeam_ctx_users, :rubeam_ctx_answers], do: table(t)
 
       spawn(fn ->
         spawn_link(fn -> forget_ctx(main, every, 0, nil) end)
@@ -665,7 +666,7 @@ defmodule RuBEAM.Cache do
 
   defp store_served(main, key, every, last, stored) do
     Process.sleep(every)
-    n = map_size(:persistent_term.get({:rubeam_eval_new, main}, %{}))
+    n = :ets.select_count(table(:rubeam_eval_new), [{{{main, :_}, :_}, [], [true]}])
 
     cond do
       n == 0 or n != last -> store_served(main, key, every, n, stored)
@@ -744,8 +745,8 @@ defmodule RuBEAM.Cache do
     :ets.insert(run_table(), {{main, ekey}, entries})
 
     if :persistent_term.get({:rubeam_eval_cache, main}, nil) != nil do
-      key = {:rubeam_eval_new, main}
-      :persistent_term.put(key, Map.put(:persistent_term.get(key, %{}), ekey, if(unit, do: %{beams: beams, entries: entries, unit: unit}, else: %{beams: beams, entries: entries})))
+      # (a table as well: one map of them all was copied for each)
+      :ets.insert(table(:rubeam_eval_new), {{main, ekey}, if(unit, do: %{beams: beams, entries: entries, unit: unit}, else: %{beams: beams, entries: entries})})
     end
   end
 
@@ -776,6 +777,9 @@ defmodule RuBEAM.Cache do
 
   # (the entry just written is kept whatever the clock, which counts seconds, says)
   defp prune(key, name) do
+    # (this process's own mark doesn't keep a directory: the texts that the boot is about to take
+    # from the last entry's do. The next compile deletes it)
+    wanted = for {_, {d, _}} <- :persistent_term.get({:rubeam_last_evals, main_module(key)}, %{}), into: MapSet.new(), do: d
     new = path(key)
     old = Enum.drop(entries(program(key)) -- [new], @builds - 1)
     Enum.each(old ++ Enum.drop(entries("") -- [new | old], keep() - 1), &File.rm/1)
@@ -789,6 +793,7 @@ defmodule RuBEAM.Cache do
         k = d |> String.split(".") |> hd(),
         k == key or not File.exists?(path(k)),
         full = Path.join(dir(), d),
+        full not in wanted,
         running(full) == [],
         do: File.rm_rf(full)
 

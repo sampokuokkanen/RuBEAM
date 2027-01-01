@@ -699,6 +699,12 @@ defmodule RuBEAM.Builtins do
 
   # a large hash (Values.mh): writes and deletes by key on the map, the rest
   # on its pairs, which become a large hash again
+  # `list.send(:push, 1)`: what list.push(1) does to it
+  def mutate(r, n__m, _n, [m | rest], blk, env)
+      when n__m in [:send, :public_send, :__send__] and not is_struct(r, Obj) and not (is_tuple(r) and elem(r, 0) == :class) and
+             (is_binary(m) or (is_tuple(m) and elem(m, 0) == :sym)),
+      do: mutate(r, if(is_binary(m), do: m, else: elem(m, 1)), rest, blk, env)
+
   def mutate({:mhash, _, _} = h, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, Values.mh_put(h, k, v)}
 
   def mutate({:mhash, _, _} = h, :delete, _, [k], nil, _) do
@@ -1201,6 +1207,10 @@ defmodule RuBEAM.Builtins do
   # (nil, as for a method that isn't written in Ruby, and as a Proc's here)
   defp meth({:method, _, _}, :source_location, _, [], _, _), do: nil
   defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
+  # (what super_method gave: only read, as a call goes by the name)
+  defp meth({:unbound_method, _, n, {:above, c}}, bind, _, _, _, _) when bind in [:bind, :bind_call],
+    do: err("NotImplementedError", "#{c}##{n} from super_method can be asked for its owner, parameters and arity, not called: call `super` in the method above it")
+
   defp meth({:unbound_method, "Kernel", n, :builtin}, :bind_call, _, [r | args], blk, env), do: RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
   defp meth({:unbound_method, c, n, :builtin}, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do
     cond do
@@ -1212,11 +1222,48 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
-  defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
-  defp meth({:unbound_method, "Kernel", _, _}, :owner, _, [], _, _), do: {:class, "Kernel"}
+  # (the method it was taken from, also where the receiver's class has another by that name)
+  defp meth({:unbound_method, c, n, m} = um, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do
+    own? = with(own when own != nil <- I.user_method(r, n, env.program, true), do: RuBEAM.MethodCache.plain(own)) in [nil, RuBEAM.MethodCache.plain(m)]
+    # (a module's methods go on any object)
+    fits? = fn c -> match?(%{module?: true}, env.program.classes[c]) or Values.is_a?(r, c, env.program) end
+
+    cond do
+      not fits?.(c) and not fits?.(elem(meth(um, :owner, "owner", [], nil, env), 1)) ->
+        err("TypeError", "bind argument must be an instance of #{elem(meth(um, :owner, "owner", [], nil, env), 1)}")
+
+      own? and bind == :bind -> {:method, r, n}
+      own? -> I.call(r, n, args, nil, blk, env)
+      bind == :bind -> err("NotImplementedError", "#{c}##{n} bound to an object whose class has its own: use bind_call")
+      true -> I.invoke_value(RuBEAM.MethodCache.plain(m), r, args, nil, blk, env)
+    end
+  end
+
+  defp meth({:unbound_method, _, _, {:above, c}}, :owner, _, [], _, _), do: {:class, c}
+  defp meth({:unbound_method, c, _, _}, :owner, _, [], _, _) when c in ["Kernel", "BasicObject"], do: {:class, c}
+  defp meth({:unbound_method, "BasicObject", _, _}, :parameters, _, [], _, _), do: []
+  defp meth({:unbound_method, "BasicObject", "initialize", :builtin}, :arity, _, [], _, _), do: 0
   defp meth({:unbound_method, _, n, _}, :name, _, [], _, _), do: {:sym, n}
-  defp meth({:unbound_method, c, n, _}, m, name, [], blk, env) when m in [:owner, :parameters, :arity], do: meth({:method, %Obj{class: c}, n}, m, name, [], blk, env)
+
+  defp meth({:unbound_method, c, n, k}, m, name, [], blk, env) when m in [:owner, :parameters, :arity],
+    do: meth({:method, %Obj{class: (case k do {:above, at} -> at; _ -> c end)}, n}, m, name, [], blk, env)
+
+  # The next class or module up that has one: nil when there's none. (A built-in
+  # `initialize` takes anything.)
+  defp meth({:unbound_method, _, _, :builtin}, :super_method, _, [], _, _), do: nil
+
+  defp meth({:unbound_method, c, n, _} = m, :super_method, _, [], _, env) do
+    {:class, owner} = meth(m, :owner, "owner", [], nil, env)
+
+    case Values.ancestors(c, env.program) |> Enum.drop_while(&(&1 != owner)) |> Enum.drop(1) |> Enum.find(&defines?(&1, n, env)) do
+      nil when n == "initialize" -> {:unbound_method, "BasicObject", n, :builtin}
+      nil -> if RuBEAM.MethodTables.responds?("Object", n) == true, do: err("NotImplementedError", "super_method: the next #{n} is Object's own, which has no method object here")
+      k -> {:unbound_method, c, n, {:above, k}}
+    end
+  end
+
+  defp meth({:method, r, n}, :super_method, _, [], _, _),
+    do: err("NotImplementedError", "super_method of #{Values.describe(r)}'s #{n}: a method object is called by its name. Call `super` in the method, or ask #{Values.class_of(r)}.instance_method(:#{n})")
 
   # the class or module whose body defines it; a class's own method is its singleton
   # class's (an extended module's too)
@@ -1229,7 +1276,7 @@ defmodule RuBEAM.Builtins do
 
   defp meth({:method, r, n}, :owner, _, [], _, env) do
     dyn? = &is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, &1), n)
-    c = defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or dyn?.(&1.name) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)
+    c = defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or dyn?.(&1.name) or attr?(&1, n))) || Values.class_of(r)
     k = env.program.classes[c]
 
     # (a module's methods are copied into the class that includes it, which has only the
@@ -1253,6 +1300,12 @@ defmodule RuBEAM.Builtins do
   defp meth({:method, r, n}, c__m, _c, [], _, _) when c__m in [:inspect, :to_s], do: "#<Method: #{Values.class_of(r)}##{n}>"
   defp meth(m, :"==", _, [o], _, _), do: m == o
   defp meth(m, c__m, c, args, blk, env), do: generic(m, c__m, c, args, blk, env)
+
+  # in its own body, or at run time: not what a class got from a module
+  defp defines?(c, n, env) do
+    k = env.program.classes[c]
+    is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, c), n) or (k != nil and (module_method?(k, n) or (not k.module? and (n in (k.own || []) or attr?(k, n)))))
+  end
 
   defp module_method?(%{module?: true} = k, n), do: n in (k.own || []) or is_map_key(k.privates || %{}, n)
   defp module_method?(_, _), do: false
@@ -1538,7 +1591,7 @@ defmodule RuBEAM.Builtins do
 
   def call(r, name__m, name, args, blk, env) when r in [:infinity, :neg_infinity], do: inf(r, name__m, name, args, blk, env)
   def call({:method, _, _} = m, name__m, name, args, blk, env), do: meth(m, name__m, name, args, blk, env)
-  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner, :name, :parameters, :arity], do: meth(m, name__m, name, args, blk, env)
+  def call({:unbound_method, _, _, _} = m, name__m, name, args, blk, env) when name__m in [:bind, :bind_call, :owner, :name, :parameters, :arity, :super_method], do: meth(m, name__m, name, args, blk, env)
   def call(r, _name__m, name, args, _blk, env) when is_number(r) and is_list(args) and args != [] and hd(args) in [:infinity, :neg_infinity],
     do: num_inf(r, name, hd(args), env)
 
@@ -1817,6 +1870,9 @@ defmodule RuBEAM.Builtins do
     end
   end
 
+  defp klass(_, :define_method, _, [_, {:unbound_method, _, n, {:above, c}}], nil, _),
+    do: err("NotImplementedError", "define_method with #{c}##{n} from super_method: use #{c}.instance_method(:#{n})")
+
   # `owner.define_method(:name, other.instance_method(:x))`
   defp klass(c, :define_method, _, [name, {:unbound_method, _, _, m}], nil, env),
     do: RuBEAM.Runtime.put_dyn(env.program.main, c, RuBEAM.Runtime.method_name(name, env), dyn_entry(m))
@@ -1944,11 +2000,13 @@ defmodule RuBEAM.Builtins do
   # false the other way around, nil when unrelated
   defp klass(c, op__m, op, [{:class, o}], _, env) when op__m in [:"<", :"<=", :">", :">="] do
     {a, b} = if op in ["<", "<="], do: {c, o}, else: {o, c}
+    # (no module is below Object, though the core ones are kept with it as their superclass)
+    below? = fn a, b -> b in Values.ancestors(a, env.program) and not (b in ["Object", "Kernel", "BasicObject"] and Values.module?(a, env.program)) end
 
     cond do
       a == b -> op in ["<=", ">="]
-      b in Values.ancestors(a, env.program) -> true
-      a in Values.ancestors(b, env.program) -> false
+      below?.(a, b) -> true
+      below?.(b, a) -> false
       true -> nil
     end
   end
@@ -2163,7 +2221,10 @@ defmodule RuBEAM.Builtins do
     end
   end
 
-  defp klass(c, _name__m, name, args, _, _) when c in ["File", "Dir"], do: RuBEAM.Native.Files.call(c, name, args)
+  defp klass(c, name__m, name, args, blk, env) when c in ["File", "Dir"] do
+    with :none <- RuBEAM.Native.Files.find(c, name, args), do: generic({:class, c}, name__m, name, args, blk, env)
+  end
+
   # IO.read(path) / IO.readlines / IO.binread: the File class methods
   defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite],
     do: RuBEAM.Native.Files.call("File", name, args)
@@ -2217,7 +2278,11 @@ defmodule RuBEAM.Builtins do
     e
   end
   # Math converts its arguments with to_f (BigDecimal, Rational, …)
-  defp klass("Math", _f__m, f, args, blk, env), do: math(f, Enum.map(args, &math_float(&1, env)), blk, env)
+  defp klass("Math", f__m, f, args, blk, env) do
+    if RuBEAM.MathFunctions.own?(f),
+      do: math(f, Enum.map(args, &math_float(&1, env)), blk, env),
+      else: generic({:class, "Math"}, f__m, f, args, blk, env)
+  end
 
   defp klass("Integer", :sqrt, _, [n], _, _), do: Integer.floor_div(trunc(:math.sqrt(n)), 1)
 
@@ -4241,6 +4306,7 @@ defmodule RuBEAM.Builtins do
     do: defining(k, env, &(&1.name <> ">" == c)) != nil
 
   defp generic(r, n__m, _n, [{:class, c}], _, env) when n__m in [:is_a?, :kind_of?], do: Values.is_a?(r, c, env.program)
+  defp generic({:class, k}, :instance_of?, _, [{:class, c}], _, env), do: c == if(Values.module?(k, env.program), do: "Module", else: "Class")
   defp generic(r, :instance_of?, _, [{:class, c}], _, _), do: Values.shown_class(Values.class_of(r)) == c
   defp generic(r, :nil?, _, [], _, _), do: r == nil
   # objects change through their methods (rebinding the receiver), so code

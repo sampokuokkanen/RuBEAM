@@ -417,6 +417,9 @@ The parts of these that [Campfire](https://github.com/basecamp/once-campfire) ne
 - **Active Storage** (`active_storage_disk`, `active_storage_models`): the disk service, content types by `marcel`, and
   the blob and attachment models: `has_one_attached`, `has_many_attached`, reading back, replacing, purging and signed
   ids. Untested: variants, previews, direct uploads and the other services.
+- **Digests of templates** (`digest_deps`): the key of a `cache` block changes with each partial its template renders,
+  found by Rails' tracker that searches the text. `config.action_view.render_tracker = :ruby` gives that one too, as
+  the other needs Prism.
 - **Action Text** (`action_text_fragments`): fragments. The rich text model is untested.
 - **Propshaft** (`shims/patches/propshaft/railtie.after.rb`): the application's `Assembly` and its load path are
   holders, published once the settings are complete, with the manifest read or the files listed.

@@ -541,6 +541,9 @@ defmodule RuBEAM.Mutation do
   end
 
   # `super` in method m: m on self
+  # (`initialize` isn't in `info`: it always answers the object. This is a module's, kept under another name)
+  defp self_mut_node?(%{"type" => t, "__super_name" => "initialize"}, _) when t in ["super_node", "forwarding_super_node"], do: true
+
   defp self_mut_node?(%{"type" => t, "__super_name" => m}, info) when t in ["super_node", "forwarding_super_node"],
     do: match?(%{self: true}, info[m])
 

@@ -1,0 +1,7 @@
+can't modify frozen Array: [1, 2]
+can't modify frozen Array: [1, 2]
+can't modify frozen String: "x"
+[2]
+2
+[3, 4]
+can't modify frozen Array: [1, 2]

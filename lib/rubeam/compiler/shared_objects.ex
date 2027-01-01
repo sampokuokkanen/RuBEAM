@@ -1,21 +1,24 @@
 defmodule RuBEAM.Compiler.SharedObjects do
   @moduledoc """
   An object that all of a program's threads use at once, as Ruby programs write
-  one: its `initialize` makes a Mutex or a Monitor, and a constant holds it.
+  one: its `initialize` makes a Mutex or a Monitor, and a constant or a class holds it.
 
       class ResponseCache
         INSTANCE = new
         def initialize = (@mutex = Mutex.new; @entries = {})
+        def self.default = @default ||= new
       end
 
-  Under value semantics each reader of the constant, and each request, had a copy
+  Under value semantics each reader of the constant or of the class's variable, and each request, had a copy
   of its own, and what one wrote was lost. Such a class becomes a holder
-  (`RuBEAM.Holder`), and the constant's object keeps its instance variables in a
+  (`RuBEAM.Holder`), and its objects keep their instance variables in a
   table every process reads and writes. The class's locks then have something to
   guard, and do (`RuBEAM::SharedMutex`, shims/thread.rb).
 
-  Both are needed: an object in a constant without a lock is a value as ever, and
-  one with a lock made anywhere else keeps its state in its own process.
+  Both are needed: an object kept there without a lock is a value as ever. Of a class with one
+  that is kept there, and of those under it, every object is shared, wherever it's made (as with
+  `RuBEAM::Shared`, and never freed, as those aren't): which of them gets there isn't known as it's
+  made (`new.tap { … }`, `new(Cache.new(nil))`), and another that's given to a thread is used there too.
 
   What a class or a module keeps itself (`@tables`, `@@tables`) is every thread's as
   well, so a lock kept there is a real one too: `LOCK = Mutex.new`, `@lock = Mutex.new` in
@@ -47,17 +50,25 @@ defmodule RuBEAM.Compiler.SharedObjects do
       for %{"type" => "constant_write_node", "name" => name, "value" => v} = w <- stmts,
           c = made(v, w["__lex"], classes), c != nil, Enum.any?(line(c, sups), &MapSet.member?(own_lock, &1)), into: %{}, do: {name, c}
 
-    shared = for c <- always ++ Map.values(kept), into: MapSet.new(), do: c
+    # (`@default ||= new` in a method of the class, `@@default = new`)
+    Process.put({__MODULE__, :kept}, MapSet.new())
+    lockers = for c <- classes, Enum.any?(line(c, sups), &MapSet.member?(own_lock, &1)), into: MapSet.new(), do: c
+    stmts = if MapSet.size(lockers) == 0, do: stmts, else: (Process.put({__MODULE__, :find}, {classes, lockers}); Enum.map(stmts, &class_locks/1))
+    Process.delete({__MODULE__, :find})
+
+    shared = for c <- always ++ Map.values(kept) ++ MapSet.to_list(Process.delete({__MODULE__, :kept})), into: MapSet.new(), do: c
     # (a lock a superclass makes, too)
     locks = for c <- shared, a <- line(c, sups), into: MapSet.new(), do: a
 
-    if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, kept, shared, locks)
+    if MapSet.size(shared) == 0, do: stmts, else: mark(stmts, shared, locks)
   end
 
   @class_writes ~w(constant_write_node constant_or_write_node __cvar_set)
   @ivar_writes ~w(instance_variable_write_node instance_variable_or_write_node)
 
+  # The locks first; then, with :find set, the objects that have one.
   defp class_locks(%{"type" => t, "body" => %{"body" => body} = b} = n) when t in ["class_node", "module_node"] and is_list(body) do
+    Process.put({__MODULE__, :in}, {n["name"], n["__lex"] || [n["name"]]})
     # (`extend self`, `module_function`: the module's methods are its own)
     own = if Enum.any?(body, &extends_self?/1), do: :self, else: :object
     %{n | "body" => %{b | "body" => Enum.map(body, &kept_locks(&1, own, :self))}}
@@ -68,8 +79,12 @@ defmodule RuBEAM.Compiler.SharedObjects do
   defp class_locks(n), do: kept_locks(n, :object, :object)
 
   # defs: whose instance variables a `def` here writes; at: whose this code writes
-  defp kept_locks(%{"type" => t, "value" => %{} = v} = n, defs, at) when t in @class_writes or (t in @ivar_writes and at == :self),
-    do: %{n | "value" => kept_value(v, defs, at)}
+  defp kept_locks(%{"type" => t, "value" => %{} = v} = n, defs, at) when t in @class_writes or (t in @ivar_writes and at == :self) do
+    kept = kept_value(v, defs, at)
+    # (`@lock ||= Mutex.new`: two threads that come first at once must get the same one)
+    n = if t == "instance_variable_or_write_node" and kept != v, do: Map.put(n, "__made_once", true), else: n
+    %{n | "value" => kept}
+  end
 
   # `self.lock = Mutex.new`
   defp kept_locks(%{"type" => "call_node", "receiver" => %{"type" => "self_node"}, "name" => name, "arguments" => %{"arguments" => [v]} = args} = n, defs, :self) do
@@ -100,11 +115,33 @@ defmodule RuBEAM.Compiler.SharedObjects do
       %{"left" => l, "right" => r} when t in ["or_node", "and_node"] -> %{n | "left" => kept.(l), "right" => kept.(r)}
       %{"elements" => es} when t in ["array_node", "hash_node"] and is_list(es) -> %{n | "elements" => Enum.map(es, kept)}
       %{"type" => "assoc_node", "value" => %{} = v} -> %{n | "value" => kept.(v)}
-      _ -> if lock_new(n), do: locks(n), else: kept_locks(n, defs, at)
+      _ -> if lock_new(n), do: locks(n), else: n |> kept_object(Process.get({__MODULE__, :find})) |> kept_locks(defs, at)
     end
   end
 
-  defp inside(n, defs, at), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: kept_locks(v, defs, at), else: v)} end)
+  defp kept_object(%{"type" => "call_node", "name" => "new"} = n, {classes, lockers}) do
+    {owner, lex} = Process.get({__MODULE__, :in}) || {nil, []}
+    # (`new` alone is the class's own)
+    c = made(n, if(match?(%{"type" => t} when t != "self_node", n["receiver"]), do: lex, else: List.wrap(owner)), classes)
+
+    if c != nil and MapSet.member?(lockers, c),
+      # (changed, for the `||=` it's in)
+      do: (Process.put({__MODULE__, :kept}, MapSet.put(Process.get({__MODULE__, :kept}), c)); Map.put(n, "__kept_object", true)),
+      else: n
+  end
+
+  defp kept_object(n, _), do: n
+
+  # (what was written somewhere else, in a module or another opening of the class, has the scopes of that place)
+  defp inside(n, defs, at) do
+    was = Process.get({__MODULE__, :in})
+    if lex = n["__clex"] || n["__lex"], do: Process.put({__MODULE__, :in}, {elem(was || {nil, []}, 0), lex})
+    n = each_inside(n, defs, at)
+    Process.put({__MODULE__, :in}, was)
+    n
+  end
+
+  defp each_inside(n, defs, at), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: kept_locks(v, defs, at), else: v)} end)
 
   defp extends_self?(%{"type" => "call_node", "name" => "extend", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "self_node"}]}}), do: true
   defp extends_self?(%{"type" => "call_node", "name" => "module_function", "receiver" => nil}), do: true
@@ -148,14 +185,11 @@ defmodule RuBEAM.Compiler.SharedObjects do
     end
   end
 
-  defp mark(stmts, kept, shared, locks) do
+  defp mark(stmts, shared, locks) do
     Enum.map(stmts, fn
-      %{"type" => "constant_write_node", "name" => name} = w when is_map_key(kept, name) ->
-        Map.put(w, "value", Map.put(w["value"], "__shared", kept[name]))
-
       %{"type" => "class_node", "name" => c, "body" => %{"body" => body} = b} = n when is_list(body) ->
         n = if MapSet.member?(locks, c), do: %{n | "body" => %{b | "body" => locks(body)}}, else: n
-        if MapSet.member?(shared, c), do: Map.put(n, "__includes", Enum.uniq(["RuBEAM::Holder" | n["__includes"] || []])), else: n
+        if MapSet.member?(shared, c), do: Map.put(n, "__includes", Enum.uniq(["RuBEAM::Shared", "RuBEAM::Holder" | n["__includes"] || []])), else: n
 
       st ->
         st

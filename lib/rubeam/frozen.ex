@@ -33,7 +33,7 @@ defmodule RuBEAM.Frozen do
   @doc "a parsed file's statements, with the calls that raise"
   def mark(stmts, src) do
     literals? = Regex.match?(~r/\A(?:\s*#.*\n)*?\s*#.*frozen[_-]string[_-]literal:\s*true/i, src)
-    if literals? or String.contains?(src, ".freeze"), do: stmts |> temporaries(literals?) |> scope(MapSet.new(), literals?), else: stmts
+    if literals? or String.contains?(src, [".freeze", "Ractor.make_shareable"]), do: stmts |> temporaries(literals?) |> scope(MapSet.new(), literals?), else: stmts
   end
 
   # node: a scope's body (a method's, a block's, a file's); outer: the variables
@@ -82,6 +82,11 @@ defmodule RuBEAM.Frozen do
   # {its class, whether it's frozen}
   defp literal(%{"type" => "call_node", "name" => "freeze", "receiver" => %{} = r, "arguments" => nil, "block" => nil}, lits?) do
     with {class, _} <- literal(r, lits?), do: {class, true}
+  end
+
+  # (`.freeze` to Desugar)
+  defp literal(%{"type" => "call_node", "name" => "make_shareable", "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => %{"arguments" => [x]}}, lits?) do
+    with {class, _} <- literal(x, lits?), do: {class, true}
   end
 
   defp literal(%{"type" => "string_node"}, lits?), do: {"String", lits?}
@@ -140,6 +145,11 @@ defmodule RuBEAM.Frozen do
   defp temporaries(l, lits?) when is_list(l), do: Enum.map(l, &temporaries(&1, lits?))
   defp temporaries(x, _), do: x
   defp each_part(n, lits?), do: Map.new(n, fn {k, v} -> {k, temporaries(v, lits?)} end)
+
+  # `a.send(:push, 1)` is a.push(1)
+  defp changes?(class, %{"type" => "call_node", "name" => send, "arguments" => %{"arguments" => [%{"type" => t, "unescaped" => m} | _]}} = n)
+       when send in ["send", "public_send", "__send__"] and t in ["symbol_node", "string_node"],
+       do: changes?(class, %{n | "name" => m, "arguments" => nil})
 
   defp changes?(class, n) do
     m = if n["type"] == "call_node", do: n["name"], else: "[]="

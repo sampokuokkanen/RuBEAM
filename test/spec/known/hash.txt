@@ -33,7 +33,6 @@ fails	hash/delete	Hash#delete raises a FrozenError if called on a frozen instanc
 fails	hash/delete_if	Hash#delete_if (:delete_if) returns an Enumerator if called on a frozen instance
 fails	hash/delete_if	Hash#delete_if (:delete_if) returns an Enumerator if called on a non-empty hash without a block
 fails	hash/delete_if	Hash#delete_if (:delete_if) returns an Enumerator if called on an empty hash without a block
-fails	hash/delete_if	Hash#delete_if (:delete_if) when no block is given returned Enumerator size returns the enumerable size
 fails	hash/delete_if	Hash#delete_if raises a FrozenError if called on a frozen instance
 fails	hash/delete_if	Hash#delete_if yields two arguments: key and value
 runner	hash/dig	Hash#dig calls #dig on the result of #[] with the remaining arguments
@@ -56,7 +55,6 @@ design	hash/element_set	Hash#[]= duplicates string keys using dup semantics
 design	hash/element_set	Hash#[]= keeps the existing String key in the hash if there is a matching one
 design	hash/element_set	Hash#[]= keeps the existing key in the hash if there is a matching one
 fails	hash/element_set	Hash#[]= raises a FrozenError if called on a frozen instance
-fails	hash/element_set	Hash#[]= returns the assigned value
 runner	hash/element_set	Hash#[]= stores unequal keys that hash to the same value
 design	hash/eql	Hash#eql? (:eql?) compares keys with matching hash codes via eql?
 design	hash/eql	Hash#eql? (:eql?) compares values when keys match
@@ -103,7 +101,6 @@ fails	hash/invert	Hash#invert compares new keys with eql? semantics
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on a frozen instance
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on a non-empty hash without a block
 fails	hash/keep_if	Hash#keep_if (:keep_if) returns an Enumerator if called on an empty hash without a block
-fails	hash/keep_if	Hash#keep_if (:keep_if) when no block is given returned Enumerator size returns the enumerable size
 fails	hash/keep_if	Hash#keep_if raises a FrozenError if called on a frozen instance
 fails	hash/keep_if	Hash#keep_if yields two arguments: key and value
 fails	hash/key	Hash#key? is an alias of Hash#include?
@@ -127,10 +124,9 @@ fails	hash/reject	Hash#reject (:reject) returns an Enumerator if called on a non
 fails	hash/reject	Hash#reject (:reject) returns an Enumerator if called on an empty hash without a block
 design	hash/reject	Hash#reject is equivalent to hsh.dup.delete_if
 fails	hash/reject	Hash#reject retains compare_by_identity flag
-design	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on a frozen instance
-design	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on a non-empty hash without a block
-design	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on an empty hash without a block
-design	hash/reject	Hash#reject! (:reject!) when no block is given returned Enumerator size returns the enumerable size
+fails	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on a frozen instance
+fails	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on a non-empty hash without a block
+fails	hash/reject	Hash#reject! (:reject!) returns an Enumerator if called on an empty hash without a block
 fails	hash/reject	Hash#reject! raises a FrozenError if called on a frozen instance that is modified
 fails	hash/reject	Hash#reject! raises a FrozenError if called on a frozen instance that would not be modified
 fails	hash/replace	Hash#replace calls to_hash on hash subclasses
@@ -146,10 +142,9 @@ fails	hash/select	Hash#select retains compare_by_identity flag
 fails	hash/select	Hash#select returns an Enumerator when called on a non-empty hash without a block
 fails	hash/select	Hash#select returns an Enumerator when called on an empty hash without a block
 fails	hash/select	Hash#select yields two arguments: key and value
-design	hash/select	Hash#select! (:select!) returns an Enumerator if called on a frozen instance
-design	hash/select	Hash#select! (:select!) returns an Enumerator if called on a non-empty hash without a block
-design	hash/select	Hash#select! (:select!) returns an Enumerator if called on an empty hash without a block
-design	hash/select	Hash#select! (:select!) when no block is given returned Enumerator size returns the enumerable size
+fails	hash/select	Hash#select! (:select!) returns an Enumerator if called on a frozen instance
+fails	hash/select	Hash#select! (:select!) returns an Enumerator if called on a non-empty hash without a block
+fails	hash/select	Hash#select! (:select!) returns an Enumerator if called on an empty hash without a block
 fails	hash/select	Hash#select! is equivalent to keep_if if changes are made
 fails	hash/select	Hash#select! raises a FrozenError if called on a frozen instance that would not be modified
 fails	hash/select	Hash#select! raises a FrozenError if called on an empty frozen instance
