@@ -76,12 +76,16 @@ module ActiveRecord
     alias_method :__rails_initialize, :initialize
     alias_method :__rails_where, :where
     alias_method :__rails_order, :order
+    alias_method :__rails_spawn, :spawn
 
     def initialize(model, table: nil, predicate_builder: nil, values: {})
       __rails_initialize(model, table: table, predicate_builder: predicate_builder, values: values)
       # (an alias of the table, in a join)
       @__own_table = table.nil? && predicate_builder.nil?
     end
+
+    # A relation that hasn't been read holds nothing that its copy would have to forget, and is a value: it's its own copy.
+    def spawn = __native__(:Shape, :copy, self) || __rails_spawn
 
     def where(*args)
       if @__own_table && args.length == 1 && (opts = args[0]).instance_of?(Hash) && (asked = __native__(:Shape, :asked, opts))

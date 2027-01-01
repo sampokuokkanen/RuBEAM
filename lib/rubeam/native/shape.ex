@@ -21,6 +21,31 @@ defmodule RuBEAM.Native.Shape do
   @aside ~w(includes preload readonly skip_preloading skip_query_cache create_with strict_loading reordering)
   @known ~w(where order distinct joins left_outer_joins references)
 
+  # (Relation#reset's)
+  @read [:"@records", :"@arel", :"@to_sql", :"@delegate_to_model", :"@future_result", :"@should_eager_load", :"@offsets", :"@take", :"@cache_keys",
+         :"@cache_versions"]
+
+  @doc "a relation's copy, if it has nothing yet of what reading it gives; or nil"
+  def copy(%Obj{ivars: %{"@loaded": loaded} = iv} = relation) when loaded in [nil, false] do
+    cond do
+      not unread(@read, iv) -> nil
+      loaded == nil -> relation
+      # (as `reset` leaves it)
+      true -> %{relation | ivars: %{iv | "@loaded": nil}}
+    end
+  end
+
+  def copy(_), do: nil
+
+  defp unread([k | rest], iv) do
+    case iv do
+      %{^k => v} when v not in [nil, false] -> false
+      _ -> unread(rest, iv)
+    end
+  end
+
+  defp unread([], _), do: true
+
   @doc "[sql, binds, preparable, retryable] | [nil, key, values] when it isn't kept yet | :fallback"
   def find(model, values) do
     try do

@@ -1,0 +1,13 @@
+[:new, [:old, 2]]
+[:new, [:old, 2]]
+[[:new, [:old, 1]], [:new, [:old, 3]], [:new, nil], :open_new, :hid, :shared]
+:seen
+private method 'build' called for class Thing
+private method 'open' called for class Thing
+private method 'hid' called for class Thing
+protected method 'shared' called for class Thing
+[:a2, :b2, :c2]
+:b2
+:c2
+[:a]
+[:b, :go]

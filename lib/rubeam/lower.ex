@@ -2346,7 +2346,7 @@ defmodule RuBEAM.Lower do
           {[mark.(dm, String.to_atom(v))], vis}
 
         {%{"type" => "call_node", "receiver" => nil, "name" => v, "arguments" => %{"arguments" => as} = args} = c, _}, vis
-        when v in ["private", "protected", "private_class_method"] ->
+        when v in ["private", "protected", "public", "private_class_method"] ->
           {kind, _} = named_visibility(v)
 
           as =
@@ -2356,7 +2356,10 @@ defmodule RuBEAM.Lower do
               a -> a
             end)
 
-          {[%{c | "arguments" => %{args | "arguments" => as}}], vis}
+          # (`private def x`: the method, marked, for what puts a class's methods together)
+          if as != [] and Enum.all?(as, &(&1["type"] == "def_node")),
+            do: {as, vis},
+            else: {[%{c | "arguments" => %{args | "arguments" => as}}], vis}
 
         {st, _}, vis ->
           {[st], vis}

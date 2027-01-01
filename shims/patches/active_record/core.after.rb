@@ -53,6 +53,18 @@ module ActiveRecord
       end
 
       private
+        alias_method :__rails_relation, :relation
+
+        # A model's new relation, a value, is the same one until a setting changes. One by its type (STI) is asked
+        # whether default scopes are ignored now, and a model's own descends_from_active_record? each time: Rails' way.
+        def relation
+          kept = __native__(:Facts, :get, :relation, self)
+          return kept || __rails_relation unless :__missing__ == kept
+
+          plain = !finder_needs_type_condition? && __rails_own?(:descends_from_active_record?, :finder_needs_type_condition?, :arel_table, :predicate_builder)
+          __native__(:Facts, :keep, :relation, self, plain && __rails_relation) || __rails_relation
+        end
+
         alias_method :__rails_cached_find_by, :cached_find_by
 
         def cached_find_by(keys, values)
