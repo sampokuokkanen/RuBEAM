@@ -13,6 +13,9 @@ Rails.application.routes.draw do
   scope "(:locale)", locale: /en|ja/ do
     resources :cities, only: [:index, :show]
   end
+  scope ":locale", locale: /en|ja/ do
+    resources :parks, only: [:index, :show], constraints: { id: /\d+/ }
+  end
   scope "(:lang)" do
     resources :towns, only: [:index, :show]
   end
@@ -77,6 +80,9 @@ CALLS = {
   "guide" => ->(v) { v.guide_path(3) }, "guide r" => ->(v) { v.guide_path(Place.new(3), format: :pdf) }, "guide 2" => ->(v) { v.guide_path("en", 3) },
   "guide l:" => ->(v) { v.guide_path(3, locale: "en") }, "guide l nil" => ->(v) { v.guide_path(3, locale: nil) },
   "cities" => ->(v) { v.cities_path }, "city" => ->(v) { v.city_path(4) }, "city l:" => ->(v) { v.city_path(4, locale: "en") }, "city bad" => ->(v) { v.city_path(4, locale: "xx") },
+  "parks" => ->(v) { v.parks_path }, "parks l" => ->(v) { v.parks_path("en", q: 1) }, "park" => ->(v) { v.park_path(4) }, "park 2" => ->(v) { v.park_path("en", 4) },
+  "park bad" => ->(v) { v.park_path("xx", 4) }, "park bad id" => ->(v) { v.park_path("en", "4x") }, "park nl" => ->(v) { v.park_path("en", "4\n") }, "park l:" => ->(v) { v.park_path(4, locale: :ja) },
+  "city 2" => ->(v) { v.city_path("en", 4) }, "city id:" => ->(v) { v.city_path(id: 4) }, "city f" => ->(v) { v.city_path(4, format: :json) }, "cities l" => ->(v) { v.cities_path("en") },
   "towns" => ->(v) { v.towns_path }, "town" => ->(v) { v.town_path(4) }, "town l:" => ->(v) { v.town_path(4, lang: "en") }, "town l nil" => ->(v) { v.town_path(4, lang: nil) },
   "town 2" => ->(v) { v.town_path("sv", 4) }, "town q" => ->(v) { v.town_path(4, q: 1) }, "town id:" => ->(v) { v.town_path(id: 4) },
   "file" => ->(v) { v.file_path("a.b") }, "file f" => ->(v) { v.file_path("a", format: "xml") }, "file same" => ->(v) { v.file_path("a", format: "json") },

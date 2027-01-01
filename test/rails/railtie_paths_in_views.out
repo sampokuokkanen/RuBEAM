@@ -51,6 +51,18 @@ cities: /cities
 city: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", locale: 4}, missing required keys: [:id]
 city l:: /en/cities/4
 city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks"}, missing required keys: [:locale]
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", locale: 4}, missing required keys: [:id], possible unmatched cons
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx"}, possible unmatched constraints: [:locale]
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en"}, possible unmatched constraints: [:id]
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", format: :json, locale: 4}, missing required keys: [:id]
+cities l: /en/cities
 towns: /towns
 town: /towns/4
 town l:: /en/towns/4
@@ -132,6 +144,18 @@ cities: /cities
 city: /4/cities/9
 city l:: /en/cities/4
 city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", month: "1", shop_id: "8", year: "1999"}, missing requir
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "9", locale: 4, month: "1", shop_id: "8", year: "1999"}, poss
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx", month: "1", shop_id: "8", year: "1999"}, pos
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en", month: "1", shop_id: "8", year: "1999"}, 
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: /4/cities/9.json
+cities l: /en/cities
 towns: /towns
 town: /towns/4
 town l:: /en/towns/4
@@ -213,6 +237,18 @@ cities: /app/fr/cities
 city: /app/4/cities/9
 city l:: /app/en/cities/4
 city bad: /app/xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", lang: "de", locale: "fr"}, possible unmatched constrain
+parks l: /app/en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "9", lang: "de", locale: 4}, possible unmatched constraints: 
+park 2: /app/en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, lang: "de", locale: "xx"}, possible unmatched constraints:
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", lang: "de", locale: "en"}, possible unmatched constrain
+park nl: /app/en/parks/4%0A
+park l:: /app/ja/parks/4
+city 2: /app/en/cities/4
+city id:: /app/fr/cities/4
+city f: /app/4/cities/9.json
+cities l: /app/en/cities
 towns: /app/towns
 town: /app/towns/4
 town l:: /app/en/towns/4
@@ -294,6 +330,18 @@ cities: /ja/cities
 city: /ja/cities/4
 city l:: /en/cities/4
 city bad: /xx/cities/4
+parks: /ja/parks
+parks l: /en/parks?q=1
+park: /ja/parks/4
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx"}, possible unmatched constraints: [:locale]
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en"}, possible unmatched constraints: [:id]
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /ja/cities/4
+city f: /ja/cities/4.json
+cities l: /en/cities
 towns: /towns?locale=ja
 town: ActionController::UrlGenerationError: No route matches {action: "show", controller: "towns", lang: 4, locale: "ja"}, missing required keys: [:id]
 town l:: /en/towns/4?locale=ja
@@ -375,6 +423,18 @@ cities: /app/cities?lang=fi&ref=x+y
 city: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", lang: :fi, locale: 4, ref: "x y"}, missing required keys: [:id]
 city l:: /app/en/cities/4?lang=fi&ref=x+y
 city bad: /app/xx/cities/4?lang=fi&ref=x+y
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", lang: :fi, ref: "x y"}, missing required keys: [:locale]
+parks l: /app/en/parks?lang=fi&q=1&ref=x+y
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", lang: :fi, locale: 4, ref: "x y"}, missing required keys: [:id], 
+park 2: /app/en/parks/4?lang=fi&ref=x+y
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, lang: :fi, locale: "xx", ref: "x y"}, possible unmatched c
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", lang: :fi, locale: "en", ref: "x y"}, possible unmatche
+park nl: /app/en/parks/4%0A?lang=fi&ref=x+y
+park l:: /app/ja/parks/4?lang=fi&ref=x+y
+city 2: /app/en/cities/4?lang=fi&ref=x+y
+city id:: /app/cities/4?lang=fi&ref=x+y
+city f: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", format: :json, lang: :fi, locale: 4, ref: "x y"}, missing requir
+cities l: /app/en/cities?lang=fi&ref=x+y
 towns: /app/fi/towns?ref=x+y
 town: /app/fi/towns/4?ref=x+y
 town l:: /app/en/towns/4?ref=x+y
@@ -456,6 +516,18 @@ cities: /cities
 city: /4/cities/9
 city l:: /en/cities/4
 city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", lang: "de"}, missing required keys: [:locale]
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "9", lang: "de", locale: 4}, possible unmatched constraints: 
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, lang: "de", locale: "xx"}, possible unmatched constraints:
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", lang: "de", locale: "en"}, possible unmatched constrain
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: /4/cities/9.json
+cities l: /en/cities
 towns: /towns
 town: /towns/4
 town l:: /en/towns/4
@@ -537,6 +609,18 @@ cities: /cities
 city: /cities/4
 city l:: /en/cities/4
 city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", locale: nil}, possible unmatched constraints: [:locale]
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: nil}, possible unmatched constraints: [:locale]
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx"}, possible unmatched constraints: [:locale]
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en"}, possible unmatched constraints: [:id]
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: /cities/4.json
+cities l: /en/cities
 towns: /towns
 town: /4/towns/9
 town l:: /en/towns/4

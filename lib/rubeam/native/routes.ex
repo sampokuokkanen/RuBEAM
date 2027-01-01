@@ -153,19 +153,21 @@ defmodule RuBEAM.Native.Routes do
 
   @doc """
   What a path helper's path is made of, kept by the helper: the route's segment keys in order, those it
-  requires, its defaults (its options too), the keys a scope gave it, and its text (`"/shops/"`, a key, the
-  list of an optional group's parts). nil for what `general/4` can't do.
+  requires, its defaults (its options too), the keys a scope gave it, its text (`"/shops/"`, a key, the
+  list of an optional group's parts), the regexps its required segments must match, and whether Rails has its
+  shorter way for it (OptimizedUrlHelper), which gives arguments to the required segments alone.
+  nil for what `general/4` can't do.
   """
-  def plan(segments, required, {:hash, defaults}, scoped, template) when is_list(defaults) do
+  def plan(segments, required, {:hash, defaults}, scoped, template, {:hash, tests}, short?) when is_list(defaults) and is_list(tests) do
     own = Enum.map(defaults, &elem(&1, 0))
 
     if Enum.uniq(segments) == segments and not Enum.any?(own, &(&1 in @reserved)) and Enum.all?(defaults, fn {_, v} -> text(v) != :other end) do
       size = if {:sym, "format"} in segments, do: length(segments) - 1, else: length(segments)
-      {:path_plan, segments, required, defaults, own, scoped, template, size, Enum.take(segments, length(required)) == required}
+      {:path_plan, segments, required, defaults, own, scoped, template, size, Enum.take(segments, length(required)) == required, tests, short?}
     end
   end
 
-  def plan(_, _, _, _, _), do: nil
+  def plan(_, _, _, _, _, _, _), do: nil
 
   @doc """
   What every path of a page has in common, from the page's `url_options`: where the application is mounted, the
@@ -191,7 +193,7 @@ defmodule RuBEAM.Native.Routes do
   (UrlHelper#handle_positional_args, Journey::Formatter#generate, ActionDispatch::Http::URL.path_for).
   nil: an argument isn't a string, a number or a symbol (ask its to_param); false: Rails knows.
   """
-  def general({:path_plan, segments, required, defaults, own, scoped, template, size, first?}, {:path_base, script, keys, extra, recall, given?}, args, options) do
+  def general({:path_plan, segments, required, defaults, own, scoped, template, size, first?, tests, short?}, {:path_base, script, keys, extra, recall, given?}, args, options) do
     given = pairs(options)
     n = length(args)
 
@@ -202,8 +204,8 @@ defmodule RuBEAM.Native.Routes do
       not Enum.all?(args, &(text(&1) != :other)) ->
         nil
 
-      (options == nil or (given == [] and first?)) and extra == [] and n == length(required) and (first? or not given?) ->
-        finish(Enum.zip(required, args), [], segments, required, [], [], template, script, nil)
+      short? and (options == nil or (given == [] and first?)) and extra == [] and n == length(required) and (first? or not given?) ->
+        finish(Enum.zip(required, args), [], segments, required, [], [], template, tests, script, nil)
 
       true ->
         {anchor, given} = List.keytake(given, {:sym, "anchor"}, 0) |> then(&if(&1, do: {elem(elem(&1, 0), 1), elem(&1, 1)}, else: {nil, given}))
@@ -214,7 +216,7 @@ defmodule RuBEAM.Native.Routes do
           Enum.any?(given, fn {k, _} -> k in @reserved or k in @of_host or k in @of_controller or not match?({:sym, _}, k) end) -> false
           not (anchor == nil or is_binary(anchor)) -> false
           Enum.any?(given, fn {_, v} -> text(v) == :other end) or Enum.any?(extra, fn {_, v} -> text(v) == :other end) -> nil
-          true -> extra |> put(defaults) |> put(Enum.zip(takes, args)) |> put(given) |> finish(recall, segments, required, defaults, scoped, template, script, anchor)
+          true -> extra |> put(defaults) |> put(Enum.zip(takes, args)) |> put(given) |> finish(recall, segments, required, defaults, scoped, template, tests, script, anchor)
         end
     end
   end
@@ -225,7 +227,7 @@ defmodule RuBEAM.Native.Routes do
 
   defp put(all, more), do: Enum.reduce(more, all, fn {k, v}, all -> List.keystore(all, k, 0, {k, v}) end)
 
-  defp finish(options, recall, segments, required, defaults, scoped, template, script, anchor) do
+  defp finish(options, recall, segments, required, defaults, scoped, template, tests, script, anchor) do
     # (the segments up to the last one given, and those the route needs)
     last =
       segments
@@ -246,6 +248,7 @@ defmodule RuBEAM.Native.Routes do
     cond do
       Enum.any?(parts, fn {_, v} -> v == :other end) -> false
       Enum.any?(required, &(value(parts, &1) in [nil, ""])) -> false
+      Enum.any?(tests, fn {k, re} -> RuBEAM.Regexp.match(re, value(parts, k)) == nil end) -> false
       true -> write(options, parts, segments, required, defaults, template, script, anchor)
     end
   end

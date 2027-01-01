@@ -117,9 +117,12 @@ module ActionDispatch
         # (RuBEAM.Native.Routes.general). What else can change a path goes Rails' way.
         class UrlHelper
           def __path_plan
-            return if @route.glob? || !@route.path.requirements.empty?
+            return if @route.glob?
             template = @route.__path_template
-            template && __native__(:Routes, :plan, @segment_keys, @route.required_parts, @options, @route.scope_options.keys, template)
+            return unless template
+            required = @route.required_parts
+            tests = @route.path.requirements_for_missing_keys_check.slice(*required)
+            __native__(:Routes, :plan, @segment_keys, required, @options, @route.scope_options.keys, template, tests, is_a?(OptimizedUrlHelper))
           end
         end
 
