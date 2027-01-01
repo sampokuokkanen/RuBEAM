@@ -57,4 +57,19 @@ defmodule RuBEAM.Native.Digest do
 
   def hex(bin), do: Base.encode16(bin, case: :lower)
   def base64(bin), do: Base.encode64(bin)
+  def url_base64(bin, padding?), do: Base.url_encode64(bin, padding: padding?)
+
+  @doc "nil for what isn't valid: the caller says how"
+  # (encoded again it has to be the same: Ruby takes no last letter with bits that are left out, `YR==`)
+  def decode64(s), do: with({:ok, bin} <- Base.decode64(s), ^s <- Base.encode64(bin), do: bin, else: (_ -> nil))
+
+  # (without its padding, or with all of it)
+  def url_decode64(s) do
+    padded? = String.ends_with?(s, "=")
+    with {:ok, bin} <- Base.url_decode64(s, padding: padded?), ^s <- Base.url_encode64(bin, padding: padded?), do: bin, else: (_ -> nil)
+  end
+
+  @doc "two strings of one length, each byte with the other's"
+  def xor(a, b) when byte_size(a) == byte_size(b), do: :crypto.exor(a, b)
+  def xor(_, _), do: nil
 end

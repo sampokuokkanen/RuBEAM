@@ -49,7 +49,10 @@ defmodule RuBEAM.Pack do
   # --- pack -------------------------------------------------------------------
 
   @doc "to_f: what makes a float of an object that's a number (a Rational), or nil"
-  def pack(items, fmt, to_f \\ fn x -> x end) do
+  def pack(items, fmt, to_f \\ fn x -> x end)
+  def pack([s], "m0", _) when is_binary(s), do: Base.encode64(s)
+
+  def pack(items, fmt, to_f) do
     {out, _} =
       Enum.reduce(parse(fmt), {[], items}, fn
         # `@n`: pad with NULs (or truncate) to absolute offset n
@@ -252,6 +255,9 @@ defmodule RuBEAM.Pack do
   defp unqp(<<c, rest::binary>>, acc), do: unqp(rest, [acc, c])
   defp unqp(<<>>, acc), do: acc
 
+  # (what Base64 and the verifiers use, without reading the format each time)
+  def unpack(s, "m0"), do: s |> then(&unpack1(?m, 0, nil, &1)) |> elem(0)
+
   def unpack(s, fmt) do
     orig = s
 
@@ -345,9 +351,9 @@ defmodule RuBEAM.Pack do
 
   defp unpack1(?M, _count, _e, s), do: {[s |> unqp([]) |> IO.iodata_to_binary()], ""}
   defp unpack1(?m, 0, _e, s) do
-    case Base.decode64(s) do
-      {:ok, bin} -> {[bin], ""}
-      :error -> RuBEAM.RubyError.raise!("ArgumentError", "invalid base64")
+    case RuBEAM.Native.Digest.decode64(s) do
+      bin when is_binary(bin) -> {[bin], ""}
+      nil -> RuBEAM.RubyError.raise!("ArgumentError", "invalid base64")
     end
   end
 

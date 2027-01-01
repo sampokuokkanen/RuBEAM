@@ -10,8 +10,7 @@ module SecureRandom
   def self.base64(n = nil) = __native__(:Web, :base64, random_bytes(n || 16))
 
   def self.urlsafe_base64(n = nil, padding = false)
-    s = base64(n).tr("+/", "-_")
-    padding ? s : s.delete("=")
+    __native__(:Digest, :url_base64, random_bytes(n || 16), padding ? true : false)
   end
 
   def self.uuid = __native__(:Web, :uuid)

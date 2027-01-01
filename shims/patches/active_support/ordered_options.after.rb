@@ -22,6 +22,18 @@ module ActiveSupport
       end
     end
 
+    # (the same as by the blocks above, which call each other up to the class that has it: 2 us for a controller's setting)
+    def [](key)
+      key = key.to_sym
+      at = self
+      while at.is_a?(InheritableOptions)
+        own = __native__(:Options, :own, at, key)
+        return own[0] if own
+        at = at.__rubeam_parent
+      end
+      at && at[key]
+    end
+
     def to_h
       __rubeam_parent.to_h.merge(self)
     end
