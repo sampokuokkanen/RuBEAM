@@ -34,3 +34,12 @@ class Body
   B1 = w
 end
 p Body.new.g, Body::B1, Body::A1
+class Memo
+  @size ||= (base = 3; base + 1)
+  p @size, base
+  def self.twice
+    @twice ||= (two = 2; two * 2)
+    [@twice, two]
+  end
+end
+p Memo.twice, Memo.twice
