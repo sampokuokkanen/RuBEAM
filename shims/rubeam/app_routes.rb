@@ -37,13 +37,21 @@ module ActionView
       end
       base = super
       if controller.is_a?(ActionController::UrlFor) && (request = controller.request) &&
-         controller.method(:url_options).owner.equal?(ActionController::UrlFor) && method(:url_options).owner.equal?(ActionView::RoutingUrlFor)
+         __url_options_of?(controller.class, ActionController::UrlFor) && __url_options_of?(self.class, ActionView::RoutingUrlFor)
         @__path_base_for = controller
         @__path_base_request = request
         @__path_base_script = request.script_name
         @__path_base = base
       end
       base
+    end
+
+    # is the url_options of that class the one of this module of Rails' (with UrlFor's above it)?
+    def __url_options_of?(klass, rails)
+      kept = __native__(:Facts, :get, :url_options_of, klass, :methods)
+      return kept unless kept == :__missing__
+      first = klass.ancestors.find { |m| !m.equal?(ActionDispatch::Routing::UrlFor) && m.instance_methods(false).include?(:url_options) }
+      __native__(:Facts, :keep, :url_options_of, klass, rails.equal?(first), :methods)
     end
   end
 end
