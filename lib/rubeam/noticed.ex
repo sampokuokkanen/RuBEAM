@@ -66,7 +66,7 @@ defmodule RuBEAM.Noticed do
 
     stmts =
       case t == "class_node" && parent(full, all) do
-        up when is_binary(up) -> notifier(stmts, n, Map.get(elem(all, 1), up, up <> "::Notification"))
+        up when is_binary(up) -> notifier(stmts, n, full, Map.get(elem(all, 1), up, up <> "::Notification"))
         _ -> stmts
       end
 
@@ -76,18 +76,19 @@ defmodule RuBEAM.Noticed do
   defp within(n, _, _), do: n
 
   # (a file for the class, comment_notifier/notification.rb, is one that Ruby never loads: the gem has
-  # set the constant by then. Loaded, it would be a mismatch of superclasses. In any other file it's the class opened again)
-  defp notifier([%{"type" => "class_node", "name" => "Notification", "superclass" => %{} = s} = c], %{"superclass" => nil} = n, sup) do
+  # set the constant by then. Loaded, it would be a mismatch of superclasses. In any other file, support/notification.rb
+  # too, it's the class opened again)
+  defp notifier([%{"type" => "class_node", "name" => "Notification", "superclass" => %{} = s} = c], %{"superclass" => nil} = n, full, sup) do
     {file, _} = RuBEAM.Loader.decode_line(n["line"])
 
     cond do
-      file == nil or Path.basename(file) != "notification.rb" -> [c]
+      not autoloaded?(file, full) -> [c]
       String.trim_leading(Namespaces.path_name(s) || "", "::") == sup -> [notification(s["line"], sup, [])]
       true -> []
     end
   end
 
-  defp notifier(stmts, n, sup) do
+  defp notifier(stmts, n, _full, sup) do
     own = if n["superclass"], do: [notification(n["line"], sup, [])], else: []
 
     own ++
@@ -99,6 +100,11 @@ defmodule RuBEAM.Noticed do
           st
       end)
   end
+
+  # (without underscores: an application's acronyms aren't known here)
+  defp autoloaded?(nil, _), do: false
+  defp autoloaded?(file, full),
+    do: String.ends_with?(String.replace(file, "_", ""), "/" <> (full |> String.replace("::", "/") |> String.downcase()) <> "/notification.rb")
 
   defp notification(l, sup, body) do
     path = sup |> String.split("::") |> Enum.reduce(nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
