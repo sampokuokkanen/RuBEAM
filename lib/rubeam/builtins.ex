@@ -2309,8 +2309,10 @@ defmodule RuBEAM.Builtins do
   defp floats(_, args), do: args
 
   @doc false
-  def float_range(x) when is_integer(x) and x >= 1 <<< 1024, do: :infinity
-  def float_range(x) when is_integer(x) and x <= -(1 <<< 1024), do: :neg_infinity
+  # (from half a step below 2 ** 1024 on, a float rounds to it)
+  @past_floats (1 <<< 1024) - (1 <<< 970)
+  def float_range(x) when is_integer(x) and x >= @past_floats, do: :infinity
+  def float_range(x) when is_integer(x) and x <= -@past_floats, do: :neg_infinity
   def float_range(x), do: x
 
   # --- Numbers -----------------------------------------------------------

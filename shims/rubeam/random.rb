@@ -25,9 +25,10 @@ class Random
   end
 
   def initialize_copy(other) = @state = __native__(:Mt, :copy, @state)
-  def rand(n = (none = true)) = none ? __native__(:Mt, :real, @state) : __native__(:Mt, :rand, @state, n, true)
-  def random_number(n = 0) = __native__(:Mt, :rand, @state, n, false)
-  def bytes(n) = __native__(:Mt, :bytes, @state, n).b
+  # (a subclass may not have called this initialize: numbers without a seed then)
+  def rand(n = (none = true)) = @state.nil? ? (none ? Random.rand : Random.rand(n)) : none ? __native__(:Mt, :real, @state) : __native__(:Mt, :rand, @state, n, true)
+  def random_number(n = 0) = @state.nil? ? Random.random_number(n) : __native__(:Mt, :rand, @state, n, false)
+  def bytes(n) = @state.nil? ? Random.bytes(n) : __native__(:Mt, :bytes, @state, n).b
   def ==(other) = other.is_a?(Random) && @seed == other.seed && __native__(:Mt, :same, @state, other.__state)
   def __state = @state
   def inspect = "#<Random>"

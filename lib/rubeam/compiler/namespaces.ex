@@ -34,7 +34,8 @@ defmodule RuBEAM.Compiler.Namespaces do
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
     Process.put({__MODULE__, :handles}, handles(stmts))
-    stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
+    stmts = RuBEAM.Compiler.Conditional.run(stmts, &decided?/1, &left_out(&1, &2, nil))
+    stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins() |> inherited_aliases()
   end
 
   # `X = Class.new do … end` at the top level: its body sees the file's locals. Those
@@ -220,7 +221,23 @@ defmodule RuBEAM.Compiler.Namespaces do
     end
   end
 
-  # `if StringScanner::Version < "1.0.0"` (rexml): shims/strscan.rb's
+  # (there's no GC to ask: `if GC.respond_to?(:total_time)`, `if GC.stat.key?(:total_allocated_objects)`)
+  defp static_defined(%{"type" => "call_node", "receiver" => %{"type" => "constant_read_node", "name" => "GC"}}), do: false
+  defp static_defined(%{"type" => "call_node", "receiver" => %{"type" => "call_node", "receiver" => %{"type" => "constant_read_node", "name" => "GC"}}}), do: false
+
+  # `if RUBY_VERSION < "4"`, `if RUBY_ENGINE == "jruby"`, `if Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")`
+  defp static_defined(%{"type" => "call_node", "name" => op, "receiver" => r, "arguments" => %{"arguments" => [a]}} = n) when op in ["<", "<=", ">", ">=", "==", "!="] do
+    version? = match?(%{"name" => "new"}, r)
+
+    with {:ok, x} <- ruby_fact(r), {:ok, y} <- ruby_fact(a), true <- n["block"] == nil do
+      order = if version?, do: compare_versions(x, y), else: if(x == y, do: 0, else: if(x < y, do: -1, else: 1))
+      %{"<" => order < 0, "<=" => order <= 0, ">" => order > 0, ">=" => order >= 0, "==" => order == 0, "!=" => order != 0}[op]
+    else
+      _ -> nil
+    end
+  end
+
+  # `if StringScanner::Version < "1.0.0" (rexml): shims/strscan.rb's
   defp static_defined(%{"type" => "call_node", "name" => "<", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}},
                         "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}}), do: "3.2.1" < v
 
@@ -1589,13 +1606,12 @@ defmodule RuBEAM.Compiler.Namespaces do
             # load-time logic (no definitions): runs once with self = the class
             not Enum.any?(stmts, &(&1["type"] in ["def_node", "class_node", "module_node"])) -> {inner ++ [module_stmt(n, lex)], keep}
             n["subsequent"] == nil and n["else_clause"] == nil ->
-              # (what isn't a definition runs under the condition; a method asks for it when it's called)
+              # (what isn't a definition runs under the condition; methods ask for it: Compiler.Conditional)
               {defs, runs} = Enum.split_with(stmts, &(&1["type"] in ["def_node", "alias_method_node", "alias_node", "singleton_class_node"] or declaration?(&1)))
               {consts, runs} = Enum.split_with(runs, &(&1["type"] in ["class_node", "module_node"]))
               {more, kept} = if consts == [], do: {[], defs}, else: (fn {i, k} -> {i, k["body"]} end).(split_body(%{st | "body" => consts ++ defs}, lex))
               run = if runs == [], do: [], else: [module_stmt(%{n | "statements" => %{st | "body" => runs}}, lex)]
-              {asked, kept} = under(kept, n, keep, lex)
-              {inner ++ asked ++ more ++ run, keep ++ kept}
+              {inner ++ more ++ run, keep ++ kept}
 
             merged = either_way(n, stmts) ->
               {more, kept} = split_body(%{st | "body" => merged}, lex)
@@ -1956,44 +1972,23 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp declaration?(%{"type" => "call_node", "name" => "deprecate_methods"}), do: true
   defp declaration?(_), do: false
 
-  # `if ENV["DEBUG"]; def dump = …; end`: what the condition is as the class's body runs is kept in a
-  # constant, and the method is the inherited one where it's false (a NoMethodError if there's none).
-  # -> {the constant, the definitions}. (Not for a question whether the method is there, which it is)
-  defp under(defs, %{"predicate" => p, "line" => l} = n, before, lex) do
-    def? = &(&1["type"] == "def_node")
-
-    if not Enum.any?(defs, def?) or asks_for_methods?(p) do
-      {[], defs}
-    else
-      name = "LOCAL__if#{RuBEAM.Fresh.id(l)}"
-      bool = &stmts_of(%{"type" => &1, "line" => l}, l)
-      {yes, no} = if n["type"] == "if_node", do: {"true_node", "false_node"}, else: {"false_node", "true_node"}
-      value = %{"type" => "if_node", "line" => l, "predicate" => p, "statements" => bool.(yes), "subsequent" => %{"type" => "else_node", "line" => l, "statements" => bool.(no)}}
-      given = %{"type" => "constant_read_node", "name" => name, "line" => l}
-
-      defs =
-        Enum.map(defs, fn d ->
-          cond do
-            not def?.(d) -> d
-            Enum.any?(before, &(def?.(&1) and &1["name"] == d["name"] and (&1["receiver"] == nil) == (d["receiver"] == nil))) ->
-              left_out("a method defined again under a condition (#{d["name"]}): ask the condition in one definition", n, d)
-            true ->
-              other = %{"type" => "forwarding_super_node", "line" => d["line"], "block" => nil}
-              %{d | "body" => stmts_of(%{"type" => "if_node", "line" => d["line"], "predicate" => given, "statements" => stmts_of(d["body"], d["line"]),
-                                         "subsequent" => %{"type" => "else_node", "line" => d["line"], "statements" => stmts_of(other, d["line"])}}, d["line"])}
-          end
-        end)
-
-      {[module_stmt(%{"type" => "constant_write_node", "name" => name, "value" => value, "line" => l}, lex)], defs}
-    end
+  defp ruby_fact(%{"type" => "string_node", "unescaped" => v}) when is_binary(v), do: {:ok, v}
+  defp ruby_fact(%{"type" => "constant_read_node", "name" => c}) when c in ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"], do: Map.fetch(RuBEAM.Values.globals(), c)
+  defp ruby_fact(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "Gem"}},
+                   "arguments" => %{"arguments" => [v]}}) do
+    with {:ok, v} <- ruby_fact(v), true <- v =~ ~r/\A\d+(\.\d+)*\z/, do: {:ok, v}
   end
 
-  defp asks_for_methods?(%{"type" => "call_node", "name" => m})
-       when m in ~w(method_defined? instance_methods public_method_defined? private_method_defined? instance_method respond_to? public_instance_methods), do: true
+  defp ruby_fact(_), do: :error
 
-  defp asks_for_methods?(%{} = n), do: Enum.any?(Map.values(n), &asks_for_methods?/1)
-  defp asks_for_methods?(l) when is_list(l), do: Enum.any?(l, &asks_for_methods?/1)
-  defp asks_for_methods?(_), do: false
+  defp compare_versions(a, b) do
+    [a, b] = for v <- [a, b], do: v |> String.split(".") |> Enum.map(&String.to_integer/1) |> Enum.reverse() |> Enum.drop_while(&(&1 == 0)) |> Enum.reverse()
+    if a == b, do: 0, else: if(a < b, do: -1, else: 1)
+  end
+
+  # a condition that `unfold_defs` or `static_branches` decides
+  defp decided?(%{"type" => t}) when t in ["true_node", "false_node"], do: true
+  defp decided?(p), do: static_defined(p) != nil
 
   # `if TESTING; SIZE = 1; def build = …; else def build = …; end` by a constant: each method
   # asks it when called; the constants are set under it. nil if it's not that simple
@@ -2105,6 +2100,85 @@ defmodule RuBEAM.Compiler.Namespaces do
 
       other -> other
     end)
+  end
+
+  # An alias of an inherited method calls it. It takes the parameters that the method has, now that every class's methods
+  # are known: what the method does to an argument comes back through a parameter with a name, not out of `*args`
+  defp inherited_aliases(nodes) do
+    supers = Process.get({__MODULE__, :supers}, %{})
+
+    if Enum.any?(nodes, &match?([_ | _], forwarders(&1))) do
+      methods = methods_by_class(nodes)
+      Enum.map(nodes, &name_arguments(&1, methods, supers))
+    else
+      nodes
+    end
+  end
+
+  defp forwarders(%{"type" => "class_node", "body" => %{"body" => b}}) when is_list(b), do: Enum.filter(b, &is_map_key(&1, "__alias_of"))
+  defp forwarders(_), do: []
+
+  defp methods_by_class(nodes) do
+    for %{"type" => "class_node", "name" => c, "body" => %{"body" => b}} <- nodes, is_list(b), reduce: %{} do
+      acc -> Map.update(acc, c, own_defs(b), &Map.merge(&1, own_defs(b)))
+    end
+  end
+
+  defp own_defs(b), do: for(%{"type" => "def_node", "name" => m} = d <- b, into: %{}, do: {{d["receiver"] != nil, m}, d})
+
+  defp name_arguments(%{"type" => "class_node", "name" => c, "body" => %{"body" => b} = body} = n, methods, supers) when is_list(b) do
+    b =
+      Enum.map(b, fn
+        %{"__alias_of" => {old, later?}} = d ->
+          from = if later?, do: above(c, methods, supers), else: c
+          with false <- attr_named?(b, old), %{} = found <- from && inherited(from, {d["receiver"] != nil, old}, methods, supers, 0), %{} = same <- same_parameters(d, found["parameters"]), do: same, else: (_ -> d)
+
+        st ->
+          st
+      end)
+
+    %{n | "body" => %{body | "body" => b}}
+  end
+
+  defp name_arguments(n, _, _), do: n
+
+  defp above(c, methods, supers) do
+    case supers[c] do
+      {sup, lex} when is_binary(sup) -> resolve_mixin(sup, lex, methods)
+      _ -> nil
+    end
+  end
+
+  # (another alias on the way counts as the method that it calls)
+  defp inherited(c, {singleton, name} = k, methods, supers, depth) when is_binary(c) and depth < 50 do
+    case methods[c][k] do
+      %{"__alias_of" => {old, later?}} when old != name or later? -> inherited(if(later?, do: above(c, methods, supers), else: c), {singleton, old}, methods, supers, depth + 1)
+      %{} = d -> d
+      nil -> inherited(above(c, methods, supers), k, methods, supers, depth + 1)
+    end
+  end
+
+  defp inherited(_, _, _, _, _), do: nil
+
+  defp same_parameters(d, nil), do: same_parameters(d, %{"requireds" => []})
+
+  defp same_parameters(%{"parameters" => ps, "body" => %{"body" => [call]} = body, "line" => l} = d, of) do
+    if Enum.all?(of["requireds"] || [], &(&1["type"] == "required_parameter_node")) and (of["keyword_rest"] == nil or of["keyword_rest"]["type"] == "keyword_rest_parameter_node") do
+      names = Enum.with_index(of["requireds"] || [], fn _, i -> "__a#{i}arg" end)
+      more? = (of["optionals"] || []) != [] or of["rest"] != nil or (of["posts"] || []) != []
+      keys? = (of["keywords"] || []) != [] or of["keyword_rest"] != nil
+      read = &%{"type" => "local_variable_read_node", "name" => &1, "line" => l}
+
+      args =
+        Enum.map(names, read) ++
+          if(more?, do: call["arguments"]["arguments"], else: []) ++
+          if(keys?, do: [%{"type" => "keyword_hash_node", "line" => l, "elements" => [%{"type" => "assoc_splat_node", "line" => l, "value" => read.("__akw")}]}], else: [])
+
+      ps = %{ps | "requireds" => Enum.map(names, &%{"type" => "required_parameter_node", "name" => &1, "line" => l}), "rest" => if(more?, do: ps["rest"]),
+                  "keyword_rest" => if(keys?, do: %{"type" => "keyword_rest_parameter_node", "name" => "__akw", "line" => l})}
+
+      %{d | "parameters" => ps, "body" => %{body | "body" => [%{call | "arguments" => if(args != [], do: %{"type" => "arguments_node", "line" => l, "arguments" => args})}]}}
+    end
   end
 
   # final?: false while a class's reopenings aren't merged yet (an alias of a
@@ -2309,6 +2383,7 @@ defmodule RuBEAM.Compiler.Namespaces do
                     "parameters" => params,
                     "body" => %{"type" => "statements_node", "line" => l, "body" => [call]}
                   }
+                  |> then(&if(setter?, do: &1, else: Map.put(&1, "__alias_of", {old, later?})))
 
                 # the copy's `super` still means the original's
                 d ->

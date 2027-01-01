@@ -27,3 +27,61 @@ end
 p T.new.who(4, 5, k: 6), T.made, T.new.shown, T::LIMIT, T.new.late(1), T.const_defined?(:X), T.constants
 class Q; A = 1; if ENV["HOME"]; B = 1; else; B = 2; end; end
 p Q.constants
+
+# a branch that has methods only, an else, a module, a class's own methods
+class Only
+  def save = "checked"
+  def self.kind = "plain"
+  attr_accessor :name
+end
+class Only
+  if ENV["SKIP_CHECKS"] == "1"
+    def save = "unchecked"
+    def name = "skipped"
+    def name=(v)
+      @name = "skipped"
+    end
+  end
+  class << self
+    def kind = "skipped" if ENV["SKIP_CHECKS"]
+  end
+  if ENV["HOME"]
+    def home = "yes"
+  else
+    def home = "no"
+  end
+  if ENV["NOPE"]
+    def size(x) = 1
+  elsif ENV["HOME"]
+    def size(x) = x
+  else
+    def size(x) = 3
+  end
+end
+o = Only.new
+o.name = "a"
+p o.save, o.name, Only.kind, o.home, o.size(2)
+module Loud
+  def say(x) = x
+  if ENV["NOPE"]
+    def say(x) = x.upcase
+    def shout = 1
+  end
+end
+class Only; include Loud; end
+p o.say("a"), Only.new.say("b")
+begin
+  o.shout
+rescue NoMethodError => e
+  puts e.class
+end
+# asked once
+class Once
+  def self.first? = (@n = (@n || 0) + 1) == 1
+  if first?
+    puts "setting up"
+    LIMIT = 1
+    def limit = LIMIT
+  end
+end
+p Once.new.limit

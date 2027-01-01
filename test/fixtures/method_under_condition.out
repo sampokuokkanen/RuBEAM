@@ -7,3 +7,13 @@ NoMethodError
 false
 [:LIMIT]
 [:A, :B]
+"checked"
+"a"
+"plain"
+"yes"
+2
+"a"
+"b"
+NoMethodError
+setting up
+1

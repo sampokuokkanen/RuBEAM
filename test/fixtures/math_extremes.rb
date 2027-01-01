@@ -36,3 +36,4 @@ t { Math.atan(-10**400) }
 t { Math.frexp(10**400) }
 t { Math.exp(10**400) }
 t { Math.atan2(10**400, 1) }
+p Math.sqrt(2**1024 - 1), Math.sqrt(2**1023).finite?, Math.exp(-(2**1024 - 1))

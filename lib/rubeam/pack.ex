@@ -164,8 +164,8 @@ defmodule RuBEAM.Pack do
   defp packed_float(x, _) when is_float(x), do: x
   defp packed_float(x, to_f), do: to_f.(x)
 
-  # (past what 32 bits hold)
-  defp float_bin(d, f) when is_float(f) and abs(f) >= 3.4028235677973366e38 and d in ~c"eFfg",
+  # (past the largest that 32 bits hold)
+  defp float_bin(d, f) when is_float(f) and abs(f) > 3.4028234663852886e38 and d in ~c"eFfg",
     do: float_bin(d, if(f > 0, do: :infinity, else: :neg_infinity))
 
   defp float_bin(d, f) when is_map_key(@single, f) and d in ~c"eFf", do: <<@single[f]::little-32>>
