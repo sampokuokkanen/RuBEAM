@@ -71,6 +71,12 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 ## Classes and methods
 
+- A class method that includes or extends modules (`def acts_as_list; include Listed; … end`) works for those it always
+  mixes in, by a constant, when a class calls it in its body. They are put there just before the call. One that depends on
+  a condition or a computed name raises NotImplementedError, and so does one after a `return` or a question about the
+  module (`return if include?(Listed)`), or a module whose hook could ask for what the method did before
+  (`@options = options; include Listed`).
+- `Math.gamma` takes whole numbers only, and `Math.lgamma` is missing.
 - A class method that is compiled can't be redefined at run time, by `define_singleton_method` or
   `redefine_singleton_method`, on its own class or on one that inherits it: compiled code calls it directly. It raises
   `NotImplementedError`; new names are fine. Write `def self.name` in the class's source.
@@ -123,7 +129,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   variables indexed in a loop. So does reading a large hash that has a default, by key.
 - A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError. `each`,
   `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
-- `Random.new(seed)` raises: the numbers wouldn't be Ruby's.
+- `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers.
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One raised
   in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby gives
@@ -135,7 +141,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   at the top level). `RUBYOPT` and `-W` aren't read, and deprecations of Ruby's own aren't reported. The categories are
   the process's: set them while the program starts, not in a request.
 - A regexp with very many ways to match a string (`/^(a|aa)+b/` on a long row of a's) is given up after so many tries,
-  under a second, and raises `Regexp::TimeoutError`. There's no `Regexp.timeout=` to set another limit.
+  under a second, and raises `Regexp::TimeoutError`. There's no `Regexp.timeout=` to set another limit
+  (`Regexp.timeout` is nil), and `Regexp.new(source, timeout:)` takes one of a second or more, which this keeps; a shorter one raises.
 - `JSON.parse` raises for `object_class:`, `array_class:`, `decimal_class:` and `create_additions:`, and reads no `NaN`
   or trailing comma, whatever it's told to allow.
 - `YAML.load`, `safe_load` and `load_stream` read a YAML 1.1 subset in Ruby
@@ -179,7 +186,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - SQLite is the only database: there's nothing in place of the C extensions `pg` and `mysql2`.
 - Migrations and schemas written for Rails 7.0 or older (`ActiveRecord::Migration[6.1]`) raise: write them for 7.1 or
   later, or run them with CRuby.
-- `has_and_belongs_to_many` raises. Use `has_many :through` with a join model.
+- `has_and_belongs_to_many` works in the body of the model, or in the `included do` of a concern, with a name
+  written there; in a loop or a block it raises.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
 - A record, a job or a mailer made in one thread can't be used in another: its state stays in the process that made it,
@@ -194,8 +202,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   save writes it all.
 - `record.becomes(OtherClass)` gives a record with its own attributes: a change to one isn't seen in the other.
   (`becomes!` gives the new one its type, as in Rails.)
-- `Post.extending(M)` (and `extending { … }`) leaves the relation without `M`'s methods, and says nothing: calling one
-  is a `NoMethodError`. Write a scope or a class method on the model.
+- `Post.extending(M)` works for a module that a call of `extending` names (`extending(M)`, not `extending(mod)`): the
+  relation gets a class compiled for it. Another module, two in an order the program doesn't write, or a block
+  (`extending { … }`) raises NotImplementedError.
 - An association's own methods (`has_many :posts do … end`, or `extend: Totals`) work when the modules are named in the
   `has_many`, and are the proxy's (`room.posts.total`), not those of a relation made from it
   (`room.posts.where(…).total`). A block with parameters isn't supported.

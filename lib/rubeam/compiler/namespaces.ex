@@ -33,6 +33,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
+    Process.put({__MODULE__, :handles}, handles(stmts))
     stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
   end
 
@@ -599,7 +600,8 @@ defmodule RuBEAM.Compiler.Namespaces do
 
     by_class =
       Enum.reduce(top, %{}, fn c, acc ->
-        mods = (c["arguments"] && c["arguments"]["arguments"]) || []
+        # (`prepend P, Q` puts P before Q: Q goes in first)
+        mods = Enum.reverse((c["arguments"] && c["arguments"]["arguments"]) || [])
         Map.update(acc, path_name(c["receiver"]), mods, &(&1 ++ mods))
       end)
 
@@ -612,38 +614,45 @@ defmodule RuBEAM.Compiler.Namespaces do
           "body" => %{"type" => "statements_node", "body" => [], "line" => 0}}
       end
 
-    Enum.map(nodes ++ extra, fn
-      %{"type" => "class_node", "name" => cname, "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
-        {inline, body} =
-          Enum.split_with(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
+    found =
+      for %{"type" => "class_node", "name" => cname, "body" => %{"body" => body}} = c when not is_map_key(c, "__module") <- nodes ++ extra, into: %{} do
+        inline = Enum.filter(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
 
         mods =
-          for(st <- inline, m <- (st["arguments"] && st["arguments"]["arguments"]) || [], do: {m, stmt_lex(st, c)}) ++
+          for(st <- inline, m <- Enum.reverse((st["arguments"] && st["arguments"]["arguments"]) || []), do: {m, stmt_lex(st, c)}) ++
             for m <- Map.get(by_class, cname, []), do: {m, c["__lex"] || []}
 
-        body =
-          Enum.reduce(mods, body, fn {m, lex}, body ->
-            case resolve_mixin(path_name(m), lex, table) do
-              # a module that isn't in the program (e.g. patched away): nothing to add
-              nil -> body
-              full -> prepend_defs(body, table[full])
-            end
-          end)
+        # (nil: a module that isn't in the program, e.g. patched away: nothing to add.
+        # One that's prepended again stays where it is)
+        {cname, for({m, lex} <- mods, full = resolve_mixin(path_name(m), lex, table), uniq: true, do: full)}
+      end
 
-        %{c | "body" => %{b | "body" => body}}
+    Enum.map(nodes ++ extra, fn
+      %{"type" => "class_node", "name" => cname, "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
+        body = Enum.reject(body, &match?(%{"type" => "call_node", "receiver" => nil, "name" => "prepend"}, &1))
+        above = above(cname, found)
+        %{c | "body" => %{b | "body" => Enum.reduce(found[cname], body, &prepend_defs(&2, table[&1], above))}}
 
       other ->
         other
     end)
   end
 
-  defp prepend_defs(body, pdefs) do
+  # how many modules the classes above this one have prepended: their hidden methods' names are
+  # taken (one of the same name here would override it, and be called by its module's super)
+  defp above(cname, found), do: cname |> superclasses([]) |> Enum.map(&length(found[&1] || [])) |> Enum.sum()
+
+  defp prepend_defs(body, pdefs, above \\ 0) do
     own = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n)
+
+    # (a second module with the method: what the first one put there needs another name than
+    # the class's own version, which has this one)
+    kept = fn n -> Stream.iterate(above + 1, &(&1 + 1)) |> Stream.map(&if(&1 == 1, do: "__prepended_" <> n, else: "__prepended_#{&1}_#{n}")) |> Enum.find(&(&1 not in own)) end
 
     renamed =
       Enum.map(body, fn
         %{"type" => "def_node", "receiver" => nil, "name" => n} = d ->
-          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => "__prepended_" <> n, "body" => pin_super(d["body"], n)}, else: d
+          if Enum.any?(pdefs, &match?(%{"type" => "def_node", "name" => ^n}, &1)), do: %{d | "name" => kept.(n), "body" => pin_super(d["body"], n)}, else: d
 
         st ->
           st
@@ -653,7 +662,7 @@ defmodule RuBEAM.Compiler.Namespaces do
       Enum.map(pdefs, fn
         %{"type" => "def_node", "name" => n, "parameters" => ps} = d ->
           if MapSet.member?(own, n),
-            do: %{d | "body" => rewrite_super(d["body"], "__prepended_" <> n, forwarded_args(ps))},
+            do: %{d | "body" => rewrite_super(d["body"], kept.(n), forwarded_args(ps))},
             else: d
 
         st ->
@@ -671,9 +680,8 @@ defmodule RuBEAM.Compiler.Namespaces do
         {prepends, defs} = Enum.split_with(defs, &(&1["type"] == "__module_prepend"))
 
         defs =
-          for %{"mods" => mods, "__lex" => lex} <- prepends, m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, reduce: defs do
-            defs -> prepend_defs(defs, Enum.reject(table[full], &(&1["type"] == "__module_prepend")))
-          end
+          for(%{"mods" => mods, "__lex" => lex} <- prepends, m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, uniq: true, do: full)
+          |> Enum.reduce(defs, &prepend_defs(&2, Enum.reject(table[&1], fn d -> d["type"] == "__module_prepend" end)))
 
         Map.put(table, name, defs)
     end
@@ -984,7 +992,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         fulls =
           for %{"mods" => mods, "__lex" => lex} <- before[name], m <- Enum.reverse(mods), full = resolve_mixin(path_name(m), lex, table), full != nil, uniq: true, do: full
 
-        body = fulls |> Enum.with_index() |> Enum.reduce(body, fn {full, i}, body -> prepend_singleton(body, table[full], "__prepended#{i}_") end)
+        body = fulls |> Enum.with_index(above(name, before)) |> Enum.reduce(body, fn {full, i}, body -> prepend_singleton(body, table[full], "__prepended#{i}_") end)
         c |> Map.put("body", %{b | "body" => body}) |> Map.update("__extends", fulls, &Enum.uniq(fulls ++ &1))
 
       n ->
@@ -1710,8 +1718,10 @@ defmodule RuBEAM.Compiler.Namespaces do
   # (`%w(a b).each { |k| TABLE[k] = k.upcase }`): the statements become part of
   # the constant's initializer, working on a local, so the constant is assigned
   # once, complete.
+  # (not an object that's shared: a change further down is made on the same one, and may name
+  # constants that aren't there yet up here: the AWS gems' shapes)
   defp fold_const_builds([%{"type" => "constant_write_node", "name" => c} = cw | rest]) do
-    {builders, others} = Enum.split_with(rest, &(not definition_like?(&1) and mutates_const?(&1, c)))
+    {builders, others} = if handle?(cw["value"]), do: {[], rest}, else: Enum.split_with(rest, &(not definition_like?(&1) and mutates_const?(&1, c)))
 
     if builders == [] do
       [cw | fold_const_builds(rest)]
@@ -1742,6 +1752,42 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp fold_const_builds([st | rest]), do: [st | fold_const_builds(rest)]
   defp fold_const_builds([]), do: []
+
+  defp handle?(%{"type" => "call_node", "name" => "new", "receiver" => %{} = r}) do
+    name = path_name(r)
+    name != nil and MapSet.member?(Process.get({__MODULE__, :handles}, MapSet.new()), last_part(name))
+  end
+
+  defp handle?(_), do: false
+
+  # The last names of the classes that include RuBEAM::Shared, and of those under them. (What a
+  # name in a body means isn't known yet: one that another class has as well doesn't count)
+  defp handles(stmts) do
+    classes = class_facts(stmts, "", %{})
+    shared = for {n, facts} <- classes, :shared in facts, into: MapSet.new(), do: last_part(n)
+    if MapSet.size(shared) == 0, do: shared, else: handles_under(shared, classes)
+  end
+
+  defp handles_under(shared, classes) do
+    under? = fn facts -> :shared in facts or Enum.any?(facts, &match?({:sup, _}, &1)) and Enum.all?(facts, fn {:sup, s} -> s in shared end) end
+    {yes, no} = Enum.split_with(classes, fn {_, facts} -> under?.(facts) end)
+    more = MapSet.difference(MapSet.new(yes, &last_part(elem(&1, 0))), MapSet.new(no, &last_part(elem(&1, 0))))
+    if MapSet.subset?(more, shared), do: more, else: handles_under(MapSet.union(more, shared), classes)
+  end
+
+  defp class_facts(%{"type" => t, "constant_path" => cp, "body" => b} = n, outer, acc) when t in ["class_node", "module_node"] do
+    full = outer <> "::" <> (path_name(cp) || "?")
+    sup = n["superclass"] && (path_name(n["superclass"]) || "?")
+    shared? = Enum.any?(body_list(b), &match?(%{"type" => "call_node", "name" => "include", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "constant_path_node", "name" => "Shared", "parent" => %{"name" => "RuBEAM"}}]}}, &1))
+    facts = if(sup, do: [{:sup, last_part(sup)}], else: []) ++ if(shared?, do: [:shared], else: [])
+    class_facts(b, full, if(t == "class_node", do: Map.update(acc, full, facts, &(facts ++ &1)), else: acc))
+  end
+
+  defp class_facts(%{"type" => "statements_node", "body" => b}, outer, acc), do: class_facts(b, outer, acc)
+  defp class_facts(l, outer, acc) when is_list(l), do: Enum.reduce(l, acc, &class_facts(&1, outer, &2))
+  defp class_facts(_, _, acc), do: acc
+
+  defp last_part(name), do: name |> String.split("::") |> List.last()
 
   defp locals_for(others, readers, c) do
     writes = for %{"type" => "local_variable_write_node", "name" => n} = w <- others, not reads?(w["value"], "constant_read_node", c), do: {n, w}

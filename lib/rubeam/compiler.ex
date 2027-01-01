@@ -328,7 +328,7 @@ defmodule RuBEAM.Compiler do
                   # (what's missing is known by now: nothing will be run)
                   {us, {unit, beams}} = :timer.tc(fn -> if collect?(), do: {nil, []}, else: compile_unit(m, file, p) end)
                   if System.get_env("RUBEAM_TIME_MODS") && gen + us > 500_000,
-                    do: IO.puts(:stderr, "[time]   #{if is_binary(item), do: item, else: inspect(item)}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s")
+                    do: IO.puts(:stderr, "[time]   #{if is_binary(item), do: item, else: inspect(item)}: #{Float.round(gen / 1_000_000, 2)}s + #{Float.round(us / 1_000_000, 2)}s#{if us > 5_000_000, do: biggest(m)}")
                   {:beams, unit, beams, if(keep? or dump != nil, do: m)}
                 rescue
                   e -> {:error, e, __STACKTRACE__}
@@ -417,6 +417,17 @@ defmodule RuBEAM.Compiler do
   # code: most of an edited program is as it was, and most of any program when
   # it's RuBEAM that changed. See RuBEAM.Cache.unit for what else a module
   # depends on. -> {its code's hash, beams}
+  # (RUBEAM_TIME_MODS: of a slow module, its biggest functions, in words, and where each starts)
+  defp biggest(m) do
+    {_, defs} = Macro.prewalk(m, [], fn {d, _, [{name, _, _} | _]} = q, acc when d in [:def, :defp] -> {nil, [{:erts_debug.flat_size(q), name, first_line(q)} | acc]}; q, acc -> {q, acc} end)
+    defs |> Enum.sort(:desc) |> Enum.take(4) |> Enum.map_join(fn {n, name, at} -> "\n[time]       #{Macro.to_string(name)} #{n} #{at}" end)
+  end
+
+  defp first_line(q) do
+    {_, l} = Macro.prewalk(q, nil, fn {{:., _, [_, :put]}, _, [:rubeam_line, l]} = x, nil when is_integer(l) -> {x, l}; x, acc -> {x, acc} end)
+    l && RuBEAM.Loader.location("line", l)
+  end
+
   defp compile_unit(m, file, %{last: nil}), do: {nil, compile_one(RuBEAM.Parser.own_strings(m), file)}
 
   # (a library's class, in a quick compile: whichever program compiled it)
@@ -539,8 +550,12 @@ defmodule RuBEAM.Compiler do
   # subclasses have their own. (Through `mod` it costs an export-table lookup and a
   # list of the arguments: 22 ns, and 5 directly.)
   defp self_static(%{own: own} = ctx, name, aq, kw, bq) when own != nil do
-    owners = method_owners(ctx, name)
-    whose = for c <- subclasses(ctx, ctx.class), o = owners[c], uniq: true, do: o
+    # (two are enough to know that it isn't one)
+    whose =
+      once_a_program({:whose, name, ctx.class}, fn ->
+        owners = method_owners(ctx, name)
+        Enum.take(for(c <- subclasses(ctx, ctx.class), o = owners[c], uniq: true, do: o), 2)
+      end)
 
     cond do
       Values.builtin?(ctx.class) ->
@@ -556,12 +571,12 @@ defmodule RuBEAM.Compiler do
         {pre, aq, kw, bq} = once(aq, kw, bq)
         args = [self_var(), aq, kw, bq]
         rest = quote(do: (_ -> unquote(self_dispatch(ctx, name, args))))
-        block(pre ++ [{:case, [], [self_var(), [do: (static_clauses(ctx, name, subclasses(ctx, ctx.class), args) || []) ++ rest]]}])
+        block(pre ++ [{:case, [], [self_var(), [do: (static_clauses(ctx, name, {:below, ctx.class}, args) || []) ++ rest]]}])
     end
   end
 
   defp self_static(ctx, name, aq, kw, bq) do
-    among = subclasses(ctx, ctx.class)
+    among = {:below, ctx.class}
 
     # (in a reopened core class self may be a bare value, `{}`, which no class's clause matches)
     case if(not Values.builtin?(ctx.class), do: static_clauses(ctx, name, among, [self_var(), aq, kw, bq])) do
@@ -1418,16 +1433,20 @@ defmodule RuBEAM.Compiler do
   # so the answers are in a table for all of them, while they are
   # (compile_modules: the classes don't change by then). Only answers made of
   # names: a class's info is its syntax tree, which reading would copy.
+  # ({table, program}: of what's compiled as it runs, see RuBEAM.Cache.with_ctx. Without
+  # one, each module_eval went over a Rails app's 9,800 classes again for every call in it)
   defp once_a_program(key, fun) do
     case :erlang.get(:rubeam_answers) do
-      :undefined ->
-        fun.()
+      :undefined -> fun.()
+      {tab, main} -> once_in(tab, {main, key}, fun)
+      tab -> once_in(tab, key, fun)
+    end
+  end
 
-      tab ->
-        case :ets.lookup(tab, key) do
-          [{_, v}] -> v
-          [] -> (v = fun.(); :ets.insert(tab, {key, v}); v)
-        end
+  defp once_in(tab, key, fun) do
+    case :ets.lookup(tab, key) do
+      [{_, v}] -> v
+      [] -> (v = fun.(); :ets.insert(tab, {key, v}); v)
     end
   end
 
@@ -1482,13 +1501,11 @@ defmodule RuBEAM.Compiler do
   # (a dynamic `mod.fun()` costs an export-table lookup per call).
   @max_static 12
   defp static_clauses(ctx, name, among, call_args, apart \\ []) do
-    owners = method_owners(ctx, name)
+    targets = static_targets(ctx, name, among, apart)
 
-    targets =
-      for c <- listed(ctx, among -- apart), o = owners[c], do: {c, {elem(o, 0), ctx.classes[elem(o, 1)]}}
-
-    if length(targets) <= @max_static do
+    if targets != nil and length(targets) <= @max_static do
       targets
+      |> Enum.map(fn {c, {kind, owner}} -> {c, {kind, ctx.classes[owner]}} end)
       |> Enum.group_by(fn {_, r} -> r end, fn {c, _} -> c end)
       |> Enum.flat_map(fn {{kind, owner}, cs} ->
         call =
@@ -1500,6 +1517,32 @@ defmodule RuBEAM.Compiler do
         quote(do: (unquote(pat) when unquote(guard) -> unquote(call)))
       end)
     end
+  end
+
+  # [{class, {:method or :attr, whose it is}}] of the program's classes (:all), or of a
+  # class and those under it ({:below, class}), or nil: too many to list.
+  # (Every call site asks this: it's worked out once a name, and only as many are kept as
+  # can be few enough without the `apart`. Going over the classes at each site was 70% of
+  # the time to generate the code of a program of 9,800.)
+  @max_kept 64
+  defp static_targets(ctx, name, among, apart) do
+    kept =
+      once_a_program({:targets, name, among, ctx.own == nil}, fn ->
+        few = targets_of(ctx, name, among)
+        if length(few) <= @max_kept, do: few, else: :many
+      end)
+
+    cond do
+      kept == :many and apart == [] -> nil
+      apart == [] -> kept
+      true -> Enum.reject(if(kept == :many, do: targets_of(ctx, name, among), else: kept), fn {c, _} -> c in apart end)
+    end
+  end
+
+  defp targets_of(ctx, name, among) do
+    owners = method_owners(ctx, name)
+    cs = case among do :all -> Map.keys(owners); {:below, c} -> subclasses(ctx, c) end
+    for c <- listed(ctx, cs), o = owners[c], do: {c, o}
   end
 
   # each class with a method of that name: class => {:method or :attr, whose it is}
@@ -1888,21 +1931,35 @@ defmodule RuBEAM.Compiler do
   # two variables.
   @chunk_weight 4000
   @lazy_chunk 40
+  # (this many of a file's functions are in one module, the next in another: aws-sdk-s3's operations
+  # were one module of 134 s, on one core)
+  @file_chunks 8
   # a program with more than this at the top level has it in several modules
   @top_weight 40_000
 
   # (by_file?: also cut where the file changes)
   defp run_chunks(stmts, by_file?) do
-    infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_locals(st)} end)
-    # locals mentioned at or after each statement
+    # (what a statement gives to later ones is what it assigns, but in its blocks: a block's
+    # parameter is its own. The shims' files count as one, so a parameter's name in two of
+    # them kept all between them together, a function that took 8 minutes to compile)
+    infos = Enum.map(stmts, fn st -> {st, weight(st, 0), stmt_written(st)} end)
+    # locals mentioned at or after each statement. (But for what the compiler names itself, `__set_…`: a
+    # statement that writes one needs none from before. A hook's statements, copied into 200 models, each have
+    # the same: they tied the models' bodies into one function that took 5 minutes to compile)
     {after_sets, _} =
       infos
       |> Enum.reverse()
-      |> Enum.map_reduce(MapSet.new(), fn {_, _, ls}, acc -> then(MapSet.union(acc, ls), &{&1, &1}) end)
+      |> Enum.map_reduce(MapSet.new(), fn {st, _, written}, acc ->
+        own = MapSet.filter(written, fn {_, n} -> String.starts_with?(n, "__") end)
+        then(MapSet.difference(MapSet.union(acc, stmt_locals(st)), own), &{&1, &1})
+      end)
 
     later = after_sets |> Enum.reverse() |> Enum.drop(1) |> Kernel.++([MapSet.new()])
     files = if by_file?, do: Enum.map(stmts, &top_file/1), else: Enum.map(stmts, fn _ -> nil end)
     turns = files |> Enum.zip(Enum.drop(files, 1) ++ [nil]) |> Enum.map(fn {a, b} -> a != b end)
+
+    # (RUBEAM_TIME_MODS: what couldn't be cut, and the variables that tie it)
+    told? = System.get_env("RUBEAM_TIME_MODS") != nil
 
     {chunks, cur, _, _} =
       infos
@@ -1911,6 +1968,11 @@ defmodule RuBEAM.Compiler do
         cur = [st | cur]
         size = size + w
         seen = MapSet.union(seen, ls)
+
+        if told? and size >= 4 * @chunk_weight and size - w < 4 * @chunk_weight do
+          tied = seen |> MapSet.intersection(rest) |> Enum.take(6) |> Enum.map_join(" ", &elem(&1, 1))
+          IO.puts(:stderr, "[time] a big piece of top-level code: #{length(cur)} statements, #{size} nodes, the last at #{RuBEAM.Loader.location("line", st["line"] || 0)} (#{w}) #{st["type"]} #{st["name"]}; tied by: #{tied}")
+        end
 
         if (size >= @chunk_weight or turn?) and MapSet.disjoint?(seen, rest),
           do: {[Enum.reverse(cur) | chunks], [], 0, MapSet.new()},
@@ -1928,6 +1990,12 @@ defmodule RuBEAM.Compiler do
   # {file, name} of every local a statement mentions (not inside method bodies)
   defp stmt_locals(%{"line" => line} = st) when is_integer(line), do: locals_in(st, div(line, 1_000_000), MapSet.new())
   defp stmt_locals(st), do: locals_in(st, nil, MapSet.new())
+
+  # {file, name} of those it assigns itself
+  defp stmt_written(st) do
+    f = if is_integer(st["line"]), do: div(st["line"], 1_000_000)
+    MapSet.new(Locals.written(st), &{f, &1})
+  end
 
   defp locals_in(%{"type" => "def_node"}, _f, acc), do: acc
   defp locals_in(%{"type" => "__q__"}, _f, acc), do: acc
@@ -1993,7 +2061,15 @@ defmodule RuBEAM.Compiler do
       end)
 
     n = marked |> weight(0) |> top_modules()
-    part = fn st -> if n == 1, do: :main, else: {:top, :erlang.phash2(top_file(st), n)} end
+
+    # {the module of the next function of the statement's file, how many each file has}
+    part = fn kind, st, counts ->
+      file = top_file(st)
+      nth = div(Map.get(counts, {kind, file}, 0), @file_chunks)
+      # (a file's constants are with its other code, when it's small)
+      p = if n == 1, do: :main, else: {:top, :erlang.phash2(if(nth == 0, do: file, else: {file, nth}), n)}
+      {p, Map.update(counts, {kind, file}, 1, &(&1 + 1))}
+    end
 
     # the top-level code as a chain of functions of a bounded size: the
     # BEAM's validator is superlinear in a function's size, and all of a
@@ -2002,13 +2078,20 @@ defmodule RuBEAM.Compiler do
       marked
       |> run_chunks(n > 1)
       |> Enum.map_reduce(%{}, fn chunk, counts ->
-        p = part.(hd(chunk))
+        {p, counts} = part.(:run, hd(chunk), counts)
         i = Map.get(counts, p, 0)
         {{p, :"run_#{i}", chunk}, Map.put(counts, p, i + 1)}
       end)
 
-    lazies =
-      for {p, ws} <- Enum.group_by(lazy, part), {ws, i} <- ws |> Enum.chunk_every(@lazy_chunk) |> Enum.with_index(), do: {p, :"lazy_#{i}", ws}
+    {lazies, _} =
+      lazy
+      |> Enum.chunk_by(&if(n > 1, do: top_file(&1)))
+      |> Enum.flat_map(&lazy_chunks/1)
+      |> Enum.map_reduce(%{}, fn ws, counts ->
+        {p, counts} = part.(:lazy, hd(ws), counts)
+        i = Map.get(counts, p, 0)
+        {{p, :"lazy_#{i}", ws}, Map.put(counts, p, i + 1)}
+      end)
 
     parts = Enum.group_by(chunks, &elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
     lazy_parts = Enum.group_by(lazies, &elem(&1, 0), &{elem(&1, 1), elem(&1, 2)})
@@ -2016,6 +2099,15 @@ defmodule RuBEAM.Compiler do
     %{types: types, lazy: Enum.map(lazy, & &1["name"]), parts: parts, lazy_parts: lazy_parts,
       order: Enum.map(lazies, &{elem(&1, 0), elem(&1, 1)}) ++ Enum.map(chunks, &{elem(&1, 0), elem(&1, 1)}),
       items: (Map.keys(parts) ++ Map.keys(lazy_parts)) |> Enum.uniq() |> Enum.reject(&(&1 == :main)) |> Enum.sort()}
+  end
+
+  # constants' values, as many to a function as are small enough together
+  defp lazy_chunks(writes) do
+    writes
+    |> Enum.chunk_while({[], 0}, fn w, {ws, size} ->
+      size = size + weight(w, 0)
+      if size >= @chunk_weight or length(ws) + 1 == @lazy_chunk, do: {:cont, Enum.reverse([w | ws]), {[], 0}}, else: {:cont, {[w | ws], size}}
+    end, fn {[], _} -> {:cont, nil}; {ws, _} -> {:cont, Enum.reverse(ws), nil} end)
   end
 
   # (a power of two: a program that grows a little keeps its division)
@@ -4406,7 +4498,7 @@ defmodule RuBEAM.Compiler do
 
   defp node("class_node", n, ctx) do
     if Map.has_key?(ctx.classes, n["name"]) do
-      msg = "class #{n["name"]} is already defined: classes are closed in RuBEAM (no reopening, no monkey patching)"
+      msg = "class #{n["name"]} is already defined, and #{RuBEAM.Loader.location("line", n["line"])} reopens it inside a block, a method or a condition: do it at the top level (or in the class's own file)"
       {quote(do: RT.raise_error("ImmutableError", unquote(msg))), ctx}
     else
       unsupported(n, "class definition outside the top level")
@@ -6516,7 +6608,7 @@ defmodule RuBEAM.Compiler do
 
       clauses =
         hidden_clauses(ctx, op, [b], nil, nil) ++
-        (static_clauses(ctx, op, Map.keys(ctx.classes), [a, [b], nil, nil], apart) || any) ++
+        (static_clauses(ctx, op, :all, [a, [b], nil, nil], apart) || any) ++
         if(ctx.own, do: any, else: []) ++ quote(do: (_ -> unquote(generic)))
 
       {:case, [], [a, [do: clauses]]}
@@ -6745,8 +6837,19 @@ defmodule RuBEAM.Compiler do
   # (a block calling super belongs to its method: never a self-block)
   # (in a self-block, whose context counts as an instance method's, a block using
   # self may be another receiver's too: `Foo.class_eval { define_method(:x) { self } }`)
+  # (nor is a call there on self its class's: `on_load(:job) { around_enqueue { |job| puts job } }`,
+  # where a class of the program has a `puts` that changes it)
   defp self_block?(body, ctx),
-    do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body))) and not calls_super?(body)
+    do: (unresolved_within?(body, ctx) or ((ctx.kind != :instance or ctx.self_block == true) and self_state?(body)) or (ctx.self_block == true and calls_on_self?(body, ctx))) and
+          not calls_super?(body)
+
+  defp calls_on_self?(body, ctx) do
+    MapSet.member?(assigned(body), "__self__") or
+      case self_use(body, ctx, false) do
+        %{writes: writes, calls: calls} -> writes or calls != []
+        nil -> false
+      end
+  end
 
   # a lambda or `proc { … }` made in a class method is kept, and may run on another
   # self that has the class's methods too: has_one_attached's `-> { where(name: name) }`
@@ -8147,7 +8250,7 @@ defmodule RuBEAM.Compiler do
           end
 
           # (a method few classes have: called directly, 21 -> 12 ns)
-          known = if is_list(aq), do: static_clauses(ctx, nm, Map.keys(ctx.classes), [r, aq, kw, bq], hidden(ctx, nm)), else: nil
+          known = if is_list(aq), do: static_clauses(ctx, nm, :all, [r, aq, kw, bq], hidden(ctx, nm)), else: nil
           block(binds ++ [{:case, [], [r, [do: (known || []) ++ clauses]]}])
         end
 
@@ -8944,12 +9047,12 @@ defmodule RuBEAM.Compiler do
           end
 
         generic = fn aq, kw, bq -> quote(do: RT.unquote(via)(unquote(r), unquote(fname(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), env())) end
-        static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq], apart)
+        static = static_clauses(ctx, name, :all, [r, aq, kw, bq], apart)
 
         cond do
           static != nil ->
             {pre, aq, kw, bq} = once(aq, kw, bq)
-            static = static_clauses(ctx, name, Map.keys(ctx.classes), [r, aq, kw, bq], apart)
+            static = static_clauses(ctx, name, :all, [r, aq, kw, bq], apart)
             # (the clauses are every compiled class with a method of this name,
             # attr_readers included, but not attr_writers)
             # (the name's atom and whether a core class has an extension of it are

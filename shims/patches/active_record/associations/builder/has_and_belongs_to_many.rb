@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
-# RuBEAM: Rails master's has_and_belongs_to_many.rb with through_model
-# raising NotImplementedError (see below).
+# RuBEAM: Rails master's has_and_belongs_to_many.rb with a join model that's compiled (see below).
 
 module ActiveRecord::Associations::Builder # :nodoc:
   class HasAndBelongsToMany # :nodoc:
@@ -13,13 +12,42 @@ module ActiveRecord::Associations::Builder # :nodoc:
       @options = options
     end
 
-    # RuBEAM: the join model is an anonymous ActiveRecord::Base subclass whose
-    # methods are defined in a Class.new block at run time, which RuBEAM can't
-    # compile yet. Declare the join model and use has_many :through instead.
-    def through_model
-      raise NotImplementedError, "has_and_belongs_to_many isn't supported on RuBEAM yet: " \
-        "use has_many :through with a join model"
+    # RuBEAM: the join model, an anonymous class in Rails, is written into the model's
+    # body when it's compiled (RuBEAM.AssociationMethods)
+    module JoinModel
+      attr_accessor :left_model, :habtm, :right_reflection
+
+      # (as Rails names it, in the log's "HABTM_Tags Load")
+      def name = "HABTM_#{habtm.association_name.to_s.camelize}"
+
+      # (when it's first asked for: the class on the other side may not be loaded before)
+      def table_name = @table_name ||= habtm.join_table_name
+
+      def compute_type(class_name) = left_model.compute_type(class_name)
+
+      def add_right_association(name, options)
+        rhs_name = name.to_s.singularize.to_sym
+        belongs_to rhs_name, required: false, **options
+        self.right_reflection = _reflect_on_association(rhs_name)
+      end
+
+      def connection_pool = left_model.connection_pool
     end
+
+    def through_model
+      join_model = lhs_model.const_get(constant, false) if lhs_model.const_defined?(constant, false)
+      unless join_model
+        raise NotImplementedError, "has_and_belongs_to_many :#{association_name} isn't in the body of class #{lhs_model.name}: " \
+          "RuBEAM makes the join table's model when it compiles that. Write it there, or in the `included do` of a concern"
+      end
+
+      join_model.habtm = self
+      join_model.left_model = lhs_model
+      join_model.add_right_association association_name, belongs_to_options(options)
+      join_model
+    end
+
+    def join_table_name = table_name
 
     def middle_reflection(join_model)
       middle_name = [lhs_model.name.downcase.pluralize,
@@ -33,9 +61,12 @@ module ActiveRecord::Associations::Builder # :nodoc:
     end
 
     private
+      # (as RuBEAM.AssociationMethods writes it: no acronyms)
+      def constant = "HABTM_#{association_name.to_s.split("_").map { |w| w[0].upcase + w[1..] }.join}"
+
       def middle_options(join_model)
         middle_options = {}
-        middle_options[:class_name] = "#{lhs_model.name}::#{join_model.name}"
+        middle_options[:class_name] = "#{lhs_model.name}::#{constant}"
         if options.key? :foreign_key
           middle_options[:foreign_key] = options[:foreign_key]
         end

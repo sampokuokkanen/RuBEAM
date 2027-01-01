@@ -24,3 +24,5 @@ rescue NoMethodError => e
 end
 
 p config.tracing.level, config.tracing.rate, config.tracing.writers.to_h, config.x.named
+
+p I18n.t(:wheels), I18n.t(:greet, name: "Ada")

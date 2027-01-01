@@ -26,8 +26,9 @@ defmodule RuBEAM.Lower do
     ast = RuBEAM.StaticBodies.run(ast)
     ast = update_in(ast, ["statements"], &(&1 && &1 |> nameless_classes() |> constant_singletons() |> config_accessors() |> config_names([]) |> current_attributes() |> load_hooks()))
     Process.put({__MODULE__, :class_methods}, class_methods_bodies(ast, "Object", %{}))
-    Process.put({__MODULE__, :hooks}, hooks(ast, "Object", %{}))
+    ast = update_in(ast, ["statements"], &(&1 && numbered(&1)))
     Process.put({__MODULE__, :superclasses}, written_supers(ast, "Object", %{}))
+    Process.put({__MODULE__, :hooks}, ast |> hooks("Object", %{}) |> later_deps())
     Process.put({__MODULE__, :module_names}, module_names(ast, MapSet.new(~w(Enumerable Comparable Kernel))))
     Process.put({__MODULE__, :path_lits}, path_lits(ast, "Object", %{}))
     Process.put({__MODULE__, :spots}, Enum.reduce((ast["statements"] || %{})["body"] || [], %{}, &class_spots(&1, [], &2)))
@@ -36,6 +37,9 @@ defmodule RuBEAM.Lower do
     Process.put({__MODULE__, :class_defs}, class_defs(ast))
     Process.put({__MODULE__, :def_counts}, def_counts(ast))
     Process.put({__MODULE__, :def_macros}, def_macros(ast, "Object", %{}))
+    Process.put({__MODULE__, :included_defs}, included_defs(ast, "Object", MapSet.new()))
+    Process.put({__MODULE__, :included}, %{})
+    Process.put({__MODULE__, :mixing}, mixing(ast))
     ast = walk(ast, "Object")
 
     # hidden methods of computed-name define_methods (see walk/2): on Object, so
@@ -559,6 +563,8 @@ defmodule RuBEAM.Lower do
     types = Enum.reduce(stmts, %{}, &class_spots(&1, [], &2))
     classes = types |> Map.keys() |> MapSet.new()
     Process.put({__MODULE__, :hook_classes}, types)
+    # (where each is first defined: `if defined?(Rails::Railtie)` asks what is by then)
+    first = stmts |> Enum.with_index() |> Enum.reduce(%{}, fn {st, i}, acc -> Map.merge(Map.new(class_spots(st, [], %{}), &{elem(&1, 0), i}), acc) end)
 
     sites =
       stmts
@@ -571,22 +577,84 @@ defmodule RuBEAM.Lower do
       stmts
       |> Enum.with_index()
       |> Enum.map_reduce([], fn {st, i}, moved ->
+        Process.put({__MODULE__, :defined_by_now}, &(is_map_key(first, &1) and first[&1] < i))
         {st, found} = take_hooks(st, [], sites)
         {defined, found} = Enum.split_with(found, &(elem(&1, 0) == :defined))
+        {placed, found} = Enum.split_with(found, &(elem(&1, 0) == :placed))
         {given, found} = Enum.split_with(found, &(elem(&1, 0) == :visibility))
         Process.put({__MODULE__, :visibility}, Process.get({__MODULE__, :visibility}, []) ++ Enum.map(given, &elem(&1, 1)))
+        {mixed, found} = Enum.split_with(found, &(elem(&1, 0) == :mixed))
+
+        # An initializer's hook, written before the class that runs it: its modules go
+        # into the class right before that (`run_load_hooks(:action_controller_api, self)`),
+        # where the rest of the hook finds them (`helper_method :x` after `include
+        # ActionController::Helpers`, Jbuilder's). If they're defined by then: or it's reopened
+        {within, after_it} =
+          for({:mixed, hook, given, names, reopen} <- mixed, {c, at} <- hook_classes(sites, hook), do: {hook, given, names, reopen, c, at})
+          |> Enum.split_with(fn {hook, given, names, _, c, at} ->
+            is_binary(hook) and i < at and Enum.all?(names, &(is_map_key(first, &1) and first[&1] < at)) and
+              (fn st -> before_hooks(st, {c, hook, given}, []) != st end).(Enum.at(stmts, at))
+          end)
+
+        Process.put({__MODULE__, :within}, Process.get({__MODULE__, :within}, []) ++ for({hook, given, _, _, c, at} <- within, do: {at, {c, hook, given}}))
         # ({hook, class}: only when that's the class it runs on)
         new = for {hook, reopen} <- found, {c, at} <- hook_classes(sites, hook), node = reopen.(c), uniq: true, do: {max(i, at), node}
-        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ new
+        new = Enum.map(defined, fn {_, node} -> {i, node} end) ++ Enum.map(placed, fn {_, names, node} -> {names |> Enum.map(&Map.get(first, &1, i)) |> Enum.max() |> max(i), node} end) ++
+          for({_, _, _, reopen, c, at} <- after_it, node = reopen.(c), uniq: true, do: {max(i, at), node}) ++ new
         {st, moved ++ new}
       end)
 
+    within = Enum.group_by(Process.delete({__MODULE__, :within}) || [], &elem(&1, 0), &elem(&1, 1))
+    stmts = if within == %{}, do: stmts, else: for({st, i} <- Enum.with_index(stmts), do: Enum.reduce(Map.get(within, i, []), st, &before_hooks(&2, &1, [])))
+    moved = delivery_settings(stmts, first) ++ moved
     stmts = with_visibility(stmts, Enum.group_by(Process.delete({__MODULE__, :visibility}) || [], &elem(&1, 0), &elem(&1, 1)), [])
     by_pos = Enum.group_by(moved, &elem(&1, 0), &elem(&1, 1))
     %{b | "body" => stmts |> Enum.with_index() |> Enum.flat_map(fn {st, i} -> [st | Map.get(by_pos, i, [])] end)}
   end
 
   defp load_hooks(other), do: other
+
+  # the class `name` with `given` before its `run_load_hooks(:hook, …)`
+  defp before_hooks(%{"type" => t, "body" => %{"body" => stmts} = b} = n, {name, hook, given} = what, path) when t in ["class_node", "module_node"] do
+    path = path ++ [RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?"]
+    own? = Enum.join(path, "::") == name
+
+    stmts =
+      Enum.flat_map(stmts, fn
+        %{"type" => "call_node", "name" => "run_load_hooks", "arguments" => %{"arguments" => [%{"unescaped" => ^hook} | _]}} = c when own? -> given ++ [c]
+        st -> [before_hooks(st, what, path)]
+      end)
+
+    %{n | "body" => %{b | "body" => stmts}}
+  end
+
+  defp before_hooks(st, _, _), do: st
+
+  # `add_delivery_method :resend, Resend::Mailer` (a gem's, in a hook or an initializer) declares
+  # resend_settings as the program starts: declared in ActionMailer::Base, for each name given
+  defp delivery_settings(stmts, %{"ActionMailer::Base" => at}) do
+    case stmts |> Enum.reduce([], &delivery_names/2) |> Enum.uniq() |> Enum.reverse() do
+      [] ->
+        []
+
+      names ->
+        body = names |> Enum.map_join("\n", &"class_attribute :#{&1}_settings")
+        code = "class ::ActionMailer::Base\n#{body}\nend" |> RuBEAM.Parser.parse_string!("(delivery methods)") |> Map.fetch!("statements") |> Map.fetch!("body")
+        Enum.map(code, &{at, &1})
+    end
+  end
+
+  defp delivery_settings(_, _), do: []
+
+  defp delivery_names(%{"type" => "def_node"}, acc), do: acc
+
+  defp delivery_names(%{"type" => "call_node", "name" => "add_delivery_method", "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | _]}}, acc)
+       when name not in ["smtp", "file", "sendmail", "test"],
+       do: [name | acc]
+
+  defp delivery_names(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> delivery_names(v, acc) end)
+  defp delivery_names(l, acc) when is_list(l), do: Enum.reduce(l, acc, &delivery_names/2)
+  defp delivery_names(_, acc), do: acc
 
   defp hook_classes(sites, {hook, class}), do: for({^class, _} = s <- Enum.uniq(sites[hook]), do: s)
   defp hook_classes(sites, hook), do: Enum.uniq(sites[hook])
@@ -667,7 +735,10 @@ defmodule RuBEAM.Lower do
 
           cond do
             mixins != [] and ps == nil and is_map_key(sites, hook_name(st)) and not Enum.any?(rest, &(&1["type"] in ["def_node", "class_node", "module_node"])) ->
-              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => Enum.map(mixins, &hook_mixin(&1, path))}}}, path, sites)
+              given = Enum.map(mixins, &hook_mixin(&1, path))
+              {_, f} = take_hooks(%{st | "block" => %{blk | "body" => %{b | "body" => given}}}, path, sites)
+              names = for c <- mixins, m <- rooted_mixin(%{c | "receiver" => nil}, path)["arguments"]["arguments"], do: String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(m) || "", "::")
+              f = for {hook, reopen} <- f, do: {:mixed, hook, given, names, reopen}
               {if(rest == [], do: %{"type" => "nil_node", "line" => st["line"]}, else: %{st | "block" => %{blk | "body" => %{b | "body" => rest}}}), acc ++ f}
 
             not Enum.any?(body, &(&1["type"] in ["def_node", "class_node", "module_node"])) or free_locals(st["block"]) != [] -> {st, acc}
@@ -686,8 +757,13 @@ defmodule RuBEAM.Lower do
         %{"type" => t, "constant_path" => %{"type" => "constant_path_node", "parent" => nil}} = st, acc when t in ["class_node", "module_node"] ->
           {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [{:defined, st}]}
 
+        # `Turbo::Broadcastable.include(TurboPower::Broadcastable)` (an engine's), of classes and
+        # modules of the program: X with it in its body
         st, acc ->
-          {st, acc}
+          case initializer_mixin(st, path) do
+            nil -> {st, acc}
+            placed -> {%{"type" => "nil_node", "line" => st["line"]}, acc ++ [placed]}
+          end
       end)
 
     {%{n | "block" => %{blk | "body" => %{b | "body" => stmts}}}, found}
@@ -723,14 +799,18 @@ defmodule RuBEAM.Lower do
     {put_in(n, ["arguments", "arguments", Access.at(3), "body", "body"], stmts), found}
   end
 
-  # `if defined?(ActiveSupport.on_load)` around it (chartkick): a program with the class has it
+  # `if defined?(ActiveSupport.on_load)` around it (chartkick): a program with the class has it.
+  # `require "gem/railtie" if defined?(Rails::Railtie)`, as most gems load theirs: with a class
+  # that's defined by then
   defp take_hooks(%{"type" => "if_node", "predicate" => %{"type" => "defined_node", "value" => v}, "statements" => %{"body" => stmts} = b} = n, path, sites) do
     active_support = case v do
       %{"name" => "on_load", "receiver" => r} -> r
       v -> v
     end
 
-    if match?(%{"type" => "constant_read_node", "name" => "ActiveSupport"}, active_support) do
+    name = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(v) || "", "::")
+
+    if match?(%{"type" => "constant_read_node", "name" => "ActiveSupport"}, active_support) or (path == [] and Process.get({__MODULE__, :defined_by_now}).(name)) do
       {stmts, found} = Enum.map_reduce(stmts, [], fn st, acc -> {st, f} = take_hooks(st, path, sites); {st, acc ++ f} end)
       {%{n | "statements" => %{b | "body" => stmts}}, found}
     else
@@ -818,6 +898,26 @@ defmodule RuBEAM.Lower do
   end
 
   defp direct_mixin(c), do: c
+
+  # -> {:placed, the names that must be defined first, X reopened}
+  defp initializer_mixin(%{"type" => "call_node", "name" => m, "receiver" => %{"type" => t} = on, "block" => nil, "arguments" => %{"arguments" => [_ | _]}, "line" => l} = c, path)
+       when m in ["include", "prepend", "extend"] and t in ["constant_read_node", "constant_path_node"] do
+    classes = Process.get({__MODULE__, :hook_classes})
+    full = String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(on) || "", "::")
+
+    with true <- named_mixin?(%{c | "receiver" => nil}), type when type != nil <- classes[full],
+         %{"arguments" => %{"arguments" => mods}} = mixin = rooted_mixin(%{c | "receiver" => nil}, path),
+         names = Enum.map(mods, &String.trim_leading(RuBEAM.Compiler.Namespaces.path_name(&1) || "", "::")),
+         true <- Enum.all?(names, &is_map_key(classes, &1)) do
+      {:placed, [full | names],
+       %{"type" => type, "line" => l, "name" => full |> String.split("::") |> List.last(), "superclass" => nil, "constant_path" => rooted_path(full, l),
+         "body" => %{"type" => "statements_node", "line" => l, "body" => [mixin]}}}
+    else
+      _ -> nil
+    end
+  end
+
+  defp initializer_mixin(_, _), do: nil
 
   # `X.singleton_class.prepend(M)` in an initializer's `config.to_prepare`
   # (Lexxy's), which always runs: X with `class << self; prepend M; end`
@@ -1231,13 +1331,81 @@ defmodule RuBEAM.Lower do
           acc
       end)
 
-    acc = if t == "module_node" and concern?(stmts), do: concern_hooks(full, stmts, acc), else: acc
+    if at = n["__at"], do: Process.put({__MODULE__, :at}, at)
+
+    acc =
+      cond do
+        t == "class_node" -> acc
+        concern?(stmts) -> concern_hooks(full, stmts, acc)
+        true -> (keep_later(full, stmts); acc)
+      end
+
     hooks(stmts, full, acc)
   end
 
   defp hooks(list, owner, acc) when is_list(list), do: Enum.reduce(list, acc, &hooks(&1, owner, &2))
   defp hooks(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &hooks(&1, owner, &2))
   defp hooks(_, _owner, acc), do: acc
+
+  # `module ActionController; module ApiRendering; include ActionView::Rendering`, in Jbuilder's
+  # railtie: a concern opened again to include another. The classes that include it from
+  # there on get that one's methods and block too, as in Ruby, and those before don't
+  # (perhaps written before the concern itself: its autoload brings that later)
+  defp keep_later(full, stmts) do
+    at = Process.get({__MODULE__, :at}, 0)
+    mods = for %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods}} <- stmts, m <- Enum.reverse(mods), do: Map.put(m, "__from", at)
+    if mods != [], do: Process.put({__MODULE__, :later}, [{full, mods} | Process.get({__MODULE__, :later}, [])])
+  end
+
+  defp later_deps(table) do
+    for {full, mods} <- Enum.reverse(Process.delete({__MODULE__, :later}) || []), reduce: table do
+      %{^full => %{"concern" => true, "included_deps" => deps} = e} = table ->
+        %{table | full => %{e | "included_deps" => deps ++ Enum.filter(mods, &concern_named?(&1, full, table))}}
+
+      table ->
+        table
+    end
+  end
+
+  # (a module that's no concern is included in this one itself)
+  defp concern_named?(m, owner, table) do
+    match?(%{"concern" => true}, table[mixin_name(m, owner, [])])
+  end
+
+  # the reopening without those
+  defp without_later(%{"body" => stmts} = b, full, table) when is_map_key(table, full) do
+    if table[full]["concern"] && not concern?(stmts) do
+      stmts =
+        Enum.flat_map(stmts, fn
+          %{"type" => "call_node", "receiver" => nil, "name" => "include", "arguments" => %{"arguments" => mods} = args} = c ->
+            case Enum.reject(mods, &concern_named?(&1, full, table)) do
+              [] -> []
+              ^mods -> [c]
+              mods -> [%{c | "arguments" => %{args | "arguments" => mods}}]
+            end
+
+          st ->
+            [st]
+        end)
+
+      %{b | "body" => stmts}
+    else
+      b
+    end
+  end
+
+  defp without_later(b, _, _), do: b
+
+  # the place of each class and module among the program's statements (taken off by walk)
+  defp numbered(%{"body" => stmts} = b) when is_list(stmts) do
+    stmts =
+      for {st, i} <- Enum.with_index(stmts),
+          do: if(is_map(st) and st["type"] in ["class_node", "module_node"], do: Map.put(st, "__at", i), else: st)
+
+    %{b | "body" => stmts}
+  end
+
+  defp numbered(b), do: b
 
   # A hook's statements in order: lists of those that run in the base's body, and
   # {:rest, name, stmts} for what doesn't fit there (`Registry.add(base)`, an `if`,
@@ -1490,6 +1658,44 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  # the full name of the program's module an `include` names, or nil
+  defp mixin_name(m, owner, clex) do
+    with name when name != nil <- RuBEAM.Compiler.Namespaces.path_name(m) do
+      known = Process.get({__MODULE__, :superclasses}, %{})
+      scopes = if RuBEAM.Compiler.Namespaces.rooted?(m), do: [], else: clex ++ Enum.reverse(Enum.scan(String.split(owner, "::"), &(&2 <> "::" <> &1)))
+      Enum.find(Enum.map(scopes, &(&1 <> "::" <> name)) ++ [name], &is_map_key(known, &1))
+    end
+  end
+
+  # does the class or module have it, by the includes so far (its own, and those modules')?
+  defp includes?(owner, full, had, seen) do
+    owner not in seen and Enum.any?(had[owner] || [], &(&1 == full or includes?(&1, full, had, [owner | seen])))
+  end
+
+  defp own_included_hook?(full) do
+    not concern_owner?(full) and MapSet.member?(Process.get({__MODULE__, :included_defs}, MapSet.new()), full)
+  end
+
+  # the modules with a `def self.included`
+  defp included_defs(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = List.wrap((n["body"] && n["body"]["body"]) || [])
+    hook? = fn d -> match?(%{"type" => "def_node", "name" => n} when n in ["included", "append_features"], d) end
+
+    own? =
+      Enum.any?(stmts, fn
+        %{"type" => "singleton_class_node", "body" => %{"body" => b}} when is_list(b) -> Enum.any?(b, hook?)
+        st -> hook?.(st)
+      end)
+
+    included_defs(stmts, full, if(own?, do: MapSet.put(acc, full), else: acc))
+  end
+
+  defp included_defs(l, owner, acc) when is_list(l), do: Enum.reduce(l, acc, &included_defs(&1, owner, &2))
+  defp included_defs(%{"type" => "def_node"}, _, acc), do: acc
+  defp included_defs(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &included_defs(&1, owner, &2))
+  defp included_defs(_, _, acc), do: acc
+
   defp concern_owner?(owner), do: get_in(Process.get({__MODULE__, :hooks}, %{}), [owner, "concern"]) == true
 
   # `extend M` / `include M` where M's hook class_evals the base: its statements
@@ -1519,7 +1725,9 @@ defmodule RuBEAM.Lower do
                 []
               else
                 seen = MapSet.put(seen, full)
-                deps = if kind == "included", do: hook_stmts(kind, table[full]["included_deps"] || [], full, seen), else: []
+                at = Process.get({__MODULE__, :at}, 0)
+                {late, deps} = if(kind == "included", do: table[full]["included_deps"] || [], else: []) |> Enum.split_with(&is_map_key(&1, "__from"))
+                deps = for(%{"__from" => from} = m <- late, from <= at, not MapSet.member?(seen, mixin_name(m, full, [])), do: late_include(m, full, seen)) ++ hook_stmts(kind, deps, full, seen)
                 # (an include among them may lead back here: UrlHelper and
                 # NavigationHelper include each other)
                 deps ++
@@ -1535,9 +1743,15 @@ defmodule RuBEAM.Lower do
     end)
   end
 
+  defp walk(%{"type" => t, "__at" => at} = n, owner) when t in ["class_node", "module_node"] do
+    Process.put({__MODULE__, :at}, at)
+    walk(Map.delete(n, "__at"), owner)
+  end
+
   defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
     inner = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
-    body = n["body"] && n["body"] |> through_readers(last_name(n["constant_path"]) || n["name"]) |> walk_body(inner)
+    body = if(t == "module_node", do: without_later(n["body"], inner, Process.get({__MODULE__, :hooks}, %{})), else: n["body"])
+    body = body && body |> through_readers(last_name(n["constant_path"]) || n["name"]) |> walk_body(inner)
     Map.put(n, "body", body)
   end
 
@@ -2156,7 +2370,10 @@ defmodule RuBEAM.Lower do
     macros = Process.get({__MODULE__, :def_macros}, %{})
     made = Enum.find_value([owner | superclass_line(owner)], &(macros[&1] || %{})[name])
 
-    case made do
+    case if(is_tuple(made), do: made, else: mixed_in(name, owner)) do
+      [_ | _] = mixins ->
+        Enum.flat_map(mixins, &body_stmt(&1, owner)) ++ body_stmt_plain(c, owner)
+
       {var, body} ->
         if Enum.all?(args, &(&1["type"] == "symbol_node")),
           do: args |> unroll(var, body) |> Enum.flat_map(&body_stmt(&1, owner)),
@@ -2167,7 +2384,176 @@ defmodule RuBEAM.Lower do
     end
   end
 
+  defp body_stmt(%{"type" => "call_node", "receiver" => nil, "name" => name} = c, owner) do
+    case mixed_in(name, owner) do
+      [_ | _] = mixins -> Enum.flat_map(mixins, &body_stmt(&1, owner)) ++ body_stmt_plain(c, owner)
+      _ -> body_stmt_plain(c, owner)
+    end
+  end
+
   defp body_stmt(c, owner), do: body_stmt_plain(c, owner)
+
+  # `acts_as_list` in a class, where a class method `def acts_as_list; include Listed; … end` is given to
+  # it by a gem: Ruby includes the module as the method runs, which is too late for a compiled class. So
+  # its modules are included by the class's body, just before the call, which finds them there.
+  # {methods: %{name => [{the class or module, :own | :instance, its mixins}]}, extended: %{class or module => [modules]},
+  #  made: the names given to define_method and define_singleton_method}
+  defp mixing(ast) do
+    methods = ast |> class_side_defs("Object", :every, []) |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    methods = Map.filter(methods, fn {_, defs} -> Enum.any?(defs, &(elem(&1, 2) not in [[], :unclear])) end)
+    if methods == %{},
+      do: %{methods: %{}, extended: %{}, made: MapSet.new()},
+      else: %{methods: methods, extended: given_to(ast, "Object", %{}), made: made_names(ast, MapSet.new())}
+  end
+
+  defp made_names(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => name} | _]}} = c, acc)
+       when n in ["define_method", "define_singleton_method"],
+       do: c |> Map.delete("name") |> made_names(MapSet.put(acc, name))
+
+  defp made_names(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &made_names/2)
+  defp made_names(l, acc) when is_list(l), do: Enum.reduce(l, acc, &made_names/2)
+  defp made_names(_, acc), do: acc
+
+  # every method a class may have as a class method: its own, and those of modules
+  @every_class ~w(Module Class Object Kernel BasicObject)
+  defp class_side_defs(%{"type" => t} = n, owner, _, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    # (an instance method of Module is every class's)
+    kind = if full in @every_class, do: :every, else: if(t == "module_node", do: :instance, else: :none)
+    class_side_defs((n["body"] && n["body"]["body"]) || [], full, kind, acc)
+  end
+
+  defp class_side_defs(%{"type" => "singleton_class_node", "body" => %{"body" => b}}, owner, _, acc), do: class_side_defs(b, owner, :own, acc)
+
+  defp class_side_defs(%{"type" => "call_node", "name" => "class_methods", "receiver" => nil, "block" => %{"body" => %{"body" => b}}}, owner, _, acc),
+    do: class_side_defs(b, owner, :instance, acc)
+
+  defp class_side_defs(%{"type" => "def_node", "name" => name} = d, owner, kind, acc) do
+    kind = if match?(%{"type" => "self_node"}, d["receiver"]), do: :own, else: if(d["receiver"] == nil, do: kind, else: :none)
+    if kind == :none, do: acc, else: [{name, owner, kind, its_mixins(d, owner)} | acc]
+  end
+
+  defp class_side_defs(l, owner, kind, acc) when is_list(l), do: Enum.reduce(l, acc, &class_side_defs(&1, owner, kind, &2))
+  defp class_side_defs(%{"type" => "statements_node", "body" => b}, owner, kind, acc), do: class_side_defs(b, owner, kind, acc)
+  defp class_side_defs(%{"statements" => %{} = s}, owner, kind, acc), do: class_side_defs(s, owner, kind, acc)
+  defp class_side_defs(_, _, _, acc), do: acc
+
+  # The modules a method always mixes in, by name. What it does before that a module's hook could ask for
+  # (`@options = options; include Listed`) makes them :unclear, unless the hooks only mix in and define
+  defp its_mixins(%{"body" => %{"type" => "statements_node", "body" => stmts}}, owner) do
+    {_, found} = Enum.reduce(stmts, {[], []}, fn st, {before, found} ->
+      case mixins_of(st) do
+        [] -> {[st | before], found}
+        ms -> {before, found ++ Enum.map(ms, &{tag_clex(&1, owner), before})}
+      end
+    end)
+
+    # (a `return` before it, or a question whether it's there: `return if include?(Listed)`, `self < Listed`)
+    clear? = fn {m, before} ->
+      not Enum.any?(before, &(returns?(&1) or names_mixin?(&1, m))) and
+        (Enum.all?(before, &(&1["type"] == "local_variable_write_node")) or quiet_hook?(m, owner))
+    end
+
+    if Enum.all?(found, clear?), do: Enum.map(found, &elem(&1, 0)), else: :unclear
+  end
+
+  defp its_mixins(_, _), do: []
+
+  defp returns?(%{"type" => "return_node"}), do: true
+  defp returns?(%{"type" => t}) when t in ["def_node", "lambda_node"], do: false
+  defp returns?(%{} = n), do: Enum.any?(Map.values(n), &returns?/1)
+  defp returns?(l) when is_list(l), do: Enum.any?(l, &returns?/1)
+  defp returns?(_), do: false
+
+  defp names_mixin?(st, %{"arguments" => %{"arguments" => mods}}), do: Enum.any?(mods, &names_const?(st, RuBEAM.Compiler.Namespaces.path_name(&1)))
+
+  defp names_const?(%{"type" => t} = n, name) when t in ["constant_read_node", "constant_path_node"], do: RuBEAM.Compiler.Namespaces.path_name(n) == name
+  defp names_const?(%{} = n, name), do: Enum.any?(Map.values(n), &names_const?(&1, name))
+  defp names_const?(l, name) when is_list(l), do: Enum.any?(l, &names_const?(&1, name))
+  defp names_const?(_, _), do: false
+
+  defp mixins_of(%{"type" => "call_node", "name" => k, "block" => nil, "arguments" => %{"arguments" => [_ | _] = mods}} = c) when k in ["include", "extend"] do
+    if (c["receiver"] == nil or c["receiver"]["type"] == "self_node") and Enum.all?(mods, &(&1["type"] in ["constant_read_node", "constant_path_node"])),
+      do: [%{c | "receiver" => nil}],
+      else: []
+  end
+
+  # `include Listed unless include?(Listed)`, `… included_modules.include?(Listed)`
+  defp mixins_of(%{"type" => "unless_node", "predicate" => %{"type" => "call_node", "name" => "include?", "receiver" => r, "arguments" => %{"arguments" => [m]}}, "statements" => %{"body" => stmts}}) do
+    # (with something else in it, which runs the first time only: the module would be there already)
+    if (r == nil or r["type"] == "self_node" or r["name"] == "included_modules") and Enum.all?(stmts, &(mixins_of(&1) != [])),
+      do: Enum.flat_map(stmts, &mixins_of/1) |> Enum.filter(&match?([one] when one != nil, for(a <- &1["arguments"]["arguments"], do: RuBEAM.Compiler.Namespaces.path_name(a) == RuBEAM.Compiler.Namespaces.path_name(m) || nil))),
+      else: []
+  end
+
+  defp mixins_of(_), do: []
+
+  defp quiet_hook?(%{"name" => k, "arguments" => %{"arguments" => mods}} = c, owner) do
+    table = Process.get({__MODULE__, :hooks}, %{})
+
+    Enum.all?(mods, fn m ->
+      hook = get_in(table, [mixin_name(m, owner, c["__clex"] || []) || "", if(k == "extend", do: "extended", else: "included")]) || []
+      Enum.all?(hook, &(&1["type"] in ["def_node", "alias_method_node"] or match?(%{"type" => "call_node", "name" => n, "receiver" => nil} when n in ~w(include extend), &1)))
+    end)
+  end
+
+  # what each class and module extends itself with, and includes
+  defp given_to(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
+    full = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
+    stmts = List.wrap((n["body"] && n["body"]["body"]) || [])
+
+    acc =
+      Enum.reduce(stmts, acc, fn
+        %{"type" => "call_node", "receiver" => nil, "name" => k, "arguments" => %{"arguments" => mods}} = c, acc when k in ["include", "extend"] ->
+          names = for m <- mods, name = mixin_name(m, full, c["__clex"] || []), do: name
+          Map.update(acc, {full, k}, names, &(Enum.reverse(names) ++ &1))
+
+        _, acc ->
+          acc
+      end)
+
+    given_to(stmts, full, acc)
+  end
+
+  defp given_to(l, owner, acc) when is_list(l), do: Enum.reduce(l, acc, &given_to(&1, owner, &2))
+  defp given_to(%{"type" => "def_node"}, _, acc), do: acc
+  defp given_to(%{} = n, owner, acc), do: Enum.reduce(Map.values(n), acc, &given_to(&1, owner, &2))
+  defp given_to(_, _, acc), do: acc
+
+  # the mixins of the class method `name` as owner has it, that it hasn't yet; nil when it isn't one, or it
+  # can't be told which of several it is
+  defp mixed_in(name, owner) do
+    %{methods: methods, extended: extended, made: made} = Process.get({__MODULE__, :mixing}, %{methods: %{}, extended: %{}, made: MapSet.new()})
+
+    with [_ | _] = defs <- methods[name] do
+      line = [owner | superclass_line(owner)]
+      own = fn c -> Enum.find_value(defs, fn {^c, :own, ms} -> ms; _ -> nil end) end
+      extends = fn c -> Enum.find_value(extended[{c, "extend"}] || [], &instance_def(&1, defs, extended, [])) end
+
+      mixins =
+        Enum.find_value(line, &(own.(&1) || extends.(&1))) ||
+          Enum.find_value(defs, fn {_, :every, ms} -> ms; _ -> nil end) ||
+          case defs |> Enum.map(&elem(&1, 2)) |> Enum.uniq() do
+            # (given to the class in a way that isn't seen here: a gem's load hook. But not where it's
+            # Ruby's own method, or one made as the program runs)
+            [one] -> if(RuBEAM.MethodTables.class?(name) or RuBEAM.MethodTables.object?(name) or name in made, do: :unclear, else: one)
+            _ -> :unclear
+          end
+
+      if is_list(mixins) do
+        had = Process.get({__MODULE__, :included}, %{})
+
+        Enum.reject(mixins, fn %{"name" => k, "arguments" => %{"arguments" => mods}} = c ->
+          k == "include" and Enum.all?(mods, fn m -> (full = mixin_name(m, owner, c["__clex"] || [])) && Enum.any?(line, &includes?(&1, full, had, [])) end)
+        end)
+      end
+    end
+  end
+
+  defp instance_def(m, defs, extended, seen) do
+    if m not in seen,
+      do: Enum.find_value(defs, fn {^m, :instance, ms} -> ms; _ -> nil end) || Enum.find_value(extended[{m, "include"}] || [], &instance_def(&1, defs, extended, [m | seen]))
+  end
 
   # each class's own class methods: {variable, body} for one that only defines a method for each name it's given
   defp def_macros(%{"type" => t} = n, owner, acc) when t in ["class_node", "module_node"] do
@@ -2396,6 +2782,29 @@ defmodule RuBEAM.Lower do
     if concern_owner?(owner) and (n == "class_methods" or c["arguments"] == nil), do: [], else: body_stmt2(c, owner)
   end
 
+  # `include M` where a superclass has M already: Ruby leaves it out. The superclass's own
+  # methods would come after M's again, and a concern's `included` block would run twice
+  # (noticed's `include ActiveSupport::Callbacks` emptied the callbacks its jobs inherit).
+  # (A `def self.included` is run each time, so with one it stays)
+  defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "arguments" => %{"arguments" => [m]}} = c, owner)
+       when not is_map_key(c, "__seen_include") do
+    c = Map.put(c, "__seen_include", true)
+    full = mixin_name(m, owner, c["__clex"] || [])
+    had = Process.get({__MODULE__, :included}, %{})
+
+    cond do
+      full == nil ->
+        body_stmt_plain(c, owner)
+
+      Enum.any?(superclass_line(owner), &includes?(&1, full, had, [])) and not own_included_hook?(full) ->
+        []
+
+      true ->
+        Process.put({__MODULE__, :included}, Map.update(had, owner, [full], &[full | &1]))
+        body_stmt_plain(c, owner)
+    end
+  end
+
   # `include A, B` is `include B; include A`: B's hook runs first, and A comes
   # before B among the ancestors
   defp body_stmt_plain(%{"type" => "call_node", "receiver" => nil, "name" => k, "block" => nil, "arguments" => %{"arguments" => [_, _ | _] = mods} = args} = c, owner)
@@ -2422,7 +2831,11 @@ defmodule RuBEAM.Lower do
       concern_ext -> []
       own_cms -> [walk(own_cms, owner)]
       stmts == [] -> [walk(c, owner)]
-      true -> [walk(c, owner) | Enum.flat_map(stmts, fn st -> st |> body_stmt(owner) |> keep_clex(st) end)]
+      true ->
+        # (a concern's own dependencies come before it, so it's ahead of them)
+        {late, stmts} = Enum.split_with(stmts, &is_map_key(&1, "__late"))
+        given = &Enum.flat_map(&1, fn st -> st |> body_stmt(owner) |> keep_clex(st) end)
+        given.(late) ++ [walk(c, owner) | given.(stmts)]
     end
   end
 
@@ -2436,6 +2849,13 @@ defmodule RuBEAM.Lower do
   end
 
   defp body_stmt_plain(st, owner), do: body_stmt2(st, owner)
+
+  # (seen: the two may include each other)
+  defp late_include(m, full, seen) do
+    %{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => m["line"], "__late" => true, "__expanded" => {seen},
+      "arguments" => %{"type" => "arguments_node", "line" => m["line"], "arguments" => [Map.delete(m, "__from")]}}
+    |> tag_clex(full)
+  end
 
   defp delegate_defs(syms, opts, c, owner) do
     # (a constant is looked up where the delegate is: `to: MimeNegotiation`)

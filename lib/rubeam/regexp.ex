@@ -736,7 +736,15 @@ defmodule RuBEAM.Regexp do
   def re(re, "freeze", [], _, _), do: re
   def re(re, n, _, _, _), do: RubyError.raise!("NoMethodError", "undefined method '#{n}' for #{inspect(re)}:Regexp")
 
-  def klass("new", [src | rest]), do: new(src, opts(List.first(rest)))
+  # (none was set: there's no `Regexp.timeout=`)
+  def klass("timeout", []), do: nil
+
+  def klass("new", [src | rest]) do
+    {rest, limit} = own_limit(rest)
+    check_limit(limit)
+    new(src, opts(List.first(rest)))
+  end
+
   def klass("compile", args), do: klass("new", args)
   def klass(n, [s]) when n in ["escape", "quote"], do: escape(s)
 
@@ -750,6 +758,24 @@ defmodule RuBEAM.Regexp do
     src = Enum.map_join(items, "|", fn {:regex, _, _} = r -> to_s(r); s -> escape(s) end)
     {:regex, src, ""}
   end
+
+  # `Regexp.new(src, timeout: 1.0)`: every match is given up in under a second (see
+  # Regexp::TimeoutError), which keeps a limit of a second or more
+  defp own_limit(rest) do
+    case List.last(rest) do
+      {:hash, [{{:sym, "timeout"}, limit}]} -> {Enum.drop(rest, -1), limit}
+      _ -> {rest, nil}
+    end
+  end
+
+  defp check_limit(nil), do: :ok
+  defp check_limit(t) when is_number(t) and t >= 1, do: :ok
+  defp check_limit(t) when is_number(t) and t <= 0, do: RubyError.raise!("ArgumentError", "invalid timeout: #{t}")
+
+  defp check_limit(t) when is_number(t),
+    do: RubyError.raise!("ArgumentError", "timeout: #{t} is shorter than RuBEAM's own limit, which gives up a match in under a second and can't be changed: leave timeout: out, or give 1 or more")
+
+  defp check_limit(t), do: RubyError.raise!("TypeError", "can't convert #{Values.class_of(t)} into Float")
 
   defp opts(nil), do: ""
   defp opts(false), do: ""

@@ -161,6 +161,34 @@ class (`@client ||= Faraday.new(…)`) serves every request, each with a copy, s
 request in the copy that's kept. Tested with `faraday-retry` and `net_http`, on 2.16. Its `:test` adapter doesn't work
 yet: its stubs are shared objects.
 
+## FriendlyId
+
+`extend FriendlyId` and `friendly_id :title, use: [:slugged, :history]` run from the installed gem
+(`test/rails/ar_friendly_id.rb`). The gem includes the modules that `use` names as the model loads. Here the compiler does,
+from the source (`RuBEAM.FriendlyId`), so they are named in the model, as symbols or strings. A model's settings are one
+object that all processes share. Slugs, their history, scopes, sequences, reserved words and a locale's own column give
+what they do on CRuby. What differs:
+
+- `use: :finders` raises: write `Post.friendly.find(params[:id])`.
+- A module of one's own given to `use`, or one that only `FriendlyId.defaults` names, raises: include it in the model.
+  `:reserved` may be named there.
+- A setting of a module that isn't in use can be set, where the gem has no such method.
+
+## Geocoder
+
+`geocoded_by` and `reverse_geocoded_by` in a model of Active Record's give what they do on CRuby, with `near`,
+`nearbys`, `within_bounding_box`, distances and bearings. The gem's methods are Active Record's from the start, not from
+when a railtie's hook runs. MongoDB's ORMs aren't tried.
+
+## Sentry
+
+Patches (`shims/patches/sentry*`) prepend and include at compile time what `Sentry.init` would at run time, and make the
+hub, scopes, spans, settings and transport holders. The main hub is published, so each thread and request clones it.
+What Sentry's server says about sending less is shared by all processes. Compared with CRuby on sentry-ruby 7.3 with its
+dummy transport: tags, users, scopes, breadcrumbs of Net::HTTP and Redis, an exception, a transaction with its spans.
+Not there: the counts of discarded events of all processes together, and its buffers for logs and metrics, which would
+be each process's own. Sending to a real server hasn't been tried.
+
 ## Two real gems: `text` and `diff-lcs`
 
 Both run from unmodified source, and the test suite checks their output against CRuby's:

@@ -1,7 +1,7 @@
 # RuBEAM: `add_delivery_method :smtp, …` declares smtp_settings, an attribute
 # whose name is made at run time, where a compiled class can't get one. Rails'
-# own are declared here first, and it leaves those that exist. (Another delivery
-# method needs its own: `class_attribute :x_settings` in ActionMailer::Base.)
+# own are declared here first, and it leaves those that exist. (The compiler
+# declares the others', by the name given: Lower.delivery_settings.)
 require "abstract_controller"
 
 module ActionMailer

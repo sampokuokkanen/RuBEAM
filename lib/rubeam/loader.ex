@@ -46,7 +46,7 @@ defmodule RuBEAM.Loader do
     for k <- [:rubeam_shim_classes, :rubeam_shim_methods], do: Process.delete(k)
     note_settings(ast["statements"], [])
     Process.delete(:rubeam_hook_constants)
-    ast = ast |> set_superclasses() |> hook_constants(nil)
+    ast = ast |> set_superclasses() |> hook_constants(nil) |> RuBEAM.Devise.written_out() |> RuBEAM.FriendlyId.written_out() |> application_helpers()
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
     {stmts, seen} = expand_stmts(ast |> body() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
@@ -1290,13 +1290,14 @@ defmodule RuBEAM.Loader do
 
       modules =
         for path <- modules do
-          path
-          |> Enum.reverse()
-          |> Enum.reduce([], fn name, inner ->
-            [%{"type" => "module_node", "line" => l, "name" => name, "constant_path" => %{"type" => "constant_read_node", "name" => name, "line" => l},
-               "body" => %{"type" => "statements_node", "line" => l, "body" => inner}}]
-          end)
-          |> hd()
+          # (`module Admin::Reports`: Admin may be a class, app/models/admin.rb's)
+          at =
+            Enum.reduce(path, nil, fn
+              name, nil -> %{"type" => "constant_read_node", "name" => name, "line" => l}
+              name, outer -> %{"type" => "constant_path_node", "parent" => outer, "name" => name, "line" => l}
+            end)
+
+          %{"type" => "module_node", "line" => l, "name" => List.last(path), "constant_path" => at, "body" => %{"type" => "statements_node", "line" => l, "body" => []}}
         end
 
       # (Rails puts the application's lib on $LOAD_PATH)
@@ -1319,7 +1320,7 @@ defmodule RuBEAM.Loader do
   end
 
   # The files Rails loads by their paths as it boots: the environment's, the
-  # initializers and the routes, of the engines and the application. Each is a
+  # initializers, the routes and the locales written in Ruby, of the engines and the application. Each is a
   # block kept under its path (RuBEAM.Native.Startup), which Rails' `load` or
   # `require` of that path calls: they run when and in the order Rails has them.
   # What can't be in a block goes before it: the files it requires, its classes,
@@ -1330,9 +1331,17 @@ defmodule RuBEAM.Loader do
 
     paths =
       for root <- roots,
-          pattern <- if(root == app_root, do: ["config/environments/#{env}.rb"], else: []) ++ ["config/initializers/**/*.rb", "config/routes.rb"],
+          pattern <- if(root == app_root, do: ["config/environments/#{env}.rb"], else: []) ++ ["config/initializers/**/*.rb", "config/routes.rb", "config/locales/**/*.rb"],
           path <- root |> Path.join(pattern) |> RuBEAM.Cache.glob() |> Enum.sort(),
           do: path
+
+    # (rails-i18n has its locales' plural rules in Ruby, in a folder of its own)
+    rules =
+      for file <- seen, is_binary(file), String.ends_with?(file, "/lib/rails_i18n/railtie.rb"),
+          path <- file |> String.replace_suffix("/lib/rails_i18n/railtie.rb", "/rails/*/*.rb") |> RuBEAM.Cache.glob() |> Enum.sort(),
+          do: path
+
+    paths = rules ++ paths
 
     Enum.reduce(paths, {[], [], seen}, fn path, {done, reopened, seen} ->
       {replacement, appended} = RuBEAM.Native.patch(path)
@@ -1788,10 +1797,27 @@ defmodule RuBEAM.Loader do
     ancestors(ups ++ rest, anc, Map.put(seen, n, true), Enum.reduce(ups, all, &Map.put(&2, &1, true)))
   end
 
+  # `include Rails.application.routes.url_helpers` (or mounted_helpers: `main_app`): a module Rails makes as the program runs, and one with a name here
+  # (shims/patches/action_dispatch/routing/route_set.after.rb)
+  defp application_helpers(%{"type" => "call_node", "receiver" => nil, "name" => "include", "line" => l,
+                             "arguments" => %{"arguments" => [%{"name" => helpers, "arguments" => nil, "receiver" => %{"name" => "routes",
+                               "receiver" => %{"name" => "application", "receiver" => %{"type" => t, "name" => "Rails"}}}}]} = args} = n)
+       when t in ["constant_read_node", "constant_path_node"] and helpers in ["url_helpers", "mounted_helpers"] do
+    mod = if helpers == "url_helpers", do: "ApplicationUrlHelpers", else: "MountedHelpers"
+    name = Enum.reduce(["ActionDispatch", "Routing", "RouteSet", mod], nil, &%{"type" => "constant_path_node", "parent" => &2, "name" => &1, "line" => l})
+    %{n | "arguments" => %{args | "arguments" => [name]}}
+  end
+
+  defp application_helpers(%{} = n), do: Map.new(n, fn {k, v} -> {k, application_helpers(v)} end)
+  defp application_helpers(l) when is_list(l), do: Enum.map(l, &application_helpers/1)
+  defp application_helpers(x), do: x
+
   defp parse(src, path, opts) do
     ast = Parser.parse!(src, path, opts)
     ast = if src =~ "register_autoload ", do: autoloads(ast), else: ast
     ast = if src =~ ~r/^\s*devise :/m, do: RuBEAM.Devise.written_out(ast), else: ast
+    ast = if src =~ ~r/^\s*(extend|include) (::)?FriendlyId\b|^\s*friendly_id[ (]/m, do: RuBEAM.FriendlyId.written_out(ast), else: ast
+    ast = if src =~ ~r/routes\.(url|mounted)_helpers/, do: application_helpers(ast), else: ast
     if src =~ "@@", do: note_settings(ast["statements"], [])
     ast = if src =~ ".constantize", do: set_superclasses(ast), else: ast
     ast = hook_constants(ast, src)

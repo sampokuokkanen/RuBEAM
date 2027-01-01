@@ -48,14 +48,26 @@ module ActiveSupport
       end
     end
 
+    # (the formatter is extended before the logger is given it: a BroadcastLogger's
+    # is its first logger's, asked for each time, so a change to it has nowhere to go)
+    def self.new(logger)
+      logger = logger.clone
+      formatter = logger.formatter ? logger.formatter.clone : ActiveSupport::Logger::SimpleFormatter.new
+      formatter.extend Formatter
+      logger.formatter = formatter
+      logger.extend(self)
+    end
+
     def tagged(*tags)
       if block_given?
         formatter.tagged(*tags) { yield self }
       else
         logger = ActiveSupport::TaggedLogging.new(self)
         # (what LocalTagStorage is for: tags apart from those of this logger)
-        logger.formatter.__tags_key = __native__(:Pool, :token)
-        logger.formatter.__first_tags = (formatter.current_tags + tags.flatten).reject(&:blank?)
+        formatter = logger.formatter
+        formatter.__tags_key = __native__(:Pool, :token)
+        formatter.__first_tags = (self.formatter.current_tags + tags.flatten).reject(&:blank?)
+        logger.formatter = formatter
         logger
       end
     end

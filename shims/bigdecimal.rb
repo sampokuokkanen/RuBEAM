@@ -118,6 +118,16 @@ class BigDecimal < Numeric
 
   def __digits = @__c == 0 ? 0 : @__c.abs.to_s.length
 
+  # [sign, digits, base, exponent]: sign * 0.digits * 10 ** exponent
+  def split
+    case @__special
+    when :nan then [0, "NaN", 10, 0]
+    when :inf then [1, "Infinity", 10, 0]
+    when :ninf then [-1, "Infinity", 10, 0]
+    else [negative? ? -1 : 1, @__c.abs.to_s.sub(/(?<=.)0+\z/, ""), 10, exponent]
+    end
+  end
+
   # the power of ten of `0.xxxx eN`
   def exponent = @__c == 0 ? 0 : __digits + @__e
 

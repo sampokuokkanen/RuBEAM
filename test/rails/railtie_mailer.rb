@@ -18,3 +18,10 @@ end
   puts status, headers["location"].inspect, body.each.to_a.join
 end
 p ActionMailer::Base.deliveries.map(&:subject), ActionMailer::Base.delivery_method, ActionMailer::Base.default[:from]
+
+p ActionMailer::Base.post_box_settings, ActionMailer::Base.other_box_settings
+ActionMailer::Base.post_box_settings = { key: 1 }
+ActionMailer::Base.delivery_method = :post_box
+NoteMailer.fresh("By post").deliver_now
+ActionMailer::Base.delivery_method = :other_box
+NoteMailer.fresh("By the other").deliver_now

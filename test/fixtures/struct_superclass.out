@@ -1,0 +1,26 @@
+Struct
+Struct
+true
+true
+1
+:struct
+true
+true
+Data
+true
+false
+Data
+"hi a"
+true
+true
+#<struct Named n="b">
+:struct
+:data
+:hash
+:other
+{a: 1}
+[1, 2]
+[:a]
+true
+"S"
+Class

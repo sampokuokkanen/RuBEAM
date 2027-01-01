@@ -1861,8 +1861,8 @@ defmodule RuBEAM.Runtime do
   end
 
   # a name the object doesn't have, for a method_missing that may change self
-  # (`bag.color = "red"`): {value, new self}
-  defp via_missing(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil and name != "method_missing" do
+  # (`bag.color = "red"`): {value, new self}. (`bag.extend(M)` is Object's, under a name of its own: Compiler.Extends)
+  defp via_missing(env, %Obj{mod: m} = r, name, args, kw, blk) when m != nil and name not in ["method_missing", "__extend"] do
     if is_map_key(m.__mut__(), "method_missing") and missing?(env, r, name) do
       {v, new, _} = apply(m, :rb_method_missing, [r, [{:sym, name} | args], kw, blk])
       {v, new}

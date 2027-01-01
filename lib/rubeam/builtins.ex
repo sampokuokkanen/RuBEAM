@@ -1875,8 +1875,9 @@ defmodule RuBEAM.Builtins do
 
   # `attr_accessor :x` at run time (`app.reloader.singleton_class.attr_accessor
   # :routes_reloader` in Rails' Finisher): done already if the class has the
-  # methods, declared in its body (a patch, for a library); else defined now
-  defp klass(c, n__m, n, [_ | _] = names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
+  # methods, declared in its body (a patch, for a library); else defined now. (Of no
+  # names too: `klass.attr_reader(*missing)`, ConfirmationValidator's when none is)
+  defp klass(c, n__m, n, names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
     wanted =
       for x <- names, x = RuBEAM.Runtime.method_name(x, env), m <- (if n != "attr_writer", do: [x], else: []) ++ (if n != "attr_reader", do: [x <> "="], else: []), do: m
 
@@ -1884,7 +1885,7 @@ defmodule RuBEAM.Builtins do
 
     case Enum.reject(wanted, has?) do
       [] ->
-        nil
+        Enum.map(wanted, &{:sym, &1})
 
       new ->
         src = Enum.map_join(new, "\n", fn m -> if String.ends_with?(m, "="), do: "def #{m}(v)\n@#{String.trim_trailing(m, "=")} = v\nend", else: "def #{m}\n@#{m}\nend" end)
@@ -2070,7 +2071,7 @@ defmodule RuBEAM.Builtins do
   end
 
   defp klass("Future", :all, _, [fs], _, _), do: Enum.map(fs, &await/1)
-  defp klass("Regexp", n__m, n, args, _, _) when n__m in ~w(new compile escape quote union)a, do: RuBEAM.Regexp.klass(n, args)
+  defp klass("Regexp", n__m, n, args, _, _) when n__m in ~w(new compile escape quote union timeout)a, do: RuBEAM.Regexp.klass(n, args)
   defp klass("Process", :clock_gettime, _, [clock], _, _), do: klass("Process", :clock_gettime, "clock_gettime", [clock, {:sym, "float_second"}], nil, nil)
 
   defp klass("Process", :clock_gettime, _, [clock, {:sym, unit}], _, _) do
@@ -2230,22 +2231,12 @@ defmodule RuBEAM.Builtins do
       I.user_method({:class, c}, "each", env.program, false) != nil
   end
 
-  defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity], do: x
+  defp math_float(x, _env) when is_number(x) or x in [:infinity, :neg_infinity, {:nan}], do: x
   defp math_float(nil, _env), do: err("TypeError", "can't convert nil into Float")
   defp math_float(x, _env) when is_binary(x), do: err("TypeError", "can't convert String into Float")
   defp math_float(x, env), do: I.call(x, "to_f", [], nil, nil, env)
 
-  defp math("sqrt", [x], _, _), do: :math.sqrt(x)
-  defp math("cbrt", [x], _, _), do: if(x < 0, do: -:math.pow(-x, 1 / 3), else: :math.pow(x, 1 / 3))
-  defp math("log", [x], _, _), do: :math.log(x)
-  defp math("log", [x, b], _, _), do: :math.log(x) / :math.log(b)
-  defp math("log2", [x], _, _), do: :math.log2(x)
-  defp math("log10", [x], _, _), do: :math.log10(x)
-  defp math("hypot", [a, b], _, _), do: :math.sqrt(a * a + b * b)
-
-  defp math(f, [x], _, _) when f in ~w(sin cos tan atan exp),
-    do: apply(:math, String.to_existing_atom(f), [x])
-  defp math(f, args, blk, env), do: generic({:class, "Math"}, f, args, blk, env)
+  defp math(f, args, blk, env), do: RuBEAM.MathFunctions.call(f, args) || generic({:class, "Math"}, f, args, blk, env)
 
   # --- Numbers -----------------------------------------------------------
   defp num(r, n, args, blk, env), do: num(r, ma(n), n, args, blk, env)
@@ -3319,12 +3310,43 @@ defmodule RuBEAM.Builtins do
   defp arr(a, :sample, _, [n, {:hash, [{{:sym, "random"}, _}]} = kw], _, env) do
     n = RuBEAM.CoreArgs.int(n, env)
     if n < 0, do: err("ArgumentError", "negative sample number")
-    a |> arr(:shuffle, "shuffle", [kw], nil, env) |> Enum.take(n)
+    {:hash, [{_, r}]} = kw
+    len = length(a)
+    t = List.to_tuple(a)
+
+    # (which elements a generator's numbers choose is Ruby's way: up to 10, each number
+    # counts the elements not taken yet; more are swapped to the front)
+    if min(n, len) <= 10 do
+      1..min(n, len)//1
+      |> Enum.map(&random_index(r, len - &1 + 1, env))
+      |> Enum.map_reduce([], fn k, taken ->
+        k = Enum.reduce_while(taken, k, &if(&2 < &1, do: {:halt, &2}, else: {:cont, &2 + 1}))
+        {elem(t, k), Enum.sort([k | taken])}
+      end)
+      |> elem(0)
+    else
+      top = min(n, len)
+
+      0..(top - 1)
+      |> Enum.reduce(t, fn i, t ->
+        j = random_index(r, len - i, env) + i
+        x = elem(t, j)
+        t |> put_elem(j, elem(t, i)) |> put_elem(i, x)
+      end)
+      |> Tuple.to_list()
+      |> Enum.take(top)
+    end
   end
 
   defp arr(a, :shuffle, _, [{:hash, [{{:sym, "random"}, r}]}], _, env) do
-    {out, []} = Enum.map_reduce(length(a)..1//-1, a, fn n, left -> List.pop_at(left, random_index(r, n, env)) end)
-    out
+    # (from the end, each swapped with one before it, as Ruby does: a seed gives Ruby's order)
+    {left, out} =
+      Enum.reduce(length(a)..2//-1, {Map.new(Enum.with_index(a), fn {x, i} -> {i, x} end), []}, fn n, {left, out} ->
+        j = random_index(r, n, env)
+        {Map.put(left, j, Map.fetch!(left, n - 1)), [Map.fetch!(left, j) | out]}
+      end)
+
+    if a == [], do: [], else: [Map.fetch!(left, 0) | out]
   end
 
   defp arr([], :sample, _, [], _, _), do: nil

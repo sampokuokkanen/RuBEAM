@@ -1,0 +1,19 @@
+["/about", "/shops/5", "/shops/5/books?page=2", "/shops/1/books/2/edit"]
+"https://shops.test/shops/5"
+5
+"Missing host to link to! Please provide "
+["http://feeds.test/about?locale=fi", "/shops/7?locale=fi", "/about?locale=fi"]
+"http://linked.test/about"
+{host: "linked.test"}
+{}
+true
+false
+true
+:nothing_path
+"No route matches {action: \"sho"
+"/about /about"
+"/about"
+302
+"http://shop.test/shops/3"
+302
+"http://shop.test/about"

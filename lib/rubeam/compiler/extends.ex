@@ -22,12 +22,14 @@ defmodule RuBEAM.Compiler.Extends do
 
   @scopes ~w(def_node class_node module_node singleton_class_node)
   @max_states 16
+  @relations ["ActiveRecord::Relation", "ActiveRecord::AssociationRelation"]
 
   def run(nodes) do
     if mentions?(nodes), do: extend_all(nodes), else: nodes
   end
 
   defp mentions?(%{"type" => "call_node", "name" => "extend", "receiver" => r}) when r != nil, do: true
+  defp mentions?(%{"type" => "call_node", "name" => "extending", "arguments" => %{}}), do: true
   defp mentions?(%{"type" => "def_node", "receiver" => nil} = d), do: bare?(d["body"]) or mentions?(d["body"])
   defp mentions?(%{} = n), do: Enum.any?(n, fn {_, v} -> (is_map(v) or is_list(v)) and mentions?(v) end)
   defp mentions?(l) when is_list(l), do: Enum.any?(l, &mentions?/1)
@@ -104,6 +106,22 @@ defmodule RuBEAM.Compiler.Extends do
     end
   end
 
+  # `Post.where(…).extending(M)`: a relation is of one of two classes, whatever its model
+  defp walk(%{"type" => "call_node", "name" => "extending", "arguments" => %{"arguments" => [_ | _] = args}, "block" => nil} = n, st) do
+    {r, st} = if n["receiver"], do: walk(n["receiver"], st), else: {nil, st}
+    # (`extending(A, B)`: A's methods come before B's)
+    mods = args |> Enum.map(&module(&1, st)) |> Enum.reverse()
+
+    pairs =
+      if nil in mods,
+        do: [],
+        else:
+          for(c <- @relations, is_map_key(st.t.classes, c), {m, i} <- Enum.with_index(mods), before = Enum.uniq(extended_with(r, st) ++ Enum.take(mods, i)), m not in before,
+            do: {[c | before], m})
+
+    {%{n | "receiver" => r}, %{st | pairs: Enum.reverse(pairs) ++ st.pairs}}
+  end
+
   defp walk(%{} = n, st) do
     # (in the order the source has them, near enough: receiver, arguments, block)
     n
@@ -120,6 +138,14 @@ defmodule RuBEAM.Compiler.Extends do
 
   defp walk(l, st) when is_list(l), do: Enum.map_reduce(l, st, &walk/2)
   defp walk(x, st), do: {x, st}
+
+  # (`extending(A).order(:id).extending(B)`)
+  defp extended_with(%{"type" => "call_node", "receiver" => r} = n, st) do
+    own = if n["name"] == "extending" and is_map(n["arguments"]), do: Enum.map(n["arguments"]["arguments"], &module(&1, st)), else: []
+    Enum.reject(extended_with(r, st) ++ own, &is_nil/1)
+  end
+
+  defp extended_with(_, _), do: []
 
   # the module an argument names (`self` in a module's own method: that module)
   defp module(%{"type" => "self_node"}, %{where: %{module?: true, self: :singleton, owner: o}, t: t}), do: if(is_map_key(t.modules, o), do: o)

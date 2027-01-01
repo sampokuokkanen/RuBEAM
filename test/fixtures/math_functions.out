@@ -1,0 +1,104 @@
+0.4636476090008
+-2.761086276477
+3.14159265359
+-3.14159265359
+0.0
+1.570796326795
+0.5235987755983
+1.047197551197
+-1.570796326795
+0.0
+"Math::DomainError: Numerical argument is out of domain - asin"
+"Math::DomainError: Numerical argument is out of domain - acos"
+1.175201193644
+1.543080634815
+0.7615941559558
+1.194763217287
+0.9624236501192
+0.5493061443341
+"Math::DomainError: Numerical argument is out of domain - acosh"
+"Math::DomainError: Numerical argument is out of domain - atanh"
+Infinity
+-Infinity
+2.718281828459
+3.0
+0.4054651081082
+0.6487212707001
+"Math::DomainError: Numerical argument is out of domain - log1p"
+-Infinity
+0.520499877813
+0.479500122187
+0.999977909503
+4.0
+1.5
+[0.6025390625, 11]
+[0.8, -3]
+[0.0, 0]
+[-0.875, 2]
+24.0
+1.124000727778e+21
+"Math::DomainError: Numerical argument is out of domain - gamma"
+Infinity
+Infinity
+"Math::DomainError: Numerical argument is out of domain - sqrt"
+-3.0
+5.0
+"TypeError: can't convert String into Float"
+"TypeError: can't convert nil into Float"
+"ArgumentError: wrong number of arguments (given 0, expected 1)"
+0.6435011087933
+true
+0.7853981633974
+[:sqrt, Infinity, "Math::DomainError: Numerical argument is out of domain - sqrt", "NaN", 0.0, 1.0]
+[:cbrt, Infinity, -Infinity, "NaN", 0.0, 1.0]
+[:log, Infinity, "Math::DomainError: Numerical argument is out of domain - log", "NaN", -Infinity, 0.0]
+[:log2, Infinity, "Math::DomainError: Numerical argument is out of domain - log2", "NaN", -Infinity, 0.0]
+[:log10, Infinity, "Math::DomainError: Numerical argument is out of domain - log10", "NaN", -Infinity, 0.0]
+[:sin, NaN, NaN, "NaN", 0.0, 0.8414709848079]
+[:cos, NaN, NaN, "NaN", 1.0, 0.5403023058681]
+[:tan, NaN, NaN, "NaN", 0.0, 1.557407724655]
+[:asin, "Math::DomainError: Numerical argument is out of domain - asin", "Math::DomainError: Numerical argument is out of domain - asin", "NaN", 0.0, 1.570796326795]
+[:acos, "Math::DomainError: Numerical argument is out of domain - acos", "Math::DomainError: Numerical argument is out of domain - acos", "NaN", 1.570796326795, 0.0]
+[:atan, 1.570796326795, -1.570796326795, "NaN", 0.0, 0.7853981633974]
+[:sinh, Infinity, -Infinity, "NaN", 0.0, 1.175201193644]
+[:cosh, Infinity, Infinity, "NaN", 1.0, 1.543080634815]
+[:tanh, 1.0, -1.0, "NaN", 0.0, 0.7615941559558]
+[:asinh, Infinity, -Infinity, "NaN", 0.0, 0.8813735870195]
+[:acosh, Infinity, "Math::DomainError: Numerical argument is out of domain - acosh", "NaN", "Math::DomainError: Numerical argument is out of domain - acosh", 0.0]
+[:atanh, "Math::DomainError: Numerical argument is out of domain - atanh", "Math::DomainError: Numerical argument is out of domain - atanh", "NaN", 0.0, Infinity]
+[:exp, Infinity, 0.0, "NaN", 1.0, 2.718281828459]
+[:log1p, Infinity, "Math::DomainError: Numerical argument is out of domain - log1p", "NaN", 0.0, 0.6931471805599]
+[:expm1, Infinity, -1.0, "NaN", 0.0, 1.718281828459]
+[:erf, 1.0, -1.0, "NaN", 0.0, 0.8427007929497]
+[:erfc, 0.0, 2.0, "NaN", 1.0, 0.1572992070503]
+[:frexp, [Infinity, 0], [-Infinity, 0], "[NaN, 0]", [0.0, 0], [0.5, 1]]
+[:gamma, Infinity, "Math::DomainError: Numerical argument is out of domain - gamma", "NaN", Infinity, 1.0]
+1.570796326795
+0.0
+-0.0
+3.14159265359
+2.356194490192
+-0.7853981633974
+Infinity
+false
+Infinity
+0.0
+-Infinity
+Infinity
+921.0340371976
+2000.0
+400.0
+-Infinity
+0.0
+"Math::DomainError: Numerical argument is out of domain - log"
+"Math::DomainError: Numerical argument is out of domain - log"
+Infinity
+5.0e-324
+-Infinity
+Infinity
+[0.5, -1073]
+12.375
+[[0.1, 0.0009995003330835, 0.0009999998333334, 0.0009999996666669], [1.144714242553, 0.9162907318742, 1.194763217287, 0.9827937232473], [1.912931182772, 2.07944154168, 2.644120761059, 1.428899272191], [3.487574991001, 3.77092016445, 4.440906031599, 1.547226906224], [0.001, 9.999999995e-10, 1.0e-09, 1.0e-09], [4641588.833613, 46.05170185988, 46.74484904044, 1.570796326795]]
+StandardError
+3.14159265359
+2.718281828459

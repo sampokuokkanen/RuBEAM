@@ -1,0 +1,18 @@
+2
+[2, 2]
+Plain
+f WARN logged twice
+f WARN logged twice
+f INFO now logged twice
+f INFO now logged twice
+false
+true
+3
+[boot] started
+[a] [b] in both
+no tags
+plain
+ActiveSupport::BroadcastLogger
+1
+true
+["boot"]

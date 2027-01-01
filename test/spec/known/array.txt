@@ -292,8 +292,6 @@ fails	array/rindex	Array#rindex tolerates increasing an array size during iterat
 design	array/rotate	Array#rotate does not return self
 fails	array/rotate	Array#rotate with an argument n raises a TypeError if not passed an integer-like argument
 fails	array/rotate	Array#rotate! with an argument n raises a TypeError if not passed an integer-like argument
-fails	array/sample	Array#sample returns a single value when not passed a count and a Random is given
-fails	array/sample	Array#sample returns nil for an empty array when called without n and a Random is given
 fails	array/sample	Array#sample with options raises a NoMethodError if an object passed for the RNG does not define #rand
 fails	array/select	Array#select (:select) returns an Enumerator if no block given
 fails	array/select	Array#select (:select) tolerates increasing an array size during iteration
@@ -306,7 +304,6 @@ design	array/shift	Array#shift passed a number n as an argument returns a new em
 fails	array/shift	Array#shift properly handles recursive arrays
 fails	array/shift	Array#shift raises a FrozenError on an empty frozen array
 fails	array/shuffle	Array#shuffle raises a NoMethodError if an object passed for the RNG does not define #rand
-fails	array/shuffle	Array#shuffle! matches CRuby with random:
 fails	array/shuffle	Array#shuffle! matches CRuby with srand
 fails	array/shuffle	Array#shuffle! raises a FrozenError on a frozen array
 chance	array/shuffle	Array#shuffle! returns the same values, in a usually different order

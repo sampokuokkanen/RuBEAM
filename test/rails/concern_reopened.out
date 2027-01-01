@@ -1,0 +1,18 @@
+Named in Before
+Counted in Outer::After
+Named in Outer::After
+"named"
+false
+false
+false
+"list of Outer::After"
+3
+"named"
+"counted by 3"
+"list of Child"
+nil
+"named"
+[Before, Named]
+[Outer::After, Named, Counted, Listed]
+"plain, quietly, spoken, aloud"
+[Speaker, Voice, Spoken, Quiet]

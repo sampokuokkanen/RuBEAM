@@ -34,6 +34,8 @@ one cut to a single file).
   modules, methods, `X.prepend M` and required files can't be in a block, so they're defined before the application
   boots. A loop that requires a folder's files (`Dir["#{Rails.root}/lib/ext/*"].each { |f| require … }`) is followed
   when its paths can be worked out at compile time. Not yet: route files drawn by name (`draw(:admin)`).
+  Locale files written in Ruby (`config/locales/**/*.rb`, and rails-i18n's plural rules) are blocks too, called when
+  I18n loads them.
 - **An engine's `app/`** (`class Engine < Rails::Engine` in a gem's `lib`): each file under `app/*` and `app/*/concerns`
   declares the constant its path names, and is compiled when something names it. One that can't load (its gem isn't
   installed) is left out, and naming its constant raises its LoadError. An engine's controllers are loaded when a route
@@ -57,7 +59,7 @@ then the rescue is taken.
 
 - `ActiveSupport.on_load(:x) { include … }` is a reopening of the class that runs the hook, placed after its definition
   (`Lower`). So are hooks in an `initializer` or `config.after_initialize`, `X.send :include, Y` when X runs the hook,
-  `if defined?(X)` around it, `X.send(:public, :y)` in the application's own initializers, and
+  `if defined?(X)` around it or around the `require` of its railtie, `X.send(:public, :y)` in the application's own initializers, and
   `Rails.autoloaders.main.on_load("X") { |c| … }` (`railtie_paths`, `railtie_startup`).
 - `X.include M` in a hook X runs, and `X.singleton_class.prepend(M)` in `config.to_prepare`, are compiled in.
 - `include`, `extend` and `attr_accessor` of a class at run time do nothing when it already has what they'd add,
@@ -88,8 +90,8 @@ Rails' own controllers that its routes name (`rails/health`, `rails/pwa`, `rails
 
 **Action Mailer** builds, renders and delivers mail. With its railtie, mailers and their views have the application's
 `_url` helpers and not the `_path` ones (`shims/rubeam/mailer_routes.rb`), and `.text.erb` templates aren't escaped
-(`railtie_mailer`). A delivery method of your own (`add_delivery_method :x`) needs `class_attribute :x_settings` in
-`ActionMailer::Base`.
+(`railtie_mailer`). A delivery method of your own or a gem's (`add_delivery_method :x, …`, with its name written there) has
+its `x_settings` declared by the compiler.
 
 **What is shared:**
 
@@ -167,9 +169,12 @@ ActiveRecord runs on SQLite through exqlite (`ar_basics`). `enum` (`ar_enum`), t
 (`ar_commit_callbacks`), `includes` and `preload` for every kind of association (`ar_preload`), and `eager_load`,
 nested, through, scoped and self joins included (`ar_eager_load`), make CRuby's queries.
 
-Not supported: async queries, `pin_connection!`, and `has_and_belongs_to_many`, which raises: use `has_many :through`
-with a join model. A direct `set_callback(:commit, :after, on: …)` loses its `on:`; `after_create_commit` and the like
-keep theirs.
+Not supported: async queries and `pin_connection!`. A direct `set_callback(:commit, :after, on: …)` loses its
+`on:`; `after_create_commit` and the like keep theirs.
+
+`has_and_belongs_to_many :tags`: Rails makes the join table's model with `Class.new`; here it's written into the model's
+body when that's compiled (`RuBEAM.AssociationMethods`), and Rails' builder takes it. So it has to stand in the class's body,
+or in the `included do` of a concern.
 
 **The connection pool** is RuBEAM's own (`RuBEAM.Native.Pool`). When a process dies with a connection (`Thread#kill`, a
 request that's killed), its connection is closed, its place is free, and the next writer rolls back what it left open
@@ -301,8 +306,9 @@ options, or with URL options that change a path, goes Rails' way. In ns a call, 
 | four levels deep, records | 9,080 | 3,130 | 1,790 |
 | four levels deep, with a query | 15,390 | 15,130 | 2,930 |
 
-URL helpers are methods of `routes.url_helpers`. Including that module into a class of your own isn't supported yet;
-controllers, views and mailers have the helpers.
+URL helpers are methods of `routes.url_helpers`. `include Rails.application.routes.url_helpers` works in a class or a
+concern of your own (`test/rails/railtie_url_helpers.rb`): written like that, the compiler gives it a module that has them.
+Including another route set's (an engine's) isn't supported yet.
 
 ## Sockets and Redis
 
