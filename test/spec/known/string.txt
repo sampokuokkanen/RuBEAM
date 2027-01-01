@@ -183,14 +183,36 @@ fails	string/chars	String#chars (:chars) returns individual chars for dummy enco
 design	string/chars	String#chars (:chars) returns self
 fails	string/chars	String#chars (:chars) uses the String's encoding to determine what characters it contains
 fails	string/chilled_string	*
-design	string/chomp	*
+fails	string/chomp	String#chomp removes the final carriage return, newline from a non-ASCII String
+design	string/chomp	String#chomp removes the final carriage return, newline from a non-ASCII String when the record separator is changed
+design	string/chomp	String#chomp when passed nil returns a copy of the String
+design	string/chomp	String#chomp when passed no argument does not modify a String with no trailing carriage return or newline
+design	string/chomp	String#chomp when passed no argument removes one trailing carriage return
+design	string/chomp	String#chomp when passed no argument removes one trailing carriage return, newline pair
+design	string/chomp	String#chomp when passed no argument removes one trailing newline
+design	string/chomp	String#chomp when passed no argument removes one trailing newline for string with invalid encoding
+design	string/chomp	String#chomp when passed no argument removes trailing characters that match $/ when it has been assigned a value
+design	string/chomp	String#chomp when passed no argument returns String instances when called on a subclass
+design	string/chomp	String#chomp when passed no argument returns a String in the same encoding as self
+design	string/chomp	String#chomp when passed no argument returns a copy of the String when it is not modified
+design	string/chomp	String#chomp when passed no argument returns an empty String when self is empty
+fails	string/chomp	String#chomp! removes the final carriage return, newline from a non-ASCII String
+design	string/chomp	String#chomp! removes the final carriage return, newline from a non-ASCII String when the record separator is changed
+design	string/chomp	String#chomp! when passed no argument modifies self
+design	string/chomp	String#chomp! when passed no argument removes one trailing carriage return
+design	string/chomp	String#chomp! when passed no argument removes one trailing carriage return, newline pair
+design	string/chomp	String#chomp! when passed no argument removes one trailing newline
+design	string/chomp	String#chomp! when passed no argument removes trailing characters that match $/ when it has been assigned a value
+design	string/chomp	String#chomp! when passed no argument returns nil if self is not modified
+design	string/chomp	String#chomp! when passed no argument returns nil when self is empty
+design	string/chomp	String#chomp! when passed no argument returns subclass instances when called on a subclass
 fails	string/chop	String#chop removes the final carriage return, newline from a non-ASCII String
 design	string/chop	String#chop returns a new string when applied to an empty string
 fails	string/chop	String#chop! removes the final carriage return, newline from a non-ASCII String
 design	string/chr	String#chr returns a copy of self
 fails	string/clear	String#clear preserves its encoding
 fails	string/clear	String#clear raises a FrozenError if self is frozen
-fails	string/clone	*
+design	string/clone	*
 fails	string/codepoints	String#codepoints (:codepoints) raises an ArgumentError if self's encoding is invalid and a block is given
 fails	string/codepoints	String#codepoints (:codepoints) raises an ArgumentError when self has an invalid encoding and a method is called on the returned Enumerator
 fails	string/codepoints	String#codepoints (:codepoints) returns individual bytes for dummy encodings UTF-16 and UTF-32
@@ -259,7 +281,7 @@ fails	string/downcase	String#downcase! full Unicode case mapping adapted for Tur
 fails	string/dump	String#dump does not take into account if a string is frozen
 fails	string/dump	String#dump includes .force_encoding(name) if the encoding isn't ASCII compatible
 fails	string/dump	String#dump returns a String in the same encoding as self
-fails	string/dup	*
+design	string/dup	*
 fails	string/each_byte	String#each_byte keeps iterating from the old position (to new string end) when self changes
 design	string/each_byte	String#each_byte returns self
 fails	string/each_byte	String#each_byte when no block is given returns an enumerator
@@ -517,7 +539,19 @@ design	string/slice	String#slice! with String doesn't set $~
 fails	string/slice	String#slice! with String returns a subclass instance when given a subclass instance
 runner	string/slice	String#slice! with index calls to_int on index
 runner	string/slice	String#slice! with index, length calls to_int on idx and length
-design	string/split	*
+design	string/split	String#split with Regexp defaults to $; when regexp isn't given or nil
+design	string/split	String#split with Regexp doesn't set $~
+fails	string/split	String#split with Regexp includes all captures in the result array
+fails	string/split	String#split with Regexp raises a TypeError when not called with nil, String, or Regexp
+fails	string/split	String#split with Regexp returns an ArgumentError if an invalid UTF-8 string is supplied
+fails	string/split	String#split with Regexp throws an ArgumentError if the string is not a valid
+design	string/split	String#split with String defaults to $; when string isn't given or nil
+design	string/split	String#split with String doesn't set $~
+fails	string/split	String#split with String raises a RangeError when the limit is larger than int
+fails	string/split	String#split with String splits between characters when its argument is an empty string
+fails	string/split	String#split with String throws an ArgumentError if the pattern is not a valid string
+fails	string/split	String#split with String throws an ArgumentError if the string is not a valid
+runner	string/split	String#split with String when $; is not nil warns
 fails	string/squeeze	String#squeeze raises an ArgumentError when the sequence is invalid
 fails	string/squeeze	String#squeeze raises an Encoding::CompatibilityError when the encodings are incompatible
 design	string/squeeze	String#squeeze! raises an ArgumentError when the parameter is out of sequence

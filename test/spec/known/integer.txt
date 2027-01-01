@@ -10,7 +10,7 @@ fails	integer/ceil	Integer#ceil with precision (:Integer) precision is negative 
 fails	integer/ceil	Integer#ceil with precision (:Integer) precision is negative returns smallest Integer greater than self with at least precision.abs trailing zeros
 fails	integer/ceil	Integer#ceil with precision (:Integer) precision is positive returns self
 fails	integer/ceil	Integer#ceil with precision (:Integer) precision is zero returns Integer equal to self
-fails	integer/ceildiv	*
+fails	integer/ceildiv	Integer#ceildiv returns a quotient of division which is rounded up to the nearest integer
 fails	integer/chr	Integer#chr with an encoding argument raises RangeError if self is invalid as a codepoint in the specified encoding
 fails	integer/chr	Integer#chr with an encoding argument raises a RangeError if self is too large
 fails	integer/chr	Integer#chr with an encoding argument raises a RangeError is self is less than 0
@@ -34,7 +34,6 @@ fails	integer/coerce	Integer#coerce bignum coerces both values to Floats and ret
 fails	integer/coerce	Integer#coerce fixnum tries to convert the given Object into a Float by using #to_f
 fails	integer/coerce	Integer#coerce fixnum when given a String raises an ArgumentError when trying to coerce with a non-number String
 fails	integer/coerce	Integer#coerce fixnum when given a String returns an array containing two Floats
-fails	integer/div	*
 design	integer/divide	*
 fails	integer/divmod	Integer#divmod bignum raises a FloatDomainError if other is NaN
 fails	integer/divmod	Integer#divmod bignum returns an Array containing quotient and modulus obtained from dividing self by the given argument
