@@ -62,7 +62,7 @@ module ViewComponent
         depth = 0
         lines = text.lines
         last = lines.index do |line|
-          code = line.gsub(STRING_IN_TEXT, "")
+          code = line.gsub(STRING_IN_TEXT, "").sub(/(?<!\?)#(?!\{).*/, "")
           depth += code.count("([{") - code.count(")]}")
           depth <= 0 && !code.match?(/[,\\]\s*\z/)
         end

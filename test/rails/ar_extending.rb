@@ -70,7 +70,7 @@ def right_or_refused(advice)
 rescue NotImplementedError => e
   e.message.include?(advice) ? "right" : e.message
 end
-puts right_or_refused("Put them in a module") { all.extending { nil }.to_sql == all.to_sql }
+puts right_or_refused("Put them in a module") { all.extending { define_method(:few) { 4 } }.few == 4 }
 module Few; def few = 4; end
 made = Object.const_get("Fe" + "w")
 puts right_or_refused("the compiler didn't see") { all.extending(made).few == 4 }

@@ -46,8 +46,8 @@ defmodule RuBEAM.Frozen do
       for name <- own, [value] <- [all[name]], {class, frozen?} <- [literal(value, lits?)], into: %{}, do: {name, {class, frozen?}}
 
     {always, later} = Enum.split_with(once, fn {_, {_, frozen?}} -> frozen? end)
-    node = if always == [], do: node, else: raising(node, Map.new(always, fn {n, {c, _}} -> {n, c} end))
-    later = Map.new(later, fn {n, {c, _}} -> {n, c} end)
+    node = if always == [], do: node, else: raising(node, Map.new(always))
+    later = Map.new(later, fn {n, {c, _}} -> {n, {c, true}} end)
     node = if later == %{}, do: node, else: after_freeze(node, later)
     inner(node, MapSet.union(outer, MapSet.new(own)), lits?)
   end
@@ -79,14 +79,15 @@ defmodule RuBEAM.Frozen do
   defp writes(l, deep?, acc) when is_list(l), do: Enum.reduce(l, acc, &writes(&1, deep?, &2))
   defp writes(_, _, acc), do: acc
 
-  # {its class, whether it's frozen}
+  # {its class, whether it's frozen: false, true, or :ractor, by Ractor.make_shareable, unless that's a Ractor of the
+  # program's own, which another file may have: then Desugar takes the call back (own_ractors)}
   defp literal(%{"type" => "call_node", "name" => "freeze", "receiver" => %{} = r, "arguments" => nil, "block" => nil}, lits?) do
     with {class, _} <- literal(r, lits?), do: {class, true}
   end
 
   # (`.freeze` to Desugar)
   defp literal(%{"type" => "call_node", "name" => "make_shareable", "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => %{"arguments" => [x]}}, lits?) do
-    with {class, _} <- literal(x, lits?), do: {class, true}
+    with {class, _} <- literal(x, lits?), do: {class, :ractor}
   end
 
   defp literal(%{"type" => "string_node"}, lits?), do: {"String", lits?}
@@ -119,12 +120,13 @@ defmodule RuBEAM.Frozen do
   defp after_freeze(l, vars) when is_list(l), do: Enum.map(l, &after_freeze(&1, vars))
   defp after_freeze(x, _), do: x
 
-  # vars: %{name => class}, frozen wherever they're read in node
+  # vars: %{name => {class, how}}, frozen wherever they're read in node
   defp raising(%{"type" => t} = n, _) when t in @scopes, do: n
 
   defp raising(%{"type" => t, "receiver" => %{"type" => "local_variable_read_node", "name" => v} = r} = n, vars)
        when is_map_key(vars, v) and t in ["call_node", "index_operator_write_node"] do
-    if changes?(vars[v], n), do: error(n, r), else: Map.new(n, fn {k, x} -> {k, raising(x, vars)} end)
+    {class, how} = vars[v]
+    if changes?(class, n), do: error(n, r, how), else: Map.new(n, fn {k, x} -> {k, raising(x, vars)} end)
   end
 
   defp raising(%{} = n, vars), do: Map.new(n, fn {k, v} -> {k, raising(v, vars)} end)
@@ -134,7 +136,7 @@ defmodule RuBEAM.Frozen do
   # `"abc".freeze.upcase!`
   defp temporaries(%{"type" => "call_node", "receiver" => %{} = r} = n, lits?) do
     case literal(r, lits?) do
-      {class, true} -> if changes?(class, n), do: error(n, r), else: each_part(n, lits?)
+      {class, how} when how != false -> if changes?(class, n), do: error(n, r, how), else: each_part(n, lits?)
       _ -> each_part(n, lits?)
     end
   end
@@ -160,7 +162,9 @@ defmodule RuBEAM.Frozen do
   end
 
   # the call that raises, for n on receiver r (RT.frozen_error)
-  defp error(n, r) do
+  defp error(n, r, :ractor), do: n |> error(r, true) |> Map.put("__was", n)
+
+  defp error(n, r, true) do
     m = if n["type"] == "call_node", do: n["name"], else: "[]="
     args = [r, %{"type" => "string_node", "unescaped" => m, "line" => n["line"]}]
 

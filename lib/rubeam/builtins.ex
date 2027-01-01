@@ -2028,7 +2028,12 @@ defmodule RuBEAM.Builtins do
   defp klass(c, :constants, _, _, _, env),
     do: env.program |> Map.get(:const_names, %{}) |> Map.get(c, [])
          # (not one under a condition that was false)
-         |> Enum.map(&{:sym, &1}) |> Enum.filter(&(klass(c, :const_defined?, "const_defined?", [&1, false], nil, env) == true))
+         |> Enum.map(&{:sym, &1})
+         # (nor one whose own statement is still to come: asking for its value would make it now)
+         |> Enum.filter(fn {:sym, n} = s ->
+           not RuBEAM.Runtime.const_pending?(env.program.main, if(c == "Object", do: n, else: c <> "::" <> n)) and
+             klass(c, :const_defined?, "const_defined?", [s, false], nil, env) == true
+         end)
 
   # Ruby's const_get looks in the class, its ancestors (included modules:
   # `Person.const_get("PresenceValidator")` finds Validations::PresenceValidator),
@@ -2046,6 +2051,10 @@ defmodule RuBEAM.Builtins do
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
   defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant, :deprecate_constant], do: nil
+  defp klass(c, :autoload, _, [name, _], _, _env),
+    do: RubyError.raise!("NotImplementedError", "autoload :#{const_str(name)} in #{c}, with a path that isn't known when the program is compiled: write the path out (`File.expand_path(\"x\", __dir__)`), " <>
+      "or `require` the file where it's chosen")
+
   # (autoloads are loaded with the program: none is ever pending)
   defp klass(_c, :autoload?, _, [_ | _], _, _env), do: nil
   # (a class's singleton class is the class itself here: never one)

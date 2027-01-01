@@ -15,7 +15,7 @@ defmodule RuBEAM.Compiler.Conditional do
                    ruby2_keywords alias_method)
   @wraps ~w(private public protected module_function private_class_method public_class_method ruby2_keywords)
 
-  @doc "decided: whether Namespaces decides a condition itself; left_out: reports what can't be compiled"
+  @doc "decided: what a condition is where Namespaces decides it itself, or nil; left_out: reports what can't be compiled"
   def run(stmts, decided, left_out) do
     env = %{decided: decided, left_out: left_out}
     {stmts, _} = body(stmts, [], false, %{}, env, false)
@@ -67,14 +67,32 @@ defmodule RuBEAM.Compiler.Conditional do
   defp stmt(%{"type" => t, "predicate" => p, "statements" => %{}} = n, path, single, seen, env, true) when t in ["if_node", "unless_node"] do
     cond do
       not defines?(n) -> {[n], seen}
-      asks?(p) or env.decided.(p) -> inside(n, path, single, seen, env)
+      asks?(p) -> inside(n, path, single, seen, env)
+      (is = env.decided.(p)) != nil -> taken(n, is == (t == "if_node"), path, single, seen, env)
       true -> branches(n, nil, path, single, seen, env)
     end
   end
 
   defp stmt(n, _, _, seen, _, _), do: {[n], seen}
 
-  # (Namespaces takes the branch that's decided, or both)
+  # (Namespaces takes the branch that's decided: the other one defines nothing)
+  defp taken(n, true, path, single, seen, env) do
+    {own, seen} = body(stmts(n["statements"]), path, single, seen, env)
+    {[%{n | "statements" => block(own, n["line"])}], seen}
+  end
+
+  defp taken(n, false, path, single, seen, env) do
+    case Enum.find(["subsequent", "else_clause", "consequent"], &n[&1]) do
+      nil ->
+        {[n], seen}
+
+      k ->
+        {[other], seen} = if n[k]["type"] == "else_node", do: inside(n[k], path, single, seen, env), else: stmt_in_else(n[k], path, single, seen, env)
+        {[%{n | k => other}], seen}
+    end
+  end
+
+  # (both are there)
   defp inside(n, path, single, seen, env) do
     {own, seen} = body(stmts(n["statements"]), path, single, seen, env)
     n = %{n | "statements" => block(own, n["line"])}
@@ -179,7 +197,7 @@ defmodule RuBEAM.Compiler.Conditional do
 
   # (one in another: both asked)
   defp definition(%{"type" => t} = c, given, _, path, single, seen, env) when t in ["if_node", "unless_node"] do
-    if asks?(c["predicate"]) or env.decided.(c["predicate"]),
+    if asks?(c["predicate"]) or env.decided.(c["predicate"]) != nil,
       do: inside(c, path, single, seen, env),
       else: c |> Map.update!("predicate", &pick(given, &1, bool(t == "unless_node", c["line"]), c["line"])) |> branches(nil, path, single, seen, env)
   end
