@@ -26,6 +26,8 @@ module OpenSSL
   VERSION = "4.1.0"
   OPENSSL_VERSION = "OpenSSL-compatible, on Erlang/OTP"
   OPENSSL_LIBRARY_VERSION = OPENSSL_VERSION
+  # (3.0.0: keys are made whole and can't be changed after, as since OpenSSL 3. jwt asks)
+  OPENSSL_VERSION_NUMBER = 0x30000000
 
   # What libraries name when they rescue and configure. The rest comes with the program that names it
   module SSL

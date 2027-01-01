@@ -3,7 +3,12 @@
 require "securerandom"
 
 class Random
-  def self.rand(n = 0) = SecureRandom.random_number(n)
+  def self.rand(n = (none = true))
+    return SecureRandom.random_number(0) if none
+    raise ArgumentError, "invalid argument - #{n}" if n.nil? || (n.is_a?(Numeric) && n <= 0)
+    SecureRandom.random_number(n)
+  end
+
   def self.random_number(n = 0) = SecureRandom.random_number(n)
   def self.bytes(n) = SecureRandom.random_bytes(n)
   def self.urandom(n) = SecureRandom.random_bytes(n)
@@ -15,7 +20,7 @@ class Random
   def self.urlsafe_base64(n = nil, padding = false) = SecureRandom.urlsafe_base64(n, padding)
   def self.alphanumeric(n = nil, chars: SecureRandom::ALPHANUMERIC) = SecureRandom.alphanumeric(n, chars: chars)
 
-  attr_reader :seed
+  def seed = @seed || Random.new_seed
 
   def initialize(seed = Random.new_seed)
     raise TypeError, "no implicit conversion of nil into Integer" if seed.nil?
@@ -24,7 +29,7 @@ class Random
     @state = __native__(:Mt, :new, @seed)
   end
 
-  def initialize_copy(other) = @state = __native__(:Mt, :copy, @state)
+  def initialize_copy(other) = @state = (__native__(:Mt, :copy, @state) unless @state.nil?)
   # (a subclass may not have called this initialize: numbers without a seed then)
   def rand(n = (none = true)) = @state.nil? ? (none ? Random.rand : Random.rand(n)) : none ? __native__(:Mt, :real, @state) : __native__(:Mt, :rand, @state, n, true)
   def random_number(n = 0) = @state.nil? ? Random.random_number(n) : __native__(:Mt, :rand, @state, n, false)

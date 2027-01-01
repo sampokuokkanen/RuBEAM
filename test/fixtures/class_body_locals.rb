@@ -43,3 +43,40 @@ class Memo
   end
 end
 p Memo.twice, Memo.twice
+# assigned in a statement and again after it, or read only in it
+class Again
+  if ENV["HOME"]
+    path = "x"
+    puts path
+  end
+  path = "y"
+  puts path
+  total = 0
+  [1, 2].each { |i| total += i }
+  puts total
+  total = 7
+  f = 0
+  if ENV["HOME"]
+    f = 2
+    puts f
+  end
+  g = 1 if total == 7 && (f = 3)
+  puts f, g, total
+end
+# and a constant set in the same statement
+class WithConstants
+  opts = { a: 1 }
+  if ENV["HOME"]
+    opts = opts.merge(b: 2)
+    OPTS = opts
+    size = OPTS.size
+  end
+  if ENV["RUBEAM_NOT_SET"]
+    size = 0
+    NEVER = 1
+  end
+  SIZE = size
+  p opts, const_defined?(:SIZE)
+  def sizes = [OPTS, SIZE]
+end
+p WithConstants.new.sizes

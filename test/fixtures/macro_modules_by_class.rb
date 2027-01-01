@@ -67,3 +67,11 @@ class K4 < Kept
 end
 class K5 < Given; audited; end
 [K1, K2, K3, K4, K5].each { |c| puts "#{c} #{c.new.save} #{c.include?(Aud::Model)}" }
+class Noted < Kept
+  extend Aud::Macro
+  TABLE = "audited"
+  def self.note(*) = nil
+  note :audited
+  audited
+end
+p Noted.new.save
