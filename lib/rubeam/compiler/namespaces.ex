@@ -237,10 +237,6 @@ defmodule RuBEAM.Compiler.Namespaces do
     end
   end
 
-  # `if StringScanner::Version < "1.0.0" (rexml): shims/strscan.rb's
-  defp static_defined(%{"type" => "call_node", "name" => "<", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}},
-                        "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}}), do: "3.2.1" < v
-
   # (Nokogiri here has no HTML5 parser: Loofah and rails-html-sanitizer ask)
   defp static_defined(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: true
 
@@ -2028,6 +2024,8 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp declaration?(_), do: false
 
   defp ruby_fact(%{"type" => "string_node", "unescaped" => v}) when is_binary(v), do: {:ok, v}
+  # (rexml asks for it: shims/strscan.rb's)
+  defp ruby_fact(%{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}}), do: {:ok, "3.2.1"}
   defp ruby_fact(%{"type" => "constant_read_node", "name" => c}) when c in ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"], do: Map.fetch(RuBEAM.Values.globals(), c)
   defp ruby_fact(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "Gem"}},
                    "arguments" => %{"arguments" => [v]}}) do

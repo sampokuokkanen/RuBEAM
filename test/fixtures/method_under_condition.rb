@@ -106,3 +106,23 @@ class Branches
 end
 list = []
 p Branches.new.keep(list, 1, 2) { 3 }, Branches.new.two(5, 3), list
+# what's known when compiling: Ruby's version and StringScanner's
+require "strscan"
+module Known
+  if StringScanner::Version < "1.0.0"
+    module Old
+      refine(StringScanner) { def check(pattern) = super(pattern) }
+    end
+    using Old
+  end
+  if RUBY_VERSION < "3"
+    module Older
+      refine(String) { def first = self[0] }
+    end
+    using Older
+    def self.which(a, b) = :old
+  elsif Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.10")
+    def self.which(a) = a
+  end
+end
+p Known.which(:new), Known.const_defined?(:Old)
