@@ -4435,7 +4435,9 @@ defmodule RuBEAM.Compiler do
     # (from a block with another self: the method's, and what it hands back, as they were
     # when the block was made)
     {me, conv} = ctx.ret_outer || {self_var(), ctx.mconv}
-    q = if conv, do: quote(do: (rb_ret_v = unquote(q); {rb_ret_v, unquote(me), unquote(conv)})), else: q
+    # (an argument that the loops around build in reverse goes back in its order)
+    turned = for x <- ctx.rev, v(x) in List.wrap(conv), do: rev_q(x)
+    q = if conv, do: block([quote(do: rb_ret_v = unquote(q))] ++ turned ++ [quote(do: {rb_ret_v, unquote(me), unquote(conv)})]), else: q
     q =
       cond do
         # (a lambda run on another self hands that back too)
@@ -9287,7 +9289,13 @@ defmodule RuBEAM.Compiler do
       {aq, kw, ctx} = c_args(n["arguments"], ctx)
       {bq, tag, ctx} = c_block_arg(n["block"], ctx)
       {ret, new, kind, outs} = {tmp(), tmp(), tmp(), tmp()}
-      call = with_break(quote(do: RT.send_inout(env(), unquote(rq), unquote(aq), unquote(kw), unquote(bq))), tag)
+      # (where a class has a `send` of its own, the object may be one of its)
+      call =
+        if MapSet.member?(ctx.user_names, s),
+          do: quote(do: RT.own_send_inout(env(), unquote(rq), unquote(s), unquote(aq), unquote(kw), unquote(bq))),
+          else: quote(do: RT.send_inout(env(), unquote(rq), unquote(aq), unquote(kw), unquote(bq)))
+
+      call = with_break(call, tag)
       head = quote(do: {unquote(ret), unquote(new), unquote(kind), unquote(outs)} = unquote(call))
       {upd, ctx} = rebind_receiver(n["receiver"], n["name"], quote(do: {nil, unquote(new), unquote(kind)}), n, ctx)
 

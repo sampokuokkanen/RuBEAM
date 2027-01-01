@@ -1921,6 +1921,24 @@ defmodule RuBEAM.Runtime do
   def block_arg({:__rubeam_block__, blk, args}), do: {blk, args}
   def block_arg(args), do: {nil, args}
 
+  @doc "send_inout/5 in a program where a class has a `send` of its own (or `public_send`, `__send__`: s)"
+  def own_send_inout(env, recv, s, args, kw, blk) do
+    if (is_struct(recv, Obj) or match?({:class, _}, recv)) and I.user_method(recv, s, env.program, true) != nil do
+      case Map.get(apply(env.program.main, :__mut__, []), s) || [] do
+        [] ->
+          {v, new, kind} = mutating(env, recv, s, args, kw, blk)
+          {v, new, kind, tl(args)}
+
+        inout ->
+          {v, new, outs} = mcall(env, recv, s, args, kw, blk, inout)
+          args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
+          {v, new, if(new !== recv, do: :mutated, else: :same), tl(args)}
+      end
+    else
+      send_inout(env, recv, args, kw, blk)
+    end
+  end
+
   # `obj.public_send(m, record, ...)`: the method may update its arguments as
   # well as obj (inout parameters, see RuBEAM.Mutation). Returns
   # {value, new_obj, kind, new_args}, the args without the method name.

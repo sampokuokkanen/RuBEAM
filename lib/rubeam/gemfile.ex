@@ -127,7 +127,16 @@ defmodule RuBEAM.Gemfile do
 
   @doc "Where a gem of the lock is installed, or nil (Gem::Specification#full_gem_path)"
   def directory_of(name) do
-    Enum.find_value(libs(RuBEAM.Loader.gem_dirs()) || [], fn {n, _, lib} -> if n == name and lib != nil, do: Path.dirname(lib) end)
+    Enum.find_value(libs(RuBEAM.Loader.gem_dirs()) || [], fn {n, _, lib} -> if n == name and lib != nil, do: Path.dirname(lib) end) || without_lib(name)
+  end
+
+  # (a gem of assets or of an engine's app/ alone)
+  defp without_lib(name) do
+    if p = lock_path() do
+      root = Path.dirname(p)
+      dirs = with([] <- bundle_dirs(root), do: RuBEAM.Loader.gem_dirs())
+      Enum.find_value(p |> File.read!() |> parse(), fn {n, version, source} -> if n == name, do: lib(name, version, source, dirs, root, "") end)
+    end
   end
 
   @doc "[[name, version]] of the lock's gems, for Gem::Specification; none without a lock"
@@ -243,24 +252,26 @@ defmodule RuBEAM.Gemfile do
   defp source(%{kind: :git} = s), do: {:git, s["remote"], s["revision"]}
   defp source(%{kind: :path} = s), do: {:path, s["remote"]}
 
-  defp lib(name, version, :gem, dirs, _root) do
+  defp lib(name, version, source, dirs, root, sub \\ "lib")
+
+  defp lib(name, version, :gem, dirs, _root, sub) do
     Enum.find_value(dirs, fn dir ->
       base = Path.join([dir, "gems", "#{name}-#{version}"])
-      Enum.find_value([base | Path.wildcard(base <> "-*")], &directory(Path.join(&1, "lib")))
+      Enum.find_value([base | Path.wildcard(base <> "-*")], &directory(Path.join(&1, sub)))
     end)
   end
 
-  defp lib(name, _, {:git, remote, revision}, dirs, _root) do
+  defp lib(name, _, {:git, remote, revision}, dirs, _root, sub) do
     repo = remote |> String.trim_trailing("/") |> Path.basename(".git")
-    Enum.find_value(dirs, &gemspec_lib(Path.join([&1, "bundler", "gems", "#{repo}-#{String.slice(revision || "", 0, 12)}"]), name))
+    Enum.find_value(dirs, &gemspec_lib(Path.join([&1, "bundler", "gems", "#{repo}-#{String.slice(revision || "", 0, 12)}"]), name, sub))
   end
 
-  defp lib(name, _, {:path, remote}, _dirs, root), do: gemspec_lib(Path.expand(remote, root), name)
+  defp lib(name, _, {:path, remote}, _dirs, root, sub), do: gemspec_lib(Path.expand(remote, root), name, sub)
 
   # (a repository of several gems, as Rails', has each in its own directory)
-  defp gemspec_lib(dir, name) do
+  defp gemspec_lib(dir, name, sub) do
     [Path.join(dir, "#{name}.gemspec") | Path.wildcard(Path.join([dir, "*", "#{name}.gemspec"]))]
-    |> Enum.find_value(&(File.regular?(&1) && directory(Path.join(Path.dirname(&1), "lib"))))
+    |> Enum.find_value(&(File.regular?(&1) && directory(Path.join(Path.dirname(&1), sub))))
   end
 
   defp directory(d), do: if(File.dir?(d), do: d)

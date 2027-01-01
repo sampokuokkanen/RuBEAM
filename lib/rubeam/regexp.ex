@@ -73,7 +73,7 @@ defmodule RuBEAM.Regexp do
     source = translate(src)
 
     with {:error, {msg, _}} = e <- Regex.compile(source, opts),
-         {:error, _} <- if(to_string(msg) =~ "DUPNAMES", do: Regex.compile(@twice <> source, opts), else: e) do
+         {:error, _} <- if(to_string(msg) =~ "DUPNAMES", do: Regex.compile(@twice <> any_of_name(source, written_names(src, String.contains?(flags, "x"))), opts), else: e) do
       {:error, {msg, pos}} = e
       RubyError.raise!("RegexpError", "#{msg} at #{pos}: /#{src}/")
     else
@@ -839,10 +839,19 @@ defmodule RuBEAM.Regexp do
   def md(m, "values_at", ns, _, _), do: Enum.map(ns, &group(m, with({:sym, n} <- &1, do: n)))
 
   # (`in {year:, month:}`: up to the first name asked for that there isn't)
-  def md({:match, _, _, named} = m, "deconstruct_keys", [keys], _, _) do
-    names = if keys == nil, do: Enum.map(named, &elem(&1, 0)), else: keys |> Enum.map(&elem(&1, 1)) |> Enum.take_while(&List.keymember?(named, &1, 0))
-    {:hash, Enum.map(names, &{{:sym, &1}, group(m, &1)})}
+  def md({:match, _, _, named} = m, "deconstruct_keys", [nil], _, _), do: {:hash, Enum.map(named, fn {n, _} -> {{:sym, n}, group(m, n)} end)}
+
+  def md({:match, _, _, named} = m, "deconstruct_keys", [keys], _, _) when is_list(keys) do
+    names =
+      Enum.take_while(if(length(keys) > length(named), do: [], else: keys), fn
+        {:sym, n} -> List.keymember?(named, n, 0)
+        k -> RubyError.raise!("TypeError", "wrong argument type #{Values.class_of(k)} (expected Symbol)")
+      end)
+
+    {:hash, names |> Enum.uniq() |> Enum.map(fn {:sym, n} = k -> {k, group(m, n)} end)}
   end
+
+  def md(_, "deconstruct_keys", [x], _, _), do: RubyError.raise!("TypeError", "wrong argument type #{Values.class_of(x)} (expected Array)")
 
   def md({:match, _, idxs, named} = m, "inspect", [], _, env) do
     # (which name is which group: by where they matched)
@@ -877,6 +886,16 @@ defmodule RuBEAM.Regexp do
     names
   end
 
+  # `\k<x>` where several groups are named x: Ruby takes the last of them that fits, PCRE the first that matched
+  defp any_of_name(source, names) do
+    Regex.replace(~r/\\(?:k(?:<(\w+)>|'(\w+)')|.)/su, source, fn all, a, b ->
+      case for({n, i} <- Enum.with_index(names, 1), n == a <> b, do: "\\g{#{i}}") do
+        [_, _ | _] = several -> "(?>#{several |> Enum.reverse() |> Enum.join("|")})"
+        _ -> all
+      end
+    end)
+  end
+
   # The names of a pattern's groups, as they're written: not those in a class, a comment or after a backslash
   defp written_names(src, x?), do: group_names(src, x?, 0, [])
 
@@ -886,6 +905,9 @@ defmodule RuBEAM.Regexp do
   defp group_names("]" <> rest, x?, class, acc) when class > 0, do: group_names(rest, x?, class - 1, acc)
   defp group_names("(?#" <> rest, x?, 0, acc), do: rest |> after_first(")") |> group_names(x?, 0, acc)
   defp group_names("#" <> rest, true, 0, acc), do: rest |> after_first("\n") |> group_names(true, 0, acc)
+
+  defp group_names("(?'" <> rest, x?, 0, acc),
+    do: (case :binary.split(rest, "'") do [name, rest] -> group_names(rest, x?, 0, [name | acc]); [_] -> Enum.reverse(acc) end)
 
   defp group_names("(?<" <> rest, x?, 0, acc) do
     case rest do

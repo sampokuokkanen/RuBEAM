@@ -74,3 +74,16 @@ class Late
 end
 4.times.map { |i| Thread.new { 50.times { |j| Late.made.put([i, j]); Late.add } } }.each(&:join)
 p Late.made.size, Late.count
+
+# the constant that the name means there: App::Config isn't written in App, which has a Store too
+module Apart
+  class Store
+    def fetch(k) = nil
+  end
+end
+class Apart::Config
+  def self.store = @store ||= Store.new
+end
+store = Apart::Config.store
+Thread.new { store.fetch(1) { 2 } }.join
+p store.size, Apart::Config.store.size

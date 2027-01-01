@@ -30,3 +30,16 @@ undefined group name reference: y
 nil
 "x1y"
 "x"
+[true, true, false]
+[true, true, false]
+"b"
+{"x" => "a"}
+"a"
+{a: "a"}
+{}
+{a: "a"}
+{}
+{}
+{}
+wrong argument type String (expected Symbol)
+wrong argument type Integer (expected Array)

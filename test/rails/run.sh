@@ -44,6 +44,9 @@ if [ -n "$SHARD" ]; then
   names=($part)
 fi
 
+# (as Ruby looks for gems without it)
+[ -z "$GEM_PATH" ] && export GEM_PATH=$(ruby -e 'print Gem.path.join(":")')
+
 run_one() {
   local f=$1 I from=$SECONDS
   # `# needs the gem noticed 2.9.3`, a line for each: gems that aren't in test/Gemfile (one wants another version of

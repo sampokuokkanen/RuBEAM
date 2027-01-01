@@ -27,3 +27,8 @@ rescue Psych::DisallowedClass => e
 end
 p YAML.load(text, permitted_classes: [Symbol], permitted_symbols: [:year, :month, :key])
 p YAML.load_stream("--- :a\n--- :b\n--- 2026-01-02\n").map(&:to_s)
+[[":a", [Symbol], [:a]], [":b", [Symbol], [:a]], [":a", [], [:a]], [":b", [], [:a]], [":b", [Symbol], []], [":b", [], []]].each do |text, classes, symbols|
+  p YAML.load(text, permitted_classes: classes, permitted_symbols: symbols)
+rescue Psych::DisallowedClass => e
+  p e.message
+end

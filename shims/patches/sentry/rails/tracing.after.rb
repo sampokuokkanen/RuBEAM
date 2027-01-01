@@ -9,6 +9,12 @@ module Sentry::Rails::Tracing
 
       super(name, payload, &block)
     end
+
+    # (a query's `instrument` without a block: patches/active_support/notifications.after.rb)
+    def __rubeam_open(name, payload)
+      payload[START_TIMESTAMP_NAME] = Time.now.utc.to_f if Sentry::Rails::Tracing.subscribed_tracing_events.include?(name)
+      super
+    end
   end
 
   @subscribed_tracing_events = []

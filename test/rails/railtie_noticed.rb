@@ -44,3 +44,13 @@ end
 p PlainNotifier.required_param_names, PlainNotifier.delivery_methods, CommentNotifier.delivery_methods.keys, post.events.count
 PingNotifier.with(n: 3).deliver([ann, bob])
 p PingNotifier::Notification.superclass, Noticed::Event.count
+
+# a constant of Admin isn't one of `module Admin::Reports`; and a Notification opened again
+class Admin::Reports::WeeklyNotifier
+  class Notification < ::ApplicationNotifier::Notification
+    def message = "weekly, #{super}"
+  end
+end
+Admin::Reports::WeeklyNotifier.deliver(ann)
+w = ann.notifications.last
+p w.class, w.message, w.shout, Admin::Reports::WeeklyNotifier.superclass, Admin::ApplicationNotifier.superclass

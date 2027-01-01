@@ -68,7 +68,7 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   # The locks first; then, with :find set, the objects that have one.
   defp class_locks(%{"type" => t, "body" => %{"body" => body} = b} = n) when t in ["class_node", "module_node"] and is_list(body) do
-    Process.put({__MODULE__, :in}, n["name"])
+    Process.put({__MODULE__, :in}, {n["name"], n["__lex"] || [n["name"]]})
     # (`extend self`, `module_function`: the module's methods are its own)
     own = if Enum.any?(body, &extends_self?/1), do: :self, else: :object
     %{n | "body" => %{b | "body" => Enum.map(body, &kept_locks(&1, own, :self))}}
@@ -120,9 +120,9 @@ defmodule RuBEAM.Compiler.SharedObjects do
   end
 
   defp kept_object(%{"type" => "call_node", "name" => "new"} = n, {classes, lockers}) do
-    owner = Process.get({__MODULE__, :in})
-    lex = if is_binary(owner), do: owner |> String.split("::") |> Enum.scan(&(&2 <> "::" <> &1)) |> Enum.reverse(), else: []
-    c = made(n, lex, classes)
+    {owner, lex} = Process.get({__MODULE__, :in}) || {nil, []}
+    # (`new` alone is the class's own)
+    c = made(n, if(match?(%{"type" => t} when t != "self_node", n["receiver"]), do: lex, else: List.wrap(owner)), classes)
 
     if c != nil and MapSet.member?(lockers, c),
       # (changed, for the `||=` it's in)
@@ -132,7 +132,16 @@ defmodule RuBEAM.Compiler.SharedObjects do
 
   defp kept_object(n, _), do: n
 
-  defp inside(n, defs, at), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: kept_locks(v, defs, at), else: v)} end)
+  # (what was written somewhere else, in a module or another opening of the class, has the scopes of that place)
+  defp inside(n, defs, at) do
+    was = Process.get({__MODULE__, :in})
+    if lex = n["__clex"] || n["__lex"], do: Process.put({__MODULE__, :in}, {elem(was || {nil, []}, 0), lex})
+    n = each_inside(n, defs, at)
+    Process.put({__MODULE__, :in}, was)
+    n
+  end
+
+  defp each_inside(n, defs, at), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: kept_locks(v, defs, at), else: v)} end)
 
   defp extends_self?(%{"type" => "call_node", "name" => "extend", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "self_node"}]}}), do: true
   defp extends_self?(%{"type" => "call_node", "name" => "module_function", "receiver" => nil}), do: true

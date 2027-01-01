@@ -1242,6 +1242,7 @@ defmodule RuBEAM.Builtins do
   defp meth({:unbound_method, _, _, {:above, c}}, :owner, _, [], _, _), do: {:class, c}
   defp meth({:unbound_method, c, _, _}, :owner, _, [], _, _) when c in ["Kernel", "BasicObject"], do: {:class, c}
   defp meth({:unbound_method, "BasicObject", _, _}, :parameters, _, [], _, _), do: []
+  defp meth({:unbound_method, "BasicObject", "initialize", :builtin}, :arity, _, [], _, _), do: 0
   defp meth({:unbound_method, _, n, _}, :name, _, [], _, _), do: {:sym, n}
 
   defp meth({:unbound_method, c, n, k}, m, name, [], blk, env) when m in [:owner, :parameters, :arity],
@@ -1275,7 +1276,7 @@ defmodule RuBEAM.Builtins do
 
   defp meth({:method, r, n}, :owner, _, [], _, env) do
     dyn? = &is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, &1), n)
-    c = defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or dyn?.(&1.name) or List.keymember?(&1.attrs, n, 0))) || Values.class_of(r)
+    c = defining(Values.class_of(r), env, &(is_map_key(&1.methods, n) or dyn?.(&1.name) or attr?(&1, n))) || Values.class_of(r)
     k = env.program.classes[c]
 
     # (a module's methods are copied into the class that includes it, which has only the
@@ -1303,7 +1304,7 @@ defmodule RuBEAM.Builtins do
   # in its own body, or at run time: not what a class got from a module
   defp defines?(c, n, env) do
     k = env.program.classes[c]
-    is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, c), n) or (k != nil and (module_method?(k, n) or (not k.module? and (n in (k.own || []) or List.keymember?(k.attrs, n, 0)))))
+    is_map_key(RuBEAM.Runtime.dyn_table(env.program.main, c), n) or (k != nil and (module_method?(k, n) or (not k.module? and (n in (k.own || []) or attr?(k, n)))))
   end
 
   defp module_method?(%{module?: true} = k, n), do: n in (k.own || []) or is_map_key(k.privates || %{}, n)

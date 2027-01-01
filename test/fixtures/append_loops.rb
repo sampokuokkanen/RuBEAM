@@ -114,3 +114,40 @@ p other_receivers(+"s", [7]), other_receivers([], Set[1]), rescued([1, 2, 3, nil
 long = []
 2000.times { |i| long << i }
 p long.size, long.first(3), long.last(2), long.sum
+
+# left from inside the loop, where the array is the caller's
+def upto(out, n) = [1, 2, 3].each { |x| out << x; return if x == n }
+def count_to(out, n)
+  total = 0
+  [1, 2, 3].each { |x| out << x; total += x; return total if x == n }
+end
+def pairs(out, log)
+  [1, 2].each { |x| [3, 4].each { |y| out << [x, y]; log.push(-y); return :in if x == 2 } }
+end
+def while_to(out, n)
+  i = 0
+  while true
+    out << i
+    return out.size if i == n
+    i += 1
+  end
+end
+def ensured(out, n)
+  [1, 2, 3].each { |x| out << x; return x if x == n }
+ensure
+  out << :end
+end
+def broken(out, n) = [1, 2, 3].each { |x| out << x; break x if x == n }
+def copied(out) = [1, 2, 3].each { |x| out << x; return out.dup if x == 2 }
+class Path
+  def initialize = @all = [0]
+  attr_reader :all
+  def walk(out, n) = [1, 2, 3].each { |x| out << x; @all << x; return self.class if x == n }
+end
+def each_way(l)
+  log = []
+  path = Path.new
+  p upto(l, 2), count_to(l, 2), pairs(l, log), log, while_to(l, 2), ensured(l, 1), broken(l, 2), copied(l), path.walk(l, 2), path.all
+  l
+end
+p each_way([0]), each_way([])

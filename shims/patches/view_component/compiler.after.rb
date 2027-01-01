@@ -19,12 +19,12 @@ module ViewComponent
 
         @current_template = template
         if template.inline_call?
-          __vc_maybe_escape_html(send(template.safe_method_name)) do
+          __vc_maybe_escape_html(__send__(template.safe_method_name)) do
             Kernel.warn("WARNING: The #{self.class} component rendered HTML-unsafe output. " \
                           "The output will be automatically escaped, but you may want to investigate.")
           end
         else
-          send(template.safe_method_name)
+          __send__(template.safe_method_name)
         end
       end
 

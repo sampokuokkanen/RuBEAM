@@ -1706,6 +1706,7 @@ defmodule RuBEAM.Lower do
 
   defp aliases?(%{"type" => "call_node", "name" => a, "arguments" => %{"arguments" => [_, old]}}, n) when a in ["alias_method", "alias_method_chain"], do: old["unescaped"] == n
   defp aliases?(%{"type" => "alias_method_node"} = st, n), do: inspect(st["old_name"]) =~ inspect(n)
+  defp aliases?(%{"type" => "alias_node", "old_name" => old}, n), do: old == n
   defp aliases?(%{"type" => "def_node"}, _), do: false
   defp aliases?(_, _), do: false
 
