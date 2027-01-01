@@ -43,3 +43,6 @@ t { s = +"aa"; s.reverse! }
 t { s = +"aa"; s.scrub! }
 t { s = +"AA"; s.upcase! }
 t { [1].freeze.delete(5) }
+t { Ractor.make_shareable("x").upcase! }
+t { a = Ractor.make_shareable([1]); a << 2 }
+t { a = Ractor.make_shareable([1]); a + [2] }

@@ -26,3 +26,14 @@ end
 "a1 b2".scan(/(?<name>[a-z])(?<number>\d)/) { p $~[:name], Regexp.last_match[:number], $1 }
 p $~[:name], "c3".scan(/(?<name>[a-z])(?<number>\d)/), $~[:number]
 p "abc".scan(/\d/), $~, "x1y".scan(/\d/) { |d| d }, $~.pre_match
+
+# the group is asked for again in the pattern: any of them that fits
+p %w[abb aba abc].map { |s| s.match?(/\A(?<x>a)(?<x>b)\k<x>\z/) }, %w[aa bb ab].map { |s| s.match?(/\A(?:(?<x>a)|(?<x>b))\k<x>\z/) }
+# the other way to write a name; not in a class, and after a backslash that's escaped
+p(/(?'x'a)|(?'x'b)/.match("b")[:x], /[(?<y>)](?<x>a)|(?<x>b)/.match("(a").named_captures, /\\(?<x>a)|(?<x>b)/.match("\\a")[:x])
+m = /(?<a>a)/.match("a")
+[nil, [], [:a], [:missing], [:a, :missing], [:a, :a], ["a"], 1].each do |keys|
+  p m.deconstruct_keys(keys)
+rescue TypeError => e
+  puts e.message
+end

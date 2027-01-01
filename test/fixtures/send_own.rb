@@ -64,3 +64,21 @@ p s, s.send(:downcase)
 p 5.send(:+, 1), Item.send(:new).send(:class)
 def grow(a) = (a.send(:push, 0); a)
 p grow([1])
+
+# with a variable that a method called by send could change
+class Lists
+  def send(name, list) = list << name
+end
+class Kinds
+  def self.send(name, x) = [:own, name, x]
+end
+class Adds
+  def add(l) = l << 1
+end
+n = 1
+p f.send("missing", n), f.send(:other, n, 2), f.__send__(:send, :z, n), Kinds.send(:q, n)
+l = []
+p Lists.new.send("x", l), l
+Adds.new.send(:add, l)
+l.send(:push, n)
+p l

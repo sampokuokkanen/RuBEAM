@@ -1,0 +1,40 @@
+# ViewComponent: what a component's digest depends on, read in the text of its files, and a component with a `send` of its own
+# needs the gem view_component 4.25.0
+require "rails"
+require "action_controller"
+require "action_view"
+require "view_component"
+ActionController::Base.prepend_view_path(File.join(__dir__, "component_views"))
+
+module UI
+  module Cards
+    class ItemComponent < ViewComponent::Base
+      def call = "item"
+    end
+
+    class CardComponent < ViewComponent::Base
+      def call = render(ItemComponent.new)
+    end
+  end
+end
+class BoxComponent < ViewComponent::Base
+  erb_template "<b><%= send(:x) %></b>"
+  def send(name) = "own #{name}"
+end
+[UI::Cards::ItemComponent, UI::Cards::CardComponent, BoxComponent].each { |c| ViewComponent::CacheDigest.register(c) }
+paths = ActionController::Base.view_paths
+{
+  nested: "module UI\n  module Cards\n    class CardComponent < ViewComponent::Base\n      def call = render(ItemComponent.new)\n    end\n  end\nend\n",
+  word_in_path: %(render "shared/render"\n),
+  word_in_partial: %(render partial: "shared/render"\n),
+  to_string: %(x = render_to_string(partial: "shared/box")\n),
+  long: %(render(\n#{(1..14).map { |i| "  a#{i}: #{i},\n" }.join}  partial: "shared/box"\n)\n),
+  then_a_hash: %(render "shared/box"\ny = { partial: "shared/render" }\n),
+  relative: %(render "box_body"\nrender "shared/box"\n),
+  component: %(render BoxComponent.new(1)\n),
+  missing: %(render widget\n)
+}.each do |name, source|
+  puts "#{name}: #{ViewComponent::CacheDigest.renders_in(source, "view_component/relative_partial/template", view_paths: paths).inspect}"
+end
+view = ActionController::Base.new.view_context
+puts view.render(BoxComponent.new), view.render(UI::Cards::CardComponent.new)

@@ -44,7 +44,6 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   that no constant or class keeps one of is a copy: `require "rubeam/shared"` and `include RuBEAM::Shared` in its class share it.
 - A block given to `f.each`, where f's own `each` changes f, can't change f as well (`f.each { f.count += 1 }`, `f.each { f.each { … } }`):
   it raises. Loop over a copy (`g = f.dup; g.each { … f … }`).
-- In a Regexp that gives a name to several groups, `\k<name>` matches the first of them that's set, where Ruby tries each.
 - `instance` of a class with `include Singleton` keeps what's changed through it (`Conf.instance.add(1)`,
   `Conf.instance.v = 1`). A variable has a copy: after `c = Conf.instance`, what `c.add(2)` changes is in `c` only.
 - An object an app keeps in its instance variables doesn't carry over from one request to the next
@@ -65,6 +64,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   object for its `self`, `@x` and the calls its own class has no method for. One that calls a method of its own class, or
   sets an instance variable of a plain object, raises: give the block the object as a parameter. (Written on
   `x.instance_exec { … }` itself, it can do both.)
+- What a method changed in its object (not a holder) or its arguments is lost when a `raise` or a `throw` leaves it, as
+  they come back with its value: `def add(l) = (l << 1; raise "x")` leaves the caller's `l` as it was. So is what the
+  block of `catch` changed when a `throw` ends it. (`return` and `break` keep both.)
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.

@@ -213,8 +213,9 @@ time for that, as in Rails.
 
 ## DeviceDetector
 
-1.1 answers as on CRuby. Its 18,000 regexps are parsed once, at the first question (1.3 s, in a process of its own), and
-read by every request where they are; a user agent seen before takes 0.3 ms.
+1.1 answers as on CRuby. Its 18,000 regexps are parsed once, at the first question (1.2 s, in a process of its own), and
+read by every request where they are; a user agent seen before takes 0.2 ms (both with a quick compile, at a load
+average of 7).
 
 ## Two real gems: `text` and `diff-lcs`
 

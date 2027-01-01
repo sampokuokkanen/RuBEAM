@@ -10,12 +10,15 @@ class DeviceDetector
 
       # (by a process of its own: a request may use only so much memory)
       Thread.new do
-        parsed = load_regexes(file_paths).flat_map { |path, regex| parse_regexes(path, regex) }
-        __native__(:Memo, :put_shared, :device_detector, file_paths, parsed)
+        __native__(:Memo, :put_shared, :device_detector, file_paths, parse_all(file_paths))
         nil
       end.value
-      __native__(:Memo, :get_shared, :device_detector, file_paths)
+      found = __native__(:Memo, :get_shared, :device_detector, file_paths)
+      # (a memo that's full keeps nothing more)
+      :__missing__ == found ? parse_all(file_paths) : found
     end
+
+    def parse_all(file_paths) = load_regexes(file_paths).flat_map { |path, regex| parse_regexes(path, regex) }
 
     def parse_regexes(path, raw_regexes)
       raw_regexes.map do |meta|

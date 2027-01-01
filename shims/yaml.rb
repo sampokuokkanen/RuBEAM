@@ -101,9 +101,17 @@ module Psych
 
       quote = nil
       closed = nil
+      skip = false
       s.each_char.with_index do |c, i|
-        if quote
-          (quote = nil; closed = i) if c == quote
+        if skip
+          skip = false
+        elsif quote
+          if quote == '"' ? c == "\\" : c == "'" && s[i + 1] == "'" # (\" and '' are in the string)
+            skip = true
+          elsif c == quote
+            quote = nil
+            closed = i
+          end
         elsif c == '"' || c == "'"
           quote = c if i == 0 || s[i - 1] =~ /[\s\[{,:-]/
         elsif c == "#" && i > 0 && (s[i - 1] =~ /\s/ || closed == i - 1) # ('a'# comment)
@@ -509,7 +517,9 @@ module Psych
     end
 
     def symbol(name)
-      permit!("Symbol") unless @permitted_symbols.any? { |x| x.to_s == name }
+      permit!("Symbol")
+      raise DisallowedClass.new("load", "Symbol") unless @permitted_symbols.empty? || @permitted_symbols.any? { |x| x.to_s == name }
+
       name.to_sym
     end
 

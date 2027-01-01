@@ -24,3 +24,19 @@ module Limits
   def self.names = @names ||= Ractor.make_shareable(TABLE.keys.map(&:to_s))
 end
 p Limits::TABLE, Limits::TABLE.frozen?, Limits.names, Limits.names.frozen?
+
+# a program's own Ractor, in a module opened twice
+module Far
+  class Inner
+    def self.go(x) = Ractor.make_shareable(x)
+    def self.main? = Ractor.current == Ractor.main
+  end
+end
+module Far
+  module Ractor
+    def self.make_shareable(x) = [:far, x]
+    def self.current = 1
+    def self.main = 2
+  end
+end
+p Far::Inner.go(1), Far::Inner.main?, Ractor.make_shareable("a")

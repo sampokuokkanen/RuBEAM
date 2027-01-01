@@ -51,3 +51,19 @@ begin
 rescue TypeError => e
   puts e.message
 end
+
+# an accessor's, and BasicObject's initialize
+class Kept
+  attr_accessor :x
+  def initialize = nil
+end
+class Checked < Kept
+  def x=(v)
+    super
+  end
+  def x = super
+end
+class Under < Kept; end
+p Checked.instance_method(:x=).super_method.owner, Checked.instance_method(:x).super_method.owner, Under.instance_method(:x=).owner
+first = Kept.instance_method(:initialize).super_method
+p first.owner, first.arity, first.parameters

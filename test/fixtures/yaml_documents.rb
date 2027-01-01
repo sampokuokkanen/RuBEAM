@@ -4,3 +4,4 @@ p YAML.load("a: |\n  x # y\n\n  z\nb: >-\n  one\n  two\nc: 1\n"), YAML.load_stre
 text = 5000.times.map { |i| "k#{i}:\n  - n: #{i}\n    s: 'v #{i}'\n  - [1, #{i}]\n" }.join
 loaded = YAML.load(text)
 p loaded.size, loaded["k4999"], loaded.values.sum { |a, _| a["n"] }
+p YAML.load("k: \"a\\\"#b\" # c\nl: 'it''s #1' # c\nm: \"a\\\\\"# c\nn: ['#', \"\\\"#\"]\n")

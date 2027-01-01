@@ -153,3 +153,17 @@ class Curt
   def self.hi = "Less curt, " + super
 end
 p Polite.hi, Curt.hi
+
+# a method that `alias` keeps before it's written again
+module Labels
+  extend ActiveSupport::Concern
+  class_methods do
+    def label = "old"
+    alias old_label label
+    def label = old_label + " new"
+  end
+end
+class Labelled
+  include Labels
+end
+p Labelled.label

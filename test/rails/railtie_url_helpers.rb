@@ -27,3 +27,10 @@ p Rails.application.routes.url_helpers.about_path
   status, headers, = Moved.action(action).call(Rack::MockRequest.env_for("http://shop.test/x"))
   p status, headers["location"]
 end
+
+# (as ViewComponent's base class has it)
+class Listed
+  include Rails.application.routes.url_helpers if defined?(Rails.application.routes)
+end
+class ListedToo < Listed; end
+p Listed.new.about_path, ListedToo.new.shop_path(3, locale: "ja")

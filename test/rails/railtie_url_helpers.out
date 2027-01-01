@@ -17,3 +17,5 @@ true
 "http://shop.test/shops/3"
 302
 "http://shop.test/about"
+"/about"
+"/shops/3?locale=ja"

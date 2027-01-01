@@ -1822,6 +1822,16 @@ defmodule RuBEAM.Loader do
     %{n | "arguments" => %{args | "arguments" => [name]}}
   end
 
+  # (`… if defined?(Rails.application.routes)`, as ViewComponent's base class has it: there when the program runs)
+  defp application_helpers(%{"type" => "if_node", "subsequent" => nil, "statements" => %{"body" => [%{"name" => "include"} = inc]}, "predicate" =>
+                               %{"type" => "defined_node", "value" => %{"type" => "call_node", "name" => "routes", "receiver" =>
+                                 %{"name" => "application", "receiver" => %{"name" => "Rails"}}}}} = n) do
+    case application_helpers(inc) do
+      ^inc -> n
+      found -> found
+    end
+  end
+
   defp application_helpers(%{} = n), do: Map.new(n, fn {k, v} -> {k, application_helpers(v)} end)
   defp application_helpers(l) when is_list(l), do: Enum.map(l, &application_helpers/1)
   defp application_helpers(x), do: x

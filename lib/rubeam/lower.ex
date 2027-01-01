@@ -1706,6 +1706,7 @@ defmodule RuBEAM.Lower do
 
   defp aliases?(%{"type" => "call_node", "name" => a, "arguments" => %{"arguments" => [_, old]}}, n) when a in ["alias_method", "alias_method_chain"], do: old["unescaped"] == n
   defp aliases?(%{"type" => "alias_method_node"} = st, n), do: inspect(st["old_name"]) =~ inspect(n)
+  defp aliases?(%{"type" => "alias_node", "old_name" => old}, n), do: old == n
   defp aliases?(%{"type" => "def_node"}, _), do: false
   defp aliases?(_, _), do: false
 
@@ -1810,6 +1811,31 @@ defmodule RuBEAM.Lower do
     end)
   end
 
+  # `include Concern if defined?(Concern)`, and the program has it: an include like the others, whose hook runs too
+  defp sure_includes(%{"body" => stmts} = body, owner) when is_list(stmts) do
+    there? = fn v ->
+      name = RuBEAM.Compiler.Namespaces.path_name(v)
+      classes = Process.get({__MODULE__, :hook_classes}, %{})
+      name && Enum.any?([String.trim_leading(name, "::") | Enum.map(Enum.scan(String.split(owner, "::"), &(&2 <> "::" <> &1)), &(&1 <> "::" <> name))], &is_map_key(classes, &1))
+    end
+
+    include? = &match?(%{"type" => "call_node", "receiver" => nil, "name" => m} when m in ["include", "extend", "prepend"], &1)
+
+    stmts =
+      Enum.flat_map(stmts, fn
+        %{"type" => "if_node", "subsequent" => nil, "statements" => %{"body" => [_ | _] = given},
+          "predicate" => %{"type" => "defined_node", "value" => %{"type" => t} = v}} = st when t in ["constant_read_node", "constant_path_node"] ->
+          if Enum.all?(given, include?) and there?.(v), do: given, else: [st]
+
+        st ->
+          [st]
+      end)
+
+    %{body | "body" => stmts}
+  end
+
+  defp sure_includes(body, _), do: body
+
   defp walk(%{"type" => t, "__at" => at} = n, owner) when t in ["class_node", "module_node"] do
     Process.put({__MODULE__, :at}, at)
     walk(Map.delete(n, "__at"), owner)
@@ -1818,7 +1844,7 @@ defmodule RuBEAM.Lower do
   defp walk(%{"type" => t} = n, owner) when t in ["class_node", "module_node"] do
     inner = scoped(owner, RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || n["name"])
     body = if(t == "module_node", do: without_later(n["body"], inner, Process.get({__MODULE__, :hooks}, %{})), else: n["body"])
-    body = body && body |> through_readers(last_name(n["constant_path"]) || n["name"]) |> walk_body(inner)
+    body = body && body |> through_readers(last_name(n["constant_path"]) || n["name"]) |> sure_includes(inner) |> walk_body(inner)
     Map.put(n, "body", body)
   end
 

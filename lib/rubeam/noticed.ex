@@ -18,7 +18,7 @@ defmodule RuBEAM.Noticed do
 
   @doc "The program's statements, once all its files are there"
   def run(%{"type" => "statements_node", "body" => stmts} = b) do
-    classes = classes(stmts, "", %{})
+    classes = classes(stmts, [], %{})
 
     if is_map_key(classes, "Noticed::Event") do
       # (the top-level Notification of a program that has one, which the gem finds first)
@@ -31,13 +31,13 @@ defmodule RuBEAM.Noticed do
 
   def run(other), do: other
 
-  # full name -> {its superclass as it's written, the names around it}
-  defp classes(stmts, outer, acc) when is_list(stmts), do: Enum.reduce(stmts, acc, &classes(&1, outer, &2))
+  # full name -> {its superclass as it's written, the scopes around it, innermost first (`module A::B` is one)}
+  defp classes(stmts, lex, acc) when is_list(stmts), do: Enum.reduce(stmts, acc, &classes(&1, lex, &2))
 
-  defp classes(%{"type" => t, "constant_path" => cp} = n, outer, acc) when t in ["class_node", "module_node"] do
-    full = name(cp, outer)
-    acc = if t == "class_node", do: Map.update(acc, full, {n["superclass"], outer}, fn {s, o} -> if s, do: {s, o}, else: {n["superclass"], outer} end), else: acc
-    classes((n["body"] && n["body"]["body"]) || [], full, acc)
+  defp classes(%{"type" => t, "constant_path" => cp} = n, lex, acc) when t in ["class_node", "module_node"] do
+    full = name(cp, List.first(lex) || "")
+    acc = if t == "class_node", do: Map.update(acc, full, {n["superclass"], lex}, fn {s, l} -> if s, do: {s, l}, else: {n["superclass"], lex} end), else: acc
+    classes((n["body"] && n["body"]["body"]) || [], [full | lex], acc)
   end
 
   defp classes(_, _, acc), do: acc
@@ -49,9 +49,9 @@ defmodule RuBEAM.Noticed do
 
   # the class a notifier inherits from, or nil when it's no notifier
   defp parent(full, {classes, roots} = all, seen \\ []) do
-    with {%{} = sup, outer} <- classes[full], false <- full in seen or is_map_key(roots, full),
+    with {%{} = sup, lex} <- classes[full], false <- full in seen or is_map_key(roots, full),
          path when path != nil <- Namespaces.path_name(sup) do
-      around = if Namespaces.rooted?(sup), do: [], else: outer |> String.split("::", trim: true) |> Enum.scan(&(&2 <> "::" <> &1)) |> Enum.reverse()
+      around = if Namespaces.rooted?(sup), do: [], else: lex
       found = Enum.find(Enum.map(around, &(&1 <> "::" <> path)) ++ [String.trim_leading(path, "::")], &is_map_key(classes, &1))
       if found && (is_map_key(roots, found) or parent(found, all, [full | seen]) != nil), do: found
     else
@@ -76,9 +76,15 @@ defmodule RuBEAM.Noticed do
   defp within(n, _, _), do: n
 
   # (a file for the class, comment_notifier/notification.rb, is one that Ruby never loads: the gem has
-  # set the constant by then. Loaded, it would be a mismatch of superclasses)
-  defp notifier([%{"type" => "class_node", "name" => "Notification", "superclass" => %{} = s}], %{"superclass" => nil}, sup) when sup != nil do
-    if String.trim_leading(Namespaces.path_name(s) || "", "::") == sup, do: [notification(s["line"], sup, [])], else: []
+  # set the constant by then. Loaded, it would be a mismatch of superclasses. In any other file it's the class opened again)
+  defp notifier([%{"type" => "class_node", "name" => "Notification", "superclass" => %{} = s} = c], %{"superclass" => nil} = n, sup) do
+    {file, _} = RuBEAM.Loader.decode_line(n["line"])
+
+    cond do
+      file == nil or Path.basename(file) != "notification.rb" -> [c]
+      String.trim_leading(Namespaces.path_name(s) || "", "::") == sup -> [notification(s["line"], sup, [])]
+      true -> []
+    end
   end
 
   defp notifier(stmts, n, sup) do
@@ -86,8 +92,8 @@ defmodule RuBEAM.Noticed do
 
     own ++
       Enum.map(stmts, fn
-        %{"type" => "call_node", "receiver" => nil, "name" => "notification_methods", "block" => %{"parameters" => nil, "body" => %{"body" => added}}} = c ->
-          notification(c["line"], sup, added)
+        %{"type" => "call_node", "receiver" => nil, "name" => "notification_methods", "block" => %{"parameters" => nil, "body" => added}} = c ->
+          notification(c["line"], sup, (added && added["body"]) || [])
 
         st ->
           st
