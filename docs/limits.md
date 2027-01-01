@@ -42,9 +42,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. An
   object that isn't made in a constant (`@instance ||= new`) is a copy even with a lock: `require "rubeam/shared"` and
   `include RuBEAM::Shared` in its class share it.
-- `instance` of a class with `include Singleton` is a new object at each call, so what a method changes
-  (`Conf.instance.add(1)`) is lost, and `Conf.instance.v = 1` raises. Write `def self.instance = @instance ||= new`, in
-  a class that includes `RuBEAM::Shared`.
+- `instance` of a class with `include Singleton` keeps what's changed through it (`Conf.instance.add(1)`,
+  `Conf.instance.v = 1`). A variable has a copy: after `c = Conf.instance`, what `c.add(2)` changes is in `c` only.
 - An object an app keeps in its instance variables doesn't carry over from one request to the next
   ([gems.md](gems.md#rack-and-the-http-server)).
 - A StringIO is a value: an object given one (`Zlib::GzipWriter.new(io)`) writes to a copy of its own. Take the result
