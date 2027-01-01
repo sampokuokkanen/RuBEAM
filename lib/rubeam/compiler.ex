@@ -4554,6 +4554,9 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_undef", "arguments" => nil}, ctx),
     do: {:__rubeam_undef__, ctx}
 
+  # the program, for a native that has no object to find it by: `__native__(:Scopes, :keep, __rubeam_env, …)`
+  defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_env", "arguments" => nil}, ctx), do: {quote(do: env()), ctx}
+
   # (RuBEAM.Frozen: a call that changes a frozen literal)
   defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_frozen", "arguments" => %{"arguments" => [x, %{"unescaped" => m}]}}, ctx) do
     {x, ctx} = c(x, ctx)

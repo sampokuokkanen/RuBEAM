@@ -360,3 +360,45 @@ module ActiveRecord
     end
   end
 end
+
+# RuBEAM: a scope's block, run on this relation (see scoping/named.after.rb)
+module ActiveRecord
+  class Relation
+    alias_method :__rails_exec_scope, :_exec_scope
+
+    def _exec_scope(*args, **options, &body) # :nodoc:
+      return __rails_exec_scope(*args, **options, &body) if Scoping::ScopeRegistry.current_scope(model, true)
+      __run_scope(body, *args, **options)
+    end
+
+    def __to_scope = clone # :nodoc:
+
+    # (@delegate_to_model, which Rails sets meanwhile, asks for the scope in force, and there's none. A block that
+    # puts one in force does so for a block of its own)
+    def __run_scope(body, *args, **options) # :nodoc:
+      instance_exec(*args, **options, &body) || self
+    end
+  end
+end
+
+# RuBEAM: the same, with the writes next to each other, which are then one (a relation is reset each time it's copied, by
+# every `where` and `order`)
+module ActiveRecord
+  class Relation
+    def reset
+      @future_result&.cancel
+      @future_result = nil
+      @delegate_to_model = false
+      @to_sql = nil
+      @arel = nil
+      @loaded = nil
+      @should_eager_load = nil
+      @offsets = nil
+      @take = nil
+      @cache_keys = nil
+      @cache_versions = nil
+      @records = nil
+      self
+    end
+  end
+end

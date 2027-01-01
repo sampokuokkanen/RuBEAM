@@ -74,7 +74,10 @@ module ActiveRecord
       end
 
       def method_missing(method, ...)
-        if model.respond_to?(method)
+        # (a scope, with none in force: shims/patches/active_record/scoping/named.after.rb)
+        if (body = __native__(:Scopes, :body, __rubeam_env, model, method)) && !Scoping::ScopeRegistry.current_scope(model, true)
+          __to_scope.__run_scope(body, ...)
+        elsif model.respond_to?(method)
           scoping { model.public_send(method, ...) }
         else
           super

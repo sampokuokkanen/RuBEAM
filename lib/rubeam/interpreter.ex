@@ -1229,13 +1229,23 @@ defmodule RuBEAM.Interpreter do
   @doc "how the object answers a call of name from outside: :public (or not at all), :private or :protected"
   def visibility(_recv, name, _program) when name in ~w(initialize initialize_copy initialize_clone initialize_dup respond_to_missing?), do: :private
 
-  def visibility({:class, c}, name, program) do
-    find_in_chain(c, program, fn k ->
-      (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public) || module_visibility(k.extends, name, program)
-    end) || with({v, _} <- private_object_method(c, name, program), do: v) || :public
+  # (a compiled program's answers are kept until a method is defined, as the methods themselves are)
+  def visibility({:class, c}, name, %{main: _} = program),
+    do: MethodCache.method(program, {:class_visibility, c, name}, name, fn -> found_visibility({:class, c}, name, program) end) || :public
+
+  def visibility(recv, name, %{main: _} = program) do
+    MethodCache.method(program, {:visibility, Values.class_of(recv), is_struct(recv, Obj), name}, name, fn -> found_visibility(recv, name, program) end) || :public
   end
 
-  def visibility(recv, name, program) do
+  def visibility(recv, name, program), do: found_visibility(recv, name, program) || :public
+
+  defp found_visibility({:class, c}, name, program) do
+    find_in_chain(c, program, fn k ->
+      (k.sprivates != nil && k.sprivates[name]) || if(is_map_key(k.smethods, name), do: :public) || module_visibility(k.extends, name, program)
+    end) || with({v, _} <- private_object_method(c, name, program), do: v, else: (_ -> nil))
+  end
+
+  defp found_visibility(recv, name, program) do
     main = program[:main]
 
     find_in_chain(Values.class_of(recv), program, fn k ->
@@ -1251,7 +1261,7 @@ defmodule RuBEAM.Interpreter do
         main != nil -> module_visibility(RuBEAM.Runtime.dyn_includes(main, k.name) ++ k.includes, name, program)
         true -> nil
       end
-    end) || :public
+    end)
   end
 
   # of a method that one of the modules got at run time

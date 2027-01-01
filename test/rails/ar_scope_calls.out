@@ -1,0 +1,203 @@
+== model
+listed: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+cheap: SELECT "items".* FROM "items" WHERE "items"."price" BETWEEN 0 AND 15 [1, 2, 4, 5, 6, 7]
+cheap 2: SELECT "items".* FROM "items" WHERE "items"."price" BETWEEN 11 AND 12 [2, 7]
+maybe nil: SELECT "items".* FROM "items" [1, 2, 3, 4, 5, 6, 7]
+maybe: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' [1, 4]
+chained: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."id" ASC [1, 4, 6]
+class method: SELECT "items".* FROM "items" WHERE (price > 11) [2, 3, 4]
+itself: SELECT "items".* FROM "items" WHERE "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) [1, 3, 4, 6]
+counts: SELECT "items".* FROM "items" WHERE (price > 7) [1, 2, 3, 4, 6, 7]
+own: SELECT "items".* FROM "items" ORDER BY "items"."price" ASC LIMIT 2 [5, 1]
+extended: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+54
+any args: SELECT "items".* FROM "items" WHERE "items"."name" IN ('a', 'b') AND "items"."price" = 10 [1]
+odd: SELECT "items".* FROM "items" WHERE "items"."name" = 'odd' [5]
+callable: SELECT "items".* FROM "items" WHERE "items"."price" = 14 [4]
+enum: SELECT "items".* FROM "items" WHERE "items"."state" = 0 AND "items"."state" IS NOT 1 [1, 2, 3, 4, 5, 6, 7]
+plain: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' [1, 4]
+two: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 20 AND "items"."name" = 'a' [1, 4]
+4
+true
+["a", "b", "a", "odd", "gift1", "x"]
+== all
+listed: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+cheap: SELECT "items".* FROM "items" WHERE "items"."price" BETWEEN 0 AND 15 [1, 2, 4, 5, 6, 7]
+cheap 2: SELECT "items".* FROM "items" WHERE "items"."price" BETWEEN 11 AND 12 [2, 7]
+maybe nil: SELECT "items".* FROM "items" [1, 2, 3, 4, 5, 6, 7]
+maybe: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' [1, 4]
+chained: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."id" ASC [1, 4, 6]
+class method: SELECT "items".* FROM "items" WHERE (price > 11) [2, 3, 4]
+itself: SELECT "items".* FROM "items" WHERE "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) [1, 3, 4, 6]
+counts: SELECT "items".* FROM "items" WHERE (price > 7) [1, 2, 3, 4, 6, 7]
+own: SELECT "items".* FROM "items" ORDER BY "items"."price" ASC LIMIT 2 [5, 1]
+extended: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+54
+any args: SELECT "items".* FROM "items" WHERE "items"."name" IN ('a', 'b') AND "items"."price" = 10 [1]
+odd: SELECT "items".* FROM "items" WHERE "items"."name" = 'odd' [5]
+callable: SELECT "items".* FROM "items" WHERE "items"."price" = 14 [4]
+enum: SELECT "items".* FROM "items" WHERE "items"."state" = 0 AND "items"."state" IS NOT 1 [1, 2, 3, 4, 5, 6, 7]
+plain: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' [1, 4]
+two: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 20 AND "items"."name" = 'a' [1, 4]
+4
+true
+["a", "b", "a", "odd", "gift1", "x"]
+== relation
+listed: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."listed" = TRUE [1, 4, 6]
+cheap: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."price" BETWEEN 0 AND 15 [1, 2, 4, 5, 6, 7]
+cheap 2: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."price" BETWEEN 11 AND 12 [2, 7]
+maybe nil: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' [1, 2, 4, 5, 6, 7]
+maybe: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."name" = 'a' [1, 4]
+chained: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."id" ASC [1, 4, 6]
+class method: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND (price > 11) [2, 4]
+itself: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) [1, 4, 6]
+counts: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND (price > 7) [1, 2, 4, 6, 7]
+own: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' ORDER BY "items"."price" ASC LIMIT 2 [5, 1]
+extended: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."listed" = TRUE [1, 4, 6]
+34
+any args: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."name" IN ('a', 'b') AND "items"."price" = 10 [1]
+odd: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."name" = 'odd' [5]
+callable: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."price" = 14 [4]
+enum: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."state" = 0 AND "items"."state" IS NOT 1 [1, 2, 4, 5, 6, 7]
+plain: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."name" = 'a' [1, 4]
+two: SELECT "items".* FROM "items" WHERE "items"."name" != 'c' AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 20 AND "items"."name" = 'a' [1, 4]
+3
+true
+["a", "b", "a", "odd", "gift1", "x"]
+== association
+listed: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE [1, 3, 6]
+cheap: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."price" BETWEEN 0 AND 15 [1, 2, 6]
+cheap 2: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."price" BETWEEN 11 AND 12 [2]
+maybe nil: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 [1, 2, 3, 6]
+maybe: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" = 'a' [1]
+chained: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."id" ASC [1, 6]
+class method: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND (price > 11) [2, 3]
+itself: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) [1, 3, 6]
+counts: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND (price > 7) [1, 2, 3, 6]
+own: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 ORDER BY "items"."price" ASC LIMIT 2 [1, 6]
+extended: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE [1, 3, 6]
+40
+any args: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" IN ('a', 'b') AND "items"."price" = 10 [1]
+odd: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" = 'odd' []
+callable: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."price" = 14 []
+enum: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."state" = 0 AND "items"."state" IS NOT 1 [1, 2, 3, 6]
+plain: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" = 'a' [1]
+two: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 20 AND "items"."name" = 'a' [1]
+3
+true
+["a", "b", "gift1"]
+== ordered association
+listed: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE ORDER BY "items"."price" ASC [1, 6, 3]
+cheap: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."price" ASC [1, 6, 2]
+cheap 2: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."price" BETWEEN 11 AND 12 ORDER BY "items"."price" ASC [2]
+maybe nil: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 ORDER BY "items"."price" ASC [1, 6, 2, 3]
+maybe: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" = 'a' ORDER BY "items"."price" ASC [1]
+chained: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."price" ASC, "items"."id" ASC [1, 6]
+class method: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND (price > 11) ORDER BY "items"."price" ASC [2, 3]
+itself: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) ORDER BY "items"."price" ASC [1, 6, 3]
+counts: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND (price > 7) ORDER BY "items"."price" ASC [1, 6, 2, 3]
+own: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 ORDER BY "items"."price" ASC LIMIT 2 [1, 6]
+extended: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE ORDER BY "items"."price" ASC [1, 6, 3]
+40
+any args: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" IN ('a', 'b') AND "items"."price" = 10 ORDER BY "items"."price" ASC [1]
+odd: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" = 'odd' ORDER BY "items"."price" ASC []
+callable: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."price" = 14 ORDER BY "items"."price" ASC []
+enum: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."state" = 0 AND "items"."state" IS NOT 1 ORDER BY "items"."price" ASC [1, 6, 2, 3]
+plain: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."name" = 'a' ORDER BY "items"."price" ASC [1]
+two: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 20 AND "items"."name" = 'a' ORDER BY "items"."price" ASC [1]
+3
+true
+["a", "gift1", "b"]
+== gifts
+listed: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE ORDER BY "items"."id" DESC [6]
+cheap: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."price" = 10 ORDER BY "items"."id" DESC [6]
+maybe nil: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."name" = 'gift' ORDER BY "items"."id" DESC []
+maybe: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."name" = 'gifta' ORDER BY "items"."id" DESC []
+chained: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."price" = 10 ORDER BY "items"."id" DESC, "items"."id" ASC [6]
+class method: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND (price > 11) ORDER BY "items"."id" DESC []
+itself: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) ORDER BY "items"."id" DESC [6]
+counts: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND (price > 7) ORDER BY "items"."id" DESC [7, 6]
+own: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' ORDER BY "items"."id" DESC, "items"."price" ASC LIMIT 2 [7, 6]
+extended: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE ORDER BY "items"."id" DESC [6]
+10
+any args: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."name" IN ('a', 'b') AND "items"."price" = 10 ORDER BY "items"."id" DESC []
+odd: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."name" = 'odd' ORDER BY "items"."id" DESC []
+callable: SELECT "items".* FROM "items" WHERE "items"."price" = 14 [4]
+enum: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."state" = 0 AND "items"."state" IS NOT 1 ORDER BY "items"."id" DESC [7, 6]
+plain: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."name" = 'a' ORDER BY "items"."id" DESC []
+two: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."price" = 20 AND "items"."name" = 'gifta' ORDER BY "items"."id" DESC []
+1
+false
+["gift1"]
+== gift relation
+listed: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."listed" = TRUE ORDER BY "items"."id" DESC [6]
+cheap: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."price" = 10 ORDER BY "items"."id" DESC [6]
+maybe nil: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."name" = 'gift' ORDER BY "items"."id" DESC []
+maybe: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."name" = 'gifta' ORDER BY "items"."id" DESC []
+chained: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."listed" = TRUE AND "items"."price" = 10 ORDER BY "items"."id" DESC, "items"."id" ASC [6]
+class method: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND (price > 11) ORDER BY "items"."id" DESC []
+itself: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) ORDER BY "items"."id" DESC [6]
+counts: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND (price > 7) ORDER BY "items"."id" DESC [6]
+own: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE ORDER BY "items"."id" DESC, "items"."price" ASC LIMIT 2 [6]
+extended: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."listed" = TRUE ORDER BY "items"."id" DESC [6]
+10
+any args: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."name" IN ('a', 'b') AND "items"."price" = 10 ORDER BY "items"."id" DESC []
+odd: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."name" = 'odd' ORDER BY "items"."id" DESC []
+callable: SELECT "items".* FROM "items" WHERE "items"."price" = 14 [4]
+enum: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."state" = 0 AND "items"."state" IS NOT 1 ORDER BY "items"."id" DESC [6]
+plain: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."name" = 'a' ORDER BY "items"."id" DESC []
+two: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."listed" = TRUE AND "items"."listed" = TRUE AND "items"."price" = 20 AND "items"."name" = 'gifta' ORDER BY "items"."id" DESC []
+1
+false
+["gift1"]
+== none
+listed: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."listed" = TRUE []
+cheap: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."price" BETWEEN 0 AND 15 []
+cheap 2: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."price" BETWEEN 11 AND 12 []
+maybe nil: SELECT "items".* FROM "items" WHERE (1=0) []
+maybe: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."name" = 'a' []
+chained: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."id" ASC []
+class method: SELECT "items".* FROM "items" WHERE (1=0) AND (price > 11) []
+itself: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) []
+counts: SELECT "items".* FROM "items" WHERE (1=0) AND (price > 7) []
+own: SELECT "items".* FROM "items" WHERE (1=0) ORDER BY "items"."price" ASC LIMIT 2 []
+extended: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."listed" = TRUE []
+0
+any args: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."name" IN ('a', 'b') AND "items"."price" = 10 []
+odd: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."name" = 'odd' []
+callable: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."price" = 14 []
+enum: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."state" = 0 AND "items"."state" IS NOT 1 []
+plain: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."name" = 'a' []
+two: SELECT "items".* FROM "items" WHERE (1=0) AND "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 20 AND "items"."name" = 'a' []
+0
+false
+[]
+== within a scope in force
+model: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' AND "items"."listed" = TRUE [1, 4]
+relation: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' AND "items"."price" = 10 AND "items"."listed" = TRUE [1]
+itself: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' AND "items"."id" IN (SELECT "items"."id" FROM "items" WHERE "items"."listed" = TRUE) [1, 4]
+unscoped: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+association: SELECT "items".* FROM "items" WHERE "items"."shop_id" = 1 AND "items"."listed" = TRUE [1, 3, 6]
+gift: SELECT "items".* FROM "items" WHERE "items"."type" = 'Gift' AND "items"."name" = 'a' AND "items"."listed" = TRUE []
+after: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+listed in force: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 [1, 4, 6]
+and a relation: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" BETWEEN 0 AND 15 ORDER BY "items"."name" ASC [1, 4, 6]
+counts: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND (price > 7) [1, 3, 4, 6]
+unscoped block: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+after x: SELECT "items".* FROM "items" [1, 2, 3, 4, 5, 6, 7]
+== the rest
+[1, 2]
+1
+[]
+unchanged: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE [1, 3, 4, 6]
+{"name" => "made", "listed" => true, "price" => 3}
+true
+false
+{"shop_id" => 1, "listed" => true}
+true
+:missing_scope
+redefined: SELECT "items".* FROM "items" WHERE "items"."price" = 2 []
+late: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."price" = 3 [8]
+true
+false
+true
