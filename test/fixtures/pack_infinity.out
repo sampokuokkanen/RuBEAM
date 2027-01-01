@@ -30,3 +30,5 @@ Infinity
 "TypeError can't convert nil into Float"
 [nil]
 true
+"7f800000ff8000007f7fffff7f800000"
+"0000803e0000000000000840fff0000000000000"

@@ -35,3 +35,19 @@ rescue TypeError, ArgumentError => e
 end
 p Random.new(1).inspect.start_with?("#<Random")
 p [2**64, 2**64 + 9, 2**96 - 1, 2**96].map { |s| Random.new(s).rand(1000) }
+
+# without a seed it has one all the same
+r = Random.new
+p r.seed.class, Random.new(r.seed).rand == r.rand
+def why
+  p yield
+rescue => e
+  p e.class, e.message
+end
+why { Random.new(nil) }
+why { Random.new("42") }
+why { Random.new(42.7).seed }
+why { Random.new(7).rand(Float::NAN) }
+why { Random.new(7).rand(Float::INFINITY) }
+why { Random.new(7).rand(-1) }
+p Random.new(5) == Random.new(5), Random.new(5) == Random.new(6), Random.new.random_number(5) < 5

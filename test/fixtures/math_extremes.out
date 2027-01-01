@@ -23,3 +23,22 @@ NaN
 Numerical argument is out of domain - log
 Numerical argument is out of domain - log
 Numerical argument is out of domain - log
+RangeError
+"bignum too big to convert into 'long'"
+RangeError
+"integer 1000000000000 too big to convert to 'int'"
+RangeError
+"integer -1000000000000 too small to convert to 'int'"
+Infinity
+0.0
+0.0
+Infinity
+4.0
+Infinity
+Infinity
+Infinity
+true
+-1.5707963267948966
+[Infinity, 0]
+Infinity
+1.5707963267948966
