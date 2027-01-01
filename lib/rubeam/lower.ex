@@ -1064,8 +1064,7 @@ defmodule RuBEAM.Lower do
       |> Enum.flat_map(fn
         %{"type" => "call_node", "name" => m, "receiver" => %{"type" => rt} = r, "arguments" => nil, "block" => %{}} = c
         when m in ["class_eval", "module_eval", "instance_eval"] and rt in ["constant_read_node", "constant_path_node"] ->
-          r = if rt == "constant_read_node" and RuBEAM.Values.builtin?(r["name"]), do: rooted_path(r["name"], r["line"]), else: r
-          reopen_loop(%{c | "receiver" => r}, path)
+          reopen_loop(%{c | "receiver" => meant(r, path)}, path)
 
         %{"type" => "constant_write_node", "value" => %{"receiver" => %{"type" => "parentheses_node"}}} = c ->
           reopen_loop(c, path)
@@ -1075,11 +1074,11 @@ defmodule RuBEAM.Lower do
         when m in ["include", "prepend", "extend"] and rt in ["constant_read_node", "constant_path_node"] ->
           mods = Enum.map(mods, fn
             %{"type" => "self_node", "line" => l} -> rooted_path(Enum.join(path, "::"), l)
+            %{"type" => t} = m when t in ["constant_read_node", "constant_path_node"] -> meant(m, path)
             other -> other
           end)
 
-          r = if rt == "constant_read_node" and RuBEAM.Values.builtin?(r["name"]), do: rooted_path(r["name"], r["line"]), else: r
-          reopen_loop(%{c | "receiver" => r, "arguments" => %{c["arguments"] | "arguments" => mods}}, path)
+          reopen_loop(%{c | "receiver" => meant(r, path), "arguments" => %{c["arguments"] | "arguments" => mods}}, path)
 
         %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class"}} = c when m in ["include", "prepend"] ->
           reopen_loop(c, path)
@@ -1092,6 +1091,20 @@ defmodule RuBEAM.Lower do
   end
 
   defp nested_reopens(n, _path), do: n
+
+  # A constant written in the body of `path`: rooted where it's not one of that body's own, or
+  # `class X` there would be a new class in it
+  defp meant(%{"line" => l} = r, path) do
+    spots = Process.get({__MODULE__, :spots}, %{})
+    name = RuBEAM.Compiler.Namespaces.path_name(r)
+
+    cond do
+      name == nil or RuBEAM.Compiler.Namespaces.rooted?(r) or is_map_key(spots, Enum.join(path ++ [name], "::")) -> r
+      found = Enum.find(Enum.map((length(path) - 1)..0//-1, &Enum.join(Enum.take(path, &1) ++ [name], "::")), &is_map_key(spots, &1)) -> rooted_path(found, l)
+      r["type"] == "constant_read_node" and RuBEAM.Values.builtin?(name) -> rooted_path(name, l)
+      true -> r
+    end
+  end
 
   # `class << self; … end` of one statement
   defp singleton_body(%{"line" => l} = st),

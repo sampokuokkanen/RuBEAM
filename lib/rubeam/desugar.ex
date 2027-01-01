@@ -25,6 +25,20 @@ defmodule RuBEAM.Desugar do
 
   defp self_chain(_), do: nil
 
+  @doc "run/1 of a whole program: whether it has a `using` of its own, and the modules that refine, are known first"
+  def program(ast) do
+    Process.put({__MODULE__, :using}, using(ast, nil, %{own: false, refining: MapSet.new()}))
+    run(ast)
+  end
+
+  defp using(%{"type" => "def_node", "name" => "using"}, _, acc), do: %{acc | own: true}
+  defp using(%{"type" => "def_node"}, _, acc), do: acc
+  defp using(%{"type" => "call_node", "name" => "refine", "receiver" => nil}, name, acc), do: %{acc | refining: MapSet.put(acc.refining, name)}
+  defp using(%{"type" => "module_node", "name" => name, "body" => b}, _, acc), do: using(b, name, acc)
+  defp using(%{} = n, name, acc), do: Enum.reduce(Map.values(n), acc, &using(&1, name, &2))
+  defp using(l, name, acc) when is_list(l), do: Enum.reduce(l, acc, &using(&1, name, &2))
+  defp using(_, _, acc), do: acc
+
   # what may have `x.y = v` as its value (see setter_value)
   @holds_setter ~w(call_node or_node and_node parentheses_node if_node unless_node)
 
@@ -253,8 +267,14 @@ defmodule RuBEAM.Desugar do
   end
 
   def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,
-            "arguments" => %{"arguments" => [%{"type" => t}]}}) when t in ["constant_read_node", "constant_path_node"],
-      do: %{"type" => "nil_node", "line" => l}
+            "arguments" => %{"arguments" => [%{"type" => t} = m]}} = n) when t in ["constant_read_node", "constant_path_node"] do
+    # (not a call of the program's own `def using`, unless it names a module that refines)
+    %{own: own?, refining: refining} = Process.get({__MODULE__, :using}, %{own: false, refining: MapSet.new()})
+
+    if own? and not MapSet.member?(refining, m["name"]),
+      do: Map.new(n, fn {k, v} -> {k, run(v)} end),
+      else: %{"type" => "nil_node", "line" => l}
+  end
 
   # `singleton_class.class_eval do … end` (no block parameters): `class << self … end`
   def run(%{"type" => "call_node", "name" => ce, "arguments" => nil,

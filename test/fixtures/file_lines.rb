@@ -19,3 +19,11 @@ rescue Errno::ENOENT => e
   puts e.message.sub(PATH, "PATH")
 end
 File.delete(PATH)
+File.write(PATH, "a
+b
+
+
+
+c
+")
+p File.readlines(PATH, "", chomp: true), File.readlines(PATH, "")

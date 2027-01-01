@@ -1,3 +1,4 @@
+# gem: omniauth-rails_csrf_protection 2
 # RuBEAM: omniauth-rails_csrf_protection 2.0.1's token_verifier.rb (MIT), without the branch for
 # Rails before 8.1: it chooses what the class includes and defines by Rails' version as it loads.
 require "action_controller"
