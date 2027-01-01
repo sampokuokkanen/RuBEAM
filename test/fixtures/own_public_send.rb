@@ -77,3 +77,28 @@ k.send(status: 1)
 p k.out
 k.send(**{})
 p k.out.size
+# what isn't a name, and the methods that Ruby's own doesn't look at
+class SendsS
+  def public_send(name, *) = super
+  def x = 1
+end
+p SendsS.new.public_send(:x)
+begin
+  SendsS.new.public_send(1)
+rescue TypeError => e
+  puts e.message
+end
+class SendsT
+  def __send__(*) = :under
+  def send(name, *rest) = super
+  def x = 2
+end
+p SendsT.new.send(:x), SendsT.new.__send__(:x)
+class SendsU
+  def send(name) = super
+  def public_send(name) = super
+  def method_missing(n, *) = [:mm, n]
+  def respond_to_missing?(*) = true
+  private def hid = 3
+end
+p SendsU.new.send(:hid), SendsU.new.send(:nope), SendsU.new.public_send(:hid), SendsU.new.public_send(:nope)

@@ -37,6 +37,7 @@ paths = ActionController::Base.view_paths
   to_string: %(x = render_to_string(partial: "shared/box")\n),
   long: %(render(\n#{(1..14).map { |i| "  a#{i}: #{i},\n" }.join}  partial: "shared/box"\n)\n),
   commented: %(render(\n  # \) explains an option\n  partial: "shared/box"\n)\n),
+  commented_at_once: %(render(# \) explains an option\n  partial: "shared/box"\n)\n),
   comma_commented: %(render "shared/box", # [the box\n  a: "#{1} # {"\ny = { partial: "shared/render" }\n),
   then_a_hash: %(render "shared/box"\ny = { partial: "shared/render" }\n),
   relative: %(render "box_body"\nrender "shared/box"\n),

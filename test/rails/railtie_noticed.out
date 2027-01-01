@@ -33,3 +33,4 @@ ApplicationNotifier(id: integer, type: string, record_type: string, record_id: i
 Object
 Staff::Reports::DailyNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)
 "daily"
+Staff::ApplicationNotifier::Notification(id: integer, type: string, event_id: integer, recipient_type: string, recipient_id: integer, read_at: datetime, seen_at: datetime, created_at: datetime, updated_at: datetime)

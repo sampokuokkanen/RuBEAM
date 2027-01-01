@@ -582,6 +582,24 @@ defmodule RuBEAMTest do
     end
   end
 
+  # (docs/limits.md: the block has the object as it was before its `each`)
+  test "a block that reads the object whose each called it sees it as it was before" do
+    code = """
+    class Counter
+      attr_reader :n
+      def initialize = @n = 0
+      def each = (@n += 10; yield 1; yield 2)
+    end
+    f = Counter.new
+    seen = []
+    f.each { |x| seen << f.n }
+    f.each { |x| seen << f.n }
+    p seen, f.n
+    """
+
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "[0, 0, 10, 10]\n20\n"
+  end
+
   test "an object in an instance variable that its own each and the block both change raises" do
     code = """
     class Feed

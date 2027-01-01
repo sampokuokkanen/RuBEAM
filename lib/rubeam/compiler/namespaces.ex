@@ -31,7 +31,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     # every constant the program defines, for compile-time `defined?(X)`
     known = known_constants(stmts, [], MapSet.new())
     Process.put({__MODULE__, :known}, known)
-    Process.put({__MODULE__, :own_facts}, for(c <- ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"], Enum.any?(known, &(is_binary(&1) and String.ends_with?(&1, "::" <> c))), do: c))
+    stmts = own_facts(stmts, known)
     stmts = decided_constants(stmts)
     Process.put({__MODULE__, :module_names}, module_names(stmts, [], %{}))
     # modules with `extend self` (or a bare module_function) in any reopening:
@@ -41,6 +41,41 @@ defmodule RuBEAM.Compiler.Namespaces do
     stmts = RuBEAM.Compiler.Conditional.run(stmts, &decision/1, &left_out(&1, &2, nil))
     stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins() |> inherited_aliases()
   end
+
+  # A RUBY_VERSION of a class's own, read in that class, in one under it or that includes it, or in what's inside
+  # these, isn't Ruby's. (Classes by the last part of their names: one too many is asked when it runs)
+  @facts ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"]
+  defp own_facts(stmts, known) do
+    owners = for k <- known, is_binary(k), [fact, owner | _] <- [k |> String.split("::") |> Enum.reverse()], fact in @facts, uniq: true, do: {owner, fact}
+    if owners == [], do: stmts, else: mark_facts(stmts, have_facts(Map.new(Enum.group_by(owners, &elem(&1, 0), &elem(&1, 1))), ups(stmts, [])), [])
+  end
+
+  # [{class, one that it's under or includes}]
+  defp ups(%{"type" => t} = n, acc) when t in ["class_node", "module_node"] do
+    name = last_name(n["constant_path"]) || n["name"]
+    mixed = for %{"type" => "call_node", "receiver" => nil, "name" => m, "arguments" => %{"arguments" => args}} when m in ["include", "prepend"] <- body_list(n["body"]), a <- args, do: a
+    ups(n["body"], for(up <- [n["superclass"] | mixed], up = last_name(up), do: {name, up}) ++ acc)
+  end
+
+  defp ups(%{"type" => "def_node"}, acc), do: acc
+  defp ups(%{} = n, acc), do: Enum.reduce(Map.values(n), acc, &ups/2)
+  defp ups(l, acc) when is_list(l), do: Enum.reduce(l, acc, &ups/2)
+  defp ups(_, acc), do: acc
+
+  defp last_name(n), do: with(name when is_binary(name) <- path_name(n), do: name |> String.split("::") |> List.last())
+
+  defp have_facts(have, ups) do
+    more = Enum.reduce(ups, have, fn {c, up}, have -> if(have[up], do: Map.update(have, c, have[up], &Enum.uniq(&1 ++ have[up])), else: have) end)
+    if more == have, do: have, else: have_facts(more, ups)
+  end
+
+  defp mark_facts(%{"type" => t} = n, have, own) when t in ["class_node", "module_node"],
+    do: %{n | "body" => mark_facts(n["body"], have, own ++ (have[last_name(n["constant_path"]) || n["name"]] || []))}
+
+  defp mark_facts(%{"type" => "constant_read_node", "name" => c} = n, _, own) when c in @facts, do: if(c in own, do: Map.put(n, "__own_fact", true), else: n)
+  defp mark_facts(%{} = n, have, own), do: Map.new(n, fn {k, v} -> {k, mark_facts(v, have, own)} end)
+  defp mark_facts(l, have, own) when is_list(l), do: Enum.map(l, &mark_facts(&1, have, own))
+  defp mark_facts(x, _, _), do: x
 
   # `X = Class.new do … end` at the top level: its body sees the file's locals. Those
   # it uses are given to the body as locals of its own (`x = x`), which
@@ -2092,9 +2127,10 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp ruby_fact(%{"type" => "string_node", "unescaped" => v}) when is_binary(v), do: {:ok, v}
   # (rexml asks for it: shims/strscan.rb's)
   defp ruby_fact(%{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}}), do: {:ok, "3.2.1"}
+  # (a class's own: own_facts)
+  defp ruby_fact(%{"__own_fact" => true}), do: :error
   defp ruby_fact(%{"type" => "constant_read_node", "name" => c}) when c in ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"],
-    # (a class may have one of that name)
-    do: if(c in Process.get({__MODULE__, :own_facts}, []), do: :error, else: Map.fetch(RuBEAM.Values.globals(), c))
+    do: Map.fetch(RuBEAM.Values.globals(), c)
   defp ruby_fact(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "Gem"}},
                    "arguments" => %{"arguments" => [v]}}) do
     with {:ok, v} <- ruby_fact(v), true <- v =~ ~r/\A\d+(\.\d+)*\z/, do: {:ok, v}

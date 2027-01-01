@@ -888,7 +888,7 @@ defmodule RuBEAM.Regexp do
 
   # `\k<x>` where several groups are named x: Ruby takes the last of them that fits, PCRE the first that matched
   defp any_of_name(source, names) do
-    Regex.replace(~r/\\(?:k(?:<([^>]+)>|'([^']+)')|.)/su, source, fn all, a, b ->
+    Regex.replace(~r/\\(?:k(?:<([^>\\()]+)>|'([^'\\()]+)')|.)/su, source, fn all, a, b ->
       case for({n, i} <- Enum.with_index(names, 1), n == a <> b, do: "\\g{#{i}}") do
         [_, _ | _] = several -> "(?>#{several |> Enum.reverse() |> Enum.join("|")})"
         _ -> all

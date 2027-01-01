@@ -1023,14 +1023,19 @@ defmodule RuBEAM.Loader do
 
       %{"type" => t} = st, vars when t in ["if_node", "unless_node"] ->
         case chosen(st) do
-          nil ->
-            # (what a variable has after it isn't known)
-            {conditional(st, &elem(written_autoloads(&1, vars), 0)), unknown(vars, RuBEAM.Locals.written(st, MapSet.new()))}
-
-          stmts ->
+          stmts when is_list(stmts) ->
             {stmts, vars} = written_autoloads(stmts, vars)
             {%{"type" => "if_node", "line" => st["line"], "predicate" => %{"type" => "true_node", "line" => st["line"]}, "subsequent" => nil,
                "statements" => %{"type" => "statements_node", "line" => st["line"], "body" => stmts}}, vars}
+
+          # by the environment: the condition is still asked when it runs, and only the branch it takes now has autoloads
+          side when side in [:yes, :no] ->
+            {st, yes, no} = branches(st, vars, side)
+            {st, if(side == :yes, do: yes, else: no)}
+
+          nil ->
+            {st, yes, no} = branches(st, vars, :both)
+            {st, Map.new(Map.merge(yes, no), fn {k, _} -> {k, if(yes[k] == no[k], do: yes[k])} end)}
         end
 
       # (nor after a `case`, a loop or a `begin`)
@@ -1041,28 +1046,45 @@ defmodule RuBEAM.Loader do
 
   defp unknown(vars, written), do: Map.new(vars, fn {k, v} -> {k, if(MapSet.member?(written, k), do: nil, else: v)} end)
 
-  # the statements that run, of a condition that's known here; or nil
+  # the statements that run, of a condition that's written as true or false; the side that does (:yes, :no), by the
+  # environment; or nil
   defp chosen(%{"type" => t, "predicate" => p} = n) do
-    is = case p do %{"type" => "true_node"} -> true; %{"type" => "false_node"} -> false; _ -> environment_test(p) end
+    {is, sure?} = case p do %{"type" => "true_node"} -> {true, true}; %{"type" => "false_node"} -> {false, true}; _ -> {environment_test(p), false} end
 
     cond do
       is == nil -> nil
+      not sure? -> if is == (t == "if_node"), do: :yes, else: :no
       is == (t == "if_node") -> (n["statements"] || %{})["body"] || []
       true -> case n["subsequent"] || n["else_clause"] do nil -> []; %{"type" => "else_node"} = e -> (e["statements"] || %{})["body"] || []; elsif -> [elsif] end
     end
   end
 
-  # the statements of each branch of a condition, through `fun`
-  defp conditional(%{"body" => b, "type" => "statements_node"} = n, fun), do: %{n | "body" => fun.(b)}
-
-  defp conditional(%{} = n, fun) do
-    Enum.reduce(["statements", "subsequent", "else_clause"], n, fn k, n ->
-      case n do
-        %{^k => %{"type" => _} = b} -> %{n | k => conditional(b, fun)}
-        _ -> n
-      end
-    end)
+  # both branches of a condition, and the variables after each. (side: the one whose autoloads count)
+  defp branches(st, vars, side) do
+    {yes, yes_vars} = branch(st["statements"], vars, side in [:yes, :both])
+    other = if Map.has_key?(st, "else_clause"), do: "else_clause", else: "subsequent"
+    {no, no_vars} = branch(st[other], vars, side in [:no, :both])
+    {st |> Map.put("statements", yes) |> Map.put(other, no), yes_vars, no_vars}
   end
+
+  defp branch(nil, vars, _), do: {nil, vars}
+  defp branch(%{"type" => "else_node"} = n, vars, counts?), do: (({b, vars} = branch(n["statements"], vars, counts?)); {%{n | "statements" => b}, vars})
+
+  defp branch(%{"type" => "statements_node", "body" => b} = n, vars, counts?) do
+    {b, vars} = written_autoloads(if(counts?, do: b, else: no_autoloads(b)), vars)
+    {%{n | "body" => b}, vars}
+  end
+
+  # (`elsif`: it stays one)
+  defp branch(%{"type" => "if_node"} = n, vars, counts?) do
+    case written_autoloads([if(counts?, do: n, else: no_autoloads(n))], vars) do
+      {[%{"type" => "if_node"} = n], vars} -> {n, vars}
+    end
+  end
+
+  defp no_autoloads(l) when is_list(l), do: l |> Enum.reject(&match?(%{"type" => "call_node", "name" => "autoload", "receiver" => nil}, &1)) |> Enum.map(&no_autoloads/1)
+  defp no_autoloads(%{} = n), do: Map.new(n, fn {k, v} -> {k, no_autoloads(v)} end)
+  defp no_autoloads(x), do: x
 
   # `require_relative ENV["X"] == "true" ? "a" : "b"`: by the environment it's compiled in
   defp chosen_require(%{"type" => "call_node", "name" => r, "receiver" => nil,

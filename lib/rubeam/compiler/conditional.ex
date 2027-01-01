@@ -197,7 +197,7 @@ defmodule RuBEAM.Compiler.Conditional do
 
   # (one in another: both asked)
   defp definition(%{"type" => t} = c, given, _, path, single, seen, env) when t in ["if_node", "unless_node"] do
-    if asks?(c["predicate"]) or env.decided.(c["predicate"]),
+    if asks?(c["predicate"]) or env.decided.(c["predicate"]) != nil,
       do: inside(c, path, single, seen, env),
       else: c |> Map.update!("predicate", &pick(given, &1, bool(t == "unless_node", c["line"]), c["line"])) |> branches(nil, path, single, seen, env)
   end

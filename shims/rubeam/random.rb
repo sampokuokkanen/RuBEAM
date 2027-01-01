@@ -11,9 +11,15 @@ class Random
 
   def self.random_number(n = 0) = SecureRandom.random_number(n)
 
-  def self.bytes(n)
-    raise ArgumentError, "negative string size (or size too big)" if n.is_a?(Integer) && n < 0
-    SecureRandom.random_bytes(n)
+  def self.bytes(n) = SecureRandom.random_bytes(__size(n))
+
+  def self.__size(n)
+    unless n.is_a?(Integer)
+      raise TypeError, "no implicit conversion #{n.nil? ? "from nil to integer" : "of #{n.class} into Integer"}" unless n.is_a?(Float) || n.respond_to?(:to_int)
+      n = n.is_a?(Float) ? n.to_i : n.to_int
+    end
+    raise ArgumentError, "negative string size (or size too big)" if n < 0
+    n
   end
 
   def self.urandom(n) = SecureRandom.random_bytes(n)
@@ -54,7 +60,7 @@ class Random
   def random_number(n = 0) = @__state.nil? ? Random.random_number(n) : __native__(:Mt, :rand, @__state, n, false)
 
   def bytes(n)
-    raise ArgumentError, "negative string size (or size too big)" if n.is_a?(Integer) && n < 0
+    n = Random.__size(n)
     @__state.nil? ? Random.bytes(n) : __native__(:Mt, :bytes, @__state, n).b
   end
 

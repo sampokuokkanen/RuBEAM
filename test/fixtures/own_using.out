@@ -2,3 +2,8 @@ lexer html.rb
 B
 "A!"
 1
+Empty
+G uses Empty
+[Empty]
+:own
+[:own]

@@ -27,3 +27,20 @@ module Kit
   end
 end
 p Kit::Adapter.superclass, Kit::Adapter.label
+# a branch that never runs, and one chosen by the environment, which the program has set since
+module Kit
+  path = File.expand_path("autoload_in_condition/late", __dir__)
+  if ENV["HOME"]
+    path = "nowhere" if false
+  end
+  autoload :Late, path
+  ENV["RUBEAM_TEST_NOT_SET"] = nil
+  if ENV["RUBEAM_TEST_NOT_SET"] == "1"
+    autoload :Chosen, "nowhere"
+    CHOSEN = 1
+  else
+    autoload :Chosen, File.expand_path("autoload_in_condition/chosen", __dir__)
+    CHOSEN = 2
+  end
+end
+p Kit::Late.at, Kit::Chosen.at, Kit::CHOSEN

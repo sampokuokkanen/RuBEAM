@@ -1317,9 +1317,12 @@ defmodule RuBEAM.Runtime do
   end
 
   # (an object's own `public_send` that ends in Ruby's, whose method may change it)
-  def value_super(env, %Obj{} = s, name, [_ | _] = args, kw, blk) when name in ["send", "public_send"] do
-    {v, new, _} = mutating(env, s, if(name == "send", do: "__send__", else: name), args, kw, blk)
-    {v, new}
+  def value_super(env, %Obj{mod: m} = s, name, [meth | rest], kw, blk) when m != nil and name in ["send", "public_send", "__send__"] do
+    meth = method_name(meth, env)
+
+    if name != "public_send" or public?(env, s, meth),
+      do: (({v, new, _} = sent(env, s, meth, rest, kw, blk)); {v, new}),
+      else: {hidden_call(env, nil, s, meth, rest, kw, blk), s}
   end
 
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
@@ -1681,19 +1684,7 @@ defmodule RuBEAM.Runtime do
     if exported?(m, Map.fetch!(@sends, s)) do
       mutating_named(env, recv, s, [meth | rest], kw, blk)
     else
-      name = if is_binary(meth), do: meth, else: elem(meth, 1)
-
-      {args, kw} =
-        case {kw, List.last(rest)} do
-          # (keywords that came as a trailing hash, as Builtins.mutate takes them)
-          {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
-          _ -> {rest, kw}
-        end
-
-      # (initialize returns the object: its own clause above)
-      if name == "initialize",
-        do: mutating(env, recv, name, args, kw, blk),
-        else: top_mutating(env, recv, name, args, kw, blk) || send_named(env, recv, m, name, args, kw, blk)
+      sent(env, recv, if(is_binary(meth), do: meth, else: elem(meth, 1)), rest, kw, blk)
     end
   end
 
@@ -1704,6 +1695,21 @@ defmodule RuBEAM.Runtime do
       nil -> core_mutating(env, recv, name, args, kw, blk)
       {e, args} -> mutating_dyn(env, recv, e, args, kw, blk)
     end
+  end
+
+  # what Ruby's own `send` does, whatever the class has of that name
+  defp sent(env, %Obj{mod: m} = recv, name, rest, kw, blk) do
+    {args, kw} =
+      case {kw, List.last(rest)} do
+        # (keywords that came as a trailing hash, as Builtins.mutate takes them)
+        {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
+        _ -> {rest, kw}
+      end
+
+    # (initialize returns the object: its own clause of mutating)
+    if name == "initialize",
+      do: mutating(env, recv, name, args, kw, blk),
+      else: top_mutating(env, recv, name, args, kw, blk) || send_named(env, recv, m, name, args, kw, blk)
   end
 
   # (kept like send_named's answer, for the methods compiled with the program)

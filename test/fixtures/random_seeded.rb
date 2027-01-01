@@ -75,3 +75,10 @@ class Die < Random
 end
 d = Die.new(5)
 p d.mine, d.seed == 5, d.rand(1), Random.allocate.rand(3).class, Random.allocate.bytes(2).size
+# sizes that aren't Integers
+class Unseeded < Random
+  def initialize = nil
+end
+p Unseeded.new.bytes(-0.5)
+[-1.5, -1, "a", nil].each { |n| p((Unseeded.new.bytes(n) rescue "error"), (Random.new(1).bytes(n) rescue "error")) }
+p Random.new(1).bytes(2.9).size

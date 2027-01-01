@@ -73,4 +73,4 @@ class Staff::Reports
 end
 Staff::Reports::DailyNotifier.deliver(ann)
 d = ann.notifications.last
-p d.class, d.message
+p d.class, d.message, d.class.superclass
