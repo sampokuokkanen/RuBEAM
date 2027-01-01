@@ -155,6 +155,39 @@ defmodule RuBEAM.Native.Shape do
   defp scalar(v) when is_list(v), do: fallback()
   defp scalar(v), do: v
 
+  # (in a decimal's or a float's column 2, 2.0 and a BigDecimal are equal: Rails' key tells)
+  @types ~w(ActiveModel::Type::Value ActiveModel::Type::Integer ActiveModel::Type::BigInteger ActiveModel::Type::String ActiveModel::Type::ImmutableString
+            ActiveModel::Type::Boolean ActiveRecord::Type::Text ActiveModel::Type::UnsignedInteger
+            ActiveRecord::Type::UnsignedInteger ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer)
+  @attributes ~w(ActiveRecord::Relation::QueryAttribute ActiveModel::Attribute::WithCastValue ActiveModel::Attribute::FromUser ActiveModel::Attribute::FromDatabase)
+
+  @doc """
+  A query's key in the query cache, as an Array of plain values: [sql, what makes each
+  bind equal to another]. nil when a bind has more than a plain value and a
+  type of Rails' with settings: Rails' own key asks each object for its `hash`.
+  """
+  def cache_key(sql, binds) do
+    try do
+      [sql | Enum.map(binds, &bind_key/1)]
+    catch
+      :fallback -> nil
+    end
+  end
+
+  defp bind_key(%Obj{class: c, ivars: %{"@name": n, "@type": t, "@value_before_type_cast": v}}) when c in @attributes, do: [c, plain(n), number(v), type_key(t)]
+  defp bind_key(%Obj{}), do: fallback()
+  defp bind_key(v), do: plain(v)
+
+  # (1 == 1.0)
+  defp number(v) when is_float(v), do: if(v == trunc(v), do: trunc(v), else: v)
+  defp number(v), do: plain(v)
+
+  defp type_key(%Obj{class: c, ivars: iv}) when c in @types and not is_map_key(iv, :__holder__), do: [c | Enum.flat_map(:lists.keysort(1, :maps.to_list(iv)), fn {k, v} -> [Atom.to_string(k), setting(v)] end)]
+  defp type_key(_), do: fallback()
+
+  defp setting({:range, a, b, x}), do: [plain(a), plain(b), plain(x)]
+  defp setting(v), do: plain(v)
+
   # --- the links of a chain -----------------------------------------------
 
   @doc """
