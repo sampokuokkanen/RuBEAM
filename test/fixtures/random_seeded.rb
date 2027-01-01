@@ -51,3 +51,9 @@ why { Random.new(7).rand(Float::NAN) }
 why { Random.new(7).rand(Float::INFINITY) }
 why { Random.new(7).rand(-1) }
 p Random.new(5) == Random.new(5), Random.new(5) == Random.new(6), Random.new.random_number(5) < 5
+# a subclass whose initialize doesn't call Random's
+class Dice < Random
+  def initialize = @rolls = 0
+  def roll = rand(1..6).between?(1, 6)
+end
+p Dice.new.roll, Dice.new.rand.between?(0, 1), Dice.new.bytes(3).bytesize

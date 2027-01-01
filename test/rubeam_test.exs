@@ -590,8 +590,8 @@ defmodule RuBEAMTest do
   test "a for with a break over an infinite Range, and a method defined twice under a condition, raise" do
     code = "begin; for i in (1..Float::INFINITY); break if i > 2; end; rescue NotImplementedError => e; puts e.message; end"
     assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "endless"
-    code = "class A; def who = 1; if ENV['HOME']; X = 1; def who = 2; end; end"
-    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "defined again under a condition (who)"
+    code = "class A; def who = 1; if ENV['HOME']; def who(x) = 2; end; end"
+    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "with other parameters (who)"
   end
 
   test "a patch for one gem isn't another's that has the same files" do

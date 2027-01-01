@@ -32,3 +32,38 @@ class Base; extend Macros; end
 class Order < Base; tracked :paid; end
 class BigOrder < Order; tracked :shipped; end
 p Order.events, BigOrder.events
+# classes that have the macro's name in ways of their own
+module Aud
+  module Model; def save = "audited " + super; end
+  module Macro; def audited(*) = include(Model); end
+end
+class Kept; def save = "saved"; end
+module AnyName
+  def method_missing(n, *) = puts("any #{n}")
+  def respond_to_missing?(*) = true
+end
+module Listing
+  %w[audited tagged].each { |n| define_method(n) { |*| puts "listed #{n}" } }
+end
+class Given < Kept; extend Aud::Macro; end
+class K1 < Given
+  class << self
+    alias_method :audited, :name
+  end
+  audited
+end
+class K2 < Kept
+  extend AnyName
+  audited
+end
+class K3 < Kept
+  def self.make(n) = define_singleton_method(n) { |*| puts "made #{n}" }
+  make "audited"
+  audited
+end
+class K4 < Kept
+  extend Listing
+  audited
+end
+class K5 < Given; audited; end
+[K1, K2, K3, K4, K5].each { |c| puts "#{c} #{c.new.save} #{c.include?(Aud::Model)}" }

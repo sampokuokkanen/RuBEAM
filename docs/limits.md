@@ -96,6 +96,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   "class variable @@x of A is overtaken by B" isn't raised, and a class doesn't share the `@@x` of a module it prepends,
   or of a reopened `Kernel`, nor a core class's subclass (`class Tags < Hash`) that of a reopened `Object`. One that
   isn't set reads as `nil`, with no NameError.
+- An alias that a class method makes as it runs (`def self.same(a, b) = alias_method(a, b)`) doesn't give back what the
+  method changed in an argument. Written in the class (`alias a b`, `alias_method :a, :b`), it does.
 - In a module, a method with a `super` that is replaced and kept under another name (`alias_method :old_x, :x`, then a new
   `x`) raises NoMethodError when the old one gets to its `super`. Write the old body out in the new method.
 - A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and
@@ -104,9 +106,11 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   that is a method.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also one
   loaded later.
-- `if ENV["X"]; def dump = …; end`, a condition known as the program runs: where it's false, calling the method raises
-  NoMethodError, or calls the inherited one, as in Ruby, but `respond_to?(:dump)` and `instance_methods` still say it's there. A method
-  that's defined above it in the same class can't be defined again under a condition.
+- `if ENV["X"]; def dump = …; end`, a condition known as the program runs: where it's false, calling the method calls the
+  one defined before it, or the inherited one, or raises NoMethodError, as in Ruby. But `respond_to?(:dump)` and
+  `instance_methods` still say it's there, and a method that the class has with other parameters can't be defined again so.
+- A gem's initializer that leaves early (`next unless app.config.x.enabled`): an `include` after that raises if it's
+  reached, but what an `on_load(:active_record) { include X }` after it adds is there even if it isn't reached.
 - `require_relative ENV["X"] == "1" ? "a" : "b"` is decided when compiling; another value of X compiles the program again.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
@@ -195,6 +199,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   written there; in a loop or a block it raises.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
+- Threads that change the same constant or class-level variable at once (`LIST << x`, `CACHE[k] = v`, `@list << x` in a
+  class method) lose some of the changes: each thread reads the value, changes it and stores it. Put a `Mutex` around the
+  change, or use a `Queue`. CRuby's own lock keeps a single `<<` or `[]=` whole.
 - A record, a job or a mailer made in one thread can't be used in another: its state stays in the process that made it,
   and reading, changing or dumping it raises `NotImplementedError`. Give the thread its id or its attributes. A
   record that a class or a constant keeps can be read in every thread, and changed only by the main program: in a thread
