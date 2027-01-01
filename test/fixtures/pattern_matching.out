@@ -1,0 +1,99 @@
+:zero
+:few
+:few
+[:neg, -4]
+[:neg, -1.5]
+:mid
+:big
+:letter
+[:re, "i"]
+:symnil
+:symnil
+:t
+:seven
+:other
+:other
+:other
+:empty
+[:one, 1]
+[:nest, 1, 2, [3, 4]]
+:starts
+:starts
+[:same, [6]]
+[:find, "s", :y, [9, 8]]
+:three
+:any
+:any
+NoMatchingPatternError
+"5"
+:empty
+[:adult, "a", 20]
+[:h, {name: "a", age: 2}]
+[:only, "x"]
+[:circle, 2]
+[:list, 1, [2, 3]]
+[:rest, {c: 2}]
+:bnil
+[:h, {c: 1}]
+[:q, 1]
+1
+1
+[2, 3]
+1
+1
+3
+:pinned
+:eq
+[:pt, 1]
+[3, 4]
+[:z]
+[5, 10]
+nil
+1
+{twice: 2}
+["a", :b]
+false
+1
+1
+2
+false
+yes
+1
+3
+7
+NoMatchingPatternError
+"1: String === 1 does not return true"
+NoMatchingPatternKeyError
+"{a: 1}: key not found: :b"
+NoMatchingPatternError
+"[1, 2]: [1, 2] length mismatch (given 2, expected 1)"
+NoMatchingPatternError
+"[1, 2]: [1, 2] length mismatch (given 2, expected 3+)"
+NoMatchingPatternError
+"5: 5 does not respond to #deconstruct"
+NoMatchingPatternError
+"5: 5 does not respond to #deconstruct_keys"
+NoMatchingPatternError
+"{a: 1, b: 2}: rest of {b: 2} is not empty"
+NoMatchingPatternError
+"{a: 1}: {a: 1} is not empty"
+NoMatchingPatternError
+"{a: 1}: 2 === 1 does not return true"
+NoMatchingPatternError
+"[1, 2, 3]: [1, 2, 3] does not match to find pattern"
+NoMatchingPatternError
+"1: guard clause does not return true"
+NoMatchingPatternError
+"1: String === 1 does not return true"
+NoMatchingPatternError
+"1"
+NoMatchingPatternError
+"1: Symbol === 1 does not return true"
+:b
+{a: 1}
+3
+9
+4
+:one_line
+[1, 2]
+[3, -5]

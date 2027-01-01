@@ -87,11 +87,11 @@ defmodule RuBEAM.MethodTables do
   @own %{
     "Math" => ~w(sqrt cbrt log log2 log10 hypot sin cos tan atan exp),
     "Process" => ~w(clock_gettime pid uid euid gid egid last_status),
-    "File" => ~w(open new read binread readlines write binwrite exist? file? directory? symlink? readable? writable? size size?
+    "File" => ~w(open new read binread readlines foreach write binwrite exist? file? directory? symlink? readable? writable? size size?
                  zero? empty? basename dirname extname join split expand_path absolute_path absolute_path? realpath fnmatch fnmatch?
                  chmod delete unlink rename),
     "Dir" => ~w([] glob pwd getwd exist? entries children each_child foreach mkdir rmdir delete unlink),
-    "IO" => ~w(read binread readlines write binwrite),
+    "IO" => ~w(read binread readlines foreach write binwrite),
     "Regexp" => ~w(compile escape quote union),
     "Encoding" => ~w(name_list find default_external default_internal default_external= default_internal=),
     "Integer" => ~w(sqrt try_convert),
@@ -107,6 +107,14 @@ defmodule RuBEAM.MethodTables do
   def own?(m, up?), do: MapSet.member?(@own_names, m) and Enum.any?(@own, fn {c, ms} -> MapSet.member?(ms, m) and up?.(c) end)
 
   def exception?(m), do: m in ~w(backtrace backtrace_locations cause detailed_message exception full_message message set_backtrace)
+
+  @doc "The core exceptions that have this reader of their own"
+  def exceptions_with("name"), do: ["NameError"]
+  def exceptions_with("path"), do: ["LoadError"]
+  def exceptions_with("receiver"), do: ["KeyError"]
+  def exceptions_with("key"), do: ["KeyError", "NoMatchingPatternKeyError"]
+  def exceptions_with("matchee"), do: ["NoMatchingPatternKeyError"]
+  def exceptions_with(_), do: []
 
   # Object's, Kernel's and BasicObject's, private ones too
   @object MapSet.new(~w(! != !~ <=> == === Array Complex Float Hash Integer Pathname Rational String __callee__ __dir__ __id__

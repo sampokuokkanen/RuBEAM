@@ -364,6 +364,31 @@ module URI
 
   # URI::Parser / URI::RFC2396_Parser: escape, unescape, parse
   class RFC2396_Parser
+    # (CRuby's own source: an absolute URI alone, which gems check a string against)
+    ABS_URI = %r{\A\s*+
+        ([a-zA-Z][\-+.a-zA-Z\d]*):                           (?# 1: scheme)
+        (?:
+           ((?:[\-_.!~*'()a-zA-Z\d;?:@&=+$,]|%[a-fA-F\d][a-fA-F\d])(?:[\-_.!~*'()a-zA-Z\d;/?:@&=+$,\[\]]|%[a-fA-F\d][a-fA-F\d])*)                    (?# 2: opaque)
+        |
+           (?:(?:
+             //(?:
+                 (?:(?:((?:[\-_.!~*'()a-zA-Z\d;:&=+$,]|%[a-fA-F\d][a-fA-F\d])*)@)?        (?# 3: userinfo)
+                   (?:((?:(?:[a-zA-Z0-9\-.]|%\h\h)+|\d(?:\d\d?)?\.\d(?:\d\d?)?\.\d(?:\d\d?)?\.\d(?:\d\d?)?|\[(?:(?:[a-fA-F\d](?:[a-fA-F\d](?:[a-fA-F\d][a-fA-F\d]?)?)?:)*(?:[a-fA-F\d](?:[a-fA-F\d](?:[a-fA-F\d][a-fA-F\d]?)?)?|\d(?:\d\d?)?\.\d(?:\d\d?)?\.\d(?:\d\d?)?\.\d(?:\d\d?)?)|(?:(?:[a-fA-F\d](?:[a-fA-F\d](?:[a-fA-F\d][a-fA-F\d]?)?)?:)*[a-fA-F\d](?:[a-fA-F\d](?:[a-fA-F\d][a-fA-F\d]?)?)?)?::(?:(?:[a-fA-F\d](?:[a-fA-F\d](?:[a-fA-F\d][a-fA-F\d]?)?)?:)*(?:[a-fA-F\d](?:[a-fA-F\d](?:[a-fA-F\d][a-fA-F\d]?)?)?|\d(?:\d\d?)?\.\d(?:\d\d?)?\.\d(?:\d\d?)?\.\d(?:\d\d?)?))?)\]))(?::(\d*))?))? (?# 4: host, 5: port)
+               |
+                 ((?:[\-_.!~*'()a-zA-Z\d$,;:@&=+]|%[a-fA-F\d][a-fA-F\d])+)                 (?# 6: registry)
+               )
+             |
+             (?!//))                           (?# XXX: '//' is the mark for hostport)
+             (/(?:[\-_.!~*'()a-zA-Z\d:@&=+$,]|%[a-fA-F\d][a-fA-F\d])*(?:;(?:[\-_.!~*'()a-zA-Z\d:@&=+$,]|%[a-fA-F\d][a-fA-F\d])*)*(?:/(?:[\-_.!~*'()a-zA-Z\d:@&=+$,]|%[a-fA-F\d][a-fA-F\d])*(?:;(?:[\-_.!~*'()a-zA-Z\d:@&=+$,]|%[a-fA-F\d][a-fA-F\d])*)*)*)?                    (?# 7: path)
+           )(?:\?((?:[\-_.!~*'()a-zA-Z\d;/?:@&=+$,\[\]]|%[a-fA-F\d][a-fA-F\d])*))?                 (?# 8: query)
+        )
+        (?:\#((?:[\-_.!~*'()a-zA-Z\d;/?:@&=+$,\[\]]|%[a-fA-F\d][a-fA-F\d])*))?                  (?# 9: fragment)
+      \s*\z}x
+    private_constant :ABS_URI
+
+    # Only this one of CRuby's: another raises KeyError
+    def regexp = Hash.new { |_, k| raise KeyError, "URI's regexp #{k.inspect} isn't in RuBEAM" }.merge(ABS_URI: ABS_URI)
+
     def escape(str, _unsafe = nil) = __native__(:Web, :escape, str.to_s)
     def unescape(str, _escaped = nil) = __native__(:Web, :unescape, str.to_s)
     def parse(str) = URI.parse(str)

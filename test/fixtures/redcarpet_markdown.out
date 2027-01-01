@@ -1,0 +1,629 @@
+== blocks
+<h1>One <em>emphasised</em></h1>
+
+<h2>Two</h2>
+
+<h6># Seven</h6>
+
+<h1>Setext</h1>
+
+<p>a paragraph above</p>
+
+<h2>Sub</h2>
+
+<p>A paragraph with a tab,<br>
+a hard break
+and a soft one.</p>
+
+<blockquote>
+<p>quoted
+going on</p>
+
+<blockquote>
+<p>twice</p>
+</blockquote>
+
+<h2>in a quote</h2>
+
+<ul>
+<li>list</li>
+</ul>
+</blockquote>
+
+<ul>
+<li>one</li>
+<li><p>two</p>
+
+<ul>
+<li>deep</li>
+<li><p>deeper</p>
+
+<p>code in it</p></li>
+</ul></li>
+<li><p>three</p></li>
+</ul>
+
+<ol>
+<li>first</li>
+</ol>
+
+<p>its second paragraph
+2. second
+10. tenth</p>
+
+<pre><code>indented &lt;code&gt; &amp; &quot;more&quot;
+
+    tab
+</code></pre>
+
+<hr>
+
+<hr>
+
+<p>| Left | Right | Center | None
+|:-----|------:|:------:|-----
+| 1 | <em>2</em> | `3|4 |
+a | b | c | d | e</p>
+
+<p><code>ruby
+puts &quot;&lt;hi&gt;&quot; # not a header
+</code></p>
+
+<p>~~~ { .css  .x }
+a { }
+~~~</p>
+
+<div class="x">
+*not* parsed
+</div>
+
+<!-- a comment -->
+
+<hr/>
+
+<p><ins>open</p>
+
+<p>text
+<code>
+lax fence
+</code></p>
+== blocks, everything on
+<h1>One <em>emphasised</em></h1>
+
+<h2>Two</h2>
+
+<h6># Seven</h6>
+
+<h1>Setext</h1>
+
+<p>a paragraph above</p>
+
+<h2>Sub</h2>
+
+<p>A paragraph with a tab,<br>
+a hard break
+and a soft one.</p>
+
+<blockquote>
+<p>quoted
+going on</p>
+
+<blockquote>
+<p>twice</p>
+</blockquote>
+
+<h2>in a quote</h2>
+
+<ul>
+<li>list</li>
+</ul>
+</blockquote>
+
+<ul>
+<li>one</li>
+<li><p>two</p>
+
+<ul>
+<li>deep</li>
+<li><p>deeper</p>
+
+<p>code in it</p></li>
+</ul></li>
+<li><p>three</p></li>
+</ul>
+
+<ol>
+<li>first</li>
+</ol>
+
+<p>its second paragraph</p>
+
+<ol>
+<li>second</li>
+<li><p>tenth</p>
+
+<p>indented <code> &amp; <q>more</q></p>
+
+<pre><code>tab
+</code></pre></li>
+</ol>
+
+<hr>
+
+<hr>
+
+<table><thead>
+<tr>
+<th style="text-align: left">Left</th>
+<th style="text-align: right">Right</th>
+<th style="text-align: center">Center</th>
+<th>None</th>
+</tr>
+</thead><tbody>
+<tr>
+<td style="text-align: left">1</td>
+<td style="text-align: right"><em>2</em></td>
+<td style="text-align: center">`3</td>
+<td>4</td>
+</tr>
+<tr>
+<td style="text-align: left">a</td>
+<td style="text-align: right">b</td>
+<td style="text-align: center">c</td>
+<td>d</td>
+</tr>
+</tbody></table>
+
+<pre><code class="ruby">puts &quot;&lt;hi&gt;&quot; # not a header
+</code></pre>
+
+<pre><code class="css x">a { }
+</code></pre>
+
+<div class="x">
+*not* parsed
+</div>
+
+<!-- a comment -->
+
+<hr/>
+
+<p><ins>open</p>
+
+<p>text</p>
+
+<pre><code>lax fence
+</code></pre>
+== blocks, options
+<h1 id="one-emphasised">One <em>emphasised</em></h1>
+
+<p>##Two<br/>
+####### Seven</p>
+
+<h1 id="setext">Setext</h1>
+
+<p>a paragraph above</p>
+
+<h2 id="sub">Sub</h2>
+
+<p>A paragraph with a tab,<br/><br/>
+a hard break<br/>
+and a soft one.</p>
+
+<blockquote>
+<p>quoted<br/>
+going on</p>
+
+<blockquote>
+<p>twice</p>
+</blockquote>
+
+<h2 id="in-a-quote">in a quote</h2>
+
+<ul>
+<li>list</li>
+</ul>
+</blockquote>
+
+<ul>
+<li>one</li>
+<li><p>two</p>
+
+<ul>
+<li>deep</li>
+<li><p>deeper</p>
+
+<p>code in it</p></li>
+</ul></li>
+<li><p>three</p></li>
+</ul>
+
+<ol>
+<li>first</li>
+</ol>
+
+<p>its second paragraph</p>
+
+<ol>
+<li>second</li>
+<li><p>tenth</p>
+
+<p>indented  &amp; <q>more</q></p>
+
+<p>tab</p></li>
+</ol>
+
+<hr/>
+
+<hr/>
+
+<table><thead>
+<tr>
+<th style="text-align: left">Left</th>
+<th style="text-align: right">Right</th>
+<th style="text-align: center">Center</th>
+<th>None</th>
+</tr>
+</thead><tbody>
+<tr>
+<td style="text-align: left">1</td>
+<td style="text-align: right"><em>2</em></td>
+<td style="text-align: center">`3</td>
+<td>4</td>
+</tr>
+<tr>
+<td style="text-align: left">a</td>
+<td style="text-align: right">b</td>
+<td style="text-align: center">c</td>
+<td>d</td>
+</tr>
+</tbody></table>
+
+<pre><code class="prettyprint lang-ruby">puts &quot;&lt;hi&gt;&quot; # not a header
+</code></pre>
+
+<pre><code class="prettyprint lang-css x">a { }
+</code></pre>
+
+<p><em>not</em> parsed</p>
+
+<p>&lt;!-- a comment --&gt;</p>
+
+
+<p>open</p>
+
+<p>text</p>
+
+<pre><code class="prettyprint">lax fence
+</code></pre>
+== spans
+<p><em>a</em> <em>b</em> <strong>c</strong> <strong>d</strong> <strong><em>e</em></strong> <strong><em>f</em></strong> <em>a *</em>b** c* <strong>a <em>b</em> c</strong> snake<em>case</em>word * not * ** neither **</p>
+
+<p><code>code</code> <code>a ` b</code> <code>spaced</code> `open &amp; &quot;quoted&quot; ~~gone~~ ==marked== 2^10 x^(a b) ^( &quot;&quot;two&quot;&quot;</p>
+
+<p>*escaped* _ \ \a ` &copy; &#169; &amp;nope &amp; &lt; &gt; &quot;</p>
+
+<p><a href="/url">a</a> <a href="/url" title="Title &amp; more">b</a> <a href="http://x.y/a%20b" title="T">c</a> <a href="/e(f)g">d</a> <a href="">h</a> <a href="/i"></a> <a href="/k)l"><em>j</em></a> [open](/x</p>
+
+<p><a href="http://ref.example/" title="Reference">ref</a> <a href="http://ref.example/" title="Reference">ID</a> [id] [two
+words] [none] [none][at all]</p>
+
+<p><img src="/i.png" alt="alt *t*" title="T"> <img src="http://ref.example/" alt="id" title="Reference"> <img src="x" alt=""> !! <a href="b">a</a></p>
+
+<p><a href="http://auto.link/?a=1&b=2">http://auto.link/?a=1&amp;b=2</a> <a href="mailto:me@example.com">me@example.com</a> <a href="mailto:me@example.com">me@example.com</a> <b>raw</b> <a href="x">y</a> <img src=x> <style>z</style> &lt;3</p>
+== spans, everything on
+<p><em>a</em> <u>b</u> <strong>c</strong> <strong>d</strong> <strong><em>e</em></strong> <strong><em>f</em></strong> <em>a **b</em>* c* <strong>a <em>b</em> c</strong> snake_case_word * not * ** neither **</p>
+
+<p><code>code</code> <code>a ` b</code> <code>spaced</code> `open &amp; <q>quoted</q> <del>gone</del> <mark>marked</mark> 2<sup>10</sup> x<sup>a b</sup> ^( <q>two</q></p>
+
+<p>*escaped* _ \ \a ` &copy; &#169; &amp;nope &amp; &lt; &gt; &quot;</p>
+
+<p><a href="/url">a</a> <a href="/url" title="Title &amp; more">b</a> <a href="http://x.y/a%20b" title="T">c</a> <a href="/e(f)g">d</a> <a href="">h</a> <a href="/i"></a> <a href="/k)l"><em>j</em></a> [open](/x</p>
+
+<p><a href="http://ref.example/" title="Reference">ref</a> <a href="http://ref.example/" title="Reference">ID</a> [id] [two
+words] [none] [none][at all]</p>
+
+<p><img src="/i.png" alt="alt *t*" title="T"> <img src="http://ref.example/" alt="id" title="Reference"> <img src="x" alt=""> !! <a href="b">a</a></p>
+
+<p><a href="http://auto.link/?a=1&b=2">http://auto.link/?a=1&amp;b=2</a> <a href="mailto:me@example.com">me@example.com</a> <a href="mailto:me@example.com">me@example.com</a> <b>raw</b> <a href="x">y</a> <img src=x> <style>z</style> &lt;3</p>
+== spans, options
+<p><em>a</em> <u>b</u> <strong>c</strong> <strong>d</strong> <strong><em>e</em></strong> <strong><em>f</em></strong> <em>a **b</em>* c* <strong>a <em>b</em> c</strong> snake_case_word * not * ** neither **</p>
+
+<p><code class="prettyprint">code</code> <code class="prettyprint">a ` b</code> <code class="prettyprint">spaced</code> `open &amp; <q>quoted</q> <del>gone</del> <mark>marked</mark> 2<sup>10</sup> x<sup>a b</sup> ^( <q>two</q></p>
+
+<p>*escaped* _ \ \a ` &copy; &#169; &amp;nope &amp; &lt; &gt; &quot;</p>
+
+<p><a href="/url">a</a> <a href="/url" title="Title &amp; more">b</a> <a href="http://x.y/a%20b" title="T">c</a> <a href="/e(f)g">d</a> <a href="">h</a> <a href="/i"></a> <a href="/k)l"><em>j</em></a> [open](/x</p>
+
+<p><a href="http://ref.example/" title="Reference">ref</a> <a href="http://ref.example/" title="Reference">ID</a> [id] [two
+words] [none] [none][at all]</p>
+
+<p>![alt <em>t</em>](/i.png <q>T</q>) ![id] ![](x) !! [a](b)</p>
+
+<p><a href="http://auto.link/?a=1&b=2">http://auto.link/?a=1&amp;b=2</a> <a href="mailto:me@example.com">me@example.com</a> <a href="mailto:me@example.com">me@example.com</a> <b>raw</b> <a href="x">y</a>  z &lt;3</p>
+== spans, escaped
+<p><em>a</em> <u>b</u> <strong>c</strong> <strong>d</strong> <strong><em>e</em></strong> <strong><em>f</em></strong> <em>a **b</em>* c* <strong>a <em>b</em> c</strong> snake_case_word * not * ** neither **</p>
+
+<p><code>code</code> <code>a ` b</code> <code>spaced</code> `open &amp; <q>quoted</q> <del>gone</del> <mark>marked</mark> 2<sup>10</sup> x<sup>a b</sup> ^( <q>two</q></p>
+
+<p>*escaped* _ \ \a ` &copy; &#169; &amp;nope &amp; &lt; &gt; &quot;</p>
+
+<p>[a](/url) [b](/url <q>Title &amp; more</q>) [c](&lt;http://x.y/a b&gt; &#39;T&#39;) [d]( /e(f)g ) [h]() [](/i) [<em>j</em>](/k)l) [open](/x</p>
+
+<p>[ref][id] [ID][] [id] [two
+words] [none] [none][at all]</p>
+
+<p><img src="/i.png" alt="alt *t*" title="T"> <img src="http://ref.example/" alt="id" title="Reference"> <img src="x" alt=""> !! [a](b)</p>
+
+<p>&lt;http://auto.link/?a=1&amp;b=2&gt; &lt;me@example.com&gt; &lt;mailto:me@example.com&gt; &lt;b&gt;raw&lt;/b&gt; &lt;a href=&quot;x&quot;&gt;y&lt;/a&gt; &lt;img src=x&gt; &lt;style&gt;z&lt;/style&gt; &lt;3</p>
+== links
+<p><a href="http://www.example.com" rel="nofollow" target="_blank">www.example.com</a>, (<a href="http://www.example.com/a_(b)" rel="nofollow" target="_blank">www.example.com/a_(b)</a>) <a href="http://example.com/a?b=c&d=e" rel="nofollow" target="_blank">http://example.com/a?b=c&amp;d=e</a>. <a href="https://x.y/z" rel="nofollow" target="_blank">https://x.y/z</a>&quot; <a href="ftp://a.b/c" rel="nofollow" target="_blank">ftp://a.b/c</a>; <a href="http://localhost:80/" rel="nofollow" target="_blank">http://localhost:80/</a>
+<a href="mailto:me.too+x@example.co.jp" rel="nofollow" target="_blank">me.too+x@example.co.jp</a>. a@b, <a href="HTTP://X.Y/" rel="nofollow" target="_blank">HTTP://X.Y/</a> xhttp://no javascript://no.no <a href="/u" rel="nofollow" target="_blank">http://in.a.link</a> <a href="/w" rel="nofollow" target="_blank">x <a href="/z" rel="nofollow" target="_blank">y</a> <a href="http://after.it" rel="nofollow" target="_blank">http://after.it</a></a></p>
+== links, off
+<p>www.example.com, (www.example.com/a_(b)) http://example.com/a?b=c&amp;d=e. https://x.y/z&quot; ftp://a.b/c; http://localhost:80/
+me.too+x@example.co.jp. a@b, HTTP://X.Y/ xhttp://no javascript://no.no <a href="/u">http://in.a.link</a> <a href="/w">x <a href="/z">y</a> http://after.it</a></p>
+== footnotes
+<p>One<sup id="fnref1"><a href="#fn1">1</a></sup>, two<sup id="fnref2"><a href="#fn2">2</a></sup>, one again<sup id="fnref1"><a href="#fn1">1</a></sup>, none[^x].</p>
+
+<div class="footnotes">
+<hr>
+<ol>
+
+<li id="fn1">
+<p>The first.&nbsp;<a href="#fnref1">&#8617;</a></p>
+</li>
+
+<li id="fn2">
+<p>The second, with&nbsp;<a href="#fnref2">&#8617;</a></p>
+
+<p>a paragraph more and <sup id="fnref3"><a href="#fn3">3</a></sup></p>
+</li>
+
+<li id="fn3">
+<ul>
+<li>a list</li>
+</ul>
+</li>
+
+</ol>
+</div>
+== footnotes, off
+<p>One[^1], two[^b], one again[^1], none[^x].</p>
+
+<p>[^1]: The first.
+[^b]: The second, with</p>
+
+<pre><code>a paragraph more and [^c]
+</code></pre>
+
+<p>[^c]: * a list
+[^unused]: never shown</p>
+== not ASCII
+<h1 id="ruby">日本語 と <em>Ruby</em></h1>
+
+<p>日本語の<strong>強調</strong>と🎉 <a href="/%E6%97%A5%E6%9C%AC?q=%C3%A9">リンク</a></p>
+
+<ul>
+<li>é</li>
+<li>ー</li>
+</ul>
+== line ends
+<h1>a</h1>
+
+<p>b
+c</p>
+
+<ul>
+<li>d
+e</li>
+</ul>
+
+<pre><code>x
+</code></pre>
+["", "", "", "", "<p>*</p>\n", "<p>**</p>\n", "<p>[</p>\n", "<p>![</p>\n", "<p>`</p>\n", "<p>&lt;</p>\n", "<p>\\</p>\n", "<p>&amp;</p>\n", "<blockquote>\n</blockquote>\n", "", "<table><thead>\n<tr>\n</tr>\n</thead><tbody>\n</tbody></table>\n", "<p>-</p>\n"]
+17
+6008
+5008
+== table of contents
+<ul>
+<li>
+<a href="#two">Two</a>
+</li>
+</ul>
+</li>
+<li>
+<a href="#one">One</a>
+<ul>
+<li>
+<a href="#three-x">Three <b>x</b></a>
+</li>
+</ul>
+</li>
+<li>
+<a href="#two-more">Two & more!</a>
+== two levels of it
+<ul>
+<li>
+<a href="#a">a</a>
+<ul>
+<li>
+<a href="#b">b</a>
+</li>
+</ul>
+</li>
+<li>
+<a href="#d">d</a>
+</li>
+</ul>
+== safe
+<p>&lt;b&gt;x&lt;/b&gt; [a](javascript:x) <a href="http://b.c">b</a></p>
+<pre><code>&#x27;a&#x27;&#x2F;&lt;b&gt;
+</code></pre>
+== xhtml
+<p>a<br/>
+b</p>
+
+<hr/>
+== smarty
+<p>&ldquo;It&rsquo;s&rdquo; &ndash; &lsquo;so&rsquo; &mdash; they say&hellip; &frac12; &copy; &trade; <code>&quot;x&quot;</code></p>
+<p>you&rsquo;re <a>Bob</a>&rsquo;s &ldquo;x&rdquo; &frac34;ths 1/25 "</p>
+== plain
+A b
+c (/d) e /f g
+a	b	
+1	2	
+x
+y
+== calls
+{start}{header "T", 1}{paragraph "A {emphasis \"B\"} {link \"/d\", nil, \"C\"} {image \"/f\", \"g\", \"e\"} {entity \"&amp;\"} {raw_html \"<i>\"}{br}{codespan \"h\"} {footnote_ref 1} {link \"http://www.x.y\", nil, \"WWW.X.Y\"}"}{list "{list_item \"X\\n\", :ordered}", :ordered}{hrule}{table "{table_row \"{cell A :left true}{cell B nil true}\"}", ""}{paragraph "1"}{block_code "y\n", nil}{block_quote "{paragraph \"Z\"}"}{footnotes "{footnote_def \"{paragraph \\\"N\\\"}\", 1}"}{end}
+== of one's own
+<h1 id="h1">*Ruby*</h1>
+<h1 id="h2">two</h1>
+
+<p><a href="http://b" title=nil>a</a> [c](/d) ![e](f)<br>
+*Ruby*[1]</p>
+<pre lang="c">int
+</pre>
+
+<table><thead>
+<tr>
+<td right>a</td><td >b</td></tr>
+</thead><tbody>
+<tr>
+<td right>1</td><td >2</td></tr>
+</tbody></table>
+
+<div class="footnotes">
+<hr>
+<ol>
+
+<li id="fn1">
+<p>n&nbsp;<a href="#fnref1">&#8617;</a></p>
+</li>
+
+</ol>
+</div>
+2 headers
+["*Ruby*", "two"]
+<ul>
+<li>
+<a href="#0">0</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#1">1</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#2">2</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#3">3</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#4">4</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#5">5</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#6">6</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<ul>
+<li>
+<a href="#7">7</a>
+<ul>
+<li>
+<ul>
+<li>
+<a href="#x">x</a>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+[text of a <em>subclass</em>]
+RuntimeError: The Redcarpet::Render::Base class cannot be instantiated. Create an inheriting class instead to implement a custom renderer.
+TypeError: Invalid Renderer instance given
+TypeError: wrong argument type nil (expected Hash)
+TypeError: wrong argument type String (expected Hash)
+TypeError: wrong argument type nil (expected String)
+TypeError: wrong argument type Integer (expected String)
+TypeError: wrong argument type String (expected Hash)
+<p><em>a</em> <del>b</del><br>
+c</p>

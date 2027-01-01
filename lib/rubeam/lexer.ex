@@ -85,7 +85,8 @@ defmodule RuBEAM.Lexer do
   # --- identifiers, constants, keywords, labels ---
   defp lex(<<c::utf8, _::binary>> = bin, st) when c in ?a..?z or c == ?_ or c > 127 do
     {name, rest} = take_ident(bin)
-    after_dot = prev_is_dot?(st)
+    # (`self::class` too)
+    after_dot = prev_is_dot?(st) or match?([{:op, "::", _, _} | _], st.toks)
 
     {name, rest} =
       case rest do
@@ -105,7 +106,15 @@ defmodule RuBEAM.Lexer do
   defp lex(<<c, _::binary>> = bin, st) when c in ?A..?Z do
     {name, rest} = take_ident(bin)
 
+    # (`def Integer?`, `NIL? ? a : b`: a method's name)
+    {name, rest, method} =
+      case rest do
+        <<s, n, _::binary>> when s in [??, ?!] and n not in [?=, ?~] -> {name <> <<s>>, drop1(rest), true}
+        _ -> {name, rest, false}
+      end
+
     cond do
+      method -> lex(rest, emit(st, :ident, name))
       label?(rest, st) -> lex(drop1(rest), emit(st, :label, name))
       prev_is_dot?(st) and match?(<<"(", _::binary>>, rest) -> lex(rest, emit(st, :ident, name))
       true -> lex(rest, emit(st, :const, name))
@@ -148,15 +157,12 @@ defmodule RuBEAM.Lexer do
   end
 
   # --- symbols ---
-  defp lex(":\"" <> rest, st) do
-    {parts, rest, line} = scan(rest, "\"", nil, :dq, st.line)
-    lex(rest, %{emit(st, :dsym, parts) | line: line})
+  # (`c ? "'":'"'`)
+  defp lex(<<":", q, _::binary>> = bin, %{sp: false, toks: [{t, _, _, _} | _]} = st) when q in [?", ?'] and t in [:str, :int, :ident, :const, :ivar] do
+    if ternary_open?(st), do: lex_op(bin, st), else: quoted_symbol(bin, st)
   end
 
-  defp lex(":'" <> rest, st) do
-    {parts, rest, line} = scan(rest, "'", nil, :sq, st.line)
-    lex(rest, %{emit(st, :dsym, parts) | line: line})
-  end
+  defp lex(<<":", q, _::binary>> = bin, st) when q in [?", ?'], do: quoted_symbol(bin, st)
 
   defp lex(<<":", c::utf8, _::binary>> = bin, st)
        when (c in ?a..?z or c in ?A..?Z or c == ?_ or c == ?@ or c == ?$ or c > 127) do
@@ -194,12 +200,17 @@ defmodule RuBEAM.Lexer do
   end
 
   # --- percent literals ---
-  defp lex(<<"%", t, d, rest::binary>>, st) when t in ~c"wWiIqQrx" and d in ~c"([{<|!/^\"'#@~:,.-+$%" do
-    if literal_ok?(st, <<t>>), do: percent(t, d, rest, st), else: lex_op(<<"%", t, d, rest::binary>>, st)
+  defp lex(<<"%", t, d, rest::binary>>, st) when t in ~c"wWiIqQrxs" and d in ~c"([{<|!/^\"'#@~:,.-+$%`;*&=?" do
+    if literal_ok?(st, <<t>>) and not names?(st), do: percent(t, d, rest, st), else: lex_op(<<"%", t, d, rest::binary>>, st)
   end
 
   defp lex(<<"%", d, rest::binary>> = bin, st) when d in ~c"([{<|!^" do
     if literal_ok?(st, <<d>>), do: percent(?Q, d, rest, st), else: lex_op(bin, st)
+  end
+
+  # (`x %"a"` may divide)
+  defp lex(<<"%", d, rest::binary>> = bin, st) when d in ~c"\"'/" do
+    if literal_ok?(st, <<d>>) and not match?([{:ident, _, _, _} | _], st.toks) and not names?(st), do: percent(?Q, d, rest, st), else: lex_op(bin, st)
   end
 
   # --- regex ---
@@ -207,7 +218,7 @@ defmodule RuBEAM.Lexer do
     # `c /= 10`: after an identifier, `/= ` is the operator (as Ruby decides for a local)
     op_assign = match?(<<"= ", _::binary>>, rest) and match?([{:ident, _, _, _} | _], st.toks)
 
-    if not op_assign and literal_ok?(st, rest) do
+    if not op_assign and not names?(st) and not divides?(st, rest) and (literal_ok?(st, rest) or body_here?(st, rest)) do
       {parts, rest, line} = scan(rest, "/", nil, :regex, st.line)
       {flags, rest} = take_while(rest, &(&1 in ~c"imxonesu"))
       lex(rest, %{emit(st, :regex, {parts, flags}) | line: line})
@@ -228,8 +239,8 @@ defmodule RuBEAM.Lexer do
   end
 
   # --- character literal ?a ---
-  # (escaped: ?\n, ?\s, ?\\. ?\C-a and ?\M-a aren't read, and are errors)
-  defp lex(<<"?\\", c::utf8, rest::binary>> = bin, st) when c not in [?C, ?M, ?c] do
+  # (escaped: ?\n, ?\s, ?\\, ?\C-a)
+  defp lex(<<"?\\", c::utf8, rest::binary>> = bin, st) do
     if literal_ok?(st, "\\") do
       line = st.line
       {text, rest, _} = escape(:dq, c, rest, nil, nil, line)
@@ -254,6 +265,11 @@ defmodule RuBEAM.Lexer do
   # the operator the text starts with (in @ops' order: longest first)
   for op <- @ops, do: defp(op(<<unquote(op), _::binary>>), do: unquote(op))
   defp op(_), do: nil
+
+  defp quoted_symbol(<<":", q, rest::binary>>, st) do
+    {parts, rest, line} = scan(rest, <<q>>, nil, if(q == ?", do: :dq, else: :sq), st.line)
+    lex(rest, %{emit(st, :dsym, parts) | line: line})
+  end
 
   defp lex_op(bin, st) do
     case op(bin) do
@@ -315,6 +331,15 @@ defmodule RuBEAM.Lexer do
 
     clean = String.replace(int <> frac, "_", "")
 
+    if exp == "" and match?(<<"r", _::binary>>, rest) and not match?(<<"r", c, _::binary>> when c in ?a..?z or c in ?0..?9 or c == ?_, rest) do
+      digits = String.replace(clean, ".", "")
+      {{:rational, {String.to_integer(digits), Integer.pow(10, max(byte_size(frac |> String.replace("_", "")) - 1, 0))}}, drop1(rest)}
+    else
+      decimal(clean, frac, exp, rest)
+    end
+  end
+
+  defp decimal(clean, frac, exp, rest) do
     if frac == "" and exp == "" do
       {{:int, String.to_integer(clean, if(match?(<<"0", _, _::binary>>, clean), do: 8, else: 10))}, rest}
     else
@@ -367,6 +392,11 @@ defmodule RuBEAM.Lexer do
         ?q ->
           {parts, rest, line} = scan(rest, close, open, :sq, st.line)
           {:str, {parts, false}, rest, line}
+
+        # `%s(a b)`: a symbol
+        ?s ->
+          {parts, rest, line} = scan(rest, close, open, :sq, st.line)
+          {:dsym, parts, rest, line}
 
         ?Q ->
           {parts, rest, line} = scan(rest, close, open, :dq, st.line)
@@ -539,6 +569,10 @@ defmodule RuBEAM.Lexer do
       ?v -> {<<11>>, rest, line}
       ?\n -> {"", rest, line + 1}
       ?u -> unicode_escape(rest, line)
+      # \C-a and \ca (control), \M-a (the high bit)
+      ?C when binary_part(rest, 0, 1) == "-" -> modified(drop1(rest), line, &control/1)
+      ?c -> modified(rest, line, &control/1)
+      ?M when binary_part(rest, 0, 1) == "-" -> modified(drop1(rest), line, &Bitwise.bor(&1, 0x80))
       ?x -> hex_escape(rest, line)
       _ -> {<<c::utf8>>, rest, if(c == ?\n, do: line + 1, else: line)}
     end
@@ -549,10 +583,26 @@ defmodule RuBEAM.Lexer do
     if ch == "\\" or ch == close or ch == open, do: {ch, rest, line}, else: {"\\" <> ch, rest, line + if(c == ?\n, do: 1, else: 0)}
   end
 
+  # (a line that goes on: neither is a part of the regexp)
+  defp escape(:regex, ?\n, rest, _, _, line), do: {"", rest, line + 1}
+
   defp escape(:regex, c, rest, close, _open, line) do
     ch = <<c::utf8>>
     if ch == close and close == "/", do: {ch, rest, line}, else: {"\\" <> ch, rest, line}
   end
+
+  defp modified(rest, line, fun) do
+    {<<c>>, rest, line} =
+      case rest do
+        <<"\\", c::utf8, rest::binary>> -> escape(:dq, c, rest, nil, nil, line)
+        <<c, rest::binary>> -> {<<c>>, rest, line}
+      end
+
+    {<<fun.(c)>>, rest, line}
+  end
+
+  defp control(??), do: 127
+  defp control(c), do: Bitwise.band(c, 0x9F)
 
   defp unicode_escape("{" <> rest, line) do
     [hexes, rest] = String.split(rest, "}", parts: 2)
@@ -589,6 +639,15 @@ defmodule RuBEAM.Lexer do
     scan_code(rest, line, d, [lit | acc])
   end
 
+  # (`#{base.sub(%r{/+\z}, "")}`, `%q('})`: up to its own bracket)
+  defp scan_code(<<"%", t, o, rest::binary>>, line, d, acc) when t in ~c"rqQwWiIx" and is_map_key(@pairs, o) do
+    with true <- regexp_here?(acc), {lit, rest} <- raw_percent(rest, o, @pairs[o], 0, [<<"%", t, o>>]) do
+      scan_code(rest, line + count_nl(lit), d, [lit | acc])
+    else
+      _ -> scan_code(<<t, o, rest::binary>>, line, d, ["%" | acc])
+    end
+  end
+
   # (a regexp's quotes and braces: `#{s.gsub(/'[^']*'/, "")}`. After a value, `/` divides)
   defp scan_code("/" <> rest, line, d, acc) do
     with true <- regexp_here?(acc), {lit, rest} <- raw_regexp(rest, ["/"]) do
@@ -603,6 +662,13 @@ defmodule RuBEAM.Lexer do
   defp regexp_here?([c | acc]) when c in [" ", "\t", "\n"], do: regexp_here?(acc)
   defp regexp_here?([]), do: true
   defp regexp_here?([c | _]), do: c in ["(", ",", "=", "~", "!", "|", "&", "{", "[", ";", "?", ":"]
+
+  defp raw_percent(<<"\\", c::utf8, rest::binary>>, o, cl, d, acc), do: raw_percent(rest, o, cl, d, [<<"\\", c::utf8>> | acc])
+  defp raw_percent(<<cl, rest::binary>>, _, cl, 0, acc), do: {IO.iodata_to_binary(Enum.reverse([<<cl>> | acc])), rest}
+  defp raw_percent(<<cl, rest::binary>>, o, cl, d, acc), do: raw_percent(rest, o, cl, d - 1, [<<cl>> | acc])
+  defp raw_percent(<<o, rest::binary>>, o, cl, d, acc), do: raw_percent(rest, o, cl, d + 1, [<<o>> | acc])
+  defp raw_percent(<<c::utf8, rest::binary>>, o, cl, d, acc), do: raw_percent(rest, o, cl, d, [<<c::utf8>> | acc])
+  defp raw_percent(_, _, _, _, _), do: nil
 
   # up to the closing slash, on this line (nil: there's none, so it was no regexp).
   # An unescaped slash closes it inside `[…]` too, as in CRuby.
@@ -656,6 +722,35 @@ defmodule RuBEAM.Lexer do
   defp prev_is_dot?(%{toks: [{:kw, "def", _, _} | _]}), do: true
   defp prev_is_dot?(_), do: false
 
+  # `alias / search`, `alias % at`: a method's name follows
+  defp names?(%{toks: [{:kw, k, _, _} | _]}), do: k in ["alias", "undef"]
+  defp names?(_), do: false
+
+  # `def pattern(s) /[#{s}]/ end`: the body, after its parameters
+  defp body_here?(%{toks: [{:op, ")", _, _} | toks], sp: true}, <<c, _::binary>>) when c not in [?\s, ?\n, ?=], do: def_params?(toks, 0)
+  defp body_here?(_, _), do: false
+
+  defp def_params?([{:op, "(", _, _}, _, {:kw, "def", _, _} | _], 0), do: true
+  defp def_params?([{:op, "(", _, _} | _], 0), do: false
+  defp def_params?([{:op, "(", _, _} | rest], d), do: def_params?(rest, d - 1)
+  defp def_params?([{:op, ")", _, _} | rest], d), do: def_params?(rest, d + 1)
+  defp def_params?([{:nl, _, _, _} | _], _), do: false
+  defp def_params?([_ | rest], d), do: def_params?(rest, d)
+  defp def_params?([], _), do: false
+
+  # `y /z`, with y a parameter or assigned above in this method: a division, as Ruby decides by the locals
+  defp divides?(%{sp: true, toks: [{:ident, n, _, _} | before]}, _), do: assigned?(before, n, [])
+  defp divides?(_, _), do: false
+
+  # (`since`: what comes after the token, for the def's parameters)
+  defp assigned?([{:kw, "def", _, _} | _], n, since) do
+    since |> Enum.take_while(&(not match?({:op, ")", _, _}, &1) and elem(&1, 0) != :nl)) |> Enum.drop(1) |> Enum.any?(&match?({t, ^n, _, _} when t in [:ident, :label], &1))
+  end
+
+  defp assigned?([{:op, o, _, _}, {:ident, n, _, _} | _], n, _) when o in ["=", "+=", "-=", "*=", "||="], do: true
+  defp assigned?([t | rest], n, since), do: assigned?(rest, n, [t | since])
+  defp assigned?([], _, _), do: false
+
   # Can a literal (regex, %w, heredoc, :op symbol, unary op) start here?
   defp literal_ok?(st, next) do
     space_after = match?(<<c, _::binary>> when c in [?\s, ?\n, ?\t], next) or next == ""
@@ -688,8 +783,12 @@ defmodule RuBEAM.Lexer do
   defp cleanup([{:nl, _, _, _} | rest], []), do: cleanup(rest, [])
 
   defp cleanup([{:nl, _, _, _} = nl | rest], [prev | _] = acc) do
+    # (`def !`: a name)
+    named = match?([_, {:kw, "def", _, _} | _], acc)
+
     cont =
       case prev do
+        {:op, _, _, _} when named -> false
         # `render x, &` at the end of a line: the method's block, passed on
         {:op, "&", _, _} -> not match?([_, {:op, o, _, _} | _] when o in [",", "("], acc)
         {:op, op, _, _} -> op in @continuation

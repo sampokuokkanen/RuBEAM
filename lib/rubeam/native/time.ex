@@ -345,7 +345,7 @@ defmodule RuBEAM.Native.Time do
   defp int(s), do: String.to_integer(s)
 
   defp civil_ns(y, mon, d, h, mi, sec, off) do
-    with m when m != nil <- @mon[String.downcase(mon)] do
+    with m when m != nil <- @mon[String.downcase(mon)], true <- int(d) in 1..31 do
       y = String.to_integer(y)
       y = cond do
         y < 50 -> y + 2000
@@ -354,6 +354,8 @@ defmodule RuBEAM.Native.Time do
       end
 
       from_civil(y, m, String.to_integer(d), String.to_integer(h), String.to_integer(mi), String.to_integer(sec), off)
+    else
+      _ -> nil
     end
   end
 

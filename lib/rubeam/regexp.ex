@@ -187,7 +187,7 @@ defmodule RuBEAM.Regexp do
   end
 
   defp translate(src) do
-    src = src |> hex_digits() |> classes() |> posix() |> boundaries() |> unicode_escapes()
+    src = src |> hex_digits() |> properties() |> classes() |> posix() |> boundaries() |> unicode_escapes()
     # Ruby: once a regexp has named groups, plain (...) groups don't capture
     src = if String.contains?(src, "(?<") and Regex.match?(~r/\(\?<[a-zA-Z_]/, src), do: uncapture(src), else: src
 
@@ -282,6 +282,27 @@ defmodule RuBEAM.Regexp do
       src
     end
   end
+
+  # `\p{Word}`, `\P{Alnum}`, `\p{^Digit}`: PCRE knows the properties of Unicode alone (`\p{Lu}`).
+  # Each becomes a class of its own, inside a class too (see classes/1).
+  @named Map.merge(@posix, %{"graph" => "^\\s\\p{Z}\\p{Cc}\\p{Cn}\\p{Cs}", "print" => "^\\p{Cc}\\p{Cn}\\p{Cs}", "ascii" => "\\x00-\\x7F", "word" => @posix["word"] <> "\\x{200C}\\x{200D}"})
+
+  defp properties(src) do
+    if String.contains?(src, ["\\p{", "\\P{"]) do
+      Regex.replace(~r/((?<!\\)(?:\\\\)*)\\(p|P)\{(\^?)([A-Za-z]+)\}/, src, fn all, before, p, no, name ->
+        case @named[String.downcase(name)] do
+          nil -> all
+          set -> before <> "[" <> set_or_not(set, (p == "P") != (no == "^")) <> "]"
+        end
+      end)
+    else
+      src
+    end
+  end
+
+  defp set_or_not(set, false), do: set
+  defp set_or_not("^" <> set, true), do: set
+  defp set_or_not(set, true), do: "^" <> set
 
   # Ruby's \uXXXX and \u{X Y} are PCRE's \x{XXXX}
   defp unicode_escapes(src) do

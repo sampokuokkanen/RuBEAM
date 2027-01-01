@@ -1,0 +1,7 @@
+"chat/chat"
+[:url]
+"chat/chat"
+Chat must implement #parse
+Protocol must implement #render
+Azure::Chat must implement #url
+undefined method 'parse'

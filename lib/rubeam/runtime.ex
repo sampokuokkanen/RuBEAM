@@ -5,6 +5,7 @@ defmodule RuBEAM.Runtime do
   code itself; everything here is the slow/generic path, and it reuses the
   interpreter's core library so compiled and interpreted programs behave the same.
   """
+  @object_changers ~w(set_backtrace instance_variable_set remove_instance_variable instance_eval instance_exec)
   alias RuBEAM.{Builtins, Obj, RubyError, Values}
   alias RuBEAM.Interpreter, as: I
 
@@ -675,6 +676,16 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (a core class's object, `RuntimeError.new`: no module of its own to ask)
+  def mcall(env, r, name, args, nil, blk, pos) when name in @object_changers do
+    if I.user_method(r, name, env.program, true) do
+      {call(env, r, name, args, nil, blk), r, outs(pos, args)}
+    else
+      {v, new} = value_super(env, r, name, args, nil, blk)
+      {v, new, outs(pos, args)}
+    end
+  end
+
   def mcall(env, r, name, args, kw, blk, pos),
     do: {call(env, r, name, args, kw, blk), r, outs(pos, args)}
 
@@ -1071,9 +1082,49 @@ defmodule RuBEAM.Runtime do
 
   def call_dyn(env, recv, {:block, b}, args, kw, _blk), do: elem(run_as_method(env, recv, b, wk(args, kw)), 0)
 
-  # a block with self = recv (its second form, see Compiler.self_block_fun)
-  defp run_as_method(_env, recv, %RuBEAM.Proc{body: {:self_compiled, _, sf}}, args), do: sf.(recv, args)
-  defp run_as_method(env, recv, b, args), do: {I.call_block(b, args, env), recv}
+  @doc """
+  A block run with self = recv (`instance_exec`, a method made by `define_method`): {value,
+  self after it}. One written to run with another self has a form for that
+  (Compiler.self_block_fun). Any other was compiled for the object whose method it's in: it
+  can take recv in its place unless it calls that class's own methods and recv is of another
+  class, or it changes a self that's a value. Then it raises: it ran with its own self, and
+  `run { @x }` read the wrong object's.
+  """
+  def on_self(_env, recv, %RuBEAM.Proc{body: {:self_compiled, _, sf}}, args), do: sf.(recv, args)
+
+  def on_self(env, recv, b, args) do
+    f = case(b, do: (f when is_function(f, 1) -> f; %RuBEAM.Proc{body: {:compiled, f}} -> f; _ -> nil))
+
+    case f && RuBEAM.Builtins.block_params(f) do
+      %{self: use} ->
+        obj? = is_struct(recv, RuBEAM.Obj)
+        kind? = obj? and use.class != nil and Values.is_a?(recv, use.class, env.program)
+        holder? = match?(%{ivars: %{__holder__: _}}, recv)
+
+        cond do
+          # (a plain object that's changed: only in the variable that has it, not in recv)
+          (not use.writes or holder? or use.boxed) and f.(:__rubeam_self__) === recv -> {I.call_block(b, args, env), recv}
+          (kind? or use.calls == []) and (obj? or not use.ivars) and (not use.writes or (holder? and not use.boxed)) -> {f.({:rubeam_self, recv, args}), recv}
+          true -> other_self(recv, use)
+        end
+
+      _ ->
+        {I.call_block(b, args, env), recv}
+    end
+  end
+
+  defp other_self(recv, use) do
+    what =
+      cond do
+        use.writes -> "sets an instance variable"
+        use.calls != [] -> "calls #{use.class}'s #{Enum.join(use.calls, ", ")}"
+        true -> "reads instance variables"
+      end
+
+    RuBEAM.RubyError.raise!("NotImplementedError", "a block written in a method of #{use.class}, that #{what}, was run with #{Values.shown_class(Values.class_of(recv))}'s self by instance_exec or as a method: RuBEAM compiled it for its own. Give the block the object as a parameter (`{ |o| o.name }`), or `include RuBEAM::Holder` in a class whose objects it changes")
+  end
+
+  defp run_as_method(env, recv, b, args), do: on_self(env, recv, b, args)
 
   def mutating_dyn(env, recv, {:block, b}, args, kw, _blk) do
     {v, new} = run_as_method(env, recv, b, wk(args, kw))
@@ -1246,6 +1297,14 @@ defmodule RuBEAM.Runtime do
 
   def value_super(env, %Obj{ivars: %{__value__: _}} = s, name, args, kw, blk), do: value_super_general(env, s, name, args, kw, blk)
 
+  # Object's and Exception's own that change the object, where another class has one of the name
+  def value_super(env, %Obj{} = s, name, args, nil, blk) when name in @object_changers do
+    case RuBEAM.Builtins.mutate(s, String.to_existing_atom(name), name, args, blk, env) do
+      :none -> {obj_builtin(env, s, name, args, nil, blk), s}
+      changed -> changed
+    end
+  end
+
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   defp value_size({:hash, p}) when is_list(p), do: length(p)
@@ -1291,6 +1350,8 @@ defmodule RuBEAM.Runtime do
   @doc "super_dyn from a method that may change self: {value, self}"
   def super_dyn_mut(env, s, owner, name, args, kw, blk) do
     case dyn_after(env, s, owner, name) do
+      nil when name in @object_changers -> value_super(env, s, name, args, kw, blk)
+
       nil ->
         {obj_builtin(env, s, name, args, kw, blk), s}
 
@@ -1426,7 +1487,7 @@ defmodule RuBEAM.Runtime do
           {:reader, iv} -> {:reader, iv, inout}
           # (a method its value or every object has isn't for method_missing: known once
           # for the class and the name, not looked into on each call)
-          _ when is_list(inout) -> {if(RuBEAM.MethodTables.object?(name) or value_method?(s, name), do: :value_own, else: :value_super), name, inout}
+          _ when is_list(inout) -> {if(RuBEAM.MethodTables.object?(name) or value_method?(s, name) or (RuBEAM.MethodTables.exception?(name) and Values.is_a?(s, "Exception", env.program)), do: :value_own, else: :value_super), name, inout}
           _ -> {:builtin, name}
         end
 
@@ -1503,7 +1564,7 @@ defmodule RuBEAM.Runtime do
   # (`xs.each(&method(:puts))`, `strings.map(&method(:Integer))`)
   # (a function's clauses, as every send asks: a map this size hashes the name)
   for n <- ~w(puts p pp print printf warn raise fail format sprintf Integer Float String Array Hash Rational
-              rand srand sleep loop lambda proc catch throw exit abort at_exit gets system spawn),
+              rand srand sleep loop lambda proc catch throw exit abort at_exit gets system spawn open),
       do: defp(kernel_name?(unquote(n)), do: true)
 
   defp kernel_name?(_), do: false
@@ -1666,7 +1727,7 @@ defmodule RuBEAM.Runtime do
         call(env, recv, "method_missing", [{:sym, name} | args], kw, blk)
 
       true ->
-        RuBEAM.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' called for #{Values.describe(recv)}")
+        RuBEAM.RubyError.raise!("NoMethodError", "#{vis} method '#{name}' #{if vis != :undefined, do: "called "}for #{Values.describe(recv)}")
     end
   end
 
@@ -2597,7 +2658,7 @@ defmodule RuBEAM.Runtime do
 
   defp rescue_name(n) when is_binary(n), do: n
   defp rescue_name({:class, n}), do: n
-  defp rescue_name(other), do: RubyError.raise!("TypeError", "class or module required for rescue clause, got #{inspect(other)}")
+  defp rescue_name(_), do: RubyError.raise!("TypeError", "class or module required for rescue clause")
 
   # ------------------------------------------------------------------
   # Vec-mode locals. The compiler keeps some array locals as vecs: a tuple when

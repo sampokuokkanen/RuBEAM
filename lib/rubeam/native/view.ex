@@ -41,6 +41,21 @@ defmodule RuBEAM.Native.View do
     true
   end
 
+  @hwia "ActiveSupport::HashWithIndifferentAccess"
+
+  @doc "whether a template is given a local of this name"
+  def given({:hash, pairs}, name), do: List.keymember?(pairs, name, 0)
+  def given({:mhash, m, _}, name), do: is_map_key(m, name)
+  def given(%Obj{class: @hwia, ivars: %{__value__: h}}, {:sym, name}), do: given(h, name)
+  def given(nil, _), do: false
+  def given(other, _), do: RuBEAM.RubyError.raise!("TypeError", "a template's locals are a Hash, not #{RuBEAM.Values.class_of(other)}")
+
+  @doc "the local's value, or nil"
+  def local({:hash, pairs}, name), do: (case List.keyfind(pairs, name, 0) do {_, v} -> v; nil -> nil end)
+  def local({:mhash, m, _}, name), do: Map.get(m, name)
+  def local(%Obj{class: @hwia, ivars: %{__value__: h}}, {:sym, name}), do: local(h, name)
+  def local(_, _), do: nil
+
   @doc "a buffer's content as one string"
   def join(io) when is_binary(io), do: io
   def join(io), do: IO.iodata_to_binary(io)

@@ -37,6 +37,13 @@ defmodule RuBEAM.Builtins do
   defp merged_pairs(other, env), do: elem(as_hash(other, env), 1)
 
   defp err(c, m), do: RubyError.raise!(c, m)
+
+  # (RUBEAM_DEBUG_GO_ON: said, and passed over, to see every one of a large program's in one run)
+  defp late_mixin(c, message) do
+    if System.get_env("RUBEAM_DEBUG_GO_ON"),
+      do: (IO.puts(:stderr, "[went on] #{message}"); {:class, c}),
+      else: err("NotImplementedError", message)
+  end
   defp t?(v), do: Values.truthy(v)
   # (:binary.copy goes one copy at a time: a short string many times is made of
   # copies of a longer one)
@@ -62,6 +69,25 @@ defmodule RuBEAM.Builtins do
   def lflat_map(l, f), do: lflat_map(l, f, [])
   defp lflat_map([h | t], f, acc), do: lflat_map(t, f, :lists.reverse(f.(h), acc))
   defp lflat_map([], _, acc), do: :lists.reverse(acc)
+
+  # a line of standard input, nil at its end; `chomp: true` is the only thing it can be asked with
+  defp stdin_line(args) do
+    chomp? =
+      case Enum.map(args, &Values.hn/1) do
+        [] -> false
+        [{:hash, [{{:sym, "chomp"}, v}]}] -> t?(v)
+        _ -> err("NotImplementedError", "standard input is read by line with chomp: true, or without arguments")
+      end
+
+    case stdin_text(IO.gets(:stdio, "")) do
+      s when is_binary(s) -> if chomp?, do: s |> String.trim_trailing("\n") |> String.trim_trailing("\r"), else: s
+      _ -> nil
+    end
+  end
+
+  # (the VM reads it as UTF-8)
+  defp stdin_text({:error, _}), do: err("NotImplementedError", "standard input that isn't UTF-8 can't be read: read it from a file")
+  defp stdin_text(s), do: s
 
   defp yield1(f, x, _env) when is_function(f, 1), do: f.([x])
   defp yield1(blk, x, env), do: I.call_block(blk, [x], env)
@@ -165,7 +191,7 @@ defmodule RuBEAM.Builtins do
     prefix = if List.keyfind(opts, {:sym, "uplevel"}, 0, {nil, nil}) |> elem(1), do: "warning: ", else: ""
     category = List.keyfind(opts, {:sym, "category"}, 0, {nil, nil}) |> elem(1) |> warn_category()
 
-    if List.flatten(msgs) != [] and warns?(category, env),
+    if List.flatten(msgs) != [] and Values.special_global("$VERBOSE") != nil and warns?(category, env),
       do: warning(IO.iodata_to_binary([prefix | Enum.map(msgs, &warn_lines(&1, env))]), category, env)
 
     {:ok, nil}
@@ -217,6 +243,9 @@ defmodule RuBEAM.Builtins do
     raise RubyError, value: with_cause(exc)
   end
 
+  # (Ruby 4 has no `open("| command")` any more)
+  defp k("open", [_ | _] = args, blk, env), do: {:ok, klass("File", :open, "open", args, blk, env)}
+
   defp k("spawn", [], blk, env) when blk != nil,
     do: {:ok, spawn_future(fn -> I.call_block(blk, [], env) end)}
 
@@ -238,7 +267,7 @@ defmodule RuBEAM.Builtins do
   defp k("rand", [n], _, _) when is_integer(n), do: {:ok, :rand.uniform(n) - 1}
   defp k("rand", [{:range, a, b, ex}], _, _), do: {:ok, Enum.random(Values.to_list({:range, a, b, ex}))}
   defp k(f, [fmt | rest], _, env) when f in ["format", "sprintf"], do: {:ok, format(fmt, rest, env)}
-  defp k("gets", [], _, _), do: {:ok, IO.gets("") |> then(&if(&1 == :eof, do: nil, else: &1))}
+  defp k("gets", args, _, _) when args == [] or tl(args) == [], do: {:ok, stdin_line(args)}
   defp k("at_exit", [], blk, _) when blk != nil, do: {:ok, RuBEAM.AtExit.add(blk)}
   defp k("exit", args, _, _), do: throw({:rubeam_exit, List.first(args) || 0})
 
@@ -479,7 +508,17 @@ defmodule RuBEAM.Builtins do
   defp io(_io, dev, "fileno", _, _, _), do: %{stdin: 0, stdio: 1, standard_error: 2}[dev]
   defp io(_io, dev, n, [], _, _) when n in ["inspect", "to_s"], do: "#<IO:<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>>"
   defp io(_io, dev, n, [], _, _) when is_atom(dev) and n in ["path", "to_path"], do: "<#{%{stdin: "STDIN", stdio: "STDOUT", standard_error: "STDERR"}[dev]}>"
-  defp io(_io, dev, "gets", [], _, _), do: (case IO.gets(dev, "") do s when is_binary(s) -> s; _ -> nil end)
+  # (what's read is Erlang's :stdio; there's no device :stdin)
+  defp io(_io, :stdin, "gets", args, _, _) when args == [] or (is_list(args) and tl(args) == []), do: stdin_line(args)
+  defp io(_io, :stdin, "read", [], _, _), do: (case stdin_text(IO.read(:stdio, :eof)) do s when is_binary(s) -> s; _ -> "" end)
+  defp io(_io, :stdin, "readlines", args, _, _), do: Enum.to_list(Stream.repeatedly(fn -> stdin_line(args) end) |> Stream.take_while(& &1))
+
+  defp io(io, :stdin, "each_line", args, blk, env) when blk != nil do
+    case stdin_line(args) do
+      nil -> io
+      line -> yield1(blk, line, env); io(io, :stdin, "each_line", args, blk, env)
+    end
+  end
 
   # file devices (File.open)
   defp io(_io, _dev, "read", [_, buf], _, _) when buf != nil,
@@ -510,6 +549,12 @@ defmodule RuBEAM.Builtins do
   end
 
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["pos", "tell"], do: elem(:file.position(dev, :cur), 1)
+  defp io(_io, dev, "pos=", [at], _, _) when is_pid(dev) and is_integer(at) do
+    if at < 0, do: err("Errno::EINVAL", "Invalid argument")
+    {:ok, _} = :file.position(dev, at)
+    at
+  end
+
   defp io(io, dev, "rewind", [], _, _) when is_pid(dev), do: (:file.position(dev, :bof); _ = io; 0)
 
   defp io(_io, dev, n, [], _, _) when is_pid(dev) and n in ["eof?", "eof"] do
@@ -874,10 +919,7 @@ defmodule RuBEAM.Builtins do
   def mutate(recv, op__m, op, args, blk, env) when op__m in [:instance_eval, :instance_exec] and blk != nil do
     bargs = if op == "instance_eval", do: [recv], else: args
 
-    case blk do
-      %RuBEAM.Proc{body: {:self_compiled, _, sf}} -> sf.(recv, bargs)
-      _ -> {I.call_block(blk, bargs, env), recv}
-    end
+    RuBEAM.Runtime.on_self(env, recv, blk, bargs)
   end
 
   # obj.instance_eval("source", file, line): a file that's a DSL (importmap.rb)
@@ -1146,7 +1188,8 @@ defmodule RuBEAM.Builtins do
   def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, mh_args(args), blk, env))
 
   # Object methods that act on the object itself, not on a value subclass's value
-  @value_obj_methods ~w(class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
+  # (method_missing, respond_to_missing?: what `super` in the class's own reaches)
+  @value_obj_methods ~w(method_missing respond_to_missing? class is_a? kind_of? instance_of? object_id instance_variables instance_variable_get
                         instance_variable_set instance_variable_defined? send public_send __send__ method public_method methods
                         respond_to? tap then yield_self itself freeze frozen? nil? with singleton_class extend
                         instance_exec instance_eval define_singleton_method equal? display)
@@ -1155,8 +1198,20 @@ defmodule RuBEAM.Builtins do
   defp meth({:method, r, n}, c__m, _c, args, blk, env) when c__m in [:call, :"()", :"[]", :"===", :yield], do: RuBEAM.Runtime.send_call(env, r, n, args, nil, blk)
   defp meth(m, :to_proc, _, [], _, _), do: m
   defp meth({:method, _, n}, :name, _, [], _, _), do: {:sym, n}
+  # (nil, as for a method that isn't written in Ruby, and as a Proc's here)
+  defp meth({:method, _, _}, :source_location, _, [], _, _), do: nil
   defp meth({:method, r, _}, :receiver, _, [], _, _), do: r
   defp meth({:unbound_method, "Kernel", n, :builtin}, :bind_call, _, [r | args], blk, env), do: RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
+  defp meth({:unbound_method, c, n, :builtin}, bind, _, [r | args], blk, env) when bind in [:bind, :bind_call] do
+    cond do
+      not Values.is_a?(r, c, env.program) -> err("TypeError", "bind argument must be an instance of #{c}")
+      RuBEAM.Mutation.mutator?(n) -> err("NotImplementedError", "#{c}##{n} called through a method object: what it changes would be lost. Call it on the object")
+      bind == :bind_call -> RuBEAM.Runtime.obj_builtin(env, r, n, args, nil, blk)
+      match?(%Obj{}, r) and I.user_method(r, n, env.program, true) != nil -> err("NotImplementedError", "#{c}##{n} bound to an object whose class has its own: use bind_call")
+      true -> {:method, r, n}
+    end
+  end
+
   defp meth({:unbound_method, _, n, _}, :bind_call, _, [r | args], blk, env), do: I.call(r, n, args, nil, blk, env)
   defp meth({:unbound_method, _, n, _}, :bind, _, [r], _, _), do: {:method, r, n}
   defp meth({:unbound_method, "Kernel", _, _}, :owner, _, [], _, _), do: {:class, "Kernel"}
@@ -1225,7 +1280,7 @@ defmodule RuBEAM.Builtins do
   # --- Float::NAN ({:nan}) ----------------------------------------------------
   defp nan(n__m, _n, [], _, _) when n__m in [:to_s, :inspect], do: "NaN"
   defp nan(n__m, _n, [], _, _) when n__m in [:"-@", :"+@", :to_f, :abs], do: {:nan}
-  defp nan(:nan?, _, [], _, _), do: true
+  defp nan(n__m, _n, [], _, _) when n__m in [:nan?, :real?], do: true
   defp nan(:infinite?, _, [], _, _), do: nil
   defp nan(n__m, _n, [], _, _) when n__m in [:finite?, :zero?, :integer?, :positive?, :negative?], do: false
   defp nan(n__m, _n, [], _, _) when n__m in [:to_i, :floor, :ceil, :round, :truncate, :to_r], do: err("FloatDomainError", "NaN")
@@ -1254,6 +1309,7 @@ defmodule RuBEAM.Builtins do
   defp inf(i, :"-@", _, [], _, _), do: neg_inf(i)
   defp inf(i, n__m, n, [], _, _) when n__m in [:"+@", :to_f, :abs], do: if(n == "abs", do: :infinity, else: i)
   defp inf(i, :infinite?, _, [], _, _), do: sign_of(i)
+  defp inf(_, :real?, _, [], _, _), do: true
   defp inf(_, n__m, _n, [], _, _) when n__m in [:finite?, :nan?, :zero?, :integer?], do: false
   defp inf(i, :positive?, _, [], _, _), do: i == :infinity
   defp inf(i, :negative?, _, [], _, _), do: i == :neg_infinity
@@ -1575,6 +1631,12 @@ defmodule RuBEAM.Builtins do
   # (the class may have its own ==)
   def call(%Obj{ivars: %{__value__: _}} = r, :"!=", _, [o], _, env), do: not t?(I.call(r, "==", [o], nil, nil, env))
 
+  # (`enum_for(:render)` in a Hash's subclass: its own method, unlike `each`, is the object's)
+  def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name__m in [:enum_for, :to_enum] do
+    m = if args == [], do: "each", else: const_str(hd(args))
+    if I.user_method(r, m, env.program, true) != nil, do: generic(r, name__m, name, args, blk, env), else: call(v, name__m, name, args, blk, env)
+  end
+
   def call(%Obj{ivars: %{__value__: v}} = r, name__m, name, args, blk, env) when name not in @value_obj_methods do
     # (a large hash's other methods work on its pairs, and `each` returns those: the object)
     v = if on_map?(v, name__m, args, blk), do: v, else: Values.hn(v)
@@ -1672,10 +1734,7 @@ defmodule RuBEAM.Builtins do
     me = {:class, c}
     bargs = if n in ~w(class_exec module_exec instance_exec), do: args, else: [me]
 
-    case blk do
-      %RuBEAM.Proc{body: {:self_compiled, _, sf}} -> elem(sf.(me, bargs), 0)
-      _ -> I.call_block(blk, bargs, env)
-    end
+    elem(RuBEAM.Runtime.on_self(env, me, blk, bargs), 0)
   end
 
   defp klass(c, n__m, _n, [src | rest], nil, env) when n__m in [:module_eval, :class_eval] and is_binary(src) do
@@ -1687,6 +1746,24 @@ defmodule RuBEAM.Builtins do
       end
 
     RuBEAM.Eval.module_eval(env, c, src, file, line)
+  end
+
+  # `X.instance_eval("def y …")`: X's own methods. And `eval(<<-RUBY, nil, file, line)` in
+  # a class's body, of definitions only: other code could use the locals around it
+  defp klass(c, n__m, _n, [src | at], nil, env) when n__m in [:instance_eval, :eval] and is_binary(src) and c != "Kernel" do
+    {file, line} =
+      case if(n__m == :eval, do: Enum.drop(at, 1), else: at) do
+        [f, l | _] when is_binary(f) and is_integer(l) -> {f, l}
+        [f | _] when is_binary(f) -> {f, 1}
+        _ -> {"(eval)", 1}
+      end
+
+    cond do
+      n__m == :eval and Enum.at(at, 0) != nil -> :none
+      not RuBEAM.Eval.definitions?(src, file) -> :none
+      n__m == :eval -> RuBEAM.Eval.module_eval(env, c, src, file, line)
+      true -> RuBEAM.Eval.module_eval(env, c, "class << self;" <> src <> "\nend", file, line)
+    end
   end
 
   # `delegate(*computed_names, to: :scope)` (CollectionProxy): the forwarding
@@ -1734,7 +1811,8 @@ defmodule RuBEAM.Builtins do
     n = RuBEAM.Runtime.method_name(name, env)
 
     case I.user_method(%Obj{class: c}, n, env.program, true) || RuBEAM.MethodCache.plain(RuBEAM.Runtime.dyn_method(env.program, c, n)) do
-      nil -> err("NameError", "undefined method '#{n}' for class '#{c}'")
+      # (`Hash.instance_method(:default)`: Hash's own, whatever a subclass has by that name)
+      nil -> if(RuBEAM.MethodTables.responds?(c, n) == true, do: {:unbound_method, c, n, :builtin}, else: err("NameError", "undefined method '#{n}' for class '#{c}'"))
       m -> {:unbound_method, c, n, m}
     end
   end
@@ -1792,34 +1870,44 @@ defmodule RuBEAM.Builtins do
 
     if Enum.all?(mods, &(match?({:class, "#<" <> _}, &1) or (match?({:class, m} when is_binary(m), &1) and has?.(elem(&1, 1))))),
       do: {:class, c},
-      else: err("NotImplementedError", "include of a named module at run time (#{c}: #{inspect(mods)}): include it in the class's body (a patch, for a library)")
+      else: late_mixin(c, "include of a named module at run time (#{c}: #{inspect(mods)}): include it in the class's body (a patch, for a library)")
   end
 
   # `attr_accessor :x` at run time (`app.reloader.singleton_class.attr_accessor
   # :routes_reloader` in Rails' Finisher): done already if the class has the
-  # methods, declared in its body (a patch, for a library)
+  # methods, declared in its body (a patch, for a library); else defined now
   defp klass(c, n__m, n, [_ | _] = names, nil, env) when n__m in [:attr_accessor, :attr_reader, :attr_writer] do
     wanted =
       for x <- names, x = RuBEAM.Runtime.method_name(x, env), m <- (if n != "attr_writer", do: [x], else: []) ++ (if n != "attr_reader", do: [x <> "="], else: []), do: m
 
     has? = fn m -> I.user_method({:class, c}, m, env.program, true) != nil or I.user_method(%Obj{class: c}, m, env.program, true) != nil end
 
-    if Enum.all?(wanted, has?),
-      do: nil,
-      else: err("NotImplementedError", "#{n} at run time (#{c}: #{Enum.join(wanted, ", ")}): declare it in the class's body (a patch, for a library)")
+    case Enum.reject(wanted, has?) do
+      [] ->
+        nil
+
+      new ->
+        src = Enum.map_join(new, "\n", fn m -> if String.ends_with?(m, "="), do: "def #{m}(v)\n@#{String.trim_trailing(m, "=")} = v\nend", else: "def #{m}\n@#{m}\nend" end)
+        RuBEAM.Eval.module_eval(env, c, src, "(#{n})", 1)
+        Enum.map(wanted, &{:sym, &1})
+    end
   end
 
   # `prepend M` at run time: nothing to do for a module without methods (a patch
   # can empty one and put its methods in the class)
   defp klass(c, :prepend, _, [_ | _] = mods, nil, env) do
+    # (or for one the class has already)
     empty? = fn
-      {:class, m} when is_binary(m) -> match?(%{methods: ms} when map_size(ms) == 0, env.program.classes[m])
-      _ -> false
+      {:class, m} when is_binary(m) ->
+        match?(%{methods: ms, own: own} when map_size(ms) == 0 and own in [nil, []], env.program.classes[m]) or Values.is_a?(%Obj{class: c}, m, env.program)
+
+      _ ->
+        false
     end
 
     if Enum.all?(mods, empty?),
       do: {:class, c},
-      else: err("NotImplementedError", "prepend at run time (#{c}: #{inspect(mods)}): prepend it in the class's body (a patch, for a library)")
+      else: late_mixin(c, "prepend at run time (#{c}: #{inspect(mods)}): prepend it in the class's body (a patch, for a library)")
   end
 
   # `extend M` at run time: done already if the class has M's methods as its
@@ -1839,7 +1927,7 @@ defmodule RuBEAM.Builtins do
 
     if Enum.all?(mods, done?),
       do: {:class, c},
-      else: err("NotImplementedError", "extend at run time (#{c}: #{inspect(mods)}): extend it in the class's body (a patch, for a library)")
+      else: late_mixin(c, "extend at run time (#{c}: #{inspect(mods)}): extend it in the class's body (a patch, for a library)")
   end
 
   # `define_method(name) { … }` with a computed name, at load time (boot): the
@@ -1896,7 +1984,7 @@ defmodule RuBEAM.Builtins do
 
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
-  defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant], do: nil
+  defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant, :deprecate_constant], do: nil
   # (autoloads are loaded with the program: none is ever pending)
   defp klass(_c, :autoload?, _, [_ | _], _, _env), do: nil
   # (a class's singleton class is the class itself here: never one)
@@ -2046,6 +2134,12 @@ defmodule RuBEAM.Builtins do
     if blk == nil, do: {:enum, names, "each"}, else: (Enum.each(names, &yield1(blk, &1, env)); nil)
   end
 
+  # (the file is read at once, its lines given one by one)
+  defp klass(c, :foreach, _, [_ | _] = args, blk, env) when c in ["File", "IO"] do
+    lines = RuBEAM.Native.Files.call("File", "readlines", args)
+    if blk == nil, do: {:enum, lines, "each"}, else: (Enum.each(lines, &yield1(blk, &1, env)); nil)
+  end
+
   defp klass("Dir", :glob, _, args, blk, env) when blk != nil,
     do: ("Dir" |> RuBEAM.Native.Files.call("glob", args) |> Enum.each(&yield1(blk, &1, env)); nil)
 
@@ -2068,7 +2162,7 @@ defmodule RuBEAM.Builtins do
 
   defp klass(c, _name__m, name, args, _, _) when c in ["File", "Dir"], do: RuBEAM.Native.Files.call(c, name, args)
   # IO.read(path) / IO.readlines / IO.binread: the File class methods
-  defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite, :foreach],
+  defp klass("IO", name__m, name, args, _, _) when name__m in [:read, :binread, :readlines, :write, :binwrite],
     do: RuBEAM.Native.Files.call("File", name, args)
 
   # Hash[[[k, v], ...]], Hash[k, v, ...], Hash[hash]
@@ -2250,7 +2344,7 @@ defmodule RuBEAM.Builtins do
   defp num(a, :round, _, [d], _, _), do: Float.round(a * 1.0, d)
   # finite numbers (infinities are their own values: see inf/5)
   defp num(_, n__m, n, [], _, _) when n__m in [:nan?, :infinite?], do: (if n == "nan?", do: false, else: nil)
-  defp num(_, :finite?, _, [], _, _), do: true
+  defp num(_, n__m, _n, [], _, _) when n__m in [:finite?, :real?], do: true
   defp num(a, :floor, _, [], _, _), do: floor(a)
   defp num(a, :ceil, _, [], _, _), do: ceil(a)
   defp num(a, :even?, _, [], _, _) when is_integer(a), do: rem(a, 2) == 0
@@ -3444,6 +3538,19 @@ defmodule RuBEAM.Builtins do
   defp within?(p, q), do: Enum.all?(p, fn {k, v} -> Values.h_get(q, k) == {:ok, v} end)
   defp same?(a, b, env), do: Equal.same?(a, b, env)
 
+  # `a <=> b` as -1, 0 or 1; nil when they don't compare (`(1..) === "x"` is false)
+  defp ordered(a, b, _) when is_number(a) and is_number(b), do: if(a < b, do: -1, else: if(a == b, do: 0, else: 1))
+  defp ordered(a, b, _) when is_binary(a) and is_binary(b), do: if(a < b, do: -1, else: if(a == b, do: 0, else: 1))
+
+  defp ordered(a, b, env) do
+    case I.call(a, "<=>", [b], nil, nil, env) do
+      c when is_number(c) and c < 0 -> -1
+      c when is_number(c) and c > 0 -> 1
+      c when is_number(c) -> 0
+      _ -> nil
+    end
+  end
+
   # what a comparing block says of two elements
   defp block_order(blk, x, y, env) do
     case yield2(blk, x, y, env) do
@@ -3655,6 +3762,7 @@ defmodule RuBEAM.Builtins do
 
   defp hsh({:hash, p}, :invert, _, [], _, _), do: {:hash, Values.h_from_lists(Enum.map(p, fn {k, v} -> [v, k] end))}
   defp hsh({:hash, p}, :slice, _, ks, _, _), do: {:hash, for(k <- Enum.uniq(ks), pair <- [Values.h_find(p, k)], pair != nil, do: pair)}
+  defp hsh(h, :deconstruct_keys, _, [_], _, _), do: h
   defp hsh({:hash, p}, :except, _, ks, _, _), do: {:hash, Enum.reject(p, fn {k, _} -> Equal.member?(k, ks) end)}
   defp hsh({:hash, p}, :compact, _, [], _, _), do: {:hash, Enum.reject(p, fn {_, v} -> v == nil end)}
   # (the other may have a default, or be an instance of a class that extends Hash)
@@ -3686,13 +3794,6 @@ defmodule RuBEAM.Builtins do
     if RuBEAM.MethodTables.responds?("Enumerable", n) or n in ["each", "step", "reverse_each", "size", "count", "to_a"],
       do: arr(obj_range(a, b, ex, env), n__m, n, args, blk, env),
       else: generic(r, n__m, n, args, blk, env)
-  end
-
-  defp rng({:range, %Obj{}, %Obj{}, _} = r, n__m, _n, [x], _, env) when n__m in [:include?, :member?, :cover?, :"==="] do
-    {:range, a, b, ex} = r
-    lo = I.compare(a, x, env)
-    hi = I.compare(x, b, env)
-    lo != nil and hi != nil and lo <= 0 and (hi < 0 or (hi == 0 and not ex))
   end
 
   # what every object answers is about the range, not a list of it
@@ -3742,8 +3843,7 @@ defmodule RuBEAM.Builtins do
   defp rng({:range, _, _, ex}, :exclude_end?, _, [], _, _), do: ex
 
   defp rng({:range, a, b, ex}, n__m, _n, [x], _, env) when n__m in [:include?, :member?, :cover?, :"==="] do
-    (is_number(x) or is_binary(x)) and (a == nil or I.compare(a, x, env) <= 0) and
-      (b == nil or if(ex, do: I.compare(x, b, env) < 0, else: I.compare(x, b, env) <= 0))
+    (a == nil or ordered(a, x, env) in [-1, 0]) and (b == nil or ordered(x, b, env) in if(ex, do: [-1], else: [-1, 0]))
   end
 
   defp rng({:range, a, b, ex}, n__m, _n, [], nil, _) when n__m in [:size, :count] and is_integer(a) and is_integer(b),
@@ -3855,7 +3955,8 @@ defmodule RuBEAM.Builtins do
 
   defp prc(pr, n__m, n, args, blk, env), do: generic(pr, n__m, n, args, blk, env)
 
-  defp block_params(f) do
+  @doc false
+  def block_params(f) do
     {:module, m} = :erlang.fun_info(f, :module)
 
     case Atom.to_string(m) do
@@ -3943,10 +4044,22 @@ defmodule RuBEAM.Builtins do
     if Values.is_a?(o, "NameError", env.program), do: o.ivars[:__name], else: generic(o, :name, n, [], nil, env)
   end
 
-  defp obj(%Obj{} = o, m, n, [], _, env) when m in [:key, :receiver] do
+  # LoadError#path: what a failed `require` looked for (the errors are made by the loader, as text)
+  defp obj(%Obj{ivars: %{__message: "cannot load such file -- " <> path}} = o, :path, n, [], _, env) do
+    if Values.is_a?(o, "LoadError", env.program), do: path, else: generic(o, :path, n, [], nil, env)
+  end
+
+  defp obj(%Obj{} = o, :path, n, [], _, env) do
+    if Values.is_a?(o, "LoadError", env.program), do: nil, else: generic(o, :path, n, [], nil, env)
+  end
+
+  defp obj(%Obj{} = o, m, n, [], _, env) when m in [:key, :receiver, :matchee] do
+    at = %{key: :__key, receiver: :__receiver, matchee: :__matchee}[m]
+
     cond do
-      not Values.is_a?(o, "KeyError", env.program) -> generic(o, m, n, [], nil, env)
-      is_map_key(o.ivars, if(m == :key, do: :__key, else: :__receiver)) -> if(m == :key, do: o.ivars.__key, else: o.ivars.__receiver)
+      not Values.is_a?(o, if(m == :receiver, do: "KeyError", else: "NoMatchingPatternKeyError"), env.program) and
+          not (m == :key and Values.is_a?(o, "KeyError", env.program)) -> generic(o, m, n, [], nil, env)
+      is_map_key(o.ivars, at) -> o.ivars[at]
       true -> err("ArgumentError", "no #{n} is available")
     end
   end
@@ -4099,6 +4212,14 @@ defmodule RuBEAM.Builtins do
   defp generic(%Obj{}, :frozen?, _, [], _, _), do: false
   defp generic(r, :frozen?, _, [], _, _), do: (_ = r; true)
   defp generic(r, n__m, _n, [], _, _) when n__m in [:freeze, :dup, :clone, :itself], do: r
+  # (whether a copy is frozen makes no difference to a value)
+  defp generic(r, :clone, _n, [{:hash, [{{:sym, "freeze"}, f}]}], _, _) do
+    cond do
+      f not in [true, false, nil] -> err("ArgumentError", "unexpected value for freeze: #{Values.shown_class(Values.class_of(f))}")
+      f == false and (is_number(r) or is_atom(r) or match?({:sym, _}, r)) -> err("ArgumentError", "can't unfreeze #{Values.shown_class(Values.class_of(r))}")
+      true -> r
+    end
+  end
   defp generic(r, n__m, _n, [], blk, env) when n__m in [:then, :yield_self] and blk != nil, do: yield1(blk, r, env)
   defp generic(r, :tap, _, [], blk, env) when blk != nil, do: (yield1(blk, r, env); r)
   defp generic(r, n__m, _n, [], _, _) when n__m in [:hash, :object_id, :__id__], do: :erlang.phash2(r)

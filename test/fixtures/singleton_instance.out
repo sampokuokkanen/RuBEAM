@@ -1,0 +1,12 @@
+made
+2
+true
+[1, 2, 3]
+2
+made
+Sub
+1
+2
+private method 'new' called for class Conf
+can't dup instance of singleton Conf
+can't clone instance of singleton Conf

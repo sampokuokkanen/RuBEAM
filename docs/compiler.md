@@ -44,6 +44,10 @@ known at compile time.
   a check on the return value. Ruby sees an ordinary comment, so the file still runs under `ruby`.
 - **The top level.** What a program's files do as they load compiles to functions of `Main`, split by source file into
   up to 64 modules, so that a change makes one of them anew.
+- **Blocks with another self.** A block whose bare calls don't resolve where it's written (`routes.draw do … end`) is compiled
+  twice: as a plain function, and as one that takes `self`, for `instance_exec`. A block nested in the second is compiled once,
+  its plain form calling the other: otherwise the code doubled with each level (six levels: 7.2 MB, now 0.8). What such a block
+  changes of the locals around it is handed back when it ends.
 - **Fallback.** Constructs the compiler doesn't handle yet raise `Compiler.Unsupported`, and the CLI runs the program on
   the interpreter instead (`RUBEAM_VERBOSE=1` says why). Every test snippet runs on both backends and the output must
   match.
@@ -133,7 +137,7 @@ the type of what's assigned to it (`BLANK_RE = /…/` is a Regexp), looked up fr
 (`BUNDLE_GEMFILE`'s, or the nearest one from the current directory up): in the gems it names, at those versions, `git:`
 and `path:` ones too (`RuBEAM.Gemfile`). A gem it doesn't name isn't there, and the error says so. Install them with
 CRuby's `bundle install`. A file that two gems have is the one of the gem that depends on the other, as in Bundler's
-load path. `require "bundler/setup"` does nothing, and `Bundler.require(*Rails.groups)` becomes the requires of the
+load path; of `actioncable-next` and Rails' Action Cable, Rails'. `require "bundler/setup"` does nothing, and `Bundler.require(*Rails.groups)` becomes the requires of the
 Gemfile's gems for `RAILS_ENV` as it was when compiling. The Gemfile is read, not run: `gem`, `group`, `source`,
 `git_source`, `ruby`, `override` (the lock says what it did), with literal arguments; anything else raises. Without a lock the file is looked up as RubyGems
 does: the newest installed gem (`GEM_PATH`, else `ruby -e 'puts Gem.path'`) whose `lib/` has it.

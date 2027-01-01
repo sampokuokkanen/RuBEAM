@@ -584,8 +584,14 @@ defmodule RuBEAM.Cache do
       write(key, Map.merge(e, %{dir: name, mods: mods}))
       on_path(main, d)
       prune(key, name)
+      # (as when it's started from the cache: those the VM wouldn't find by their name)
+      if Process.get(:rubeam_unloaded), do: d |> read(now(mods)) |> load_beams()
+      Process.delete(:rubeam_unloaded)
     rescue
-      _ -> File.rm_rf(d)
+      _ ->
+        File.rm_rf(d)
+        # (a big program's classes were to be loaded from here)
+        if Process.delete(:rubeam_unloaded), do: load_beams(Enum.reject(beams, fn {m, _} -> is_atom(m) and :erlang.module_loaded(m) end))
     end
 
     :ok

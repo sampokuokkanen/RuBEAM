@@ -1,0 +1,12 @@
+:hash
+:hh
+:self
+[:other, :hash]
+[true, false, false, false, false, true]
+[true, true, false, false, true, true]
+HH::Mash
+{"a" => {"b" => 1}, "c" => 2}
+HH::Mash
+2
+[:core, :own, :rest, :plain, :plain]
+ArgumentError

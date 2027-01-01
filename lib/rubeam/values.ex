@@ -129,6 +129,8 @@ defmodule RuBEAM.Values do
     {"File", "IO"},
     {"Dir", "Object"},
     {"StandardError", "Exception"},
+    {"SystemStackError", "Exception"},
+    {"NoMemoryError", "Exception"},
     {"RuntimeError", "StandardError"},
     {"ArgumentError", "StandardError"},
     {"TypeError", "StandardError"},
@@ -200,6 +202,32 @@ defmodule RuBEAM.Values do
     {"Errno::ENOTSUP", "SystemCallError"},
     {"Errno::EOPNOTSUPP", "SystemCallError"},
     {"Errno::EPROTO", "SystemCallError"},
+    {"Errno::EALREADY", "SystemCallError"},
+    {"Errno::EAFNOSUPPORT", "SystemCallError"},
+    {"Errno::EDESTADDRREQ", "SystemCallError"},
+    {"Errno::EMSGSIZE", "SystemCallError"},
+    {"Errno::ENETRESET", "SystemCallError"},
+    {"Errno::ENOPROTOOPT", "SystemCallError"},
+    {"Errno::ENOTSOCK", "SystemCallError"},
+    {"Errno::EPFNOSUPPORT", "SystemCallError"},
+    {"Errno::EPROTONOSUPPORT", "SystemCallError"},
+    {"Errno::EPROTOTYPE", "SystemCallError"},
+    {"Errno::ESHUTDOWN", "SystemCallError"},
+    {"Errno::ESOCKTNOSUPPORT", "SystemCallError"},
+    {"Errno::EBUSY", "SystemCallError"},
+    {"Errno::ECANCELED", "SystemCallError"},
+    {"Errno::EDEADLK", "SystemCallError"},
+    {"Errno::EDOM", "SystemCallError"},
+    {"Errno::ERANGE", "SystemCallError"},
+    {"Errno::EFAULT", "SystemCallError"},
+    {"Errno::EFBIG", "SystemCallError"},
+    {"Errno::ENOLCK", "SystemCallError"},
+    {"Errno::ENXIO", "SystemCallError"},
+    {"Errno::ENOTTY", "SystemCallError"},
+    {"Errno::EMLINK", "SystemCallError"},
+    {"Errno::ETXTBSY", "SystemCallError"},
+    {"Errno::ENODEV", "SystemCallError"},
+    {"Errno::EBADMSG", "SystemCallError"},
     {"Errno::EROFS", "SystemCallError"},
     {"Errno::ESRCH", "SystemCallError"},
     {"Errno::EXDEV", "SystemCallError"},
@@ -251,6 +279,20 @@ defmodule RuBEAM.Values do
   def special_global("$stdin"), do: {:io, :stdin}
   def special_global("$/"), do: "\n"
   def special_global(g) when g in ["$,", "$;"], do: nil
+
+  # ($VERBOSE is set around code that would warn, and set back: a thread's own here)
+  def special_global("$VERBOSE") do
+    case :erlang.get(:rubeam_verbose) do
+      {v} -> v
+      _ -> false
+    end
+  end
+
+  def set_verbose(v) do
+    # (as Ruby keeps it: nil, false or true)
+    :erlang.put(:rubeam_verbose, {if(v in [nil, false], do: v, else: true)})
+    v
+  end
 
 
   def builtin_superclass(name) do

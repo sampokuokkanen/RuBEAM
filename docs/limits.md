@@ -42,9 +42,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. An
   object that isn't made in a constant (`@instance ||= new`) is a copy even with a lock: `require "rubeam/shared"` and
   `include RuBEAM::Shared` in its class share it.
-- `instance` of a class with `include Singleton` is a new object at each call, so what a method changes
-  (`Conf.instance.add(1)`) is lost, and `Conf.instance.v = 1` raises. Write `def self.instance = @instance ||= new`, in
-  a class that includes `RuBEAM::Shared`.
+- `instance` of a class with `include Singleton` keeps what's changed through it (`Conf.instance.add(1)`,
+  `Conf.instance.v = 1`). A variable has a copy: after `c = Conf.instance`, what `c.add(2)` changes is in `c` only.
 - An object an app keeps in its instance variables doesn't carry over from one request to the next
   ([gems.md](gems.md#rack-and-the-http-server)).
 - A StringIO is a value: an object given one (`Zlib::GzipWriter.new(io)`) writes to a copy of its own. Take the result
@@ -59,6 +58,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   before the call: changes the method made before the break are lost for a plain object (a holder keeps them).
 - `break` out of the block of a core method that changes its receiver (`list.delete_if { break }`, `map!`) raises.
 - `break` in a block run by `instance_eval` or `instance_exec` raises. Use `next`.
+- A block in a method that's handed on and then run with another `self` (`def run(&b) = instance_exec(&b)`) takes that
+  object for its `self`, `@x` and the calls its own class has no method for. One that calls a method of its own class, or
+  sets an instance variable of a plain object, raises: give the block the object as a parameter. (Written on
+  `x.instance_exec { … }` itself, it can do both.)
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
@@ -73,8 +76,12 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   `NotImplementedError`; new names are fine. Write `def self.name` in the class's source.
 - An `attr_writer` can't be redefined at run time: after `Point.define_method(:x=) { … }`, `point.x = 1` still does what
   the `attr_writer` did.
+- `X.class_eval { def … }` is compiled as `class X; def …; end`, so a constant in the method is looked up in X first. In
+  Ruby it's looked up where the block is written.
 - `define_method` with a block isn't compiled in `X = Struct.new(…) do … end` (a `def` is), and raises NoMethodError in
   `X.class_eval { … }` at the top level of a file.
+- A constant that a class sets in a condition (`if …; NAME = 1; end`) is the class's everywhere in it: read while it isn't
+  set, it raises NameError, where Ruby finds an outer or inherited constant of that name.
 - A constant assigned in `X = Class.new do … end` is X's. In Ruby it's the enclosing class's, or a top-level one.
 - A class that includes a module with a bare `module_function` doesn't get its methods.
 - A prepended module's methods run first, as in Ruby, but the module isn't among the class's `ancestors`: `include?`,
@@ -254,16 +261,19 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 Most of it gives an error when compiling or running (not the flip-flop, `if (x == 2)..(x == 3)`: it's a Range here, so
 always true):
 
-- `case/in` and `value => pattern`.
 - `def` inside a block (`Class.new { def … }`, `helper do … end`), unless the class goes straight into a constant
-  (`K = Class.new(Base) do … end`). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
+  (`K = Class.new(Base) do … end`) or the block is a class's own (`X.class_eval { def … }`, `X.instance_eval { def … }`
+  in a class or module body or at the top level of a file, where X is a constant and the block has no parameters). `Class.new` and `Struct.new` elsewhere than in a constant's value or after
   `class X <`, but for `Class.new(Base).new(…)` and `@x ||= Class.new(Base).name`. Those are one class however often they
   run, so where that would show (`Base` keeps something in its class, by a class method that writes an ivar, its own or a
   module's, or `class_attribute`, or has an `inherited` hook, and the line may run more than once) they raise too. In
   `@x ||= Class.new(Base).name` in a class method, `Base`'s `inherited` hook runs as the program starts.
 - `def Foo.bar` outside the class (write `def self.bar` in it), methods of one object (`def object.bar`,
-  `object.define_singleton_method`) and `refine`.
-- `eval`, `binding`, and globals of your own.
+  `object.define_singleton_method`), and `refine`, unless it gives a core class methods that it doesn't have: they're
+  defined on it, for the whole program.
+- `eval`, `binding`, and globals of your own. `$VERBOSE` can be set (`warn` prints nothing while it's nil), for the
+  thread that sets it.
+- PP printers of your own (`class X < PP`) raise. `pp` and `pretty_inspect` print a value in one line.
 - Enumerators are arrays: there's no `next` and no `Enumerator.new`, and a method that yields for ever doesn't return
   from `to_enum`. `xs.sort_by.with_index { … }` and `xs.each_slice(2).with_index { … }` work. An enumerator kept in a
   variable first (`e = xs.each_slice(2)`), or given a block with a `break`, has the block's results as its value where

@@ -312,9 +312,9 @@ defmodule RuBEAM.Views do
 
       true ->
         # (the value goes through the buffer's `<<` only when the native can't
-        # write it: an object with its own to_s)
+        # write it: an object with its own to_s; in a method, `__out`, for less code at each)
         v = "__erb_v#{at}"
-        ["(#{v} = (#{code}\n)\n__native__(:View, :out, @output_buffer, #{v}) || (@output_buffer << #{v}))\n" | src]
+        ["(#{v} = (#{code}\n)\n__native__(:View, :out, @output_buffer, #{v}) || __out(@output_buffer, #{v}))\n" | src]
     end
   end
 
@@ -335,7 +335,8 @@ defmodule RuBEAM.Views do
   # a bare name the template doesn't assign: `local_assigns[:post]` when given.
   # Each name is looked up once, at the top (`__lk_post = local_assigns.key?(:post)`,
   # `__lv_post = local_assigns[:post]`), and a use is `__lk_post ? __lv_post : post`:
-  # a row's `post` was looked up four times
+  # a row's `post` was looked up four times. By natives: a call's code, for whatever
+  # `local_assigns` might be, was most of a small template.
   defp locals(%{"type" => "def_node"} = d) do
     body = locals_in(d["body"])
     names = body |> used_locals(MapSet.new()) |> Enum.sort()
@@ -344,12 +345,16 @@ defmodule RuBEAM.Views do
 
     heads =
       Enum.flat_map(names, fn n ->
-        args = %{"type" => "arguments_node", "arguments" => [%{"type" => "symbol_node", "unescaped" => n, "line" => l}], "line" => l}
-        send = fn name -> %{"type" => "call_node", "receiver" => la, "name" => name, "arguments" => args, "block" => nil, "safe_navigation" => false, "line" => l} end
+        sym = &%{"type" => "symbol_node", "unescaped" => &1, "line" => l}
+
+        send = fn native ->
+          args = %{"type" => "arguments_node", "arguments" => [sym.("View"), sym.(native), la, sym.(n)], "line" => l}
+          %{"type" => "call_node", "receiver" => nil, "name" => "__native__", "arguments" => args, "block" => nil, "safe_navigation" => false, "line" => l}
+        end
 
         [
-          %{"type" => "local_variable_write_node", "name" => "__lk_" <> n, "value" => send.("key?"), "line" => l},
-          %{"type" => "local_variable_write_node", "name" => "__lv_" <> n, "value" => send.("[]"), "line" => l}
+          %{"type" => "local_variable_write_node", "name" => "__lk_" <> n, "value" => send.("given"), "line" => l},
+          %{"type" => "local_variable_write_node", "name" => "__lv_" <> n, "value" => send.("local"), "line" => l}
         ]
       end)
 

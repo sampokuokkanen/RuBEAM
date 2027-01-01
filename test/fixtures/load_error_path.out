@@ -1,0 +1,9 @@
+"stat_missing"
+true
+false
+nil
+"own"
+"here"
+true
+true
+"undefined method 'path' for an instance of StandardError"

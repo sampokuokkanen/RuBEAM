@@ -1,0 +1,61 @@
+false
+false
+false
+false
+false
+true
+false
+false
+false
+false
+false
+[false, false]
+[false, false]
+2
+(3/1)
+(1/2)
+(3/4)
+(2001/2)
+(2/1)
+Rational
+24
+"\u0001"
+[1, 225]
+"\u0001"
+127
+[225]
+:x
+"a b"
+"c1"
+:"a b"
+["x", 1]
+"a"
+0
+"a|it', \"'\", 's|1"
+{x: 1}
+{x: 1, y: 2}
+true
+{x: 1}
+{}
+[1]
+{a: 1}
+true
+:b
+{a: 1}
+"m"
+"a/b"
+"a/b"
+["a", "b"]
+2
+2
+2
+1
+1
+6
+2
+6
+1
+4
+s
+1
+[1]

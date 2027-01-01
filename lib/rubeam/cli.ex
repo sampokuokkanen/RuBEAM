@@ -228,6 +228,7 @@ defmodule RuBEAM.CLI do
 
   defp compiled(ast, label, opts) do
     collect? = Compiler.collect?()
+    Process.put(:rubeam_storing, opts[:cache_key] != nil and not collect?)
 
     case try_compile(ast, label, opts) do
       # (what doesn't compile was left out: it's neither run nor kept)

@@ -1,0 +1,19 @@
+"one\ntwo\n"
+2
+"one\n"
+"one\n"
+"one\ntwo\n"
+"two\n"
+"one"
+"one\ntwo\n"
+"tw"
+6
+1
+"ne\n"
+nil
+""
+Errno::ENOENT
+["door for nobody", "door for ann"]
+"class door 1"
+"door for gate"
+2

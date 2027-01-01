@@ -1,5 +1,9 @@
 # A gem that loads its own files with Zeitwerk::Loader.for_gem: each constant is in the
 # file its name says, but for those with a name of their own (HTMLPage) and those ignored
+
+# (a constant of the program's own with the last name of one of the gem's)
+module Dispatching; end
+
 require_relative "gem_loader/lib/shelf_gem"
 
 p ShelfGem::DEFAULT.size, ShelfGem.page, ShelfGem::VERSION

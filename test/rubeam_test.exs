@@ -335,7 +335,9 @@ defmodule RuBEAMTest do
       modes = if unquote(fixture) in @both_backends, do: [:interp, :compile], else: [:compile]
 
       for mode <- modes do
-        out = capture_io(fn -> RuBEAM.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
+        # (<name>.in is what it reads)
+        input = case File.read("test/fixtures/#{unquote(fixture)}.in") do {:ok, s} -> s; _ -> "" end
+        out = capture_io(input, fn -> RuBEAM.CLI.run_file("test/fixtures/#{unquote(fixture)}.rb", %{mode: mode, load_path: []}) end)
         assert {mode, out} == {mode, expected}
       end
     end
@@ -512,6 +514,43 @@ defmodule RuBEAMTest do
     before = :erlang.system_info(:atom_count)
     assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) == "1\n"
     assert :erlang.system_info(:atom_count) - before < 100
+  end
+
+  test "what RuBEAM can't do raises, and says what to do instead" do
+    code = """
+    require "async"
+    require "pp"
+    class MyPrinter < PP
+    end
+    def try
+      yield
+      puts "nothing raised"
+    rescue Exception => e
+      puts "\#{e.class}: \#{e.message}"
+    end
+    try { Async { 1 } }
+    try { Async::Queue.new }
+    try { MyPrinter.pp({ secret: 1 }, +"") }
+    try { ["a"].each(&:capitalize!) }
+    class Dsl
+      def run(&b) = instance_exec(&b)
+      def name = "dsl"
+    end
+    class User
+      def name = "user"
+      def other = Dsl.new.run { name }
+    end
+    try { User.new.other }
+    """
+
+    out = capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end)
+    refute out =~ "nothing raised"
+    refute out =~ "secret"
+    assert [a, b, c, d, e] = String.split(out, "\n", trim: true)
+    assert a =~ "use Thread.new" and b =~ "use Thread.new"
+    assert c =~ "use pretty_inspect"
+    assert d =~ "capitalize!"
+    assert e =~ "calls User's name" and e =~ "as a parameter"
   end
 
   test "a patch for one gem isn't another's that has the same files" do

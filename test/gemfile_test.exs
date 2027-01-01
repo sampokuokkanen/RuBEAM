@@ -62,6 +62,27 @@ defmodule RuBEAM.GemfileTest do
              Gemfile.parse(@lock)
   end
 
+  test "a gem's version by its module, and versions in order" do
+    assert Gemfile.version("Text") == "1.2.0"
+    assert Gemfile.version("Nowhere") == nil
+    for {a, b, r} <- [{"2.0", "2.0.0", :eq}, {"2.16.0", "2.9", :gt}, {"2.0.rc1", "2.0", :lt}, {"2.0.0.pre1", "2.0.0.pre2", :lt}, {"1.10", "2", :lt}],
+        do: assert Gemfile.compare(a, b) == r
+  end
+
+  test "Rails' own Action Cable comes before its backport", %{root: root, gems: gems} do
+    File.write!(Path.join(root, "app/Gemfile.lock"), """
+    GEM
+      remote: https://rubygems.org/
+      specs:
+        actioncable (8.2.0)
+        actioncable-next (0.3.4)
+          text
+        text (1.2.0)
+    """)
+
+    assert Enum.map(Gemfile.libs([gems]), &elem(&1, 0)) == ~w(text actioncable actioncable-next)
+  end
+
   test "a gem comes before those it depends on, as in Bundler's load path", %{gems: gems} do
     assert Enum.map(Gemfile.libs([gems]), &elem(&1, 0)) == ~w(ours nokogiri billing text absent)
   end

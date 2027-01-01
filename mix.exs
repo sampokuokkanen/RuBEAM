@@ -18,8 +18,11 @@ defmodule RuBEAM.MixProject do
       # ones have kept an idle server at 790 MB instead of 220.
       # +MIsbct 1024: a literal over 1 MB gets a carrier of its own, which goes with it.
       # The VM's default puts small ones that come later in what's left of a large
-      # one's, and so kept the 150 MB of a compile context that had been let go)
-      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 5 +MIsbct 1024"],
+      # one's, and so kept the 150 MB of a compile context that had been let go.
+      # +MIscs 16384 (MB of addresses, not memory) and +t: room for a large application. With
+      # 1,500 classes of its own and its gems', the class table is a literal of 826 MB, where
+      # the VM has 1 GB for all of them, and the compiler's names pass a million atoms)
+      escript: [main_module: RuBEAM.CLI, name: "rubeam", app: nil, emu_args: "+sbwt none +sbwtdcpu none +sbwtdio none +MMmcs 5 +MIsbct 1024 +MIscs 16384 +t 8388608"],
       deps: deps()
     ]
   end

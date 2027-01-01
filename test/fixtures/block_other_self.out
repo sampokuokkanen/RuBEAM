@@ -1,0 +1,21 @@
+a: Dsl
+b: :dsl
+c: "cell"
+d: :dsl
+e: :dsl
+f: :dsl
+g: [:dsl]
+h: ["user", :admin, Admin]
+i: ["user", :user]
+j: 5
+k: [2, :dsl]
+l: [7, :dsl]
+m: :dsl
+o: String
+:dsl
+5
+[5, 7]
+3
+5
+6
+3

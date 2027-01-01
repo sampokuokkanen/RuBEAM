@@ -1,0 +1,12 @@
+#<DateTime: 2024-01-01T10:00:00+09:00 ((2460311j,3600s,0n),+32400s,2299161j)>
+2001-02-03 00:00:00 UTC
+#<DateTime: 2001-02-03T01:02:03+00:00 ((2451944j,3723s,0n),+0s,2299161j)>
+["5", Date::Error, "invalid date"]
+["", Date::Error, "invalid date"]
+["Sat, 99 Feb 2001 00:00:00 +0000", Date::Error, "invalid date"]
+[nil, Date::Error, "invalid date"]
+Date::Error
+"invalid date"
+Date::Error
+ArgumentError
+2001-03-02 00:00:00 UTC

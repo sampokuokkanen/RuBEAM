@@ -1,0 +1,20 @@
+UnboundMethod
+UnboundMethod
+UnboundMethod
+UnboundMethod
+UnboundMethod
+UnboundMethod
+UnboundMethod
+5
+nil
+1
+1
+3
+"A"
+1
+100
+nil
+bind argument must be an instance of Hash
+undefined method 'nope' for class 'Hash'
+nil
+nil

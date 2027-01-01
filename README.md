@@ -216,8 +216,7 @@ other requests compute" row above. Like Falcon, it can keep many requests waitin
 ## What's next
 
 The rest of what Campfire needs from Active Job, Active Storage, Action Text and Action Cable. From
-[Not yet](docs/limits.md): `case/in` pattern matching, `def` inside a block, Enumerators with `next`,
-and Fibers.
+[Not yet](docs/limits.md): `def` inside a block, Enumerators with `next`, and Fibers.
 
 ## Contributing
 

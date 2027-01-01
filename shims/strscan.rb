@@ -3,6 +3,8 @@
 # like any RuBEAM object with mutating methods.
 class StringScanner
   class Error < StandardError; end
+  # (the one whose methods these are: Namespaces decides `if StringScanner::Version < …` by it)
+  Version = "3.2.1"
 
   attr_reader :string
 

@@ -84,6 +84,8 @@ each edit. Build before the last run of the tests all the same: the build is wha
 | `RUBEAM_DEBUG_MUT="[],fetch"` | why methods of those names count as mutating: each definition, its file and line, and whether it still mutates once those names are taken as non-mutating ("root") |
 | `RUBEAM_DEBUG_IVAR=@a,@b` | each write of those ivars, by class, and the type it was given (`any`: untyped) |
 | `RUBEAM_DEBUG_MISSING=1` | every file that can't be loaded or parsed, and code that can't be compiled, in one run instead of stopping at the first. The program is neither run nor cached |
+| `RUBEAM_DEBUG_REQUIRE=<text>` | the chain of files that led to each `require` of a file whose path has `<text>` in it |
+| `RUBEAM_DEBUG_GO_ON=1` | an `include`, `prepend` or `extend` at run time that raises is printed and passed over: every one of a large program's in one run. Only to find them: the methods are missing |
 | `RUBEAM_DEBUG_EXTEND=1` | the hidden classes made for `obj.extend(M)` (`Compiler.Extends`) |
 | `RUBEAM_DEBUG_SCHEMA=1` | the schema cache read and the attribute readers compiled from it (`RuBEAM.SchemaReaders`), as Ruby source |
 | `RUBEAM_TIME=1` | time per compilation phase |

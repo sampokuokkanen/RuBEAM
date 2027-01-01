@@ -301,6 +301,25 @@ class DateTime < Date
 
   def self.iso8601(str = "-4712-01-01T00:00:00+00:00", start = ITALY, limit: 128) = parse(str)
 
+  # (`Mon, 01 Jan 2024 10:00:00 +0900`, as Time reads it. An HTTP date has its zone as GMT)
+  def self.rfc2822(str = "Mon, 1 Jan -4712 00:00:00 +0000", _start = ITALY, limit: 128)
+    ns, off = __native__(:Time, :parse_rfc2822, str) if str.is_a?(String)
+    __of_epoch(str, ns, off)
+  end
+
+  def self.rfc822(str = "Mon, 1 Jan -4712 00:00:00 +0000", _start = ITALY, limit: 128) = rfc2822(str)
+
+  def self.httpdate(str = "Mon, 01 Jan -4712 00:00:00 GMT", _start = ITALY, limit: 128)
+    __of_epoch(str, str.is_a?(String) ? __native__(:Time, :parse_httpdate, str) : nil, 0)
+  end
+
+  # (a 30th of February comes back as a day in March: no date)
+  def self.__of_epoch(str, ns, off)
+    d = ns && __at(ns.div(1_000_000_000), off)
+    raise Date::Error, "invalid date" unless d && str[/\d+/].to_i == d.day
+    d
+  end
+
   def hour = @__sec / 3600
   def minute = @__sec % 3600 / 60
   def min = minute

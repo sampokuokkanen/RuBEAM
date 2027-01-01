@@ -1,0 +1,5 @@
+[B, Outer::A, "hi from B", false]
+[D, Outer::Deep::C, "hi from D", true]
+[App::E, Outer::Deep::C, "hi from App::E", true]
+[App::F, Outer::Deep::C, "HI FROM APP::F", true]
+[App::G, Outer::A, "hi from App::G", false]

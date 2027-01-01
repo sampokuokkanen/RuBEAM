@@ -239,6 +239,23 @@ defmodule RuBEAM.Desugar do
     end
   end
 
+  # `refine Array do def dclone … end end` (rexml): methods a core class doesn't have are
+  # defined on it, for all the program. Other refinements are left, and don't compile: a
+  # method the class has would change everywhere. (Not said here: it may be in a branch not taken.)
+  def run(%{"type" => "call_node", "name" => "refine", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "constant_read_node", "name" => c}]},
+            "block" => %{"type" => "block_node", "parameters" => nil, "body" => %{"body" => [_ | _] = body}}, "line" => l} = n)
+      when not is_map_key(n, "__kept") do
+    has = if c == "Object", do: &RuBEAM.MethodTables.public_object?/1, else: &(RuBEAM.MethodTables.responds?(c, &1) != false)
+
+    if Enum.all?(body, &(match?(%{"type" => "def_node", "receiver" => nil}, &1) and not has.(&1["name"]))),
+      do: run(%{n | "name" => "class_eval", "receiver" => %{"type" => "constant_path_node", "parent" => nil, "name" => c, "line" => l}, "arguments" => nil}),
+      else: run(Map.put(n, "__kept", true))
+  end
+
+  def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,
+            "arguments" => %{"arguments" => [%{"type" => t}]}}) when t in ["constant_read_node", "constant_path_node"],
+      do: %{"type" => "nil_node", "line" => l}
+
   # `singleton_class.class_eval do … end` (no block parameters): `class << self … end`
   def run(%{"type" => "call_node", "name" => ce, "arguments" => nil,
             "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => r, "arguments" => nil},
@@ -353,6 +370,37 @@ defmodule RuBEAM.Desugar do
   # `self::OPTION_NAMES = […]` in a class body (where it's legal): `OPTION_NAMES = […]`
   def run(%{"type" => "constant_path_write_node", "target" => %{"parent" => %{"type" => "self_node"}, "name" => name}, "value" => v} = n),
     do: run(%{"type" => "constant_write_node", "name" => name, "value" => v, "line" => n["line"]})
+
+  # `for x in xs; break if …; end`: a `while` over the elements (without `break` or `next`
+  # it's a fold, which is faster). Its value is xs, or what a break gives.
+  def run(%{"type" => "for_node", "index" => %{"type" => "local_variable_target_node", "name" => x}, "collection" => coll, "statements" => body, "line" => l} = n) do
+    if jumps?(body) do
+      [all, els, i, done, got] = for k <- ~w(all els i done got), do: "__for_#{k}#{RuBEAM.Fresh.id(l)}"
+
+      %{"statements" => %{"body" => [set | rest]}} =
+        RuBEAM.Parser.parse_string!("""
+        #{all} = nil
+        #{els} = #{all}.to_a
+        #{i} = 0
+        #{done} = false
+        #{got} = nil
+        while #{i} < #{els}.length || (#{done} = true; false)
+          #{x} = #{els}[#{i}]
+          #{i} += 1
+        end
+        #{done} ? #{all} : #{got}
+        """, "for")
+
+      {before, [loop, value]} = Enum.split(rest, -2)
+      loop = put_in(loop, ["statements", "body"], loop["statements"]["body"] ++ break_with(body["body"], got))
+      relined = fn ns -> Enum.map(ns, &at_line(&1, l)) end
+      [set] = relined.([set])
+      stmts = [%{set | "value" => coll}] ++ relined.(before) ++ [%{loop | "line" => l}] ++ relined.([value])
+      run(%{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => stmts}})
+    else
+      Map.new(n, fn {k, v} -> {k, run(v)} end)
+    end
+  end
 
   # `begin … end while x`: `first = true; while first || x; first = false; …; end`
   # (a `next` in it goes on to x, so x can't be a `break unless x` at the end)
@@ -800,12 +848,27 @@ defmodule RuBEAM.Desugar do
   def run(list) when is_list(list), do: Enum.map(list, &run/1)
   def run(other), do: other
 
+  # a `break` or `next` of this loop's own (not of a loop or a block in it)
+  defp jumps?(%{"type" => t}) when t in ["break_node", "next_node"], do: true
+  defp jumps?(%{"type" => t}) when t in ["while_node", "until_node", "for_node", "block_node", "lambda_node", "def_node", "class_node", "module_node"], do: false
+  defp jumps?(%{} = n), do: n |> Map.values() |> Enum.any?(&jumps?/1)
+  defp jumps?(l) when is_list(l), do: Enum.any?(l, &jumps?/1)
+  defp jumps?(_), do: false
+
+  defp at_line(%{} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, at_line(v, l)} end)
+  defp at_line(xs, l) when is_list(xs), do: Enum.map(xs, &at_line(&1, l))
+  defp at_line(x, _), do: x
+
   defp index_root?(%{"type" => t}) when t in ["local_variable_read_node", "instance_variable_read_node", "constant_read_node", "constant_path_node"], do: true
   defp index_root?(%{"type" => "call_node", "name" => "current", "arguments" => nil, "receiver" => %{"type" => "constant_read_node", "name" => "Thread"}}), do: true
   defp index_root?(_), do: false
 
   # (`M[:a]` of `(M[:a][k] ||= []) << x`)
   defp indexed?(%{"type" => "call_node", "name" => "[]", "receiver" => r, "arguments" => %{"arguments" => [k]}}), do: RuBEAM.Mutation.plain_key?(k) and indexed?(r)
+  # (a reader's: `(counts[k] ||= []) << x`, `self.counts`, `box.counts`)
+  defp indexed?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => nil, "block" => nil}) when r == nil or :erlang.map_get("type", r) in ["self_node", "local_variable_read_node", "instance_variable_read_node"],
+    do: n =~ ~r/\A[a-z_]\w*\z/ and n not in ~w(pop shift next succ dup clone new)
+
   defp indexed?(r), do: index_root?(r)
 
   # `class << self` holding only defs and attr_* (`Class.new(Base) { class << self;
@@ -1244,6 +1307,18 @@ defmodule RuBEAM.Desugar do
   defp next_with(%{"type" => _} = n, acc), do: Map.new(n, fn {k, v} -> {k, next_with(v, acc)} end)
   defp next_with(list, acc) when is_list(list), do: Enum.map(list, &next_with(&1, acc))
   defp next_with(other, _acc), do: other
+
+  # `break x` in a loop's body: `(got = x; break)`
+  defp break_with(%{"type" => "break_node", "arguments" => %{"arguments" => [_ | _] = args}, "line" => l} = n, got) do
+    value = case args, do: ([%{"type" => t} = v] when t != "splat_node" -> v; _ -> %{"type" => "array_node", "elements" => args, "line" => l})
+    set = %{"type" => "local_variable_write_node", "name" => got, "value" => value, "line" => l}
+    %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => [set, %{n | "arguments" => nil}]}}
+  end
+
+  defp break_with(%{"type" => t} = n, _) when t in ~w(block_node lambda_node while_node until_node for_node def_node class_node module_node), do: n
+  defp break_with(%{} = n, got), do: Map.new(n, fn {k, v} -> {k, break_with(v, got)} end)
+  defp break_with(l, got) when is_list(l), do: Enum.map(l, &break_with(&1, got))
+  defp break_with(x, _), do: x
 
   defp local_writes(%{"type" => "local_variable_write_node", "name" => n} = w, acc), do: local_writes(w["value"], [n | acc])
   defp local_writes(%{} = m, acc), do: Enum.reduce(Map.values(m), acc, &local_writes/2)

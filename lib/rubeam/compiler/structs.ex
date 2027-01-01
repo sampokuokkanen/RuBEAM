@@ -20,27 +20,68 @@ defmodule RuBEAM.Compiler.Structs do
       "body" => %{"type" => "statements_node", "line" => cw["line"], "body" => []}}
   end
 
+  # `Options = Base.new(:a, :b) do … end` and `class Options < Base.new(:a, :b)`, with
+  # `class Base < Struct`: a class under Base with the members. Struct's own methods, which
+  # Base's reach with `super`, are a module that Base includes (struct_methods/0).
+  def run(%{"type" => "constant_write_node", "value" => %{"type" => "call_node", "name" => "new"} = v} = cw) when not is_map_key(cw, "__struct") do
+    case under_struct(v, Process.get({__MODULE__, :bases}, MapSet.new())) do
+      nil -> run(Map.put(cw, "__struct", true))
+      {base, fields, kw?, block_body} -> sub_struct(%{"type" => "class_node", "name" => cw["name"], "line" => cw["line"]}, cw["name"], base, fields, kw?, block_body)
+    end
+  end
+
+  def run(%{"type" => "class_node", "superclass" => %{"type" => "call_node", "name" => "new", "receiver" => %{"name" => r}} = sup} = c) when r not in ["Struct", "Class"] do
+    case under_struct(sup, :any) do
+      nil -> walk(c)
+      {base, fields, kw?, _} -> sub_struct(c, c["name"] || last_name(c["constant_path"]), base, fields, kw?, c["body"])
+    end
+  end
+
+  def run(%{"type" => "class_node", "superclass" => %{"type" => "constant_read_node", "name" => "Struct"}, "body" => body} = c) do
+    l = c["line"]
+
+    includes =
+      for m <- [%{"type" => "constant_read_node", "name" => "Enumerable", "line" => l}, %{"type" => "constant_path_node", "parent" => nil, "name" => "RubeamStructMethods", "line" => l}],
+          do: %{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => l, "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [m]}}
+
+    %{c | "body" => %{"type" => "statements_node", "line" => l, "body" => includes ++ [%{"type" => "nil_node", "line" => l} | body |> run() |> body_list()]}}
+  end
+
+  # `Guide::Credit = Data.define(:name) do … end`
+  def run(%{"type" => "constant_path_write_node", "target" => target, "value" => value} = cw) do
+    case struct_call(value) do
+      nil ->
+        walk(cw)
+
+      _ ->
+        c = run(%{"type" => "constant_write_node", "name" => target["name"], "value" => value, "line" => cw["line"]})
+        Map.put(c, "constant_path", target)
+    end
+  end
+
   def run(%{"type" => "constant_write_node", "value" => value} = cw) do
+    cw = Map.delete(cw, "__struct")
+
     case struct_call(value) do
       nil ->
         walk(cw)
 
       {fields, kw?, block_body} ->
         line = cw["line"]
-        own = run(body_list(block_body)) |> RuBEAM.Lower.mark_private()
+        own = block_body |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
         %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => nil,
           "body" => %{"type" => "statements_node", "line" => line, "body" => members(cw["name"], fields, kw?, own, line)}}
     end
   end
 
   def run(%{"type" => "class_node", "superclass" => sup} = c) when sup != nil do
-    case struct_call(sup) do
+    case struct_call(sup) || named_struct(sup) do
       nil ->
         walk(c)
 
       {fields, kw?, _} ->
         line = c["line"]
-        own = run(body_list(c["body"])) |> RuBEAM.Lower.mark_private()
+        own = c["body"] |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
         name = c["name"] || last_name(c["constant_path"])
         %{c | "superclass" => nil, "body" => %{"type" => "statements_node", "line" => line, "body" => members(name, fields, kw?, own, line)}}
     end
@@ -88,26 +129,36 @@ defmodule RuBEAM.Compiler.Structs do
   gives (a literal, or `ALL - %i[type]`): the names in its place. Before
   Desugar and Lower, which expand attr_writer.
   """
-  def attr_lists(%{"type" => "statements_node", "body" => body} = n) when is_list(body),
-    do: %{n | "body" => body |> Enum.map_reduce(%{}, &attr_list/2) |> elem(0)}
+  def attr_lists(n), do: attr_lists(n, "")
 
-  def attr_lists(n), do: n
+  # (lex: the module around it, for a list that another module gives: `Backoff::ATTRIBUTES + %i[on]`)
+  defp attr_lists(%{"type" => "statements_node", "body" => body} = n, lex) when is_list(body),
+    do: %{n | "body" => body |> Enum.map_reduce(%{:lex => lex}, &attr_list/2) |> elem(0)}
+
+  defp attr_lists(n, _), do: n
 
   defp attr_list(%{"type" => t, "body" => %{} = b} = n, consts) when t in ["class_node", "module_node", "singleton_class_node"],
-    do: {%{n | "body" => attr_lists(b)}, consts}
+    do: {%{n | "body" => attr_lists(b, under(consts.lex, n))}, consts}
+
+  # `Token = Struct.new(*TOKEN_KEYS) do … end`: the members, written out
+  defp attr_list(%{"type" => "constant_write_node", "value" => %{"type" => "call_node", "name" => n, "receiver" => %{"name" => r}, "arguments" => %{"arguments" => as} = args} = v} = cw, consts)
+       when {r, n} in [{"Struct", "new"}, {"Data", "define"}] do
+    {%{cw | "value" => %{v | "arguments" => %{args | "arguments" => Enum.flat_map(as, &spelled(&1, consts))}}}, consts}
+  end
 
   defp attr_list(%{"type" => "constant_write_node", "name" => name, "value" => v} = cw, consts) do
     lit = names(unfreeze(v), consts)
-    {cw, if(is_list(lit), do: Map.put(consts, name, lit), else: Map.delete(consts, name))}
+    if is_list(lit), do: Process.put({:rubeam_name_list, consts.lex <> name}, lit), else: Process.delete({:rubeam_name_list, consts.lex <> name})
+    {cw, if(is_list(lit) or is_map(lit), do: Map.put(consts, name, lit), else: Map.delete(consts, name))}
   end
 
   defp attr_list(%{"type" => "call_node", "receiver" => nil, "name" => n, "arguments" => %{"arguments" => args} = as} = c, consts)
        when n in ~w(attr_reader attr_accessor attr_writer) do
     args =
       Enum.flat_map(args, fn
-        %{"type" => "splat_node", "expression" => %{"type" => "constant_read_node", "name" => k}} = splat ->
-          names = consts[k] || []
-          if names != [] and Enum.all?(names, &is_binary/1), do: for(s <- names, do: %{"type" => "symbol_node", "unescaped" => s, "line" => c["line"]}), else: [splat]
+        %{"type" => "splat_node", "expression" => %{"type" => t} = v} = splat when t in ["constant_read_node", "call_node"] ->
+          names = names(v, consts) || []
+          if is_list(names) and names != [] and Enum.all?(names, &is_binary/1), do: for(s <- names, do: %{"type" => "symbol_node", "unescaped" => s, "line" => c["line"]}), else: [splat]
 
         a ->
           [a]
@@ -118,7 +169,22 @@ defmodule RuBEAM.Compiler.Structs do
 
   defp attr_list(st, consts), do: {st, consts}
 
+  defp under(lex, %{"type" => "singleton_class_node"}), do: lex
+  defp under(lex, n), do: lex <> (RuBEAM.Compiler.Namespaces.path_name(n["constant_path"]) || "?") <> "::"
+
   # a literal, or `ALL - %i[type level]`, `READ + WRITE` of literals
+  defp names(%{"type" => "parentheses_node", "body" => %{"body" => [v]}}, consts), do: names(v, consts)
+
+  # `FILES.keys`, of a literal Hash
+  defp names(%{"type" => "call_node", "name" => "keys", "arguments" => nil, "receiver" => %{} = r}, consts),
+    do: if(is_map(map = names(r, consts)), do: Map.keys(map))
+
+  defp names(%{"type" => "constant_path_node"} = v, %{lex: lex}) do
+    path = RuBEAM.Compiler.Namespaces.path_name(v)
+    segs = String.split(lex, "::", trim: true)
+    path && Enum.find_value(length(segs)..0//-1, &Process.get({:rubeam_name_list, segs |> Enum.take(&1) |> Kernel.++([path]) |> Enum.join("::")}))
+  end
+
   defp names(%{"type" => "constant_read_node", "name" => k}, consts), do: consts[k]
 
   defp names(%{"type" => "call_node", "name" => op, "receiver" => %{} = a, "arguments" => %{"arguments" => [b]}}, consts) when op in ["-", "+"] do
@@ -126,6 +192,15 @@ defmodule RuBEAM.Compiler.Structs do
   end
 
   defp names(v, _), do: literal(v)
+
+  defp spelled(%{"type" => "splat_node", "expression" => %{"type" => "constant_read_node"} = v, "line" => l} = splat, consts) do
+    case names(v, consts) do
+      [_ | _] = all -> Enum.map(all, &%{"type" => "symbol_node", "unescaped" => &1, "line" => l})
+      _ -> [splat]
+    end
+  end
+
+  defp spelled(a, _), do: [a]
 
   defp unfreeze(%{"type" => "call_node", "name" => "freeze", "receiver" => r}), do: r
   defp unfreeze(v), do: v
@@ -175,6 +250,97 @@ defmodule RuBEAM.Compiler.Structs do
 
   defp walk(n), do: Map.new(n, fn {k, v} -> {k, run(v)} end)
 
+  @doc "notes the program's `class X < Struct`, whose `X.new(:a, :b)` makes a class; adds what they include"
+  def with_bases(stmts) do
+    bases = bases(stmts, MapSet.new())
+    Process.put({__MODULE__, :bases}, bases)
+    if MapSet.size(bases) == 0, do: stmts, else: struct_methods() ++ stmts
+  end
+
+  defp bases(l, acc) when is_list(l), do: Enum.reduce(l, acc, &bases/2)
+
+  defp bases(%{"type" => t, "body" => b} = n, acc) when t in ["class_node", "module_node"] do
+    acc = if match?(%{"type" => "constant_read_node", "name" => "Struct"}, n["superclass"]), do: MapSet.put(acc, last_name(n["constant_path"])), else: acc
+    bases(body_list(b), acc)
+  end
+
+  defp bases(_, acc), do: acc
+
+  defp under_struct(%{"receiver" => %{"type" => t, "name" => r} = base, "arguments" => %{"arguments" => [%{"type" => "symbol_node"} | _]}} = v, bases)
+       when t in ["constant_read_node", "constant_path_node"] and r != "Struct" do
+    with true <- bases == :any or MapSet.member?(bases, r),
+         {fields, kw?, body} <- struct_call(%{v | "receiver" => %{"type" => "constant_read_node", "name" => "Struct"}}),
+         do: {base, fields, kw?, body},
+         else: (_ -> nil)
+  end
+
+  defp under_struct(_, _), do: nil
+
+  defp sub_struct(c, name, base, fields, kw?, body) do
+    line = c["line"]
+    own = body |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
+    names = MapSet.new(["initialize", "members", "__struct_values"] ++ fields ++ Enum.map(fields, &(&1 <> "=")) ++ ["__struct_initialize"] ++ Enum.flat_map(fields, &["__struct_" <> &1, "__struct_" <> &1 <> "="]))
+    mine = Enum.reject(members(name, fields, kw?, own, line), &(&1["type"] == "def_node" and &1["receiver"] == nil and not MapSet.member?(names, &1["name"])))
+    # (what the class writes itself is there whatever its name)
+    kept = Enum.filter(own, &(&1["type"] == "def_node" and &1["receiver"] == nil and not MapSet.member?(names, &1["name"])))
+    Map.merge(c, %{"superclass" => base, "body" => %{"type" => "statements_node", "line" => line, "body" => mine ++ kept}})
+  end
+
+  # what Struct has for a struct of any members
+  defp struct_methods do
+    src = """
+    module RubeamStructMethods
+      def to_a = __struct_values
+      def deconstruct = __struct_values
+      def values = __struct_values
+      def size = members.size
+      def length = members.size
+      def to_h(&block) = block ? members.zip(__struct_values).to_h(&block) : members.zip(__struct_values).to_h
+      def values_at(*at) = __struct_values.values_at(*at)
+      def each(&block)
+        return to_enum(:each) unless block
+        __struct_values.each(&block)
+        self
+      end
+      def each_pair(&block)
+        return to_enum(:each_pair) unless block
+        members.zip(__struct_values).each(&block)
+        self
+      end
+      def deconstruct_keys(keys)
+        return members.zip(__struct_values).to_h unless keys
+        names = members
+        keys.size > names.size ? {} : members.zip(__struct_values).to_h.slice(*keys.take_while { |k| names.include?(k) })
+      end
+      def __struct_member(key)
+        if key.is_a?(Integer)
+          name = members[key]
+          raise IndexError, "offset \#{key} too \#{key < 0 ? "small" : "large"} for struct(size:\#{members.size})" unless name
+          name
+        else
+          raise NameError, "no member '\#{key}' in struct" unless members.include?(key.to_sym)
+          key
+        end
+      end
+      def [](key) = instance_variable_get("@\#{__struct_member(key)}")
+      def []=(key, value)
+        instance_variable_set("@\#{__struct_member(key)}", value)
+      end
+      def dig(key, *rest)
+        found = self[key]
+        rest.empty? || found.nil? ? found : found.dig(*rest)
+      end
+      def ==(other) = other.class == self.class && other.__struct_values == __struct_values
+      def eql?(other) = self == other
+      def hash = __struct_values.hash
+      def inspect = "#<struct \#{self.class.name} \#{members.zip(__struct_values).map { |k, v| "\#{k}=\#{v.inspect}" }.join(", ")}>"
+      def to_s = inspect
+    end
+    """
+
+    Parser.parse_string!(src, "struct")["statements"]["body"]
+  end
+
   # Struct.new(:a, :b[, keyword_init: true]) [do ... end] -> {fields, kw?, block body}
   defp struct_call(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => "Struct"}} = c) do
     args = (c["arguments"] && c["arguments"]["arguments"]) || []
@@ -201,6 +367,16 @@ defmodule RuBEAM.Compiler.Structs do
 
   defp struct_call(_), do: nil
 
+  # `class Empty < Struct.new("Name")`, with members or none: Struct::Name is only the
+  # superclass's name, and the class has its own
+  defp named_struct(%{"type" => "call_node", "name" => "new", "receiver" => %{"name" => "Struct"} = r, "arguments" => %{"arguments" => [%{"type" => "string_node"} | rest]} = args} = c) do
+    if rest == [],
+      do: {[], false, nil},
+      else: struct_call(%{c | "receiver" => %{r | "type" => "constant_read_node"}, "arguments" => %{args | "arguments" => rest}})
+  end
+
+  defp named_struct(_), do: nil
+
   defp body_list(nil), do: []
   defp body_list(%{"type" => "statements_node", "body" => b}), do: b
   defp body_list(other), do: [other]
@@ -218,9 +394,51 @@ defmodule RuBEAM.Compiler.Structs do
   defp iv(f), do: "@" <> safe(f)
   defp safe(f), do: f |> String.replace("?", "_p") |> String.replace("!", "_b")
 
+  # `alias_method :member_set, :[]=` above a `def []=` of the class's own: the generated
+  # method, under the new name
+  defp alias_generated(own, fields, kw?, line) do
+    own
+    |> Enum.with_index()
+    |> Enum.map(fn {st, i} ->
+      with {to, from} <- alias_names(st),
+           {before, later} = Enum.split(own, i),
+           true <- defines?(later, from) and not defines?(before, from),
+           %{} = d <- Enum.find(generated(nil, fields, kw?, [], line), &(&1["type"] == "def_node" and &1["receiver"] == nil and &1["name"] == from)) do
+        %{d | "name" => to}
+      else
+        _ -> st
+      end
+    end)
+  end
+
+  defp defines?(stmts, n), do: Enum.any?(stmts, &(&1["type"] == "def_node" and &1["receiver"] == nil and &1["name"] == n))
+
+  defp alias_names(%{"type" => "call_node", "name" => "alias_method", "receiver" => nil, "arguments" => %{"arguments" => [%{"unescaped" => to}, %{"unescaped" => from}]}}), do: {to, from}
+  defp alias_names(%{"type" => "alias_node", "new_name" => to, "old_name" => from}) when is_binary(from), do: {to, from}
+  defp alias_names(_), do: nil
+
   # the generated methods and the class's own. One that overrides a member and
   # calls super (`def model = super || default`) reaches it under a hidden name
   defp members(name, fields, kw?, own, line) do
+    if Enum.any?(own, &match?(%{"type" => "call_node", "name" => "include", "receiver" => nil}, &1)),
+      do: members_below(name, fields, kw?, own, line),
+      else: members_of(name, fields, kw?, own, line)
+  end
+
+  # `class Req < Struct.new(:a); include Defaults`: a method of the module comes before the
+  # struct's (its `initialize`, in aws-sdk's types), so those are in a module included first
+  defp members_below(name, fields, kw?, own, line) do
+    {single, gen} = generated(name, fields, kw?, [], line) |> Enum.split_with(&(&1["type"] == "def_node" and &1["receiver"] != nil))
+    m = %{"type" => "constant_read_node", "name" => "RubeamStructMembers", "line" => line}
+
+    single ++
+      [
+        %{"type" => "module_node", "name" => m["name"], "constant_path" => m, "line" => line, "body" => %{"type" => "statements_node", "line" => line, "body" => gen}},
+        %{"type" => "call_node", "receiver" => nil, "name" => "include", "block" => nil, "line" => line, "arguments" => %{"type" => "arguments_node", "line" => line, "arguments" => [m]}}
+      ] ++ own
+  end
+
+  defp members_of(name, fields, kw?, own, line) do
     over = for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- own, RuBEAM.Compiler.Namespaces.calls_super?(d["body"]), into: MapSet.new(), do: n
     gen = generated(name, fields, kw?, Enum.reject(own, &(&1["type"] == "def_node" and &1["name"] in over)), line)
     over = MapSet.intersection(over, MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- gen, do: n))
@@ -268,7 +486,7 @@ defmodule RuBEAM.Compiler.Structs do
       {"to_h", "  def to_h(&block) = block ? {#{to_h}}.to_h(&block) : {#{to_h}}"},
       {"members", "  def members = [#{syms}]"},
       {"deconstruct", "  def deconstruct = [#{ivars}]"},
-      {"deconstruct_keys", "  def deconstruct_keys(keys) = keys ? to_h.slice(*keys) : to_h"},
+      {"deconstruct_keys", "  def deconstruct_keys(keys)\n    return to_h unless keys\n    names = members\n    keys.size > names.size ? {} : to_h.slice(*keys.take_while { |k| names.include?(k) })\n  end"},
       {"with", "  def with(**kw) = kw.empty? ? self : self.class.new(**to_h.merge(kw))"},
       {"==", "  def ==(other) = other.class == self.class && other.__struct_values == __struct_values"},
       {"eql?", "  def eql?(other) = self == other"},
@@ -287,7 +505,7 @@ defmodule RuBEAM.Compiler.Structs do
     Enum.map(body, &relines(&1, line))
   end
 
-  defp generated(name, fields, kw?, own, line) do
+  defp generated(_name, fields, kw?, own, line) do
     defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
     syms = Enum.map_join(fields, ", ", &":#{&1}")
     ivars = Enum.map_join(fields, ", ", &iv/1)
@@ -313,7 +531,6 @@ defmodule RuBEAM.Compiler.Structs do
     set_index = fields |> Enum.with_index() |> Enum.map_join("\n", fn {f, i} -> "    when #{i}, #{i - length(fields)}, :#{f}, \"#{f}\" then #{iv(f)} = value" end)
     inspect = Enum.map_join(fields, ", ", fn f -> "#{if plain?(f) or f in @keywords, do: f, else: ":" <> f}=\#{#{iv(f)}.inspect}" end)
     to_h = Enum.map_join(fields, ", ", &":#{&1} => #{iv(&1)}")
-    short = name |> String.split("::") |> List.last()
 
     methods = [
       {"initialize", "  def initialize(#{params})\n#{assigns}\n  end"},
@@ -321,6 +538,7 @@ defmodule RuBEAM.Compiler.Structs do
       {"__struct_values", "  def __struct_values = [#{ivars}]"},
       {"to_a", "  def to_a = [#{ivars}]"},
       {"deconstruct", "  def deconstruct = to_a"},
+      {"deconstruct_keys", "  def deconstruct_keys(keys)\n    return to_h unless keys\n    names = members\n    keys.size > names.size ? {} : to_h.slice(*keys.take_while { |k| names.include?(k) })\n  end"},
       {"values", "  def values = to_a"},
       {"to_h", "  def to_h(&block) = block ? {#{to_h}}.to_h(&block) : {#{to_h}}"},
       {"members", "  def members = [#{syms}]"},
@@ -336,7 +554,7 @@ defmodule RuBEAM.Compiler.Structs do
       {"==", "  def ==(other) = other.class == self.class && other.__struct_values == __struct_values"},
       {"eql?", "  def eql?(other) = self == other"},
       {"hash", "  def hash = __struct_values.hash"},
-      {"inspect", "  def inspect = \"#<struct #{short} #{inspect}>\""},
+      {"inspect", "  def inspect = \"#<struct \#{(n = self.class.name) ? n + \" \" : \"\"}#{inspect}>\""},
       {"to_s", "  def to_s = inspect"}
     ]
 

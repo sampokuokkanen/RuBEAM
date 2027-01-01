@@ -6,6 +6,17 @@
 
 require "erb"
 
+module ActiveSupport
+  module CoreExt
+    # (for a class of its own that includes it: ViewComponent::Base)
+    module ERBUtil
+      def unwrapped_html_escape(s) = ERB::Util.unwrapped_html_escape(s)
+      def html_escape(s) = ERB::Util.html_escape(s)
+      def h(s) = ERB::Util.html_escape(s)
+    end
+  end
+end
+
 class ERB
   module Util
     HTML_ESCAPE = { "&" => "&amp;",  ">" => "&gt;",   "<" => "&lt;", '"' => "&quot;", "'" => "&#39;" }

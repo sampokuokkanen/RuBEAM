@@ -1,0 +1,78 @@
+#<Far::Req [:url, :body]>
+"A"
+"a"
+"a"
+2
+42
+["a", 2]
+{url: "a", body: 2}
+2
+true
+[:url, :body]
+[:url, :body]
+Far::Options
+#<Far::Req [:url]>
+#<Far::Req []>
+5
+0.0
+[:max, :interval]
+3.0
+2
+3
+9
+{max: 9, interval: 4}
+[[:max, 9], [:interval, 4.0]]
+"no member 'nope' in struct"
+"offset 7 too large for struct(size:2)"
+[[:url, "a"], [:body, 2]]
+true
+["a", 2]
+"a"
+#<struct Pt x=1, y=2>
+3
+[[:x, 1], [:y, 2]]
+[1, 2]
+true
+[1, 2]
+3
+[1, 2]
+1
+5
+"#<struct Pt x=5, y=2>"
+"[1]"
+true
+[]
+{}
+[]
+[]
+true
+"Aws::EmptyStructure"
+NameError
+"no member 'x' in struct"
+undefined method 'x' for an instance of 
+1
+nil
+false
+#<struct Pt1x x=1, y=2>
+"loud #<struct Pt1x x=1, y=2>"
+3
+true
+#<struct Pt1x x=1, y=2>
+20
+true
+[1, 2]
+2
+[:x, :y]
+9
+{x: 9, y: 2}
+1
+{q: 1, w: nil}
+3
+#<struct Re::Token a=1, b=2>
+[1, 2]
+5
+#<struct Re::Opt a=1, b=2, c=9>
+#<data Guide::Credit name="x", url="y">
+true
+"Guide::Credit"
+8

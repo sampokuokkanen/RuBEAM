@@ -1,0 +1,6 @@
+[Chat, "azure", "azure, top"]
+[Chat, "top", "named, top"]
+[Azure::Chat, "azure", "azure, top"]
+1
+2
+[Azure::Named, Chat]

@@ -135,6 +135,24 @@ defmodule RuBEAM.Gemfile do
     end
   end
 
+  @doc "The locked version of the gem whose module is `Faraday`, or nil"
+  def version(module) do
+    plain = &(&1 |> String.downcase() |> String.replace(["-", "_"], ""))
+    Enum.find_value(locked(), fn [name, v] -> plain.(name) == plain.(module) && v end)
+  end
+
+  @doc "Two versions, as Gem::Version orders them (`2.0.rc1` comes before `2.0`): :lt, :eq or :gt"
+  def compare(a, b), do: compare_segments(segments(a), segments(b))
+
+  defp segments(v), do: for([s] <- Regex.scan(~r/\d+|[a-z]+/i, v), do: if(s =~ ~r/\A\d/, do: String.to_integer(s), else: s))
+
+  defp compare_segments([], []), do: :eq
+  defp compare_segments([], b), do: compare_segments([0], b)
+  defp compare_segments(a, []), do: compare_segments(a, [0])
+  defp compare_segments([x | a], [x | b]), do: compare_segments(a, b)
+  defp compare_segments([x | _], [y | _]) when is_integer(x) == is_integer(y), do: if(x < y, do: :lt, else: :gt)
+  defp compare_segments([x | _], _), do: if(is_integer(x), do: :gt, else: :lt)
+
   @doc "why a file wasn't found, given the installed copy a program without a lock would take"
   def why(file, installed, gem_dirs) do
     with [_ | _] = libs <- libs(gem_dirs) do
@@ -187,7 +205,10 @@ defmodule RuBEAM.Gemfile do
   defp load_order(gems, deps) do
     by_name = Map.new(gems, &{elem(&1, 0), &1})
     {order, _} = by_name |> Map.keys() |> Enum.sort() |> Enum.reduce({[], MapSet.new()}, &visit(&1, &2, deps, by_name))
-    order
+
+    # (actioncable-next is Rails master's Action Cable for the Rails before it. Rails' own is the one the shims fit)
+    {backport, order} = Enum.split_with(order, &(elem(&1, 0) == "actioncable-next"))
+    order ++ backport
   end
 
   defp visit(name, {order, seen}, deps, by_name) do

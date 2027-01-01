@@ -25,14 +25,15 @@ defmodule RuBEAM.Compiler.Namespaces do
                          define_method attr require require_relative)
 
   def flatten(stmts) do
-    stmts = stmts |> RuBEAM.Compiler.Structs.run() |> outer_locals() |> Enum.map(&builtin_module/1)
+    stmts = stmts |> RuBEAM.Compiler.Structs.with_bases() |> RuBEAM.Compiler.Structs.run() |> outer_locals() |> Enum.map(&builtin_module/1)
     # every constant the program defines, for compile-time `defined?(X)`
     Process.put({__MODULE__, :known}, known_constants(stmts, [], MapSet.new()))
+    stmts = decided_constants(stmts)
     Process.put({__MODULE__, :module_names}, module_names(stmts, [], %{}))
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
-    stmts |> Enum.flat_map(&top(&1, [])) |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
+    stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins()
   end
 
   # `X = Class.new do … end` at the top level: its body sees the file's locals. Those
@@ -125,6 +126,24 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp known_constants(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &known_constants(&1, lex, &2))
   defp known_constants(_, _lex, acc), do: acc
 
+  # `Base = defined?(Faraday::Response::Middleware) ? Faraday::Response::Middleware : Faraday::Middleware`
+  # in a file or a module's body: the constant it comes to, so that it can be a superclass
+  defp decided_constants(list) when is_list(list), do: Enum.map(list, &decided_constants/1)
+
+  defp decided_constants(%{"type" => t, "body" => %{"type" => "statements_node", "body" => b} = body} = n) when t in ["class_node", "module_node"],
+    do: %{n | "body" => %{body | "body" => decided_constants(b)}}
+
+  defp decided_constants(%{"type" => "constant_write_node", "value" => %{"type" => "if_node", "predicate" => p, "statements" => %{"body" => [yes]},
+                             "subsequent" => %{"type" => "else_node", "statements" => %{"body" => [no]}}}} = n) do
+    case {path_name(yes) && path_name(no), static_defined(p)} do
+      {nil, _} -> n
+      {_, nil} -> n
+      {_, v} -> %{n | "value" => if(v, do: yes, else: no)}
+    end
+  end
+
+  defp decided_constants(n), do: n
+
   # `X = A::B` in a file or a module's body: "X" => {"A::B", the scopes it's read in}
   defp module_names(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &module_names(&1, lex, &2))
   defp module_names(%{"type" => "statements_node", "body" => b}, lex, acc), do: module_names(b, lex, acc)
@@ -187,6 +206,11 @@ defmodule RuBEAM.Compiler.Namespaces do
              "value" => %{"type" => "constant_path_node", "parent" => r, "name" => s["unescaped"] || s["value"], "line" => c["line"]}})
   end
 
+  # (Rack takes ERB's method for escape_html, which Rails doesn't change, or else CGI's, a
+  # method that can be compiled in place: the same here)
+  defp static_defined(%{"type" => "and_node", "left" => %{"type" => "defined_node"},
+                        "right" => %{"type" => "call_node", "name" => "instance_method", "receiver" => %{"type" => "constant_path_node", "name" => "Escape"}}}), do: false
+
   defp static_defined(%{"type" => "and_node", "left" => l, "right" => r}) do
     case static_defined(l) do
       false -> false
@@ -194,6 +218,10 @@ defmodule RuBEAM.Compiler.Namespaces do
       nil -> nil
     end
   end
+
+  # `if StringScanner::Version < "1.0.0"` (rexml): shims/strscan.rb's
+  defp static_defined(%{"type" => "call_node", "name" => "<", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}},
+                        "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]}}), do: "3.2.1" < v
 
   # (Nokogiri here has no HTML5 parser: Loofah and rails-html-sanitizer ask)
   defp static_defined(%{"type" => "call_node", "name" => "html5_support?", "arguments" => nil}), do: true
@@ -342,7 +370,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   end
 
   defp superclass_name(%{"superclass" => nil}), do: nil
-  defp superclass_name(%{"superclass" => sc}), do: path_name(sc)
+  defp superclass_name(%{"superclass" => sc}), do: if(rooted?(sc), do: "::" <> path_name(sc), else: path_name(sc))
   defp superclass_name(_), do: nil
 
   # `include M` copies M's instance methods into the class (the class's own
@@ -735,7 +763,10 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp mixins(nodes) do
     supers =
       for %{"type" => "class_node", "name" => n} = c when not is_map_key(c, "__module") <- nodes, reduce: %{} do
-        acc -> Map.update(acc, n, {path_name(c["superclass"]), tl(c["__lex"] || [n])}, fn {p, l} -> {p || path_name(c["superclass"]), l} end)
+        acc -> Map.update(acc, n, {path_name(c["superclass"]), if(rooted?(c["superclass"]), do: [], else: tl(c["__lex"] || [n]))}, fn
+          {nil, l} -> {path_name(c["superclass"]), if(rooted?(c["superclass"]), do: [], else: l)}
+          known -> known
+        end)
       end
 
     Process.put({__MODULE__, :supers}, supers)
@@ -881,6 +912,10 @@ defmodule RuBEAM.Compiler.Namespaces do
               [st]
           end)
 
+        # (a module that's made or found as the program runs: `include Snake.new(key_type: :string)`)
+        {later, body} = Enum.split_with(body, &(match?(%{"type" => "call_node", "receiver" => nil, "name" => "include"}, &1) and not Enum.any?(&1["arguments"]["arguments"], fn m -> builtin_mixin(path_name(m)) end)))
+        c = if later == [], do: c, else: Map.put(c, "__later", Enum.map(later, &module_stmt(&1, stmt_lex(&1, c))))
+
         body = body |> chain_copied_supers() |> apply_links(links) |> comparable_eq()
 
         # class methods from `extend M` in the class body and from included
@@ -921,7 +956,7 @@ defmodule RuBEAM.Compiler.Namespaces do
         other
     end)
     |> singleton_prepends(before, table)
-    |> Enum.map(&Map.delete(&1, "__mixin"))
+    |> Enum.flat_map(&[Map.drop(&1, ["__mixin", "__later"]) | &1["__later"] || []])
   end
 
   # `class << self; prepend M; end`, as `prepend` does it for instances: M's
@@ -992,7 +1027,20 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp defines?(_), do: false
 
   # core modules: nothing to copy (the class defines the methods), but is_a? sees them
-  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => st, "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
+  defp module_stmt(st, lex), do: %{"type" => "__module_stmt", "stmt" => own_consts(st, lex), "__lex" => lex, "__clex" => st["__clex"], "line" => st["line"]}
+
+  # A constant set within a body's statement (`if …; VARY = "vary"; end`) is the class's
+  defp own_consts(st, []), do: st
+
+  defp own_consts(%{"type" => "constant_write_node", "name" => c} = cw, [full | _] = lex) do
+    cw = %{cw | "value" => own_consts(cw["value"], lex)}
+    if String.contains?(c, "::"), do: cw, else: Map.merge(cw, %{"name" => full <> "::" <> c, "__lex" => lex})
+  end
+
+  defp own_consts(%{"type" => t} = n, _lex) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: n
+  defp own_consts(%{"type" => _} = n, lex), do: Map.new(n, fn {k, v} -> {k, own_consts(v, lex)} end)
+  defp own_consts(l, lex) when is_list(l), do: Enum.map(l, &own_consts(&1, lex))
+  defp own_consts(x, _lex), do: x
 
   # Comparable#== goes by `<=>`
   defp comparable_eq(body) do
@@ -1057,6 +1105,25 @@ defmodule RuBEAM.Compiler.Namespaces do
     in_scope.(lex) || in_scope.(Enum.flat_map(Enum.take(lex, 1), &superclasses(&1, []))) || in_scope.([nil])
   end
 
+  @doc "The class that `O::A` names where `O = Outer` (a module's other name), or nil"
+  def renamed(path, lex, known?, n \\ 8)
+  def renamed(_, _, _, 0), do: nil
+
+  def renamed(path, lex, known?, n) do
+    names = Process.get({__MODULE__, :module_names}, %{})
+    parts = String.split(path, "::")
+
+    Enum.find_value((length(parts) - 1)..1//-1, fn i ->
+      {first, rest} = Enum.split(parts, i)
+      first = Enum.join(first, "::")
+
+      with {to, to_lex} <- Enum.find_value(lex ++ [nil], &names[if(&1, do: &1 <> "::" <> first, else: first)]) do
+        full = Enum.join([to | rest], "::")
+        Enum.find(Enum.map(to_lex, &(&1 <> "::" <> full)) ++ [full], known?) || renamed(full, to_lex, known?, n - 1)
+      end
+    end)
+  end
+
   defp superclasses(c, seen) do
     supers = Process.get({__MODULE__, :supers}, %{})
 
@@ -1072,6 +1139,16 @@ defmodule RuBEAM.Compiler.Namespaces do
   # a statement spliced in from a concern's `included` block resolves names
   # where it was written first (its "__clex"), then in the class
   defp stmt_lex(st, c), do: (st["__clex"] || []) ++ (c["__lex"] || [])
+
+  # `class << X` outside X (mime-types), when X is a class: a reopening of it, not a module's
+  defp own_class_methods(nodes) do
+    classes = for %{"type" => "class_node", "name" => n} = c when not is_map_key(c, "__module") <- nodes, into: MapSet.new(), do: n
+
+    Enum.map(nodes, fn
+      %{"__sclass" => true, "name" => n} = c -> c |> Map.delete("__sclass") |> Map.drop(if(n in classes, do: ["__module"], else: []))
+      c -> c
+    end)
+  end
 
   # A namespace can be reopened to add members (each file of a gem opens
   # `module Text`); redefining a module function is still an error.
@@ -1118,18 +1195,23 @@ defmodule RuBEAM.Compiler.Namespaces do
   # `class << Diff::LCS` / `class << self`: singleton methods of that namespace
   defp top(%{"type" => "singleton_class_node", "expression" => e} = sc, lex) do
     name = if e["type"] == "self_node", do: hd(lex), else: qualify_path(path_name(e), lex)
-    unless name, do: raise(Unsupported, message: "class << expression (line #{sc["line"]})", line: sc["line"])
-    {defs, consts} = sclass_parts(sc, [name | lex])
 
-    [%{
-       "type" => "class_node",
-       "name" => name,
-       "line" => sc["line"],
-       "superclass" => nil,
-       "__module" => true,
-       "__lex" => [name | lex],
-       "body" => %{"type" => "statements_node", "body" => defs, "line" => sc["line"]}
-     } | consts]
+    if name do
+      {defs, consts} = sclass_parts(sc, [name | lex])
+
+      [%{
+         "type" => "class_node",
+         "name" => name,
+         "line" => sc["line"],
+         "superclass" => nil,
+         "__module" => true,
+         "__sclass" => true,
+         "__lex" => [name | lex],
+         "body" => %{"type" => "statements_node", "body" => defs, "line" => sc["line"]}
+       } | consts]
+    else
+      left_out("class << expression", sc, [])
+    end
   end
 
   # Static guards: `module Diff; end unless defined? Diff` (namespaces are
@@ -1356,7 +1438,7 @@ defmodule RuBEAM.Compiler.Namespaces do
               # load-time logic around constants or calls (not defs)
               not Enum.any?(body_list(st), &(&1["type"] in ["def_node", "class_node", "module_node"])) ->
                 {defs, hoisted ++ [module_stmt(cond_node, lex)]}
-              true -> raise(Unsupported, message: "module body #{t} (line #{st["line"]})", line: st["line"])
+              true -> left_out("module body #{t}", cond_node, {defs, hoisted})
             end
 
           # Constants may be built while their module body runs (like ivars in
@@ -1397,29 +1479,29 @@ defmodule RuBEAM.Compiler.Namespaces do
           %{"type" => "call_node", "receiver" => nil, "name" => "prepend", "arguments" => %{"arguments" => [_ | _] = mods}} = st ->
             if Enum.all?(mods, &path_name/1),
               do: {[%{"type" => "__module_prepend", "mods" => mods, "__lex" => lex, "__mixin" => true} | defs], hoisted},
-              else: raise(Unsupported, message: "prepend of a module that isn't a constant, in a module (line #{st["line"]})", line: st["line"])
+              else: left_out("prepend of a module that isn't a constant, in a module", st, {defs, hoisted})
 
           # `begin … rescue … end` around state (ActiveStorage tries a digest): run
           # when the body runs; with definitions inside it's refused below
           %{"type" => "begin_node"} = st ->
             if defines?(st),
-              do: raise(Unsupported, message: "a definition in begin … end in a module body (line #{st["line"]}): move it out", line: st["line"]),
+              do: left_out("a definition in begin … end in a module body", st, {defs, hoisted}),
               else: {defs, hoisted ++ [module_stmt(st, lex)]}
 
           # module-level state, set when the body runs: `@x = …`, `@@x = …`
           %{"type" => t} = st
-          when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set or_node) ->
+          when t in ~w(instance_variable_write_node instance_variable_or_write_node instance_variable_operator_write_node __cvar_set __tvar_set
+                      or_node and_node parentheses_node) ->
             {defs, hoisted ++ [module_stmt(st, lex)]}
 
           # a module-level DSL call (`register(:integer, Integer)`): run at load
-          # time with self = the module
-          %{"type" => "call_node", "receiver" => nil, "name" => n} = call when n not in @class_declarations ->
+          # time with self = the module (a require that's still here is of a file
+          # that's loaded, or found when it runs)
+          %{"type" => "call_node", "receiver" => nil, "name" => n} = call when n not in @class_declarations or n in ["require", "require_relative"] ->
             {defs, hoisted ++ [module_stmt(call, lex)]}
 
           other ->
-            e = %Unsupported{message: "module body statement #{other["type"]} #{other["name"]} (line #{other["line"]})", line: other["line"]}
-            if RuBEAM.Compiler.collect?(), do: RuBEAM.Compiler.report(e), else: raise(e)
-            {defs, hoisted}
+            left_out("module body statement #{other["type"]} #{other["name"]}", other, {defs, hoisted})
         end
       end)
 
@@ -1488,7 +1570,20 @@ defmodule RuBEAM.Compiler.Namespaces do
             Enum.all?(stmts, &declaration?/1) -> {inner, keep}
             # load-time logic (no definitions): runs once with self = the class
             not Enum.any?(stmts, &(&1["type"] in ["def_node", "class_node", "module_node"])) -> {inner ++ [module_stmt(n, lex)], keep}
-            true -> {inner, keep ++ stmts}
+            n["subsequent"] == nil and n["else_clause"] == nil ->
+              # (what isn't a definition runs under the condition; the definitions are there either way)
+              {defs, runs} = Enum.split_with(stmts, &(&1["type"] in ["def_node", "alias_method_node", "alias_node", "singleton_class_node"] or declaration?(&1)))
+              {consts, runs} = Enum.split_with(runs, &(&1["type"] in ["constant_write_node", "class_node", "module_node"]))
+              {more, kept} = if consts == [], do: {[], defs}, else: (fn {i, k} -> {i, k["body"]} end).(split_body(%{st | "body" => consts ++ defs}, lex))
+              run = if runs == [], do: [], else: [module_stmt(%{n | "statements" => %{st | "body" => runs}}, lex)]
+              {inner ++ more ++ run, keep ++ kept}
+
+            merged = either_way(n, stmts) ->
+              {more, kept} = split_body(%{st | "body" => merged}, lex)
+              {inner ++ more, keep ++ kept["body"]}
+
+            true ->
+              left_out("a definition in one branch of an if, with another in its else, in a class body", n, {inner, keep})
           end
 
         # load-time statements of the class body, run with self = the class:
@@ -1510,6 +1605,11 @@ defmodule RuBEAM.Compiler.Namespaces do
         %{"type" => "nil_node"}, acc ->
           acc
 
+        # `begin; TRIED = …; rescue …; end`: run when the body runs, as in a module's
+        %{"type" => "begin_node"} = st, {inner, keep} ->
+          # (one with definitions is the compiler's)
+          if defines?(st), do: {inner, keep ++ [st]}, else: {inner ++ [module_stmt(st, lex)], keep}
+
         # `CommandError::ERRORS = {…}`: a constant of a class named in this one
         %{"type" => "constant_path_write_node"} = st, {inner, keep} ->
           {inner ++ top(st, lex), keep}
@@ -1522,7 +1622,7 @@ defmodule RuBEAM.Compiler.Namespaces do
           {inner, keep ++ [st]}
       end)
 
-    {inner, %{"type" => "statements_node", "body" => keep |> undefs(full) |> aliases(false), "line" => body["line"]}}
+    {inner, %{"type" => "statements_node", "body" => keep |> undefs(full) |> aliases(false, false), "line" => body["line"]}}
   end
 
   defp on_class(%{"type" => "call_node", "receiver" => nil, "name" => n} = c, names, ref) do
@@ -1633,12 +1733,34 @@ defmodule RuBEAM.Compiler.Namespaces do
         }
       }
 
-      [%{cw | "value" => value} | fold_const_builds(others)]
+      # (`TABLE = {}`, `keys = %w(a b)`, `keys.each { |k| TABLE[k] = 1 }`: what the
+      # statements read of the body's locals is written first)
+      {first, others} = locals_for(others, builders, c)
+      first ++ [%{cw | "value" => value} | fold_const_builds(others)]
     end
   end
 
   defp fold_const_builds([st | rest]), do: [st | fold_const_builds(rest)]
   defp fold_const_builds([]), do: []
+
+  defp locals_for(others, readers, c) do
+    writes = for %{"type" => "local_variable_write_node", "name" => n} = w <- others, not reads?(w["value"], "constant_read_node", c), do: {n, w}
+    needed = Enum.filter(writes, fn {n, _} -> reads?(readers, "local_variable_read_node", n) end) |> Enum.map(&elem(&1, 1))
+
+    case needed do
+      [] ->
+        {[], others}
+
+      _ ->
+        {before, others} = locals_for(others -- needed, needed, c)
+        {before ++ needed, others}
+    end
+  end
+
+  defp reads?(%{"type" => t, "name" => n}, t, n), do: true
+  defp reads?(%{} = m, t, n), do: Enum.any?(Map.values(m), &reads?(&1, t, n))
+  defp reads?(l, t, n) when is_list(l), do: Enum.any?(l, &reads?(&1, t, n))
+  defp reads?(_, _, _), do: false
 
   defp definition_like?(%{"type" => t}), do: t in ~w(def_node class_node module_node singleton_class_node constant_write_node)
 
@@ -1686,6 +1808,10 @@ defmodule RuBEAM.Compiler.Namespaces do
         %{"type" => "call_node", "receiver" => nil, "name" => k}, acc
         when k in ~w(private public protected ruby2_keywords silence_redefinition_of_method module_function) ->
           acc
+
+        %{"type" => "undef_node"} = u, {ds, cs} ->
+          self_node = %{"type" => "self_node", "line" => u["line"]}
+          {ds ++ Enum.map(undefs([u], "class #{full}"), &%{&1 | "receiver" => self_node}), cs}
 
         # `@@cache = nil` (lowered to class-level state): set when the body runs
         %{"type" => t} = st, {ds, cs} when t in ["__cvar_set", "__tvar_set"] ->
@@ -1773,6 +1899,42 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp declaration?(%{"type" => "call_node", "name" => "deprecate_methods"}), do: true
   defp declaration?(_), do: false
 
+  # `if TESTING; SIZE = 1; def build = …; else def build = …; end` by a constant: each method
+  # asks it when called; the constants are set under it. nil if it's not that simple
+  defp either_way(%{"type" => "if_node", "predicate" => %{"type" => "constant_read_node"} = p} = n, yes) do
+    no = else_stmts(n)
+    def? = &(&1["type"] == "def_node" and &1["receiver"] == nil)
+    split = fn l -> {Enum.filter(l, def?), Enum.filter(l, &(&1["type"] == "constant_write_node"))} end
+    {{yd, yc}, {nd, nc}} = {split.(yes), split.(no)}
+    names = Enum.map(yd, & &1["name"])
+
+    if nc == [] and length(yd) + length(yc) == length(yes) and length(nd) == length(no) and Enum.sort(names) == Enum.sort(Enum.map(nd, & &1["name"])) and
+         Enum.all?(yd ++ nd, &((&1["parameters"] || %{"requireds" => []}) |> Map.drop(["line", "type"]) |> Map.values() |> Enum.all?(fn v -> v in [nil, []] end))) do
+      pick = fn a, b, l ->
+        %{"type" => "if_node", "line" => l, "predicate" => p, "statements" => stmts_of(a, l), "subsequent" => %{"type" => "else_node", "line" => l, "statements" => stmts_of(b, l)}}
+      end
+
+      if(yc == [], do: [], else: [%{"type" => "if_node", "line" => n["line"], "predicate" => p, "statements" => %{"type" => "statements_node", "line" => n["line"], "body" => yc}, "subsequent" => nil}]) ++
+        Enum.map(yd, fn d ->
+          other = Enum.find(nd, &(&1["name"] == d["name"]))
+          %{d | "body" => stmts_of(pick.(d["body"], other["body"], d["line"]), d["line"])}
+        end)
+    end
+  end
+
+  defp either_way(_, _), do: nil
+
+  defp stmts_of(%{"type" => "statements_node"} = b, _), do: b
+  defp stmts_of(nil, l), do: stmts_of(%{"type" => "nil_node", "line" => l}, l)
+  defp stmts_of(st, l), do: %{"type" => "statements_node", "line" => l, "body" => [st]}
+
+  # what can't be compiled: an error, or a line about it and `rest` with RUBEAM_DEBUG_MISSING=1
+  defp left_out(what, node, rest) do
+    e = %Unsupported{message: "#{what} (line #{node["line"]})", line: node["line"]}
+    if RuBEAM.Compiler.collect?(), do: RuBEAM.Compiler.report(e), else: raise(e)
+    rest
+  end
+
   # `undef :x` hides an inherited method: a method that raises NoMethodError
   # (dropped when the class defines x again further down)
   defp undefs(stmts, klass) do
@@ -1784,13 +1946,15 @@ defmodule RuBEAM.Compiler.Namespaces do
         later = stmts |> Enum.drop(i + 1) |> Enum.flat_map(fn %{"type" => "def_node", "name" => n} -> [n]; _ -> [] end)
 
         for nm <- names, n = sym(nm), n not in later do
-          msg = "undefined method '#{n}' for an instance of #{klass}"
+          msg = "undefined method '#{n}' for #{if String.starts_with?(klass, "class "), do: klass, else: "an instance of #{klass}"}"
 
           %{
             "type" => "def_node",
             "name" => n,
             "line" => u["line"],
             "receiver" => nil,
+            # (nobody has it: `respond_to?` and the like go by this)
+            "__private" => :undefined,
             "parameters" => %{"type" => "parameters_node", "requireds" => [], "optionals" => [], "rest" => %{"type" => "rest_parameter_node", "name" => "_"}, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil},
             "body" => %{"type" => "statements_node", "line" => u["line"], "body" => [
               %{"type" => "call_node", "receiver" => nil, "name" => "raise", "block" => nil, "line" => u["line"],
@@ -1825,7 +1989,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp final_aliases(nodes) do
     Enum.map(nodes, fn
       %{"type" => "class_node", "body" => %{"body" => b} = body} = c when is_list(b) ->
-        c = %{c | "body" => %{body | "body" => aliases(b, true)}}
+        c = %{c | "body" => %{body | "body" => aliases(b, true, c["__module"] == true)}}
         # a module's instance methods: an alias in one reopening of a method of another
         if is_list(c["__mixin"]), do: %{c | "__mixin" => aliases(c["__mixin"], true)}, else: c
 
@@ -1845,7 +2009,9 @@ defmodule RuBEAM.Compiler.Namespaces do
     end)
   end
 
-  defp aliases(stmts, final?) do
+  # module?: in a module whose methods are its own as well (module_function, extend self), an alias of either kind
+  # finds a method of the other. In a class, `class << self; alias [] new` has nothing to do with the instances' []
+  defp aliases(stmts, final?, module? \\ true) do
     key = fn d -> {d["receiver"] != nil, d["name"]} end
     drop = fn out, k -> Enum.reject(out, &(match?(%{"type" => "def_node"}, &1) and key.(&1) == k)) end
 
@@ -1915,7 +2081,7 @@ defmodule RuBEAM.Compiler.Namespaces do
                 # of that name: TemplatePath's `alias to_s virtual`)
                 not singleton and attr_named?(stmts, old) -> cur[{false, old}]
                 true ->
-                  cur[{singleton, old}] || cur[{not singleton, old}]
+                  cur[{singleton, old}] || ((singleton or module?) && cur[{not singleton, old}]) || nil
               end
 
             # `alias_method :regular_writer, :[]=` ahead of the class's own
@@ -2009,9 +2175,9 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   # `class ::A::B` (written so inside another module, or made by a hoisted
   # load hook): named from the top, whatever encloses it
-  defp rooted?(%{"type" => "constant_path_node", "parent" => nil}), do: true
-  defp rooted?(%{"type" => "constant_path_node", "parent" => p}), do: rooted?(p)
-  defp rooted?(_), do: false
+  def rooted?(%{"type" => "constant_path_node", "parent" => nil}), do: true
+  def rooted?(%{"type" => "constant_path_node", "parent" => p}), do: rooted?(p)
+  def rooted?(_), do: false
 
   defp body_list(nil), do: []
   defp body_list(%{"type" => "statements_node", "body" => b}), do: unfold_defs(b)
@@ -2023,11 +2189,13 @@ defmodule RuBEAM.Compiler.Namespaces do
   # condition still decides at runtime wherever it's used as a value.
   defp unfold_defs(stmts) do
     stmts
-    # `undef to_yaml if method_defined?(:to_yaml)`: clears an inherited method
-    # RuBEAM's classes don't get (dropped)
-    |> Enum.reject(&match?(%{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "method_defined?"},
-                             "statements" => %{"body" => [%{"type" => "undef_node"}]}}, &1))
     |> Enum.map(fn
+      # `undef to_yaml if method_defined?(:to_yaml)`: the same without the question, but for a
+      # method that nothing in the program has
+      %{"type" => "if_node", "predicate" => %{"type" => "call_node", "receiver" => nil, "name" => "method_defined?"},
+        "statements" => %{"body" => [%{"type" => "undef_node"} = u]}} -> u
+
+      %{"type" => "begin_node"} = n -> begin_const(n)
       %{"predicate" => %{"type" => "call_node", "name" => "const_defined?"} = p} = n ->
         case static_defined(p) do
           nil -> n
@@ -2068,6 +2236,17 @@ defmodule RuBEAM.Compiler.Namespaces do
         [st]
     end)
   end
+
+  # `begin; try; rescue TypeError; X = false; else X = true; end`: `X = begin; try; rescue TypeError; false; else true; end`
+  defp begin_const(%{"ensure_clause" => nil, "statements" => %{"body" => tried}, "else_clause" => %{"statements" => %{"body" => [%{"type" => "constant_write_node", "name" => c} = w]} = yes} = other,
+                     "rescue_clause" => %{"subsequent" => nil, "statements" => %{"body" => [%{"type" => "constant_write_node", "name" => c} = no]} = left} = rescued} = n) do
+    if Enum.any?(tried, &(&1["type"] == "constant_write_node")),
+      do: n,
+      else: %{w | "value" => %{n | "else_clause" => %{other | "statements" => %{yes | "body" => [w["value"]]}},
+                                   "rescue_clause" => %{rescued | "statements" => %{left | "body" => [no["value"]]}}}}
+  end
+
+  defp begin_const(n), do: n
 
   # `if defined?(::JSON::Coder) && …` in a class or module body, decidable now
   # (the program is closed): the taken branch's statements, in place

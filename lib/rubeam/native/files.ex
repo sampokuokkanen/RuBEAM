@@ -219,6 +219,31 @@ defmodule RuBEAM.Native.Files do
   defp path_arg(l) when is_list(l), do: Enum.map(l, &path_arg/1)
   defp path_arg(x), do: x
 
+  defp part(_, 0, _), do: ""
+  defp part(data, nil, at), do: binary_part(data, min(at, byte_size(data)), max(byte_size(data) - at, 0))
+  defp part(data, _, at) when at >= byte_size(data), do: nil
+  defp part(data, size, at), do: binary_part(data, at, min(size, byte_size(data) - at))
+
+  defp lines(data, [], false), do: lines(data)
+  defp lines(data, [], true), do: data |> lines() |> Enum.map(&String.replace(&1, ~r/\r?\n\z/, ""))
+  defp lines("", _, _), do: []
+  defp lines(data, [nil], _), do: [data]
+
+  # (paragraphs: an empty line ends one, and those after it are skipped)
+  defp lines(data, [""], chomp?) do
+    found = ~r/\n*((?:(?!\n\n).)+(?:\n\n)?)/s |> Regex.scan(data, capture: :all_but_first) |> List.flatten()
+    if chomp?, do: Enum.map(found, &String.trim_trailing(&1, "\n")), else: found
+  end
+
+  defp lines(data, [sep], chomp?) when is_binary(sep) do
+    parts = :binary.split(data, sep, [:global])
+    {ended, [last]} = Enum.split(parts, -1)
+    if(chomp?, do: ended, else: Enum.map(ended, &(&1 <> sep))) ++ if(last == "", do: [], else: [last])
+  end
+
+  defp lines(_, _, _),
+    do: RuBEAM.RubyError.raise!("NotImplementedError", "a limit for the length of a file's lines isn't supported: read the lines, then cut them")
+
   defp file_call("File", "join", parts), do: parts |> List.flatten() |> join()
   defp file_call("File", "basename", [p]), do: basename(p)
   defp file_call("File", "basename", [p, ".*"]), do: p |> basename() |> Path.rootname()
@@ -239,8 +264,22 @@ defmodule RuBEAM.Native.Files do
   defp file_call("File", "size", [p]), do: stat!(p).size
   defp file_call("File", "size?", [p]), do: (case info(p) do {:ok, {:file_info, s, _, _, _, _, _, _, _, _, _, _, _, _}} when s > 0 -> s; _ -> nil end)
   defp file_call("File", n, [p]) when n in ["zero?", "empty?"], do: match?({:ok, {:file_info, 0, _, _, _, _, _, _, _, _, _, _, _, _}}, info(p))
-  defp file_call("File", n, [p | _]) when n in ["read", "binread"], do: read!(p)
-  defp file_call("File", "readlines", [p | _]), do: p |> read!() |> lines()
+  # (`mode:` and `encoding:` change nothing here: a String is its bytes)
+  defp file_call("File", n, [p | rest]) when n in ["read", "binread"] do
+    data = read!(p)
+
+    case Enum.reject(rest, &match?({:hash, _}, &1)) do
+      [] -> data
+      [size | at] -> part(data, size, List.first(at) || 0)
+    end
+  end
+
+  defp file_call("File", "readlines", [p | rest]) do
+    {opts, given} = Enum.split_with(rest, &match?({:hash, _}, &1))
+    chomp? = Enum.any?(opts, fn {:hash, o} -> List.keyfind(o, {:sym, "chomp"}, 0, {nil, nil}) |> elem(1) |> RuBEAM.Values.truthy() end)
+    p |> read!() |> lines(given, chomp?)
+  end
+
   defp file_call("File", n, [p, data]) when n in ["write", "binwrite"] do
     data = if is_binary(data), do: data, else: Kernel.to_string(data)
     write!(p, data)
@@ -291,6 +330,7 @@ defmodule RuBEAM.Native.Files do
   defp file_call("Dir", "glob", [pat, flags | o]) when is_integer(flags), do: globs(List.wrap(pat), flags, o)
   defp file_call("Dir", "glob", [pat | o]), do: globs(List.wrap(pat), 0, o)
   defp file_call("Dir", "tmpdir", []), do: System.tmp_dir!()
+  defp file_call("Dir", "home", []), do: System.user_home!()
 
   defp file_call(c, name, _args), do: RubyError.raise!("NoMethodError", "undefined method '#{name}' for class #{c}")
 
