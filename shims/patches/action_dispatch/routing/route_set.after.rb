@@ -88,11 +88,15 @@ module ActionDispatch
           return @helper.call(target, args, @path) if @custom
 
           options = nil
-          case args.last
-          when Hash then options = args.last
-          when ActionController::Parameters then options = args.last.to_h
+          last = args.last
+          unless last.nil? || last.is_a?(Integer) || last.is_a?(String)
+            if last.is_a?(Hash)
+              options = last
+            elsif last.is_a?(ActionController::Parameters)
+              options = last.to_h
+            end
+            args = args[0...-1] if options
           end
-          args = args[0...-1] if options
 
           if @plan && (base = target.__path_base)
             path = __native__(:Routes, :general, @plan, base, args, options)
