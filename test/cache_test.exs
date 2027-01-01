@@ -52,6 +52,17 @@ defmodule RuBEAM.CacheTest do
 
   defp units(entry), do: MapSet.new(entry.units, &elem(&1, 0))
 
+  test "a file chosen by the environment: another value isn't answered with the program made for the first", %{dir: dir} do
+    File.write!(Path.join(dir, "main.rb"), ~s|require_relative ENV["RUBEAM_TEST_FILE"] == "a" ? "a" : "b"\n|)
+    for f <- ["a", "b"], do: File.write!(Path.join(dir, f <> ".rb"), "puts :#{f}\n")
+    on_exit(fn -> System.delete_env("RUBEAM_TEST_FILE") end)
+
+    for v <- ["b", "a", "a", "c"] do
+      System.put_env("RUBEAM_TEST_FILE", v)
+      assert {v, elem(run(dir), 0)} == {v, if(v == "a", do: "a\n", else: "b\n")}
+    end
+  end
+
   # puts another A in the entry than its source's: what a run that uses it answers
   defp swap_a(dir, src) do
     path = last(dir)

@@ -18,6 +18,7 @@ defmodule RuBEAM.MathFunctions do
   def call(f, [x]) when f in @one, do: if(x == {:nan}, do: if(f == "frexp", do: [{:nan}, 0], else: {:nan}), else: one(f, x))
   def call("hypot", [x, y]) when x in [:infinity, :neg_infinity] or y in [:infinity, :neg_infinity], do: :infinity
   def call("ldexp", [_, n]) when is_atom(n) or n == {:nan}, do: RubyError.raise!("RangeError", "float #{Map.get(%{infinity: "Inf", neg_infinity: "-Inf"}, n, "NaN")} out of range of integer")
+  def call("ldexp", [x, n]) when is_number(n), do: if(x == {:nan}, do: x, else: two("ldexp", x, int(trunc(n))))
   def call(f, [x, y]) when f in @two, do: if({:nan} in [x, y], do: {:nan}, else: two(f, x, y))
   def call("log", [x]), do: if(x == {:nan}, do: x, else: log(x, "log"))
 
@@ -175,13 +176,24 @@ defmodule RuBEAM.MathFunctions do
   defp two("ldexp", x, n) when is_atom(x) and is_number(n), do: x
   defp two("ldexp", x, n) when is_number(n), do: scale(x * 1.0, trunc(n))
 
+  # (the exponent is a C int)
+  defp int(n) when n in -0x80000000..0x7FFFFFFF, do: n
+
+  defp int(n) do
+    why =
+      if n in -0x8000000000000000..0x7FFFFFFFFFFFFFFF,
+        do: "integer #{n} too #{if n > 0, do: "big", else: "small"} to convert to 'int'",
+        else: "bignum too big to convert into 'long'"
+
+    RubyError.raise!("RangeError", why)
+  end
+
   # (in steps that a power of two can be)
+  defp scale(x, _) when is_atom(x), do: x
   defp scale(x, n) when n > 1000, do: if(x == 0, do: x, else: x |> times(:math.pow(2, 1000)) |> scale(n - 1000))
   defp scale(x, n) when n < -1000, do: if(x == 0, do: x, else: scale(x * :math.pow(2, -1000), n + 1000))
-  defp scale(x, n) when is_atom(x) or n == 0, do: x
+  defp scale(x, 0), do: x
   defp scale(x, n), do: times(x, :math.pow(2, n))
-
-  defp times(x, _) when is_atom(x), do: x
 
   defp times(x, y) do
     x * y

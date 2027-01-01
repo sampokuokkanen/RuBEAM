@@ -1,3 +1,4 @@
+# gem: faraday 2
 # RuBEAM: the gem's file, but for KeyMap. There it capitalizes the words of a name in place, in
 # `each(&:capitalize!)`, which changes copies here. Without its cache too: a constant that's
 # changed is written where every process sees it, which costs more than the three calls.

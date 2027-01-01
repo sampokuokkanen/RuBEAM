@@ -17,21 +17,18 @@ class Random
 
   attr_reader :seed
 
-  def initialize(seed = nil)
-    @seed = seed && Integer(seed)
-    @state = @seed && __native__(:Mt, :new, @seed)
+  def initialize(seed = Random.new_seed)
+    raise TypeError, "no implicit conversion of nil into Integer" if seed.nil?
+    raise TypeError, "no implicit conversion of #{seed.class} into Integer" unless seed.respond_to?(:to_int)
+    @seed = seed.to_int
+    @state = __native__(:Mt, :new, @seed)
   end
 
-  def initialize_copy(other) = @state &&= __native__(:Mt, :copy, @state)
-
-  def rand(n = (none = true))
-    return none ? SecureRandom.random_number : SecureRandom.random_number(n) unless @state
-    none ? __native__(:Mt, :real, @state) : __native__(:Mt, :rand, @state, n, true)
-  end
-
-  def random_number(n = 0) = @state ? __native__(:Mt, :rand, @state, n, false) : SecureRandom.random_number(n)
-  def bytes(n) = @state ? __native__(:Mt, :bytes, @state, n).b : SecureRandom.random_bytes(n)
-  def ==(other) = other.is_a?(Random) && (@state ? @seed == other.seed && __native__(:Mt, :same, @state, other.__state) : equal?(other))
+  def initialize_copy(other) = @state = __native__(:Mt, :copy, @state)
+  def rand(n = (none = true)) = none ? __native__(:Mt, :real, @state) : __native__(:Mt, :rand, @state, n, true)
+  def random_number(n = 0) = __native__(:Mt, :rand, @state, n, false)
+  def bytes(n) = __native__(:Mt, :bytes, @state, n).b
+  def ==(other) = other.is_a?(Random) && @seed == other.seed && __native__(:Mt, :same, @state, other.__state)
   def __state = @state
   def inspect = "#<Random>"
 end

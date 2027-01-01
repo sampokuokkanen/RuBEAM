@@ -237,7 +237,7 @@ defmodule RuBEAM.Native.Files do
   # (paragraphs: an empty line ends one, and those after it are skipped)
   defp lines(data, [""], chomp?) do
     found = ~r/\n*((?:(?!\n\n).)+(?:\n\n)?)/s |> Regex.scan(data, capture: :all_but_first) |> List.flatten()
-    if chomp?, do: Enum.map(found, &String.trim_trailing(&1, "\n")), else: found
+    if chomp?, do: Enum.map(found, &String.replace_suffix(&1, "\n\n", "")), else: found
   end
 
   defp lines(data, [sep], chomp?) when is_binary(sep) do

@@ -106,6 +106,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   that is a method.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also one
   loaded later.
+- `if ENV["X"]; def dump = …; end`, a condition known as the program runs: where it's false, calling the method raises
+  NoMethodError, or calls the inherited one, as in Ruby, but `respond_to?(:dump)` and `instance_methods` still say it's there. A method
+  that's defined above it in the same class can't be defined again under a condition.
+- `require_relative ENV["X"] == "1" ? "a" : "b"` is decided when compiling; another value of X compiles the program again.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
   (`bag.color = "red"`): `bag.add(1)`, a name no class defines, isn't seen as a change. Define the method.
@@ -131,7 +135,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   variables indexed in a loop. So does reading a large hash that has a default, by key.
 - A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError. `each`,
   `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
-- `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers.
+- `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers. `Marshal`
+  doesn't ask an object for `marshal_dump`, and a Random it loaded is the same generator as the one dumped, not a copy.
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One raised
   in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby gives

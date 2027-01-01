@@ -63,3 +63,15 @@ rescue ActiveRecord::RecordNotFound => e
 end
 p Book.short.merge(Book.counted).total, Book.counted.short.total, Book.where(id: 1).merge(Book.extending(Titles)).titles
 p shelf.counted.total, shelf.counted.where(pages: ..500).total, shelf.counted.size
+
+# what a relation can't be given here raises with advice, and never goes on without the methods
+def right_or_refused(advice)
+  yield ? "right" : "wrong"
+rescue NotImplementedError => e
+  e.message.include?(advice) ? "right" : e.message
+end
+puts right_or_refused("Put them in a module") { all.extending { nil }.to_sql == all.to_sql }
+module Few; def few = 4; end
+made = Object.const_get("Fe" + "w")
+puts right_or_refused("the compiler didn't see") { all.extending(made).few == 4 }
+puts right_or_refused("isn't in the body of class") { Book.has_and_belongs_to_many(:labels); Book.reflect_on_association(:labels) != nil }

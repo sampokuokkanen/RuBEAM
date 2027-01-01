@@ -1116,7 +1116,8 @@ defmodule RuBEAM.Runtime do
   defp other_self(recv, use) do
     what =
       cond do
-        use.writes -> "sets an instance variable"
+        use.sets -> "sets an instance variable"
+        use.writes -> "calls a method that may change its object (by send, or one whose name does elsewhere)"
         use.calls != [] -> "calls #{use.class}'s #{Enum.join(use.calls, ", ")}"
         true -> "reads instance variables"
       end

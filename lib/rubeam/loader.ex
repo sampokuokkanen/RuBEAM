@@ -63,7 +63,7 @@ defmodule RuBEAM.Loader do
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
     |> update_in(["statements"], &(&1 |> RuBEAM.Noticed.run() |> RuBEAM.AssociationMethods.run() |> RuBEAM.Compiler.Structs.attr_lists()))
-    |> RuBEAM.Desugar.run()
+    |> RuBEAM.Desugar.program()
     |> RuBEAM.Lower.run()
   end
 
@@ -389,6 +389,7 @@ defmodule RuBEAM.Loader do
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
+      stmts = if String.contains?(path, "/rouge/lexers/"), do: lexers_required(stmts), else: stmts
       {stmts, seen} = stmts |> Enum.map(&chosen_require/1) |> expand_file(path, load_path, MapSet.put(seen, path))
       # (where the file starts and ends, with what it requires, while autoloads are placed: see move)
       Process.put(:rubeam_required_by, chain)
@@ -1041,10 +1042,23 @@ defmodule RuBEAM.Loader do
 
   defp chosen_require(st), do: st
 
+  # `load_lexer "html.rb"` in rouge's lexers (its own `load`, once for each file)
+  defp lexers_required(%{"type" => "call_node", "receiver" => nil, "name" => "load_lexer", "block" => nil,
+                         "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name} = s]} = args} = c),
+       do: %{c | "name" => "require", "arguments" => %{args | "arguments" => [%{s | "unescaped" => "rouge/lexers/" <> name}]}}
+
+  defp lexers_required(%{} = n), do: Map.new(n, fn {k, v} -> {k, lexers_required(v)} end)
+  defp lexers_required(l) when is_list(l), do: Enum.map(l, &lexers_required/1)
+  defp lexers_required(x), do: x
+
   defp environment_test(%{"type" => "call_node", "name" => op, "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => v}]},
                           "receiver" => %{"type" => "call_node", "name" => "[]", "receiver" => %{"type" => "constant_read_node", "name" => "ENV"},
                                           "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}}})
-       when op in ["==", "!="], do: (System.get_env(name) == v) == (op == "==")
+       when op in ["==", "!="] do
+    # (kept with the cached program, which another value isn't for: RuBEAM.Cache)
+    Process.put(:rubeam_env_asked, Map.put(Process.get(:rubeam_env_asked, %{}), name, System.get_env(name)))
+    (System.get_env(name) == v) == (op == "==")
+  end
 
   defp environment_test(_), do: nil
 
@@ -2010,7 +2024,7 @@ defmodule RuBEAM.Loader do
   defp take_nested_requires(st), do: {st, []}
 
   # any at all? (most statements have none, and needn't be rebuilt)
-  defp requires?(%{"type" => "call_node", "name" => n, "receiver" => nil}) when n in ["require", "require_relative", "load_lexer"], do: true
+  defp requires?(%{"type" => "call_node", "name" => n, "receiver" => nil}) when n in ["require", "require_relative"], do: true
   defp requires?(%{} = n), do: n |> :maps.values() |> requires?()
   defp requires?([h | t]), do: ((is_map(h) or is_list(h)) and requires?(h)) or requires?(t)
   defp requires?(_), do: false
@@ -2449,11 +2463,6 @@ defmodule RuBEAM.Loader do
        when n in ["require", "require_relative"] and m in ["join", "expand_path", "+"] do
     if s = static_string(path, %{}, nil), do: {n, s}
   end
-
-  # `load_lexer "html.rb"` in rouge's lexers (its own `load`, once for each file)
-  defp required(%{"type" => "call_node", "receiver" => nil, "name" => "load_lexer", "block" => nil,
-                  "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name}]}}),
-       do: {"require", "rouge/lexers/" <> name}
 
   defp required(_), do: nil
 

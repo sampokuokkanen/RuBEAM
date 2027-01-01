@@ -1279,6 +1279,7 @@ defmodule RuBEAM.Compiler do
     # (without a body's locals, see Namespaces.locals_to_consts)
     const_names =
       names
+      |> Enum.uniq()
       |> Enum.map(&{parent_name(&1), &1 |> String.split("::") |> List.last()})
       |> Enum.reject(&match?({_, "LOCAL__" <> _}, &1))
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -6929,7 +6930,7 @@ defmodule RuBEAM.Compiler do
   defp self_use(body, ctx, boxed?) do
     case self_uses(body, ctx, []) do
       [] when not boxed? -> nil
-      uses -> %{class: ctx.class, ivars: :ivars in uses, writes: boxed? or :writes in uses, boxed: boxed?, calls: for({:call, n} <- uses, uniq: true, do: n) |> Enum.sort() |> Enum.take(3)}
+      uses -> %{class: ctx.class, ivars: :ivars in uses, writes: boxed? or :writes in uses, boxed: boxed?, sets: :writes in uses, calls: for({:call, n} <- uses, uniq: true, do: n) |> Enum.sort() |> Enum.take(3)}
     end
   end
 
@@ -6955,6 +6956,11 @@ defmodule RuBEAM.Compiler do
   defp self_call_use(name, ctx) do
     cond do
       ctx.class != nil and find_method(ctx, ctx.class, name) != nil -> [{:call, name}]
+      name == "instance_variable_get" or name == "instance_variables" -> [:ivars]
+      name == "instance_variable_set" -> [:ivars, :writes]
+      # (Object's: of the object it's run with)
+      name in ~w(send public_send __send__ respond_to? is_a? kind_of? instance_of? class method methods inspect to_s hash nil? object_id
+                 dup clone itself frozen? freeze tap then yield_self ==) -> [:self]
       name in @kernel_names or Map.has_key?(ctx.top, name) -> []
       true -> [:self]
     end

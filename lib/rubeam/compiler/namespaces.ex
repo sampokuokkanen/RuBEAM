@@ -210,7 +210,7 @@ defmodule RuBEAM.Compiler.Namespaces do
   # (Rack takes ERB's method for escape_html, which Rails doesn't change, or else CGI's, a
   # method that can be compiled in place: the same here)
   defp static_defined(%{"type" => "and_node", "left" => %{"type" => "defined_node"},
-                        "right" => %{"type" => "call_node", "name" => "instance_method", "receiver" => %{"type" => "constant_path_node", "name" => "Escape"}}}), do: false
+                        "right" => %{"type" => "call_node", "name" => "instance_method", "receiver" => %{"type" => "constant_path_node", "name" => "Escape", "parent" => %{"name" => "ERB"}}}}), do: false
 
   defp static_defined(%{"type" => "and_node", "left" => l, "right" => r}) do
     case static_defined(l) do
@@ -1589,12 +1589,13 @@ defmodule RuBEAM.Compiler.Namespaces do
             # load-time logic (no definitions): runs once with self = the class
             not Enum.any?(stmts, &(&1["type"] in ["def_node", "class_node", "module_node"])) -> {inner ++ [module_stmt(n, lex)], keep}
             n["subsequent"] == nil and n["else_clause"] == nil ->
-              # (what isn't a definition runs under the condition; the definitions are there either way)
+              # (what isn't a definition runs under the condition; a method asks for it when it's called)
               {defs, runs} = Enum.split_with(stmts, &(&1["type"] in ["def_node", "alias_method_node", "alias_node", "singleton_class_node"] or declaration?(&1)))
-              {consts, runs} = Enum.split_with(runs, &(&1["type"] in ["constant_write_node", "class_node", "module_node"]))
+              {consts, runs} = Enum.split_with(runs, &(&1["type"] in ["class_node", "module_node"]))
               {more, kept} = if consts == [], do: {[], defs}, else: (fn {i, k} -> {i, k["body"]} end).(split_body(%{st | "body" => consts ++ defs}, lex))
               run = if runs == [], do: [], else: [module_stmt(%{n | "statements" => %{st | "body" => runs}}, lex)]
-              {inner ++ more ++ run, keep ++ kept}
+              {asked, kept} = under(kept, n, keep, lex)
+              {inner ++ asked ++ more ++ run, keep ++ kept}
 
             merged = either_way(n, stmts) ->
               {more, kept} = split_body(%{st | "body" => merged}, lex)
@@ -1954,6 +1955,45 @@ defmodule RuBEAM.Compiler.Namespaces do
   # (the methods work without their deprecation warning)
   defp declaration?(%{"type" => "call_node", "name" => "deprecate_methods"}), do: true
   defp declaration?(_), do: false
+
+  # `if ENV["DEBUG"]; def dump = …; end`: what the condition is as the class's body runs is kept in a
+  # constant, and the method is the inherited one where it's false (a NoMethodError if there's none).
+  # -> {the constant, the definitions}. (Not for a question whether the method is there, which it is)
+  defp under(defs, %{"predicate" => p, "line" => l} = n, before, lex) do
+    def? = &(&1["type"] == "def_node")
+
+    if not Enum.any?(defs, def?) or asks_for_methods?(p) do
+      {[], defs}
+    else
+      name = "LOCAL__if#{RuBEAM.Fresh.id(l)}"
+      bool = &stmts_of(%{"type" => &1, "line" => l}, l)
+      {yes, no} = if n["type"] == "if_node", do: {"true_node", "false_node"}, else: {"false_node", "true_node"}
+      value = %{"type" => "if_node", "line" => l, "predicate" => p, "statements" => bool.(yes), "subsequent" => %{"type" => "else_node", "line" => l, "statements" => bool.(no)}}
+      given = %{"type" => "constant_read_node", "name" => name, "line" => l}
+
+      defs =
+        Enum.map(defs, fn d ->
+          cond do
+            not def?.(d) -> d
+            Enum.any?(before, &(def?.(&1) and &1["name"] == d["name"] and (&1["receiver"] == nil) == (d["receiver"] == nil))) ->
+              left_out("a method defined again under a condition (#{d["name"]}): ask the condition in one definition", n, d)
+            true ->
+              other = %{"type" => "forwarding_super_node", "line" => d["line"], "block" => nil}
+              %{d | "body" => stmts_of(%{"type" => "if_node", "line" => d["line"], "predicate" => given, "statements" => stmts_of(d["body"], d["line"]),
+                                         "subsequent" => %{"type" => "else_node", "line" => d["line"], "statements" => stmts_of(other, d["line"])}}, d["line"])}
+          end
+        end)
+
+      {[module_stmt(%{"type" => "constant_write_node", "name" => name, "value" => value, "line" => l}, lex)], defs}
+    end
+  end
+
+  defp asks_for_methods?(%{"type" => "call_node", "name" => m})
+       when m in ~w(method_defined? instance_methods public_method_defined? private_method_defined? instance_method respond_to? public_instance_methods), do: true
+
+  defp asks_for_methods?(%{} = n), do: Enum.any?(Map.values(n), &asks_for_methods?/1)
+  defp asks_for_methods?(l) when is_list(l), do: Enum.any?(l, &asks_for_methods?/1)
+  defp asks_for_methods?(_), do: false
 
   # `if TESTING; SIZE = 1; def build = …; else def build = …; end` by a constant: each method
   # asks it when called; the constants are set under it. nil if it's not that simple
