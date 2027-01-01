@@ -1005,26 +1005,40 @@ defmodule RuBEAM.Loader do
   defp at_line(x, _), do: x
 
   # `path = Pathname.new(__dir__)`, then `autoload :Day, path.join("day")`: the path written out
-  defp written_autoloads(stmts) do
-    {stmts, _} =
-      Enum.map_reduce(stmts, %{}, fn
-        %{"type" => "local_variable_write_node", "name" => v, "value" => value} = st, vars ->
-          {st, Map.put(vars, v, static_pathname(value, vars))}
+  defp written_autoloads(stmts), do: stmts |> written_autoloads(%{}) |> elem(0)
 
-        %{"type" => "call_node", "name" => "autoload", "arguments" => %{"arguments" => [c, %{"type" => t} = path]} = args} = st, vars when t != "string_node" ->
-          case static_pathname(path, vars) do
-            nil -> {st, vars}
-            s -> {%{st | "arguments" => %{args | "arguments" => [c, %{"type" => "string_node", "unescaped" => s, "line" => st["line"]}]}}, vars}
-          end
+  defp written_autoloads(stmts, vars) do
+    Enum.map_reduce(stmts, vars, fn
+      %{"type" => "local_variable_write_node", "name" => v, "value" => value} = st, vars ->
+        {st, Map.put(vars, v, static_pathname(value, vars))}
 
-        %{"type" => t, "body" => %{"type" => "statements_node", "body" => b} = body} = st, vars when t in ["class_node", "module_node"] ->
-          {%{st | "body" => %{body | "body" => written_autoloads(b)}}, vars}
+      %{"type" => "call_node", "name" => "autoload", "arguments" => %{"arguments" => [c, %{"type" => t} = path]} = args} = st, vars when t != "string_node" ->
+        case static_pathname(path, vars) do
+          nil -> {st, vars}
+          s -> {%{st | "arguments" => %{args | "arguments" => [c, %{"type" => "string_node", "unescaped" => s, "line" => st["line"]}]}}, vars}
+        end
 
-        st, vars ->
-          {st, vars}
-      end)
+      %{"type" => t, "body" => %{"type" => "statements_node", "body" => b} = body} = st, vars when t in ["class_node", "module_node"] ->
+        {%{st | "body" => %{body | "body" => written_autoloads(b)}}, vars}
 
-    stmts
+      %{"type" => t} = st, vars when t in ["if_node", "unless_node"] ->
+        {conditional(st, &elem(written_autoloads(&1, vars), 0)), vars}
+
+      st, vars ->
+        {st, vars}
+    end)
+  end
+
+  # the statements of each branch of a condition, through `fun`
+  defp conditional(%{"body" => b, "type" => "statements_node"} = n, fun), do: %{n | "body" => fun.(b)}
+
+  defp conditional(%{} = n, fun) do
+    Enum.reduce(["statements", "subsequent", "else_clause"], n, fn k, n ->
+      case n do
+        %{^k => %{"type" => _} = b} -> %{n | k => conditional(b, fun)}
+        _ -> n
+      end
+    end)
   end
 
   # `require_relative ENV["X"] == "true" ? "a" : "b"`: by the environment it's compiled in
@@ -1570,6 +1584,17 @@ defmodule RuBEAM.Loader do
       nil -> {n, acc}
       b -> (fn {b, acc} -> {%{n | "body" => b}, acc} end).(strip_autoloads(b, acc, {mods, nil, nil}))
     end
+  end
+
+  # `if Rails.env.test? … autoload :TestHelpers … end`: declared whatever the condition says when it runs (only what the
+  # program names is loaded)
+  defp strip_autoloads(%{"type" => t} = n, acc, ctx) when t in ["if_node", "unless_node", "else_node"] do
+    Enum.reduce(["statements", "subsequent", "else_clause"], {n, acc}, fn k, {n, acc} ->
+      case n do
+        %{^k => %{"type" => _} = b} -> (fn {b, acc} -> {%{n | k => b}, acc} end).(strip_autoloads(b, acc, ctx))
+        _ -> {n, acc}
+      end
+    end)
   end
 
   defp strip_autoloads(n, acc, _ctx), do: {n, acc}
