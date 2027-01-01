@@ -1325,8 +1325,9 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp public_defs(stmts) do
     {names, hidden, _} =
       Enum.reduce(stmts, {[], MapSet.new(), true}, fn
-        %{"type" => "def_node", "receiver" => nil, "name" => n}, {acc, hid, pub} ->
-          {if(pub, do: [n | acc], else: acc), hid, pub}
+        # (`private def x`, which Lower.mark_private made a marked method)
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d, {acc, hid, pub} ->
+          {if(pub and not is_map_key(d, "__private"), do: [n | acc], else: acc), hid, pub}
 
         # (`alias left_joins left_outer_joins`: a method of its own)
         %{"type" => t} = al, {acc, hid, pub} when t in ["alias_method_node", "alias_node"] ->
