@@ -125,6 +125,12 @@ defmodule RuBEAM.Compiler.Namespaces do
     acc |> MapSet.put(full <> "." <> m) |> MapSet.put(hd(lex) <> "." <> m)
   end
 
+  # (and a `def` in `class << self`)
+  defp known_constants(%{"type" => "singleton_class_node", "expression" => %{"type" => "self_node"} = self, "body" => body}, [_ | _] = lex, acc) do
+    own = for %{"type" => "def_node", "receiver" => nil} = d <- body_list(body), do: %{d | "receiver" => self}
+    known_constants(own, lex, known_constants(body, lex, acc))
+  end
+
   defp known_constants(%{"type" => "def_node"}, _lex, acc), do: acc
   defp known_constants(%{"type" => _} = n, lex, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> known_constants(v, lex, acc) end)
   defp known_constants(list, lex, acc) when is_list(list), do: Enum.reduce(list, acc, &known_constants(&1, lex, &2))
