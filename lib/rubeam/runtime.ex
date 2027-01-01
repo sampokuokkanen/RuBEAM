@@ -2658,8 +2658,16 @@ defmodule RuBEAM.Runtime do
   # --- case / rescue -------------------------------------------------------
   @doc "is_a? for what the compiler's inline test of class `c` said no to"
   # (only an object can be a subclass's instance)
-  def other_is_a?(%Obj{} = v, c, env), do: Values.is_a?(v, c, env.program)
-  def other_is_a?(_, _, _), do: false
+  # (c: a class, never a module)
+  def other_is_a?(%Obj{mod: m, class: own} = v, ca, c, env) when m != nil do
+    case m.__is__(own, ca) do
+      nil -> Values.is_a?(v, c, env.program)
+      known -> known
+    end
+  end
+
+  def other_is_a?(%Obj{} = v, _, c, env), do: Values.is_a?(v, c, env.program)
+  def other_is_a?(_, _, _, _), do: false
 
   # (`when Type::Binary::Data`: a class without a `===` of its own is the
   # builtin's is_a?, without the class-level method_missing check and the
