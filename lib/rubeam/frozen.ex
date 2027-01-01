@@ -33,6 +33,8 @@ defmodule RuBEAM.Frozen do
   @doc "a parsed file's statements, with the calls that raise"
   def mark(stmts, src) do
     literals? = Regex.match?(~r/\A(?:\s*#.*\n)*?\s*#.*frozen[_-]string[_-]literal:\s*true/i, src)
+    # (not a Ractor of the file's own)
+    Process.put({__MODULE__, :ractor}, String.contains?(src, "Ractor.make_shareable") and not Regex.match?(~r/^\s*(?:module|class)\s+(?:\w+::)*Ractor\b/m, src))
     if literals? or String.contains?(src, [".freeze", "Ractor.make_shareable"]), do: stmts |> temporaries(literals?) |> scope(MapSet.new(), literals?), else: stmts
   end
 
@@ -86,7 +88,7 @@ defmodule RuBEAM.Frozen do
 
   # (`.freeze` to Desugar)
   defp literal(%{"type" => "call_node", "name" => "make_shareable", "receiver" => %{"type" => "constant_read_node", "name" => "Ractor"}, "arguments" => %{"arguments" => [x]}}, lits?) do
-    with {class, _} <- literal(x, lits?), do: {class, true}
+    with true <- Process.get({__MODULE__, :ractor}), {class, _} <- literal(x, lits?), do: {class, true}, else: (_ -> nil)
   end
 
   defp literal(%{"type" => "string_node"}, lits?), do: {"String", lits?}

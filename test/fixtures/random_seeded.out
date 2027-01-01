@@ -198,3 +198,18 @@ true
 3
 Integer
 Integer
+true
+true
+true
+false
+TypeError
+"can't convert Odd into Integer (Odd#to_int gives String)"
+ArgumentError
+"negative string size (or size too big)"
+ArgumentError
+"negative string size (or size too big)"
+RangeError
+"float 1e+30 out of range of integer"
+RangeError
+"float -1.5e+19 out of range of integer"
+8.0

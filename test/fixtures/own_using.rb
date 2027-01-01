@@ -16,3 +16,6 @@ class C < A
   load_lexer "html.rb"
 end
 p C.db, "a".shout_it
+module Empty; end
+using Empty
+p A.using(1)

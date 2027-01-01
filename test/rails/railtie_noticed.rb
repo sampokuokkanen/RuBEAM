@@ -56,3 +56,21 @@ end
 Admin::Reports::WeeklyNotifier.deliver(ann)
 w = ann.notifications.last
 p w.class, w.message, w.shout, Admin::Reports::WeeklyNotifier.superclass, Admin::ApplicationNotifier.superclass
+
+# a notifier found through the superclass of the class around it
+class Staff
+  class ApplicationNotifier < Noticed::Event
+  end
+  class Reports < ::Staff
+  end
+end
+class Staff::Reports
+  class DailyNotifier < ApplicationNotifier
+    notification_methods do
+      def message = "daily"
+    end
+  end
+end
+Staff::Reports::DailyNotifier.deliver(ann)
+d = ann.notifications.last
+p d.class, d.message

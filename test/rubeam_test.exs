@@ -576,7 +576,7 @@ defmodule RuBEAMTest do
     end
     """
 
-    for change <- ["f.each { |y| p y }", "f.n += 1", "f.l[x] = 1", "f.n = 2"] do
+    for change <- ["f.each { |y| p y }", "f.n += 1", "f.l[x] = 1", "f.n = 2", "f.n += 1; next", "next if x == 2; f.n += 1"] do
       code = String.replace(code, "CHANGE", change)
       assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "Feed#each changes its object"
     end
@@ -603,6 +603,13 @@ defmodule RuBEAMTest do
                  "def acts_as_listed(o = {}); include Listed if o[:column]; end",
                  "def acts_as_listed(o = {}); @options = o; include Listed; end"] do
       assert refused.(body) =~ "in the class's body"
+    end
+  end
+
+  test "a class body's local assigned again after a block that may run later has read it raises" do
+    for block <- ["F = (x = 1; -> { x })", "x = 1; define_method(:value) { x }", "x = 1; F = -> { x }"] do
+      code = "class Held; #{block}; x = 2; end"
+      assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "the local variable x of Held's body is assigned again after a block"
     end
   end
 

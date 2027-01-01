@@ -271,7 +271,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 ## The compiler and the VM
 
 - An `autoload` inside a condition (`if Rails.env.test?`) counts whatever the condition says when it runs: a constant that
-  Ruby wouldn't find is there.
+  Ruby wouldn't find is there. Not where the compiler knows the condition (`true`, `ENV["X"] == "y"`): then only the branch
+  that runs counts.
+- A local variable of a class's body that a lambda or a `define_method` has read can't be assigned again after it: it raises.
 - A script whose first mention of an autoloaded class (`ActionView::LookupContext`) is inside a method it then calls can
   find it half loaded (`undefined method 'each' for nil`). Mention it at the top level first. The same can happen when a
   script sets something on one at the top level (`ActionView::Base.x = true`) after code that already used it: set it

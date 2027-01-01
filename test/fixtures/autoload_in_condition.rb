@@ -12,3 +12,18 @@ module Kit
   end
 end
 p Kit::Base.new.hi, Kit::Helpers.hi, Kit::Cases.new.class
+# the path's variable assigned in a condition, and a constant that both branches have
+module Kit
+  class BaseA; end
+  class BaseB; end
+  path = File.expand_path("autoload_in_condition/adapter_a", __dir__)
+  if true
+    path = File.expand_path("autoload_in_condition/adapter_b", __dir__)
+  end
+  if true
+    autoload :Adapter, path
+  else
+    autoload :Adapter, File.expand_path("autoload_in_condition/adapter_a", __dir__)
+  end
+end
+p Kit::Adapter.superclass, Kit::Adapter.label

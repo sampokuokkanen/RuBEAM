@@ -2028,7 +2028,12 @@ defmodule RuBEAM.Builtins do
   defp klass(c, :constants, _, _, _, env),
     do: env.program |> Map.get(:const_names, %{}) |> Map.get(c, [])
          # (not one under a condition that was false)
-         |> Enum.map(&{:sym, &1}) |> Enum.filter(&(klass(c, :const_defined?, "const_defined?", [&1, false], nil, env) == true))
+         |> Enum.map(&{:sym, &1})
+         # (nor one whose own statement is still to come: asking for its value would make it now)
+         |> Enum.filter(fn {:sym, n} = s ->
+           not RuBEAM.Runtime.const_pending?(env.program.main, if(c == "Object", do: n, else: c <> "::" <> n)) and
+             klass(c, :const_defined?, "const_defined?", [s, false], nil, env) == true
+         end)
 
   # Ruby's const_get looks in the class, its ancestors (included modules:
   # `Person.const_get("PresenceValidator")` finds Validations::PresenceValidator),

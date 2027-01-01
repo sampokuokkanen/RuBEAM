@@ -13,6 +13,16 @@ class GemTie < Rails::Railtie
     Other.include(Sweet)
   end
 end
+class Third; end
+class LoopTie < Rails::Railtie
+  initializer "looped" do
+    while true
+      break
+    end
+    [1, 2].each { |i| next if i == 1 }
+    Third.include(Sweet)
+  end
+end
 class App < Rails::Application
   config.load_defaults 8.1
   config.eager_load = false; config.enable_reloading = false
@@ -21,3 +31,4 @@ class App < Rails::Application
 end
 App.initialize!
 p Target.new.save, Other.include?(Sweet), Other.new.respond_to?(:sweet)
+p Third.new.sweet

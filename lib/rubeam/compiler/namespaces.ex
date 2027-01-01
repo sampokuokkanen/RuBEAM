@@ -29,14 +29,16 @@ defmodule RuBEAM.Compiler.Namespaces do
   def flatten(stmts) do
     stmts = stmts |> RuBEAM.Compiler.Structs.with_bases() |> RuBEAM.Compiler.Structs.run() |> outer_locals() |> Enum.map(&builtin_module/1)
     # every constant the program defines, for compile-time `defined?(X)`
-    Process.put({__MODULE__, :known}, known_constants(stmts, [], MapSet.new()))
+    known = known_constants(stmts, [], MapSet.new())
+    Process.put({__MODULE__, :known}, known)
+    Process.put({__MODULE__, :own_facts}, for(c <- ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"], Enum.any?(known, &(is_binary(&1) and String.ends_with?(&1, "::" <> c))), do: c))
     stmts = decided_constants(stmts)
     Process.put({__MODULE__, :module_names}, module_names(stmts, [], %{}))
     # modules with `extend self` (or a bare module_function) in any reopening:
     # Ruby makes all their instance methods singleton methods too
     Process.put({__MODULE__, :function_modules}, function_modules(stmts, [], MapSet.new()))
     Process.put({__MODULE__, :handles}, handles(stmts))
-    stmts = RuBEAM.Compiler.Conditional.run(stmts, &decided?/1, &left_out(&1, &2, nil))
+    stmts = RuBEAM.Compiler.Conditional.run(stmts, &decision/1, &left_out(&1, &2, nil))
     stmts |> Enum.flat_map(&top(&1, [])) |> own_class_methods() |> merge_modules() |> merge_classes() |> final_aliases() |> RuBEAM.Compiler.Extends.run() |> mixins() |> inherited_aliases()
   end
 
@@ -235,9 +237,11 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   # `if RUBY_VERSION < "4"`, `if RUBY_ENGINE == "jruby"`, `if Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3.4")`
   defp static_defined(%{"type" => "call_node", "name" => op, "receiver" => r, "arguments" => %{"arguments" => [a]}} = n) when op in ["<", "<=", ">", ">=", "==", "!="] do
-    version? = match?(%{"name" => "new"}, r)
+    version? = version_new?(r)
 
-    with {:ok, x} <- ruby_fact(r), {:ok, y} <- ruby_fact(a), true <- n["block"] == nil, true <- not version? or Enum.all?([x, y], &(&1 =~ ~r/\A\d+(\.\d+)*\z/)) do
+    # (`"3" == Gem::Version.new("3")` is a String's `==`)
+    with {:ok, x} <- ruby_fact(r), {:ok, y} <- ruby_fact(a), true <- n["block"] == nil and (version? or not version_new?(a)),
+         true <- not version? or Enum.all?([x, y], &(&1 =~ ~r/\A\d+(\.\d+)*\z/)) do
       order = if version?, do: compare_versions(x, y), else: if(x == y, do: 0, else: if(x < y, do: -1, else: 1))
       %{"<" => order < 0, "<=" => order <= 0, ">" => order > 0, ">=" => order >= 0, "==" => order == 0, "!=" => order != 0}[op]
     else
@@ -873,6 +877,8 @@ defmodule RuBEAM.Compiler.Namespaces do
         Map.merge(%{c | "body" => %{b | "body" => body ++ added}}, %{"__includes" => mod_includes, "__extends" => Enum.uniq(extends)})
 
       %{"type" => "class_node", "body" => %{"body" => body} = b} = c when not is_map_key(c, "__module") ->
+        # (one that a superclass has already, whose `included` has run again: see Lower.body_stmt_plain)
+        body = Enum.reject(body, &is_map_key(&1, "__there"))
         # (its readers and writers too: they come before a module's method)
         own = MapSet.new(for(%{"type" => "def_node", "receiver" => nil, "name" => n} <- body, do: n) ++ attr_names(body))
 
@@ -1710,6 +1716,8 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp constant_for(n, env, kept, l), do: if(env[n] && MapSet.member?(kept, n), do: env[n], else: "LOCAL__#{n}__#{RuBEAM.Fresh.id(l)}")
 
   defp later(%{"type" => "lambda_node"} = n, kept), do: MapSet.union(kept, Locals.free(n))
+  # (a `define_method` that's a def by now)
+  defp later(%{"type" => "def_node", "__captures" => _} = n, kept), do: MapSet.union(kept, Locals.free(n))
   defp later(%{"type" => "call_node", "name" => m, "block" => %{} = b}, kept) when m in ["define_method", "define_singleton_method", "lambda", "proc", "new"], do: MapSet.union(kept, Locals.free(b))
   defp later(%{} = n, kept) when not is_struct(n), do: n |> Map.values() |> later(kept)
   defp later(l, kept) when is_list(l), do: Enum.reduce(l, kept, &later/2)
@@ -1759,7 +1767,9 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp constants_as_locals(%{"type" => "constant_write_node", "name" => c, "line" => l} = n, consts) do
     write = fn x, v -> %{"type" => "local_variable_write_node", "name" => x, "value" => v, "line" => l} end
-    body = [write.("__is_" <> c, %{"type" => "true_node", "line" => l}), write.("__set_" <> c, constants_as_locals(n["value"], consts))]
+    # (the value first: its initializer may raise. And the constant is there from here on, for the methods called in the rest)
+    body = [write.("__set_" <> c, %{"type" => "__const_now", "name" => c, "line" => l, "value" => constants_as_locals(n["value"], consts)}),
+            write.("__is_" <> c, %{"type" => "true_node", "line" => l}), %{"type" => "local_variable_read_node", "name" => "__set_" <> c, "line" => l}]
     %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
   end
 
@@ -1770,7 +1780,7 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp set_constants(consts, from, nth, l) do
     for {c, i} <- Enum.with_index(consts) do
-      write = %{"type" => "constant_write_node", "name" => c, "value" => nth.(from + 2 * i), "line" => l}
+      write = %{"type" => "constant_write_node", "name" => c, "value" => nth.(from + 2 * i), "line" => l, "__published" => true}
       %{"type" => "if_node", "line" => l, "predicate" => nth.(from + 2 * i + 1), "subsequent" => nil, "statements" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
     end
   end
@@ -2090,7 +2100,9 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp ruby_fact(%{"type" => "string_node", "unescaped" => v}) when is_binary(v), do: {:ok, v}
   # (rexml asks for it: shims/strscan.rb's)
   defp ruby_fact(%{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "StringScanner"}}), do: {:ok, "3.2.1"}
-  defp ruby_fact(%{"type" => "constant_read_node", "name" => c}) when c in ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"], do: Map.fetch(RuBEAM.Values.globals(), c)
+  defp ruby_fact(%{"type" => "constant_read_node", "name" => c}) when c in ["RUBY_VERSION", "RUBY_ENGINE", "RUBY_PLATFORM"],
+    # (a class may have one of that name)
+    do: if(c in Process.get({__MODULE__, :own_facts}, []), do: :error, else: Map.fetch(RuBEAM.Values.globals(), c))
   defp ruby_fact(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_path_node", "name" => "Version", "parent" => %{"name" => "Gem"}},
                    "arguments" => %{"arguments" => [v]}}) do
     with {:ok, v} <- ruby_fact(v), true <- v =~ ~r/\A\d+(\.\d+)*\z/, do: {:ok, v}
@@ -2098,14 +2110,17 @@ defmodule RuBEAM.Compiler.Namespaces do
 
   defp ruby_fact(_), do: :error
 
+  defp version_new?(%{"type" => "call_node", "name" => "new"}), do: true
+  defp version_new?(_), do: false
+
   defp compare_versions(a, b) do
     [a, b] = for v <- [a, b], do: v |> String.split(".") |> Enum.map(&String.to_integer/1) |> Enum.reverse() |> Enum.drop_while(&(&1 == 0)) |> Enum.reverse()
     if a == b, do: 0, else: if(a < b, do: -1, else: 1)
   end
 
   # a condition that `unfold_defs` or `static_branches` decides
-  defp decided?(%{"type" => t}) when t in ["true_node", "false_node"], do: true
-  defp decided?(p), do: static_defined(p) != nil
+  defp decision(%{"type" => t}) when t in ["true_node", "false_node"], do: t == "true_node"
+  defp decision(p), do: static_defined(p)
 
   # `if TESTING; SIZE = 1; def build = …; else def build = …; end` by a constant: each method
   # asks it when called; the constants are set under it. nil if it's not that simple

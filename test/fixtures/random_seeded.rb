@@ -58,3 +58,13 @@ class Dice < Random
 end
 p Dice.new.roll, Dice.new.rand.between?(0, 1), Dice.new.bytes(3).bytesize
 p Dice.new.dup.rand(3).class, Dice.new.seed.class
+# (it has a seed all the same)
+d = Dice.new
+p d.seed == d.seed, d == d, d.dup == d, Dice.new == Dice.new
+class Odd; def to_int = "x"; end
+why { Random.new(Odd.new) }
+why { Random.new(3).bytes(-1) }
+why { Random.bytes(-1) }
+why { Math.ldexp(1.0, 1e30) }
+why { Math.ldexp(1.0, -1.5e19) }
+why { Math.ldexp(1.0, 3.9) }

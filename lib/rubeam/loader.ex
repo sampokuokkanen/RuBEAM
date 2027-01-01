@@ -389,7 +389,7 @@ defmodule RuBEAM.Loader do
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
       stmts = if appended, do: stmts ++ (appended |> Parser.parse!(path <> @patch_suffix, patch_opts) |> body() |> mark_patch()), else: stmts
-      stmts = if String.contains?(path, "/rouge/lexers/"), do: lexers_required(stmts), else: stmts
+      stmts = rouge_lexers(stmts, path)
       {stmts, seen} = stmts |> Enum.map(&chosen_require/1) |> expand_file(path, load_path, MapSet.put(seen, path))
       # (where the file starts and ends, with what it requires, while autoloads are placed: see move)
       Process.put(:rubeam_required_by, chain)
@@ -1022,11 +1022,32 @@ defmodule RuBEAM.Loader do
         {%{st | "body" => %{body | "body" => written_autoloads(b)}}, vars}
 
       %{"type" => t} = st, vars when t in ["if_node", "unless_node"] ->
-        {conditional(st, &elem(written_autoloads(&1, vars), 0)), vars}
+        case chosen(st) do
+          nil ->
+            # (what a variable has after it isn't known)
+            written = RuBEAM.Locals.written(st, MapSet.new())
+            {conditional(st, &elem(written_autoloads(&1, vars), 0)), Map.new(vars, fn {k, v} -> {k, if(MapSet.member?(written, k), do: nil, else: v)} end)}
+
+          stmts ->
+            {stmts, vars} = written_autoloads(stmts, vars)
+            {%{"type" => "if_node", "line" => st["line"], "predicate" => %{"type" => "true_node", "line" => st["line"]}, "subsequent" => nil,
+               "statements" => %{"type" => "statements_node", "line" => st["line"], "body" => stmts}}, vars}
+        end
 
       st, vars ->
         {st, vars}
     end)
+  end
+
+  # the statements that run, of a condition that's known here; or nil
+  defp chosen(%{"type" => t, "predicate" => p} = n) do
+    is = case p do %{"type" => "true_node"} -> true; %{"type" => "false_node"} -> false; _ -> environment_test(p) end
+
+    cond do
+      is == nil -> nil
+      is == (t == "if_node") -> (n["statements"] || %{})["body"] || []
+      true -> case n["subsequent"] || n["else_clause"] do nil -> []; %{"type" => "else_node"} = e -> (e["statements"] || %{})["body"] || []; elsif -> [elsif] end
+    end
   end
 
   # the statements of each branch of a condition, through `fun`
@@ -1057,6 +1078,8 @@ defmodule RuBEAM.Loader do
   defp chosen_require(st), do: st
 
   # `load_lexer "html.rb"` in rouge's lexers (its own `load`, once for each file)
+  defp rouge_lexers(stmts, path), do: if(String.contains?(path, "/rouge/lexers/"), do: lexers_required(stmts), else: stmts)
+
   defp lexers_required(%{"type" => "call_node", "receiver" => nil, "name" => "load_lexer", "block" => nil,
                          "arguments" => %{"arguments" => [%{"type" => "string_node", "unescaped" => name} = s]} = args} = c),
        do: %{c | "name" => "require", "arguments" => %{args | "arguments" => [%{s | "unescaped" => "rouge/lexers/" <> name}]}}
@@ -2209,7 +2232,7 @@ defmodule RuBEAM.Loader do
           # (what's compiled: a patch in the file's place may not need what the gem's does)
           case with({nil, _} <- RuBEAM.Native.patch(path), do: :file.read_file(path, [:raw])) do
             {ok, src} when ok == :ok or is_binary(ok) ->
-              if(ok == :ok, do: src, else: ok) |> Parser.parse_string!(path) |> body() |> Enum.find_value(&statement_error(&1, path, load_path))
+              if(ok == :ok, do: src, else: ok) |> Parser.parse_string!(path) |> body() |> rouge_lexers(path) |> Enum.find_value(&statement_error(&1, path, load_path))
 
             _ -> "cannot load such file -- #{path}"
           end

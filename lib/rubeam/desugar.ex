@@ -27,11 +27,52 @@ defmodule RuBEAM.Desugar do
 
   @doc "run/1 of a whole program: whether it has a `using` of its own, and the modules that refine, are known first"
   def program(ast) do
-    Process.put({__MODULE__, :using}, using(ast, nil, %{own: false, refining: MapSet.new()}))
+    Process.put({__MODULE__, :using}, using(ast, {nil, :top}, %{own: [], refining: MapSet.new()}))
     renamed = renamed(ast, [], %{})
     Process.put({__MODULE__, :renamed}, renamed)
     ractors = for {{:ractor, scope}, _} <- renamed, into: MapSet.new(), do: scope
+    ast = if :class in (Process.get({__MODULE__, :using}).own), do: in_classes(ast, false), else: ast
+    ast = if Enum.any?(renamed, fn {k, _} -> is_binary(k) end), do: resolved(ast, [], modules(ast, [], MapSet.new())), else: ast
     run(if(MapSet.size(ractors) == 0, do: ast, else: own_ractors(ast, [], ractors, MapSet.member?(ractors, []))))
+  end
+
+  # the calls of `using` in a class or a module, whose own method it may be
+  defp in_classes(%{"type" => "call_node", "name" => "using", "receiver" => nil} = n, in?), do: if(in?, do: Map.put(n, "__in_class", true), else: n)
+  defp in_classes(%{"type" => t, "body" => b} = n, _) when t in ["class_node", "module_node", "singleton_class_node"], do: %{n | "body" => in_classes(b, true)}
+  defp in_classes(%{} = n, in?), do: Map.new(n, fn {k, v} -> {k, in_classes(v, in?)} end)
+  defp in_classes(l, in?) when is_list(l), do: Enum.map(l, &in_classes(&1, in?))
+  defp in_classes(x, _), do: x
+
+  # `Shop::MAX` in Outer, which has a Shop of its own, is Outer::Shop's: its full name, for `renamed`
+  defp resolved(%{"type" => "constant_path_node", "parent" => p} = n, scopes, modules) when p != nil do
+    with name when is_binary(name) <- RuBEAM.Compiler.Namespaces.path_name(n), false <- String.starts_with?(name, "::"),
+         [first | _] = String.split(name, "::"), scope when scope != nil <- Enum.find(scopes, &MapSet.member?(modules, &1 <> "::" <> first)),
+         do: Map.put(n, "__full", scope <> "::" <> name),
+         else: (_ -> %{n | "parent" => resolved(p, scopes, modules)})
+  end
+
+  defp resolved(%{"type" => t, "constant_path" => c, "body" => b} = n, scopes, modules) when t in ["class_node", "module_node"],
+    do: %{n | "body" => resolved(b, [inner(scopes, c) | scopes], modules)}
+
+  defp resolved(%{} = n, scopes, modules), do: Map.new(n, fn {k, v} -> {k, resolved(v, scopes, modules)} end)
+  defp resolved(l, scopes, modules) when is_list(l), do: Enum.map(l, &resolved(&1, scopes, modules))
+  defp resolved(x, _, _), do: x
+
+  defp modules(%{"type" => t, "constant_path" => c, "body" => b}, scopes, acc) when t in ["class_node", "module_node"] do
+    full = inner(scopes, c)
+    modules(b, [full | scopes], MapSet.put(acc, full))
+  end
+
+  defp modules(%{} = n, scopes, acc), do: Enum.reduce(Map.values(n), acc, &modules(&1, scopes, &2))
+  defp modules(l, scopes, acc) when is_list(l), do: Enum.reduce(l, acc, &modules(&1, scopes, &2))
+  defp modules(_, _, acc), do: acc
+
+  defp inner(scopes, c) do
+    case {RuBEAM.Compiler.Namespaces.path_name(c) || "?", scopes} do
+      {"::" <> name, _} -> name
+      {name, []} -> name
+      {name, [outer | _]} -> outer <> "::" <> name
+    end
   end
 
   # (a program's own Outer::Ractor is what the name means in Outer)
@@ -72,12 +113,23 @@ defmodule RuBEAM.Desugar do
 
   defp replaced(_), do: nil
 
-  defp using(%{"type" => "def_node", "name" => "using"}, _, acc), do: %{acc | own: true}
+  # (own: whose methods named `using` the program has. :top, one that any code can call, or :class, a class's or a module's)
+  defp using(%{"type" => "def_node", "name" => "using"} = d, {_, at}, acc) do
+    case at do
+      :top -> %{acc | own: [:top | acc.own]}
+      # (an object's method, which a class's body can't call)
+      :class_body when :erlang.map_get("receiver", d) == nil -> acc
+      _ -> %{acc | own: [:class | acc.own]}
+    end
+  end
+
   defp using(%{"type" => "def_node"}, _, acc), do: acc
-  defp using(%{"type" => "call_node", "name" => "refine", "receiver" => nil}, name, acc), do: %{acc | refining: MapSet.put(acc.refining, name)}
-  defp using(%{"type" => "module_node", "name" => name, "body" => b}, _, acc), do: using(b, name, acc)
-  defp using(%{} = n, name, acc), do: Enum.reduce(Map.values(n), acc, &using(&1, name, &2))
-  defp using(l, name, acc) when is_list(l), do: Enum.reduce(l, acc, &using(&1, name, &2))
+  defp using(%{"type" => "call_node", "name" => "refine", "receiver" => nil}, {name, _}, acc), do: %{acc | refining: MapSet.put(acc.refining, name)}
+  defp using(%{"type" => "module_node", "name" => name, "body" => b}, _, acc), do: using(b, {name, :module}, acc)
+  defp using(%{"type" => "class_node", "body" => b}, {name, _}, acc), do: using(b, {name, :class_body}, acc)
+  defp using(%{"type" => "singleton_class_node", "body" => b}, {name, _}, acc), do: using(b, {name, :module}, acc)
+  defp using(%{} = n, at, acc), do: Enum.reduce(Map.values(n), acc, &using(&1, at, &2))
+  defp using(l, at, acc) when is_list(l), do: Enum.reduce(l, acc, &using(&1, at, &2))
   defp using(_, _, acc), do: acc
 
   # what may have `x.y = v` as its value (see setter_value)
@@ -325,7 +377,7 @@ defmodule RuBEAM.Desugar do
 
   def run(%{"type" => "constant_path_node", "parent" => p, "line" => l} = n) do
     renamed = Process.get({__MODULE__, :renamed}, %{})
-    name = renamed != %{} && RuBEAM.Compiler.Namespaces.path_name(n)
+    name = renamed != %{} && (n["__full"] || RuBEAM.Compiler.Namespaces.path_name(n))
 
     case name && renamed[String.trim_leading(name, "::")] do
       new when is_binary(new) -> RuBEAM.Parser.parse_string!("::#{new}", "deprecate_constant")["statements"]["body"] |> hd() |> at_line(l)
@@ -336,7 +388,8 @@ defmodule RuBEAM.Desugar do
   def run(%{"type" => "call_node", "name" => "using", "receiver" => nil, "block" => nil, "line" => l,
             "arguments" => %{"arguments" => [%{"type" => t} = m]}} = n) when t in ["constant_read_node", "constant_path_node"] do
     # (not a call of the program's own `def using`, unless it names a module that refines)
-    %{own: own?, refining: refining} = Process.get({__MODULE__, :using}, %{own: false, refining: MapSet.new()})
+    %{own: own, refining: refining} = Process.get({__MODULE__, :using}, %{own: [], refining: MapSet.new()})
+    own? = :top in own or (:class in own and n["__in_class"] == true)
 
     if own? and not MapSet.member?(refining, m["name"]),
       do: Map.new(n, fn {k, v} -> {k, run(v)} end),

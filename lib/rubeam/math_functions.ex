@@ -18,6 +18,8 @@ defmodule RuBEAM.MathFunctions do
   def call(f, [x]) when f in @one, do: if(x == {:nan}, do: if(f == "frexp", do: [{:nan}, 0], else: {:nan}), else: one(f, x))
   def call("hypot", [x, y]) when x in [:infinity, :neg_infinity] or y in [:infinity, :neg_infinity], do: :infinity
   def call("ldexp", [_, n]) when is_atom(n) or n == {:nan}, do: RubyError.raise!("RangeError", "float #{Map.get(%{infinity: "Inf", neg_infinity: "-Inf"}, n, "NaN")} out of range of integer")
+  def call("ldexp", [_, n]) when is_float(n) and (n >= 9223372036854775808.0 or n < -9223372036854775808.0),
+    do: RubyError.raise!("RangeError", "float #{RuBEAM.Builtins.format("%.10g", [n], nil)} out of range of integer")
   def call("ldexp", [x, n]) when is_number(n), do: if(x == {:nan}, do: x, else: two("ldexp", x, int(trunc(n))))
   def call(f, [x, y]) when f in @two, do: if({:nan} in [x, y], do: {:nan}, else: two(f, x, y))
   def call("log", [x]), do: if(x == {:nan}, do: x, else: log(x, "log"))

@@ -95,6 +95,10 @@ module Psych
 
     private
 
+    # what's before a quote that begins a value: nothing, `- `, `key: `, `[`, `{`, a comma, a tag or an anchor. (In a plain
+    # value it's a character like any other: `a: foo "bar`)
+    QUOTE_OPENS = /(?:\A\s*|(?:\A|\s)[-?]\s+|:\s+|["']:|[\[{,]\s*|(?:\A|\s)[&!]\S*\s+)\z/
+
     def strip_comment(s)
       return s unless s.include?("#")
       return "" if s.lstrip.start_with?("#")
@@ -113,7 +117,7 @@ module Psych
             closed = i
           end
         elsif c == '"' || c == "'"
-          quote = c if i == 0 || s[i - 1] =~ /[\s\[{,:-]/
+          quote = c if s[0...i].match?(QUOTE_OPENS)
         elsif c == "#" && i > 0 && (s[i - 1] =~ /\s/ || closed == i - 1) # ('a'# comment)
           return s[0...i]
         end
