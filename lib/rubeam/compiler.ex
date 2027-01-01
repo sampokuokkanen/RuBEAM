@@ -6947,6 +6947,8 @@ defmodule RuBEAM.Compiler do
   # runs on: `ActiveSupport.on_load(:action_controller) { include X }` is run
   # with ActionController::Base as self)
   defp resolvable?(name, _ctx) when name in ["include", "extend", "prepend"], do: false
+  # (what the compiler itself writes, as for a frozen literal)
+  defp resolvable?("__rubeam_" <> _, _ctx), do: true
 
   defp resolvable?(name, ctx) do
     name in @kernel_names or Map.has_key?(ctx.top, name) or
