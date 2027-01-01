@@ -100,6 +100,7 @@ defmodule RuBEAM.Native.Mt do
   def rand(st, n, _) when is_integer(n) and n > 0, do: up_to(st, n - 1)
   def rand(st, n, _) when is_float(n) and n > 0, do: real(st) * n
 
+  def rand(_, n, _) when n in [:infinity, :neg_infinity, {:nan}], do: RubyError.raise!("Errno::EDOM", "Numerical argument out of domain")
   def rand(_, {:range, a, b, _}, _) when (a == nil or b == nil), do: RubyError.raise!("Errno::EDOM", "Numerical argument out of domain")
 
   def rand(st, {:range, a, b, ex} = r, strict) when is_integer(a) and is_integer(b) do

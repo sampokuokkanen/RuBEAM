@@ -1968,7 +1968,9 @@ defmodule RuBEAM.Builtins do
 
   # constant reflection (compiled programs record constant names per module)
   defp klass(c, :constants, _, _, _, env),
-    do: env.program |> Map.get(:const_names, %{}) |> Map.get(c, []) |> Enum.map(&{:sym, &1})
+    do: env.program |> Map.get(:const_names, %{}) |> Map.get(c, [])
+         # (not one under a condition that was false)
+         |> Enum.map(&{:sym, &1}) |> Enum.filter(&(klass(c, :const_defined?, "const_defined?", [&1, false], nil, env) == true))
 
   # Ruby's const_get looks in the class, its ancestors (included modules:
   # `Person.const_get("PresenceValidator")` finds Validations::PresenceValidator),
@@ -2236,7 +2238,18 @@ defmodule RuBEAM.Builtins do
   defp math_float(x, _env) when is_binary(x), do: err("TypeError", "can't convert String into Float")
   defp math_float(x, env), do: I.call(x, "to_f", [], nil, nil, env)
 
-  defp math(f, args, blk, env), do: RuBEAM.MathFunctions.call(f, args) || generic({:class, "Math"}, f, args, blk, env)
+  defp math(f, args, blk, env), do: RuBEAM.MathFunctions.call(f, floats(f, args)) || generic({:class, "Math"}, f, args, blk, env)
+
+  # an integer past what a float holds is an infinity. (Not for a logarithm, which has an answer, or an exponent)
+  defp floats(f, [x | rest]) when f not in ["log", "log2", "log10"], do: [float_range(x) | if(f == "ldexp", do: rest, else: Enum.map(rest, &float_range/1))]
+  defp floats(_, args), do: args
+
+  @doc false
+  # (from half a step below 2 ** 1024 on, a float rounds to it)
+  @past_floats (1 <<< 1024) - (1 <<< 970)
+  def float_range(x) when is_integer(x) and x >= @past_floats, do: :infinity
+  def float_range(x) when is_integer(x) and x <= -@past_floats, do: :neg_infinity
+  def float_range(x), do: x
 
   # --- Numbers -----------------------------------------------------------
   defp num(r, n, args, blk, env), do: num(r, ma(n), n, args, blk, env)
@@ -3268,7 +3281,9 @@ defmodule RuBEAM.Builtins do
 
   # pack: codepoints (U) and bytes (C/c); the inverse of String#unpack
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["U*", "U"], do: for(c <- a, into: "", do: <<c::utf8>>)
-  defp arr(a, :pack, _, [fmt], _, _) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"], do: a |> RuBEAM.CoreArgs.plain() |> RuBEAM.Pack.pack(fmt)
+  defp arr(a, :pack, _, [fmt], _, env) when is_binary(fmt) and fmt not in ["C*", "c*", "C", "c"] do
+    a |> RuBEAM.CoreArgs.plain() |> RuBEAM.Pack.pack(fmt, fn x -> if(is_struct(x, Obj) and Values.is_a?(x, "Numeric", env.program), do: I.call(x, "to_f", [], nil, nil, env), else: x) end)
+  end
   defp arr(a, :pack, _, [fmt], _, _) when fmt in ["C*", "c*", "C", "c"], do: for(c <- a, into: "", do: <<c::8>>)
   defp arr(a, :"&", _, [b], _, _), do: (inb = uniq_set(b); a |> Enum.filter(&uniq_in?(inb, &1)) |> uniq_list())
   defp arr(a, :"|", _, [b], _, _), do: uniq_list(a ++ b)

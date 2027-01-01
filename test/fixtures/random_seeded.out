@@ -177,3 +177,24 @@ Numerical argument out of domain
 refused
 true
 [757, 671, 219, 775]
+Integer
+true
+TypeError
+"no implicit conversion of nil into Integer"
+TypeError
+"no implicit conversion of String into Integer"
+42
+Errno::EDOM
+"Numerical argument out of domain"
+Errno::EDOM
+"Numerical argument out of domain"
+ArgumentError
+"invalid argument - -1"
+true
+false
+true
+true
+true
+3
+Integer
+Integer

@@ -350,11 +350,11 @@ module ActiveRecord
       self
     end
 
-    # (what Rails calls itself, with an association's own modules: those are the proxy's methods here)
+    # (AssociationScope gives an association's own modules as one Array: those are the proxy's methods here)
     def extending!(*modules, &block)
       _extending!(modules, &block)
     rescue NotImplementedError
-      raise if block
+      raise if block || !(modules.size == 1 && modules[0].is_a?(Array))
       self.extending_values |= modules.flatten
       self
     end

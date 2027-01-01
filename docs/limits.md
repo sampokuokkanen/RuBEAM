@@ -96,6 +96,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   "class variable @@x of A is overtaken by B" isn't raised, and a class doesn't share the `@@x` of a module it prepends,
   or of a reopened `Kernel`, nor a core class's subclass (`class Tags < Hash`) that of a reopened `Object`. One that
   isn't set reads as `nil`, with no NameError.
+- An alias that a class method makes as it runs (`def self.same(a, b) = alias_method(a, b)`) doesn't give back what the
+  method changed in an argument. Written in the class (`alias a b`, `alias_method :a, :b`), it does, for the arguments that
+  have to be given: what an alias of an inherited method does to an optional one is lost.
 - In a module, a method with a `super` that is replaced and kept under another name (`alias_method :old_x, :x`, then a new
   `x`) raises NoMethodError when the old one gets to its `super`. Write the old body out in the new method.
 - A module's `def self.included(base)` (`extended`, `append_features`) is run in two ways: calls on `base` and
@@ -104,6 +107,14 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   that is a method.
 - `if defined?(X)` around a definition is decided when compiling: true if any file of the program defines X, also one
   loaded later.
+- `if ENV["X"]; def dump = …; end`, a condition known as the program runs: where it's false, calling the method calls the
+  one defined before it, or the inherited one, or raises NoMethodError, as in Ruby. But `respond_to?(:dump)` and
+  `instance_methods` still say it's there, and a method that the class has with other parameters can't be defined again so.
+  A `private :x` in such a branch, and an alias of a method that isn't written in the class, happen whatever the condition
+  is. So does all of a branch whose condition also asks about a method (`if ENV["X"] && respond_to?(:y)`).
+- A gem's initializer that leaves early (`next unless app.config.x.enabled`): an `include` after that raises if it's
+  reached, but what an `on_load(:active_record) { include X }` after it adds is there even if it isn't reached.
+- `require_relative ENV["X"] == "1" ? "a" : "b"` is decided when compiling; another value of X compiles the program again.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`
   (`bag.color = "red"`): `bag.add(1)`, a name no class defines, isn't seen as a change. Define the method.
@@ -129,7 +140,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   variables indexed in a loop. So does reading a large hash that has a default, by key.
 - A list of more than 100 million numbers made from a range (`(1..2**40).map`) raises NotImplementedError. `each`,
   `find`, `take`, `take_while`, `step`, `include?` and `lazy` don't make one.
-- `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers.
+- `srand` isn't there, as `rand` and `Random.rand` have no seed. `Random.new(seed)` gives Ruby's numbers. `Marshal`
+  doesn't ask an object for `marshal_dump`, and a Random it loaded is the same generator as the one dumped, not a copy.
 - `Exception#cause` is the exception being rescued, however deep in the clause's calls the new one is raised. One raised
   in an `ensure` clause while another passes through has no cause. `$!` isn't supported.
 - An exception has no backtrace but the one `set_backtrace` gives it. `full_message` names the script where CRuby gives
@@ -190,6 +202,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   written there; in a loop or a block it raises.
 - Changing an attribute's value in place through its reader (`comment.body << "!"`) isn't seen by the record, and isn't
   saved. Assign it: `comment.body += "!"`.
+- Threads that change the same constant or class-level variable at once (`LIST << x`, `CACHE[k] = v`, `@list << x` in a
+  class method) lose some of the changes: each thread reads the value, changes it and stores it. Put a `Mutex` around the
+  change, or use a `Queue`. CRuby's own lock keeps a single `<<` or `[]=` whole.
 - A record, a job or a mailer made in one thread can't be used in another: its state stays in the process that made it,
   and reading, changing or dumping it raises `NotImplementedError`. Give the thread its id or its attributes. A
   record that a class or a constant keeps can be read in every thread, and changed only by the main program: in a thread
@@ -251,6 +266,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 
 ## The compiler and the VM
 
+- An `autoload` inside a condition (`if Rails.env.test?`) counts whatever the condition says when it runs: a constant that
+  Ruby wouldn't find is there.
 - A script whose first mention of an autoloaded class (`ActionView::LookupContext`) is inside a method it then calls can
   find it half loaded (`undefined method 'each' for nil`). Mention it at the top level first. The same can happen when a
   script sets something on one at the top level (`ActionView::Base.x = true`) after code that already used it: set it

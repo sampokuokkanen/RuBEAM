@@ -43,3 +43,9 @@ class Box
   end
 end
 p [Box.new].map { |b| b.v = 3 }
+[-1, 0, nil].each do |limit|
+  p Random.rand(limit)
+rescue ArgumentError => e
+  puts e.message
+end
+p Random.rand(1), Random.rand.between?(0, 1), Random.rand(1.5).between?(0, 1.5), Random.rand(2..2)

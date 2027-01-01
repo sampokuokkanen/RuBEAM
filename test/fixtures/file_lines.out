@@ -30,3 +30,5 @@ nil
 4
 ["one", "two"]
 No such file or directory @ rb_sysopen - PATH.none
+["a\nb", "c\n"]
+["a\nb\n\n", "c\n"]
