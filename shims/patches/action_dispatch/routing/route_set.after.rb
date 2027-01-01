@@ -32,7 +32,7 @@ module ActionDispatch
         routes = _routes
         return false unless routes.__plain_paths?
         given = respond_to?(:default_url_options, true) && !default_url_options.empty?
-        __native__(:Routes, :base, url_options, routes.relative_url_root || "", given) || false
+        __native__(:Routes, :base, url_options, routes.relative_url_root || "", given, optimize_routes_generation?) || false
       end
     end
 

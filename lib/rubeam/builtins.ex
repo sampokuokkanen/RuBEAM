@@ -1194,6 +1194,7 @@ defmodule RuBEAM.Builtins do
   # (the name's atom given by the compiler, which knows it: no lookup per call)
   def str_call(s, ma, name, args, blk, env), do: checked(string(s, ma, name, args, blk, env))
   def arr_call(a, ma, name, args, blk, env), do: checked(arr(a, ma, name, args, blk, env))
+  def hsh_call({:hash, _} = h, :merge, _, others, nil, env), do: merged(h, others, env)
   def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, mh_args(args), blk, env))
 
   # Object methods that act on the object itself, not on a value subclass's value
@@ -1601,6 +1602,7 @@ defmodule RuBEAM.Builtins do
   def call({:sym, _} = r, name__m, name, args, blk, env), do: checked(sym(r, name__m, name, args, blk, env))
   def call({:encoding, _} = e, name__m, name, args, blk, env), do: encoding(e, name__m, name, args, blk, env)
   def call(r, name__m, name, args, blk, env) when is_list(r), do: checked(arr(r, name__m, name, args, blk, env))
+  def call({:hash, _} = h, :merge, _, others, nil, env), do: merged(h, others, env)
   def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, mh_args(args), blk, env))
 
   def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and (kind in ["each", "reverse_each", "map"] or elem(kind, 0) == :over),
@@ -3844,8 +3846,14 @@ defmodule RuBEAM.Builtins do
   defp hsh({:hash, _}, :default, _, [_], _, _), do: nil
   defp hsh({:hash, _}, n__m, _n, [], _, _) when n__m in [:default, :default_proc], do: nil
 
-  # (pairs, whatever its size: those who call this put a default or an object around them)
-  defp hsh({:hash, _} = h, :merge, _, others, nil, env), do: h |> merged(others, env) |> Values.hn()
+  # (pairs, whatever its size: those who call this put a default around them. In pairs 1 and 1.0 are one key: one at a time)
+  defp hsh({:hash, p} = h, :merge, _, others, nil, env) do
+    qs = Enum.map(others, &merged_pairs(&1, env))
+
+    if Enum.any?(qs, fn q -> Enum.any?(q, fn {k, _} -> is_float(k) end) end),
+      do: {:hash, Enum.reduce(qs, p, fn q, p -> Enum.reduce(q, p, fn {k, v}, p -> Values.h_put(p, k, v) end) end)},
+      else: h |> merged(others, env) |> Values.hn()
+  end
 
   defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =

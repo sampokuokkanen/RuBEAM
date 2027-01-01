@@ -172,21 +172,22 @@ defmodule RuBEAM.Native.Routes do
   @doc """
   What every path of a page has in common, from the page's `url_options`: where the application is mounted, the
   options that aren't the host's (a locale), and the request's own parameters. `given?`: has it default_url_options?
-  nil when there's more to it, for Rails to do.
+  nil when there's more to it, for Rails to do: with options from elsewhere than these (`optimized?`, an application's own
+  url_options), some of its paths have them and some don't.
   """
-  def base({:hash, options}, root, given?) when is_list(options) do
+  def base({:hash, options}, root, given?, optimized?) when is_list(options) do
     {recall, options} = List.keytake(options, {:sym, "_recall"}, 0) |> then(&if(&1, do: {elem(elem(&1, 0), 1), elem(&1, 1)}, else: {nil, options}))
     {script, rest} = List.keytake(options, {:sym, "script_name"}, 0) |> then(&if(&1, do: {elem(elem(&1, 0), 1), elem(&1, 1)}, else: {nil, options}))
     extra = Enum.reject(rest, fn {k, _} -> k in @of_host end)
     script = script || root
     recall = recall || {:hash, []}
 
-    if is_binary(script) and match?({:hash, l} when is_list(l), recall) and Enum.all?(extra, &match?({{:sym, _}, _}, &1)) and
+    if (extra == [] or not optimized?) and is_binary(script) and match?({:hash, l} when is_list(l), recall) and Enum.all?(extra, &match?({{:sym, _}, _}, &1)) and
          not Enum.any?(extra, fn {k, _} -> k in @reserved or k in @of_controller end),
        do: {:path_base, String.replace_suffix(script, "/", ""), Enum.map(options, &elem(&1, 0)), extra, elem(recall, 1), given? == true}
   end
 
-  def base(_, _, _), do: nil
+  def base(_, _, _, _), do: nil
 
   @doc """
   The path of a helper called with `args` and `options` (a Hash, or nil), as RouteSet#url_for makes it

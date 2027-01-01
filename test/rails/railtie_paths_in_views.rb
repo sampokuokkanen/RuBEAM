@@ -118,6 +118,32 @@ VIEWS.each do |name, make|
   end
 end
 
+# url_options of the application's own, which answer something else each time
+class UrlOptionsController < ActionController::Base
+  attr_accessor :lang
+  def url_options = { lang: lang }.merge(super)
+end
+class CurrentLangController < ActionController::Base
+  def default_url_options = { lang: Thread.current[:lang] }
+end
+v = view(UrlOptionsController)
+p v.towns_path, (v.controller.lang = "fi"; v.towns_path), v.town_path(3), (v.controller.lang = "sv"; v.town_path(3)), v.controller.towns_path
+v = view(CurrentLangController)
+p v.towns_path, (Thread.current[:lang] = "de"; v.towns_path)
+
+# another request, or the same under another path
+v = view(PlainController)
+first = v.shops_path
+v.controller.request = ActionDispatch::Request.new("SCRIPT_NAME" => "/mnt", "HTTP_HOST" => "shop.test", "rack.url_scheme" => "http")
+v.controller.request.routes = Rails.application.routes
+p first, v.shops_path, v.controller.shops_path
+v.controller.request.script_name = "/other"
+p v.shops_path, v.controller.shops_path
+
+# another controller
+v.assign_controller(view(LocaleController, script_name: "/l").controller)
+p v.shops_path, v.guide_path(3)
+
 # A controller's own, a view without one, and the routes' own helpers
 c = LocaleController.new
 c.request = ActionDispatch::Request.new("HTTP_HOST" => "shop.test", "rack.url_scheme" => "http")

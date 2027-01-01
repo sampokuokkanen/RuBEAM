@@ -39,3 +39,11 @@ e = Hash.new(7)
 30.times { |i| e[i] = i }
 e.merge!(pairs(0...12, "h"))
 p e[:none], e.size, e.merge({})[:none]
+
+# 1 and 1.0, two keys
+floats = (0...10).to_h { |i| [i.to_f, :f] }
+[3, 20, 30].each do |n|
+  m = (100...100 + n).to_h { |i| [i, i] }.merge((0...30).to_h { |i| [i, i] }).merge(floats)
+  one = 1.0
+  p m.size, m[1.0], m[one], m[1], m.fetch(one), m.keys.include?(1.0), m.to_a.last, m.keys.last
+end

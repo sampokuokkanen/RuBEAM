@@ -301,7 +301,7 @@ class Time
   # `getlocal(offset).strftime(fmt)` (ActiveSupport::TimeWithZone's)
   def __strftime_at(offset, fmt)
     return getlocal(offset).strftime(fmt) unless @__ns.is_a?(Integer) && offset.is_a?(Integer)
-    __native__(:Time, :strftime, @__ns, offset, false, nil, fmt)
+    __native__(:Time, :strftime, @__ns, offset, false, nil, fmt.to_s)
   end
 
   def to_s = @__utc ? strftime("%Y-%m-%d %H:%M:%S UTC") : strftime("%Y-%m-%d %H:%M:%S %z")

@@ -92,10 +92,11 @@ end
 day = Date.new(2024, 2, 29)
 time = Time.utc(2024, 2, 29, 12)
 Parcel.create!(code: "1", weight: BigDecimal("1.5"), due: day, sent_at: time, paid: true, state: :open, size: 1.0, tags: ["a"])
+Parcel.create!(code: "1.0", weight: 9, due: day + 9, sent_at: time + 9, paid: nil, state: :open, size: 9, tags: [])
 Parcel.create!(code: "2", weight: 2, due: day + 1, sent_at: time + 1, paid: false, state: :closed, size: 2.5, tags: ["b"])
 seen
 ActiveRecord::Base.cache do
-  { code: ["1", "2", 1], weight: [BigDecimal("1.5"), 1.5, 2, "1.5"], due: [day, day + 1, "2024-02-29"], sent_at: [time, time + 1], paid: [true, false, nil],
+  { code: ["1", "2", 1, 1.0, 2.0, 2], weight: [BigDecimal("1.5"), 1.5, 2, "1.5"], due: [day, day + 1, "2024-02-29"], sent_at: [time, time + 1], paid: [true, false, nil],
     state: [:open, "open", :closed, 0], size: [1, 1.0, 2.5], tags: [["a"], ["b"]], id: [1, "1", 1.0] }.each do |column, values|
     show column.to_s, (values + values).map { |v| Parcel.where(column => v).pluck(:id) }
   end

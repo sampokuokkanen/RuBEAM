@@ -649,6 +649,20 @@ order: /admin/orders/1?locale=sv
 url: http://shop.test/shops/5?q=1
 link: <a href="/shops/5?a=1&amp;b=2">x</a>
 parameters: /shops/5?q=1
+"/towns"
+"/towns"
+"/towns/3"
+"/towns/3"
+"/towns"
+"/towns"
+"/towns"
+"/shops"
+"/mnt/shops"
+"/mnt/shops"
+"/other/shops"
+"/other/shops"
+"/l/shops?locale=ja"
+"/l/ja/guides/3"
 "/ja/guides/3"
 "/about?locale=ja"
 "/towns/4?locale=ja"

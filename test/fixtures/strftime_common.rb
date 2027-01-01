@@ -9,8 +9,10 @@ times.each do |t|
 end
 puts Time.at(0).utc.strftime("%Z %Y")
 puts Time.at(5, 123_456_789, :nsec).utc.strftime("%S %N"), Time.at(Rational(1, 3)).utc.strftime("%S %12N")
-["%", "%Y-%", "%-", "%5", "a%:"].each do |f|
-  puts Time.at(0).utc.strftime(f)
-rescue ArgumentError => e
-  puts e.message
+[0, 1_700_000_000].each do |t|
+  ["%", "%Y-%", "%-", "%5", "a%:"].each do |f|
+    puts Time.at(t).utc.strftime(f)
+  rescue ArgumentError => e
+    puts e.message
+  end
 end

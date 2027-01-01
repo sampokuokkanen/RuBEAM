@@ -159,6 +159,7 @@ defmodule RuBEAM.Native.Shape do
   @types ~w(ActiveModel::Type::Value ActiveModel::Type::Integer ActiveModel::Type::BigInteger ActiveModel::Type::String ActiveModel::Type::ImmutableString
             ActiveModel::Type::Boolean ActiveRecord::Type::Text ActiveModel::Type::UnsignedInteger
             ActiveRecord::Type::UnsignedInteger ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer)
+  @texts ~w(ActiveModel::Type::Value ActiveModel::Type::String ActiveModel::Type::ImmutableString ActiveRecord::Type::Text)
   @attributes ~w(ActiveRecord::Relation::QueryAttribute ActiveModel::Attribute::WithCastValue ActiveModel::Attribute::FromUser ActiveModel::Attribute::FromDatabase)
 
   @doc """
@@ -174,13 +175,17 @@ defmodule RuBEAM.Native.Shape do
     end
   end
 
-  defp bind_key(%Obj{class: c, ivars: %{"@name": n, "@type": t, "@value_before_type_cast": v}}) when c in @attributes, do: [c, plain(n), number(v), type_key(t)]
+  defp bind_key(%Obj{class: c, ivars: %{"@name": n, "@type": t, "@value_before_type_cast": v}}) when c in @attributes, do: [c, plain(n), given_as(v, t), type_key(t)]
   defp bind_key(%Obj{}), do: fallback()
-  defp bind_key(v), do: plain(v)
+  defp bind_key(v), do: given_as(v)
 
-  # (1 == 1.0)
-  defp number(v) when is_float(v), do: if(v == trunc(v), do: trunc(v), else: v)
-  defp number(v), do: plain(v)
+  # (what two values are in the database tells too: 1 and 1.0 are one value in an integer's column, two in a text's)
+  defp given_as(v, %Obj{class: c}) when is_float(v) and c not in @texts, do: if(v == trunc(v), do: trunc(v), else: v)
+  defp given_as(v, _), do: given_as(v)
+
+  # (marked: a small Hash, as the cache may be, takes 1 and 1.0 in a key as equal)
+  defp given_as(v) when is_float(v), do: [v]
+  defp given_as(v), do: plain(v)
 
   defp type_key(%Obj{class: c, ivars: iv}) when c in @types and not is_map_key(iv, :__holder__), do: [c | Enum.flat_map(:lists.keysort(1, :maps.to_list(iv)), fn {k, v} -> [Atom.to_string(k), setting(v)] end)]
   defp type_key(_), do: fallback()

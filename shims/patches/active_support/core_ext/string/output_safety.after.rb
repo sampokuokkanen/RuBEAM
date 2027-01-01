@@ -5,6 +5,10 @@
 module ActiveSupport
   class SafeBuffer
     RUBEAM_EMPTY = new("")
+
+    # (what the last match was is the process's here, so the block of a gsub sees it; Rails sets it through the
+    # block's binding)
+    protected def set_block_back_references(block, match_data) = nil
   end
 end
 

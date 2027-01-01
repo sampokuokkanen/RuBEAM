@@ -146,6 +146,8 @@ defmodule RuBEAM.Native.Time do
     end
   end
 
+  # (a % with nothing after it is an error)
+  defp quick("%", _, _, _, _, _), do: nil
   defp quick(<<c, rest::binary>>, ymd, h, s, days, acc), do: quick(rest, ymd, h, s, days, <<acc::binary, c>>)
   defp quick(<<>>, _, _, _, _, acc), do: acc
 
