@@ -26,8 +26,8 @@ defmodule RuBEAM.Native do
               "Marshal" => RuBEAM.Native.Marshal, "Pool" => RuBEAM.Native.Pool,
               "Thread" => RuBEAM.Native.Thread, "Startup" => RuBEAM.Native.Startup, "Gemfile" => RuBEAM.Gemfile, "Vips" => RuBEAM.Native.Vips, "Mt" => RuBEAM.Native.Mt, "ThreadPool" => RuBEAM.Native.ThreadPool, "ThreadQueue" => RuBEAM.Native.ThreadQueue, "Deadline" => RuBEAM.Native.Deadline, "BCrypt" => RuBEAM.Native.BCrypt, "Files" => RuBEAM.Native.Files, "Routes" => RuBEAM.Native.Routes,
               "Number" => RuBEAM.Native.Number, "Holder" => RuBEAM.Holder, "View" => RuBEAM.Native.View, "SharedMap" => RuBEAM.Native.SharedMap,
-              "Memo" => RuBEAM.Native.Memo, "Facts" => RuBEAM.Native.Facts, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record, "Response" => RuBEAM.Native.Response, "Params" => RuBEAM.Native.Params,
-              "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
+              "Memo" => RuBEAM.Native.Memo, "Scopes" => RuBEAM.Native.Scopes, "Facts" => RuBEAM.Native.Facts, "Shape" => RuBEAM.Native.Shape, "Arel" => RuBEAM.Native.Arel, "Record" => RuBEAM.Native.Record, "Response" => RuBEAM.Native.Response, "Params" => RuBEAM.Native.Params,
+              "Options" => RuBEAM.Native.Options, "I18nFallbacks" => RuBEAM.Native.I18nFallbacks, "ExecutionState" => RuBEAM.Native.ExecutionState,
                "LogFile" => RuBEAM.Native.LogFile, "Lock" => RuBEAM.Native.Lock, "SharedTable" => RuBEAM.Native.SharedTable, "Notify" => RuBEAM.Native.Notify, "Markdown" => RuBEAM.Native.Markdown,
               "Cable" => RuBEAM.Native.Cable, "Tcp" => RuBEAM.Native.Tcp, "Tls" => RuBEAM.Native.Tls}
 

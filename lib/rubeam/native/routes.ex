@@ -25,6 +25,12 @@ defmodule RuBEAM.Native.Routes do
   alias RuBEAM.Native.Params
   alias RuBEAM.Values
 
+  # options of a path helper that say where the application is, that only Rails knows what to do with, and that name
+  # another controller
+  @of_host for k <- ~w(host protocol port subdomain domain tld_length only_path), do: {:sym, k}
+  @reserved for k <- ~w(trailing_slash anchor params script_name original_script_name user password path_params _recall), do: {:sym, k}
+  @of_controller [{:sym, "controller"}, {:sym, "action"}]
+
   # more optional parts than this in one route: its regexp decides
   @max_shapes 16
 
@@ -137,11 +143,195 @@ defmodule RuBEAM.Native.Routes do
   defguardp plain_char(c) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in ~c"-._~!$&'()*+,;=:@"
 
   defp segment(n) when is_integer(n), do: Integer.to_string(n)
-  defp segment(s) when is_binary(s) and s != "", do: if(unescaped?(s), do: s, else: for(<<c <- s>>, into: "", do: if(plain_char(c), do: <<c>>, else: "%" <> Base.encode16(<<c>>))))
+  defp segment(s) when is_binary(s) and s != "", do: escape(s)
   defp segment(_), do: nil
+
+  defp escape(s), do: if(unescaped?(s), do: s, else: for(<<c <- s>>, into: "", do: if(plain_char(c), do: <<c>>, else: percent(c))))
 
   defp unescaped?(<<c, rest::binary>>) when plain_char(c), do: unescaped?(rest)
   defp unescaped?(rest), do: rest == ""
+
+  @doc """
+  What a path helper's path is made of, kept by the helper: the route's segment keys in order, those it
+  requires, its defaults (its options too), the keys a scope gave it, its text (`"/shops/"`, a key, the
+  list of an optional group's parts), the regexps its required segments must match, and whether Rails has its
+  shorter way for it (OptimizedUrlHelper), which gives arguments to the required segments alone.
+  nil for what `general/4` can't do.
+  """
+  def plan(segments, required, {:hash, defaults}, scoped, template, {:hash, tests}, short?) when is_list(defaults) and is_list(tests) do
+    own = Enum.map(defaults, &elem(&1, 0))
+
+    if Enum.uniq(segments) == segments and not Enum.any?(own, &(&1 in @reserved)) and Enum.all?(defaults, fn {_, v} -> text(v) != :other end) do
+      size = if {:sym, "format"} in segments, do: length(segments) - 1, else: length(segments)
+      {:path_plan, segments, required, defaults, own, scoped, template, size, Enum.take(segments, length(required)) == required, tests, short?}
+    end
+  end
+
+  def plan(_, _, _, _, _, _, _), do: nil
+
+  @doc """
+  What every path of a page has in common, from the page's `url_options`: where the application is mounted, the
+  options that aren't the host's (a locale), and the request's own parameters. `given?`: has it default_url_options?
+  nil when there's more to it, for Rails to do: with options from elsewhere than these (`optimized?`, an application's own
+  url_options), some of its paths have them and some don't.
+  """
+  def base({:hash, options}, root, given?, optimized?) when is_list(options) do
+    {recall, options} = List.keytake(options, {:sym, "_recall"}, 0) |> then(&if(&1, do: {elem(elem(&1, 0), 1), elem(&1, 1)}, else: {nil, options}))
+    {script, rest} = List.keytake(options, {:sym, "script_name"}, 0) |> then(&if(&1, do: {elem(elem(&1, 0), 1), elem(&1, 1)}, else: {nil, options}))
+    extra = Enum.reject(rest, fn {k, _} -> k in @of_host end)
+    script = script || root
+    recall = recall || {:hash, []}
+
+    if (extra == [] or not optimized?) and is_binary(script) and match?({:hash, l} when is_list(l), recall) and Enum.all?(extra, &match?({{:sym, _}, _}, &1)) and
+         not Enum.any?(extra, fn {k, _} -> k in @reserved or k in @of_controller end),
+       do: {:path_base, String.replace_suffix(script, "/", ""), Enum.map(options, &elem(&1, 0)), extra, elem(recall, 1), given? == true}
+  end
+
+  def base(_, _, _, _), do: nil
+
+  @doc """
+  The path of a helper called with `args` and `options` (a Hash, or nil), as RouteSet#url_for makes it
+  (UrlHelper#handle_positional_args, Journey::Formatter#generate, ActionDispatch::Http::URL.path_for).
+  nil: an argument isn't a string, a number or a symbol (ask its to_param); false: Rails knows.
+  """
+  def general({:path_plan, segments, required, defaults, own, scoped, template, size, first?, tests, short?}, {:path_base, script, keys, extra, recall, given?}, args, options) do
+    given = pairs(options)
+    n = length(args)
+
+    cond do
+      given == nil ->
+        false
+
+      # (before its arguments are asked for their to_param, which Rails would ask again)
+      Enum.any?(given, fn {k, v} -> k in @reserved or k in @of_host or k in @of_controller or not match?({:sym, _}, k) or (k == {:sym, "anchor"} and not (v == nil or is_binary(v))) end) ->
+        false
+
+      not Enum.all?(args, &(text(&1) != :other)) ->
+        nil
+
+      short? and (options == nil or (given == [] and first?)) and extra == [] and n == length(required) and (first? or not given?) ->
+        finish(Enum.zip(required, args), [], segments, required, [], [], template, tests, script, nil)
+
+      true ->
+        {anchor, given} = List.keytake(given, {:sym, "anchor"}, 0) |> then(&if(&1, do: {elem(elem(&1, 0), 1), elem(&1, 1)}, else: {nil, given}))
+        takes = if n < size, do: (segments -- keys) -- own, else: segments
+        takes = Enum.reject(takes, &List.keymember?(given, &1, 0))
+
+        cond do
+          Enum.any?(given, fn {_, v} -> text(v) == :other end) or Enum.any?(extra, fn {_, v} -> text(v) == :other end) -> nil
+          true -> extra |> put(defaults) |> put(Enum.zip(takes, args)) |> put(given) |> finish(recall, segments, required, defaults, scoped, template, tests, script, anchor)
+        end
+    end
+  end
+
+  @doc "a route was added, all were taken away, or their defaults changed: what a view keeps of them is of before"
+  def redrawn, do: (:atomics.add(drawing(), 1, 1); nil)
+
+  @doc "how many times that was"
+  def drawn, do: :atomics.get(drawing(), 1)
+
+  defp drawing do
+    with nil <- :persistent_term.get({__MODULE__, :drawing}, nil), do: RuBEAM.Once.put({__MODULE__, :drawing}, :atomics.new(1, []))
+  end
+
+  defp pairs(nil), do: []
+  defp pairs({:hash, l}) when is_list(l), do: l
+  defp pairs(_), do: nil
+
+  defp put(all, more), do: Enum.reduce(more, all, fn {k, v}, all -> List.keystore(all, k, 0, {k, v}) end)
+
+  defp finish(options, recall, segments, required, defaults, scoped, template, tests, script, anchor) do
+    # (the segments up to the last one given, and those the route needs)
+    last =
+      segments
+      |> Enum.with_index(1)
+      |> Enum.reduce(0, fn {k, i}, last ->
+        case List.keyfind(options, k, 0) do
+          {_, v} when v != nil -> i
+          nil -> if(k in scoped and value(recall, k) != nil, do: i, else: last)
+          _ -> if(value(recall, k) != nil, do: i, else: last)
+        end
+      end)
+
+    kept = Enum.take(segments, last) ++ Enum.reject(required, &(&1 in Enum.take(segments, last)))
+
+    parts =
+      for k <- kept, v = text(if(List.keymember?(options, k, 0), do: value(options, k), else: value(recall, k))), do: {k, v}
+
+    cond do
+      Enum.any?(parts, fn {_, v} -> v == :other end) -> false
+      Enum.any?(required, &(value(parts, &1) in [nil, ""])) -> false
+      Enum.any?(tests, fn {k, re} -> RuBEAM.Regexp.match(re, value(parts, k)) == nil end) -> false
+      true -> write(options, parts, segments, required, defaults, template, script, anchor)
+    end
+  end
+
+  defp write(options, parts, segments, required, defaults, template, script, anchor) do
+    query =
+      for {{:sym, name} = k, v} <- options, v != nil, not List.keymember?(parts, k, 0), not List.keymember?(defaults, k, 0), do: [cgi(name), ?=, cgi(text(v))]
+
+    parts = Enum.reject(parts, fn {k, v} -> k not in required and String.trim(v) == "" end)
+    parts = if defaults == [], do: parts, else: without_defaults(Enum.reverse(segments), parts, required, defaults)
+
+    case fill(template, parts) do
+      nil -> false
+      path -> IO.iodata_to_binary([script, path, query(query), fragment(anchor)])
+    end
+  end
+
+  # (an optional segment at the end that is the route's default isn't written)
+  defp without_defaults([], parts, _, _), do: parts
+
+  defp without_defaults([k | rest], parts, required, defaults) do
+    v = value(parts, k)
+    d = text(value(defaults, k))
+
+    cond do
+      d == nil and v != nil -> parts
+      (v || "") != (d || "") -> without_defaults(rest, parts, required, defaults)
+      k in required -> parts
+      true -> without_defaults(rest, List.keydelete(parts, k, 0), required, defaults)
+    end
+  end
+
+  defp fill(template, parts) do
+    Enum.reduce_while(template, [], fn
+      text, acc when is_binary(text) ->
+        {:cont, [acc | text]}
+
+      {:sym, _} = k, acc ->
+        case value(parts, k) do
+          nil -> {:halt, nil}
+          v -> {:cont, [acc | escape(v)]}
+        end
+
+      group, acc ->
+        if Enum.all?(group, &(not match?({:sym, _}, &1) or value(parts, &1) != nil)), do: {:cont, [acc | fill(group, parts)]}, else: {:cont, acc}
+    end)
+  end
+
+  defp query([]), do: []
+  defp query(pairs), do: [?? | pairs |> Enum.map(&IO.iodata_to_binary/1) |> Enum.sort() |> Enum.intersperse("&")]
+
+  defp fragment(nil), do: []
+  defp fragment(text), do: ["#" | for(<<c <- text>>, into: "", do: if(plain_char(c) or c in ~c"/?", do: <<c>>, else: percent(c)))]
+
+  defp cgi(s), do: for(<<c <- s>>, into: "", do: if(c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in ~c"-._~", do: <<c>>, else: if(c == ?\s, do: "+", else: percent(c))))
+  defp percent(c), do: "%" <> Base.encode16(<<c>>)
+
+  defp value(pairs, k) do
+    case List.keyfind(pairs, k, 0) do
+      {_, v} -> v
+      nil -> nil
+    end
+  end
+
+  # a value's to_param, where the program can't have one of its own
+  defp text(nil), do: nil
+  defp text(s) when is_binary(s), do: s
+  defp text(n) when is_integer(n), do: Integer.to_string(n)
+  defp text({:sym, s}) when is_binary(s), do: s
+  defp text(_), do: :other
 
   @doc "the Elixir source of the clauses, to look at"
   def source(routes) do

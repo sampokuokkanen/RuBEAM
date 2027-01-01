@@ -1,0 +1,33 @@
+["2026-01-02", String]
+["2026", String]
+["03:04", String]
+["JST +0900", String]
+["000 000000000", String]
+["", String]
+["é", String]
+"invalid format: %"
+"invalid format: %Y %"
+"invalid format: %5"
+"2026 Jan"
+["1970-01-01", String]
+["1970", String]
+["09:00", String]
+["JST +0900", String]
+["000 000000000", String]
+["", String]
+["é", String]
+"invalid format: %"
+"invalid format: %Y %"
+"invalid format: %5"
+"1970 Jan"
+["1970-01-01", String]
+["1970", String]
+["09:00", String]
+["JST +0900", String]
+["333 333333333", String]
+["", String]
+["é", String]
+"invalid format: %"
+"invalid format: %Y %"
+"invalid format: %5"
+"1970 Jan"

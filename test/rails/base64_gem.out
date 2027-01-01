@@ -1,0 +1,33 @@
+["", "", "", "", true, true, true]
+["+g==", "-g==", "-g", "+g==\n", true, true, true]
+["+v0=", "-v0=", "-v0", "+v0=\n", true, true, true]
+["+v0A", "-v0A", "-v0A", "+v0A\n", true, true, true]
+["+v0AAw==", "-v0AAw==", "-v0AAw", "+v0AAw==\n", true, true, true]
+["+v0AAwY=", "-v0AAwY=", "-v0AAwY", "+v0AAwY=\n", true, true, true]
+["+v0AAwYJ", "-v0AAwYJ", "-v0AAwYJ", "+v0AAwYJ\n", true, true, true]
+["+v0AAwYJDA==", "-v0AAwYJDA==", "-v0AAwYJDA", "+v0AAwYJDA==\n", true, true, true]
+["YQ", "error", [97], [97]]
+["YQ=", "error", "error", [97]]
+["YQ==", [97], [97], [97]]
+["YR==", "error", "error", [97]]
+["YR", "error", "error", [97]]
+["Y Q==", "error", "error", [97]]
+["YQ==\n", "error", "error", [97]]
+["+/+/", [251, 255, 191], [251, 255, 191], [251, 255, 191]]
+["-_-_", "error", [251, 255, 191], []]
+["-/+_", "error", [251, 255, 191], [255]]
+["====", "error", "error", []]
+["=", "error", "error", []]
+["", [], [], []]
+["a", "error", "error", []]
+["é", "error", "error", []]
+["YWI=", [97, 98], [97, 98], [97, 98]]
+["YWJ=", "error", "error", [97, 98]]
+["YWJ", "error", "error", [97, 98]]
+String
+"YWI="
+"YWI"
+"error"
+"error"
+"error"
+"error"

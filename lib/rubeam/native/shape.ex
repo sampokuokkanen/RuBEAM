@@ -21,6 +21,46 @@ defmodule RuBEAM.Native.Shape do
   @aside ~w(includes preload readonly skip_preloading skip_query_cache create_with strict_loading reordering)
   @known ~w(where order distinct joins left_outer_joins references)
 
+  # (Relation#reset's)
+  @read [:"@records", :"@arel", :"@to_sql", :"@delegate_to_model", :"@future_result", :"@should_eager_load", :"@offsets", :"@take", :"@cache_keys",
+         :"@cache_versions"]
+
+  @doc "a relation's copy, if it has nothing yet of what reading it gives; or nil"
+  def copy(%Obj{ivars: %{"@loaded": loaded} = iv} = relation) when loaded in [nil, false] do
+    cond do
+      not unread(@read, iv) or extended?(iv) -> nil
+      loaded == nil -> relation
+      # (as `reset` leaves it)
+      true -> %{relation | ivars: %{iv | "@loaded": nil}}
+    end
+  end
+
+  def copy(_), do: nil
+
+  # (a module given to `extending` may have an initialize_copy)
+  defp extended?(%{"@values": {:hash, vs}}), do: List.keymember?(vs, {:sym, "extending"}, 0)
+  defp extended?(%{"@values": {:mhash, m, _}}), do: is_map_key(m, {:sym, "extending"})
+  defp extended?(_), do: false
+
+  @doc "the same, of one that runs a scope's block (@delegate_to_model), with no scope in force"
+  def copy_in_scope(%Obj{ivars: %{"@delegate_to_model": true} = iv} = relation), do: copy(out_of_scope(relation, iv))
+  def copy_in_scope(_), do: nil
+
+  @doc "what a scope's block gave, when that's the relation it ran on"
+  def out_of_scope(%Obj{ivars: %{"@delegate_to_model": true} = iv} = relation), do: out_of_scope(relation, iv)
+  def out_of_scope(v), do: v
+
+  defp out_of_scope(relation, iv), do: %{relation | ivars: %{iv | "@delegate_to_model": false}}
+
+  defp unread([k | rest], iv) do
+    case iv do
+      %{^k => v} when v not in [nil, false] -> false
+      _ -> unread(rest, iv)
+    end
+  end
+
+  defp unread([], _), do: true
+
   @doc "[sql, binds, preparable, retryable] | [nil, key, values] when it isn't kept yet | :fallback"
   def find(model, values) do
     try do
@@ -129,6 +169,44 @@ defmodule RuBEAM.Native.Shape do
   defp scalar(%Obj{class: c} = o), do: if(c in RuBEAM.Native.Arel.values(), do: o, else: fallback())
   defp scalar(v) when is_list(v), do: fallback()
   defp scalar(v), do: v
+
+  # (in a decimal's or a float's column 2, 2.0 and a BigDecimal are equal: Rails' key tells)
+  @types ~w(ActiveModel::Type::Value ActiveModel::Type::Integer ActiveModel::Type::BigInteger ActiveModel::Type::String ActiveModel::Type::ImmutableString
+            ActiveModel::Type::Boolean ActiveRecord::Type::Text ActiveModel::Type::UnsignedInteger
+            ActiveRecord::Type::UnsignedInteger ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer)
+  @texts ~w(ActiveModel::Type::Value ActiveModel::Type::String ActiveModel::Type::ImmutableString ActiveRecord::Type::Text)
+  @attributes ~w(ActiveRecord::Relation::QueryAttribute ActiveModel::Attribute::WithCastValue ActiveModel::Attribute::FromUser ActiveModel::Attribute::FromDatabase)
+
+  @doc """
+  A query's key in the query cache, as an Array of plain values: [sql, what makes each
+  bind equal to another]. nil when a bind has more than a plain value and a
+  type of Rails' with settings: Rails' own key asks each object for its `hash`.
+  """
+  def cache_key(sql, binds) do
+    try do
+      [sql | Enum.map(binds, &bind_key/1)]
+    catch
+      :fallback -> nil
+    end
+  end
+
+  defp bind_key(%Obj{class: c, ivars: %{"@name": n, "@type": t, "@value_before_type_cast": v}}) when c in @attributes, do: [c, plain(n), given_as(v, t), type_key(t)]
+  defp bind_key(%Obj{}), do: fallback()
+  defp bind_key(v), do: given_as(v)
+
+  # (what two values are in the database tells too: 1 and 1.0 are one value in an integer's column, two in a text's)
+  defp given_as(v, %Obj{class: c}) when is_float(v) and c not in @texts, do: if(v == trunc(v), do: trunc(v), else: v)
+  defp given_as(v, _), do: given_as(v)
+
+  # (marked: a small Hash, as the cache may be, takes 1 and 1.0 in a key as equal)
+  defp given_as(v) when is_float(v), do: [v]
+  defp given_as(v), do: plain(v)
+
+  defp type_key(%Obj{class: c, ivars: iv}) when c in @types and not is_map_key(iv, :__holder__), do: [c | Enum.flat_map(:lists.keysort(1, :maps.to_list(iv)), fn {k, v} -> [Atom.to_string(k), setting(v)] end)]
+  defp type_key(_), do: fallback()
+
+  defp setting({:range, a, b, x}), do: [plain(a), plain(b), plain(x)]
+  defp setting(v), do: plain(v)
 
   # --- the links of a chain -----------------------------------------------
 

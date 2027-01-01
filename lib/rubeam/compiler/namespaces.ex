@@ -1366,8 +1366,11 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp public_defs(stmts) do
     {names, hidden, _} =
       Enum.reduce(stmts, {[], MapSet.new(), true}, fn
-        %{"type" => "def_node", "receiver" => nil, "name" => n}, {acc, hid, pub} ->
-          {if(pub, do: [n | acc], else: acc), hid, pub}
+        # (`private def x` and `public def x`, which Lower.mark_private made marked methods. The last of a name tells)
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d, {acc, hid, pub} ->
+          if (pub or is_map_key(d, "__public")) and not is_map_key(d, "__private"),
+            do: {[n | acc], MapSet.delete(hid, n), pub},
+            else: {List.delete(Enum.uniq(acc), n), hid, pub}
 
         # (`alias left_joins left_outer_joins`: a method of its own)
         %{"type" => t} = al, {acc, hid, pub} when t in ["alias_method_node", "alias_node"] ->
@@ -1383,8 +1386,7 @@ defmodule RuBEAM.Compiler.Namespaces do
             [] -> {acc, hid, v == "public"}
             as ->
               names = for a <- as, n = a["unescaped"] || a["name"], is_binary(n), do: n
-              defs = for %{"type" => "def_node", "name" => n} <- as, do: n
-              acc = if v == "public", do: acc ++ defs, else: acc
+              acc = if v == "public", do: names ++ acc, else: acc
               hid = if v == "public", do: MapSet.difference(hid, MapSet.new(names)), else: MapSet.union(hid, MapSet.new(names))
               {acc, hid, pub}
           end

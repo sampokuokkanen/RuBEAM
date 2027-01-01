@@ -215,6 +215,7 @@ module ActiveRecord
       end
       def rewhere(...) = scope.rewhere(...)
       def scoping(...) = scope.scoping(...)
+      def __to_scope = scope.clone # :nodoc:
       def select_values(...) = scope.select_values(...)
       def select_values=(v)
         scope.select_values = v

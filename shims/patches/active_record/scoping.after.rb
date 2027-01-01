@@ -27,8 +27,8 @@ module ActiveRecord
   end
 end
 
-# Every find asks whether the model has its own `default_scope`; the answer is
-# kept until a method is defined again.
+# Every find and every new relation asks whether the model has its own `default_scope`; the
+# answer is kept until a method is defined again.
 require "active_record/scoping/default"
 
 module ActiveRecord
@@ -39,12 +39,18 @@ module ActiveRecord
           return true if default_scopes.any?
 
           key = [__native__(:Memo, :methods_version), self]
-          own = __native__(:Memo, :get, :own_default_scope, key)
+          own = __native__(:Memo, :get_shared, :own_default_scope, key)
           if :__missing__ == own
             own = !Base.is_a?(method(:default_scope).owner)
-            __native__(:Memo, :put, :own_default_scope, key, own)
+            __native__(:Memo, :put_shared, :own_default_scope, key, own)
           end
           own
+        end
+
+        alias_method :__rails_build_default_scope, :build_default_scope
+
+        private def build_default_scope(relation = relation(), all_queries: nil)
+          __rails_build_default_scope(relation, all_queries: all_queries) if has_default_scope?
         end
       end
     end

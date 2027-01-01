@@ -52,26 +52,25 @@ module ActionDispatch
         end
       end
 
-      # RuBEAM: the parts when only `names` are given, each parameter as its index in them
-      # (an optional group that needs another is left out); nil when that can't be said.
-      def __parts(names)
+      # RuBEAM: the text of the path, a parameter's name where its value goes and a list for an optional
+      # group; nil with a parameter that isn't a segment's
+      def __template
         parts = []
         @parts.each do |part|
           case part
           when String
             parts << part
           when Journey::Format
-            return unless part.__needs_other?(names)
+            group = part.__template
+            return unless group
+            parts << group
           else
-            index = names.index(part.name)
-            return unless index && part.escaper.equal?(ESCAPE_SEGMENT)
-            parts << index
+            return unless part.escaper.equal?(ESCAPE_SEGMENT)
+            parts << part.name
           end
         end
         parts
       end
-
-      def __needs_other?(names) = @parameters.any? { |parameter| !names.include?(parameter.name) }
 
       private
         # Joins adjacent literals, so "/", "posts", "/" is appended as one "/posts/".

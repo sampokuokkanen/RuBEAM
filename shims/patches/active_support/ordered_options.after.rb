@@ -22,6 +22,32 @@ module ActiveSupport
       end
     end
 
+    # (the same as by the blocks above, which call each other up to the class that has it: 2 us for a controller's setting)
+    def [](key)
+      key = key.to_sym
+      at = self
+      while at.is_a?(InheritableOptions)
+        own = __native__(:Options, :own, at, key)
+        return own[0] if own
+        return at._get(key) if at.__own_default?
+        at = at.__rubeam_parent
+      end
+      at && at[key]
+    end
+
+    # (a default that a program gives it takes the parent's place)
+    def default=(value)
+      @__own_default = true
+      super
+    end
+
+    def default_proc=(block)
+      @__own_default = true
+      super
+    end
+
+    def __own_default? = @__own_default ? true : false
+
     def to_h
       __rubeam_parent.to_h.merge(self)
     end

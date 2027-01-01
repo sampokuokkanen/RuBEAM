@@ -1918,8 +1918,23 @@ defmodule RuBEAM.Compiler do
         unquote(missing_handler(ctx.main))
         unquote(newf)
         unquote(newp)
+        unquote(class_answer(info, ctx))
         unquote_splicing(methods ++ readers ++ writers ++ inherited ++ smethods ++ plain)
       end
+    end
+  end
+
+  # `x.is_a?(SomeClass)` of an object: its class's superclasses are the same for good, so the class answers itself
+  # (a lookup in the table of all such answers took 140 ns, 450 times a page). nil: an object of a class made while
+  # running, which has the module of the compiled one it's under. Modules aren't asked for here: they can be included later.
+  defp class_answer(info, ctx) do
+    up = chain(ctx, info.name)
+    root = List.last(up).sup
+    names = Enum.map(up, & &1.name) ++ if(root, do: Values.ancestors(root, %{classes: Values.base_classes()}), else: [])
+
+    quote do
+      def __is__(_, k) when k in unquote(Enum.map(names, &String.to_atom/1)), do: true
+      def __is__(c, _), do: if(c == unquote(info.name), do: false)
     end
   end
 
@@ -4552,6 +4567,9 @@ defmodule RuBEAM.Compiler do
   defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_undef", "arguments" => nil}, ctx),
     do: {:__rubeam_undef__, ctx}
 
+  # the program, for a native that has no object to find it by: `__native__(:Scopes, :keep, __rubeam_env, …)`
+  defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_env", "arguments" => nil}, ctx), do: {quote(do: env()), ctx}
+
   # (RuBEAM.Frozen: a call that changes a frozen literal)
   defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_frozen", "arguments" => %{"arguments" => [x, %{"unescaped" => m}]}}, ctx) do
     {x, ctx} = c(x, ctx)
@@ -5839,7 +5857,7 @@ defmodule RuBEAM.Compiler do
   # a builtin class, or nil: what its values look like, or else a subclass's
   # instance (`class SafeBuffer < String`)
   defp builtin_test(k, s, ctx) do
-    if f = fast_type(k, ctx), do: quote(do: unquote(type_test(f, s)) or RT.other_is_a?(unquote(s), unquote(k), env()))
+    if f = fast_type(k, ctx), do: quote(do: unquote(type_test(f, s)) or RT.other_is_a?(unquote(s), unquote(String.to_atom(k)), unquote(k), env()))
   end
 
   # `when SomeUserClass`: unless someone defines `self.===`, a match on the class
@@ -5853,7 +5871,7 @@ defmodule RuBEAM.Compiler do
       subs = subclasses(ctx, c)
       # (other_is_a? knows any class)
       {opat, guard} = class_in(ctx, listed(ctx, subs))
-      quote(do: match?(unquote(opat) when unquote(guard), unquote(s)) or RT.other_is_a?(unquote(s), unquote(c), env()))
+      quote(do: match?(unquote(opat) when unquote(guard), unquote(s)) or RT.other_is_a?(unquote(s), unquote(String.to_atom(c)), unquote(c), env()))
     else
       _ -> nil
     end

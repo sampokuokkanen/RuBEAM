@@ -295,8 +295,10 @@ The route, its parameters and its controller are found from `env` in one native 
 when nothing else has to be asked: a controller seen before, a path with nothing to unescape or normalize, no
 constraint left to check (`RouteSet#call`). That's 3 µs less a request (`routes_requests`).
 
-A helper given just its route's segments (`shop_book_path(3, book)`) joins them with the route's text natively. One given
-options, or with URL options that change a path, goes Rails' way. In ns a call, on an M1 Max at a load average of 4-5:
+A helper's path is written natively (`RuBEAM.Native.Routes.general`), also with options, a query or a default locale. What
+the paths of a page have in common is worked out once a view, and again if its controller's request changes. An
+application's own `url_options` may answer something else each time: it's asked at each link, and Rails makes those
+paths, as it does any that isn't made of texts, numbers and what `to_param` gives. In ns a call, on an M1 Max at a load average of 4-5:
 
 | `bench/rails/routes.rb` | before | now | CRuby 4.1, YJIT |
 |---|---:|---:|---:|

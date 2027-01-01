@@ -89,3 +89,37 @@ module ActiveRecord
     end
   end
 end
+
+# A query's key in the cache asks each bind and its type for their `hash`, 15 calls for a query by id. Of plain values
+# with Rails' types the key is an Array of these (RuBEAM::Native::Shape.cache_key); Rails' for any other.
+module ActiveRecord
+  module ConnectionAdapters
+    module QueryCache
+      private
+        def lookup_sql_cache(sql, name, binds)
+          key = binds.empty? ? sql : __native__(:Shape, :cache_key, sql, binds) || Store::Key.new(sql, binds)
+          result = nil
+          @lock.synchronize { result = query_cache[key] }
+
+          ActiveSupport::Notifications.instrument("sql.active_record", cache_notification_info_result(sql, name, binds, result)) if result
+          result
+        end
+
+        def cache_sql(sql, name, binds)
+          key = binds.empty? ? sql : __native__(:Shape, :cache_key, sql, binds) || Store::Key.new(sql, binds)
+          result = nil
+          hit = true
+
+          @lock.synchronize do
+            result = query_cache.compute_if_absent(key) do
+              hit = false
+              yield
+            end
+          end
+
+          ActiveSupport::Notifications.instrument("sql.active_record", cache_notification_info_result(sql, name, binds, result)) if hit
+          result.dup
+        end
+    end
+  end
+end

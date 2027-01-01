@@ -1,0 +1,13 @@
+["1:a1:1 22:b22:2 <c>", String, false]
+["a2 b33 <c>", String, false]
+["a1 b22 <C>", String, false]
+["a# b## <c>", String, false]
+["a[1] b[2][2] <c>", String, false]
+["1:a1:1 b22 <c>", String, false]
+["a2 b22 <c>", String, false]
+["a1 b22 <C>", String, false]
+["a# b22 <c>", String, false]
+["a[1] b22 <c>", String, false]
+"a11"
+false
+"a1 b22 <c>"

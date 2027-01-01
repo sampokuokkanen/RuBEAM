@@ -1,0 +1,681 @@
+== plain
+root: /
+root q: /?a=1
+about: /about
+about #: /about#a%20b/?%23%C3%A9
+about f: /about.html
+about script: /other/about
+about slash: /about/
+about params: /about?b=2
+about only: /about
+shops: /shops
+shops q: /shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&z=1%262
+shops q2: /shops?b=3&blank=&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /shops
+shops f: /shops.json
+shops too many: /shops.json
+shop: /shops/5
+shop r: /shops/7-shop%20&%20co
+shop s: /shops/a%2Fb%20c%3F%C3%A9
+shop id:: /shops/5
+shop id: r: /shops/6-shop%20&%20co?q=8-shop+%26+co
+shop f: /shops/5.pdf
+shop f2: /shops/5.pdf
+shop f nil: /shops/5
+shop f blank: /shops/5
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop empty: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: ""}, missing required keys: [:id]
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop none: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops"}, missing required keys: [:id]
+shop q: /shops/5?q=1#x
+shop arr: /shops/1%2F2
+shop false: NoMethodError
+shop float: /shops/1.5?r=2.5
+shop both: /shops/6.5
+shop action: /shops/5
+edit: /shops/5/edit
+review: /shops/1/reviews/2
+review one: ActionController::UrlGenerationError: No route matches {action: "show", controller: "reviews", shop_id: 2}, missing required keys: [:id]
+review keys: /shops/1/reviews/2?x=3
+reviews: /shops/3-shop%20&%20co/reviews?page=2
+reviews none: ActionController::UrlGenerationError: No route matches {action: "index", controller: "reviews"}, missing required keys: [:shop_id]
+guides: ActionController::UrlGenerationError: No route matches {action: "index", controller: "guides"}, missing required keys: [:locale]
+guides l: /en/guides
+guides l:: /en/guides?q=1
+guide: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", locale: 3}, missing required keys: [:id]
+guide r: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", format: :pdf, locale: #<Place 3>}, missing required keys: [:id]
+guide 2: /en/guides/3
+guide l:: /en/guides/3
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, locale: nil}, possible unmatched constraints: [:locale]
+cities: /cities
+city: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", locale: 4}, missing required keys: [:id]
+city l:: /en/cities/4
+city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks"}, missing required keys: [:locale]
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", locale: 4}, missing required keys: [:id], possible unmatched cons
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx"}, possible unmatched constraints: [:locale]
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en"}, possible unmatched constraints: [:id]
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", format: :json, locale: 4}, missing required keys: [:id]
+cities l: /en/cities
+towns: /towns
+town: /towns/4
+town l:: /en/towns/4
+town l nil: /towns/4
+town 2: /sv/towns/4
+town q: ActionController::UrlGenerationError: No route matches {action: "show", controller: "towns", lang: 4, q: 1}, missing required keys: [:id]
+town id:: /towns/4
+file: /files/a.b
+file f: /files/a.xml
+file same: /files/a
+days: /years/2026
+days m: /years/2026/5
+days d: /years/2026/5/6
+days gap: /years/2026
+days m:: /years/1/2
+list: /pages
+list 1: /pages
+list 2: /pages/2
+list 1:: /pages?q=2
+number: /numbers/5
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x"}, possible unmatched constraints: [:id]
+all: /all/a/b
+old: /old?x=1
+kind: /a.b
+order: /admin/orders/1?locale=sv
+url: http://shop.test/shops/5?q=1
+link: <a href="/shops/5?a=1&amp;b=2">x</a>
+parameters: /shops/5?q=1
+== plain at a shop
+root: /
+root q: /?a=1
+about: /about
+about #: /about#a%20b/?%23%C3%A9
+about f: /about.html
+about script: /other/about
+about slash: /about/
+about params: /about?b=2
+about only: /about
+shops: /shops
+shops q: /shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&z=1%262
+shops q2: /shops?b=3&blank=&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /shops
+shops f: /shops.json
+shops too many: /shops.json
+shop: /shops/5
+shop r: /shops/7-shop%20&%20co
+shop s: /shops/a%2Fb%20c%3F%C3%A9
+shop id:: /shops/5
+shop id: r: /shops/6-shop%20&%20co?q=8-shop+%26+co
+shop f: /shops/5.pdf
+shop f2: /shops/5.pdf
+shop f nil: /shops/5
+shop f blank: /shops/5
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop empty: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: ""}, missing required keys: [:id]
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop none: /shops/9
+shop q: /shops/5?q=1#x
+shop arr: /shops/1%2F2
+shop false: NoMethodError
+shop float: /shops/1.5?r=2.5
+shop both: /shops/6.5
+shop action: /shops/5
+edit: /shops/5/edit
+review: /shops/1/reviews/2
+review one: /shops/2/reviews/9
+review keys: /shops/1/reviews/2?x=3
+reviews: /shops/3-shop%20&%20co/reviews?page=2
+reviews none: /shops/8/reviews
+guides: ActionController::UrlGenerationError: No route matches {action: "index", controller: "guides", id: "9", month: "1", shop_id: "8", year: "1999"}, missing requi
+guides l: /en/guides
+guides l:: /en/guides?q=1
+guide: /3/guides/9
+guide r: /3-shop%20&%20co/guides/9.pdf
+guide 2: /en/guides/3
+guide l:: /en/guides/3
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, locale: nil, month: "1", shop_id: "8", year: "1999"}, pos
+cities: /cities
+city: /4/cities/9
+city l:: /en/cities/4
+city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", month: "1", shop_id: "8", year: "1999"}, missing requir
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "9", locale: 4, month: "1", shop_id: "8", year: "1999"}, poss
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx", month: "1", shop_id: "8", year: "1999"}, pos
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en", month: "1", shop_id: "8", year: "1999"}, 
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: /4/cities/9.json
+cities l: /en/cities
+towns: /towns
+town: /towns/4
+town l:: /en/towns/4
+town l nil: /towns/4
+town 2: /sv/towns/4
+town q: /4/towns/9?q=1
+town id:: /towns/4
+file: /files/a.b
+file f: /files/a.xml
+file same: /files/a
+days: /years/2026
+days m: /years/2026/5
+days d: /years/2026/5/6
+days gap: /years/2026/1/6
+days m:: /years/1/2
+list: /pages
+list 1: /pages
+list 2: /pages/2
+list 1:: /pages?q=2
+number: /numbers/5
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x", month: "1", shop_id: "8", year: "1999"}, possible unma
+all: /all/a/b
+old: /old?x=1
+kind: /a.b
+order: /admin/orders/1?locale=sv
+url: http://shop.test/shops/5?q=1
+link: <a href="/shops/5?a=1&amp;b=2">x</a>
+parameters: /shops/5?q=1
+== plain at a guide
+root: /app/
+root q: /app/?a=1
+about: /app/about
+about #: /app/about#a%20b/?%23%C3%A9
+about f: /app/about.html
+about script: /other/about
+about slash: /app/about/
+about params: /app/about?b=2
+about only: /app/about
+shops: /app/shops
+shops q: /app/shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&z=1%262
+shops q2: /app/shops?b=3&blank=&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /app/shops
+shops f: /app/shops.json
+shops too many: /app/shops.json
+shop: /app/shops/5
+shop r: /app/shops/7-shop%20&%20co
+shop s: /app/shops/a%2Fb%20c%3F%C3%A9
+shop id:: /app/shops/5
+shop id: r: /app/shops/6-shop%20&%20co?q=8-shop+%26+co
+shop f: /app/shops/5.pdf
+shop f2: /app/shops/5.pdf
+shop f nil: /app/shops/5
+shop f blank: /app/shops/5
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop empty: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: ""}, missing required keys: [:id]
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop none: /app/shops/9
+shop q: /app/shops/5?q=1#x
+shop arr: /app/shops/1%2F2
+shop false: NoMethodError
+shop float: /app/shops/1.5?r=2.5
+shop both: /app/shops/6.5
+shop action: /app/shops/5
+edit: /app/shops/5/edit
+review: /app/shops/1/reviews/2
+review one: /app/shops/2/reviews/9
+review keys: /app/shops/1/reviews/2?x=3
+reviews: /app/shops/3-shop%20&%20co/reviews?page=2
+reviews none: ActionController::UrlGenerationError: No route matches {action: "index", controller: "reviews", id: "9", lang: "de", locale: "fr"}, missing required keys: [:s
+guides: /app/fr/guides
+guides l: /app/en/guides
+guides l:: /app/en/guides?q=1
+guide: /app/3/guides/9
+guide r: /app/3-shop%20&%20co/guides/9.pdf
+guide 2: /app/en/guides/3
+guide l:: /app/en/guides/3
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, lang: "de", locale: nil}, possible unmatched constraints:
+cities: /app/fr/cities
+city: /app/4/cities/9
+city l:: /app/en/cities/4
+city bad: /app/xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", lang: "de", locale: "fr"}, possible unmatched constrain
+parks l: /app/en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "9", lang: "de", locale: 4}, possible unmatched constraints: 
+park 2: /app/en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, lang: "de", locale: "xx"}, possible unmatched constraints:
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", lang: "de", locale: "en"}, possible unmatched constrain
+park nl: /app/en/parks/4%0A
+park l:: /app/ja/parks/4
+city 2: /app/en/cities/4
+city id:: /app/fr/cities/4
+city f: /app/4/cities/9.json
+cities l: /app/en/cities
+towns: /app/towns
+town: /app/towns/4
+town l:: /app/en/towns/4
+town l nil: /app/towns/4
+town 2: /app/sv/towns/4
+town q: /app/4/towns/9?q=1
+town id:: /app/de/towns/4
+file: /app/files/a.b
+file f: /app/files/a.xml
+file same: /app/files/a
+days: /app/years/2026
+days m: /app/years/2026/5
+days d: /app/years/2026/5/6
+days gap: /app/years/2026
+days m:: /app/years/1/2
+list: /app/pages
+list 1: /app/pages
+list 2: /app/pages/2
+list 1:: /app/pages?q=2
+number: /app/numbers/5
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x", lang: "de", locale: "fr"}, possible unmatched constrai
+all: /app/all/a/b
+old: /app/old?x=1
+kind: /app/a.b
+order: /app/admin/orders/1?locale=sv
+url: http://shop.test/app/shops/5?q=1
+link: <a href="/app/shops/5?a=1&amp;b=2">x</a>
+parameters: /app/shops/5?q=1
+== locale
+root: /?locale=ja
+root q: /?a=1&locale=ja
+about: /about?locale=ja
+about #: /about?locale=ja#a%20b/?%23%C3%A9
+about f: /about.html?locale=ja
+about script: /other/about?locale=ja
+about slash: /about/?locale=ja
+about params: /about?b=2&locale=ja
+about only: /about?locale=ja
+shops: /shops?locale=ja
+shops q: /shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&locale=ja&z=1%262
+shops q2: /shops?b=3&blank=&locale=ja&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /shops?locale=ja
+shops f: /shops.json?locale=ja
+shops too many: /shops.json?locale=ja
+shop: /shops/5?locale=ja
+shop r: /shops/7-shop%20&%20co?locale=ja
+shop s: /shops/a%2Fb%20c%3F%C3%A9?locale=ja
+shop id:: /shops/5?locale=ja
+shop id: r: /shops/6-shop%20&%20co?locale=ja&q=8-shop+%26+co
+shop f: /shops/5.pdf?locale=ja
+shop f2: /shops/5.pdf?locale=ja
+shop f nil: /shops/5?locale=ja
+shop f blank: /shops/5?locale=ja
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil, locale: "ja"}, possible unmatched constraints: [:id]
+shop empty: /shops/?locale=ja
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: #<Place >, locale: "ja"}, possible unmatched constraints: [:i
+shop none: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", locale: "ja"}, missing required keys: [:id]
+shop q: /shops/5?locale=ja&q=1#x
+shop arr: /shops/1%2F2?locale=ja
+shop false: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: false, locale: "ja"}, possible unmatched constraints: [:id]
+shop float: /shops/1.5?locale=ja&r=2.5
+shop both: /shops/6.5?locale=ja
+shop action: /shops/5?locale=ja
+edit: /shops/5/edit?locale=ja
+review: /shops/1/reviews/2?locale=ja
+review one: ActionController::UrlGenerationError: No route matches {action: "show", controller: "reviews", locale: "ja", shop_id: 2}, missing required keys: [:id]
+review keys: /shops/1/reviews/2?locale=ja&x=3
+reviews: /shops/3-shop%20&%20co/reviews?locale=ja&page=2
+reviews none: ActionController::UrlGenerationError: No route matches {action: "index", controller: "reviews", locale: "ja"}, missing required keys: [:shop_id]
+guides: /ja/guides
+guides l: /en/guides
+guides l:: /en/guides?q=1
+guide: /ja/guides/3
+guide r: /ja/guides/3-shop%20&%20co.pdf
+guide 2: /en/guides/3
+guide l:: /en/guides/3
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, locale: nil}, possible unmatched constraints: [:locale]
+cities: /ja/cities
+city: /ja/cities/4
+city l:: /en/cities/4
+city bad: /xx/cities/4
+parks: /ja/parks
+parks l: /en/parks?q=1
+park: /ja/parks/4
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx"}, possible unmatched constraints: [:locale]
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en"}, possible unmatched constraints: [:id]
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /ja/cities/4
+city f: /ja/cities/4.json
+cities l: /en/cities
+towns: /towns?locale=ja
+town: ActionController::UrlGenerationError: No route matches {action: "show", controller: "towns", lang: 4, locale: "ja"}, missing required keys: [:id]
+town l:: /en/towns/4?locale=ja
+town l nil: /towns/4?locale=ja
+town 2: /sv/towns/4?locale=ja
+town q: ActionController::UrlGenerationError: No route matches {action: "show", controller: "towns", lang: 4, locale: "ja", q: 1}, missing required keys: [:id]
+town id:: /towns/4?locale=ja
+file: /files/a.b?locale=ja
+file f: /files/a.xml?locale=ja
+file same: /files/a?locale=ja
+days: /years/2026?locale=ja
+days m: /years/2026/5?locale=ja
+days d: /years/2026/5/6?locale=ja
+days gap: /years/2026?locale=ja
+days m:: /years/1/2?locale=ja
+list: /pages?locale=ja
+list 1: /pages?locale=ja
+list 2: /pages/2?locale=ja
+list 1:: /pages?locale=ja&q=2
+number: /numbers/5?locale=ja
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x", locale: "ja"}, possible unmatched constraints: [:id]
+all: /all/a/b?locale=ja
+old: /old?locale=ja&x=1
+kind: /a.b?locale=ja
+order: /admin/orders/1?locale=sv
+url: http://shop.test/shops/5?locale=ja&q=1
+link: <a href="/shops/5?a=1&amp;b=2&amp;locale=ja">x</a>
+parameters: /shops/5?locale=ja&q=1
+== lang
+root: /app/?lang=fi&ref=x+y
+root q: /app/?a=1&lang=fi&ref=x+y
+about: /app/about?lang=fi&ref=x+y
+about #: /app/about?lang=fi&ref=x+y#a%20b/?%23%C3%A9
+about f: /app/about.html?lang=fi&ref=x+y
+about script: /other/about?lang=fi&ref=x+y
+about slash: /app/about/?lang=fi&ref=x+y
+about params: /app/about?b=2&lang=fi&ref=x+y
+about only: /app/about?lang=fi&ref=x+y
+shops: /app/shops?lang=fi&ref=x+y
+shops q: /app/shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&lang=fi&ref=x+y&z=1%262
+shops q2: /app/shops?b=3&blank=&lang=fi&ref=x+y&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /app/shops?lang=fi&ref=x+y
+shops f: /app/shops.json?lang=fi&ref=x+y
+shops too many: /app/shops.json?lang=fi&ref=x+y
+shop: /app/shops/5?lang=fi&ref=x+y
+shop r: /app/shops/7-shop%20&%20co?lang=fi&ref=x+y
+shop s: /app/shops/a%2Fb%20c%3F%C3%A9?lang=fi&ref=x+y
+shop id:: /app/shops/5?lang=fi&ref=x+y
+shop id: r: /app/shops/6-shop%20&%20co?lang=fi&q=8-shop+%26+co&ref=x+y
+shop f: /app/shops/5.pdf?lang=fi&ref=x+y
+shop f2: /app/shops/5.pdf?lang=fi&ref=x+y
+shop f nil: /app/shops/5?lang=fi&ref=x+y
+shop f blank: /app/shops/5?lang=fi&ref=x+y
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil, lang: :fi, ref: "x y"}, possible unmatched constraints: 
+shop empty: /app/shops/?lang=fi&ref=x+y
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: #<Place >, lang: :fi, ref: "x y"}, possible unmatched constra
+shop none: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", lang: :fi, ref: "x y"}, missing required keys: [:id]
+shop q: /app/shops/5?lang=fi&q=1&ref=x+y#x
+shop arr: /app/shops/1%2F2?lang=fi&ref=x+y
+shop false: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: false, lang: :fi, ref: "x y"}, possible unmatched constraints
+shop float: /app/shops/1.5?lang=fi&r=2.5&ref=x+y
+shop both: /app/shops/6.5?lang=fi&ref=x+y
+shop action: /app/shops/5?lang=fi&ref=x+y
+edit: /app/shops/5/edit?lang=fi&ref=x+y
+review: /app/shops/1/reviews/2?lang=fi&ref=x+y
+review one: ActionController::UrlGenerationError: No route matches {action: "show", controller: "reviews", lang: :fi, ref: "x y", shop_id: 2}, missing required keys: [:id
+review keys: /app/shops/1/reviews/2?lang=fi&ref=x+y&x=3
+reviews: /app/shops/3-shop%20&%20co/reviews?lang=fi&page=2&ref=x+y
+reviews none: ActionController::UrlGenerationError: No route matches {action: "index", controller: "reviews", lang: :fi, ref: "x y"}, missing required keys: [:shop_id]
+guides: ActionController::UrlGenerationError: No route matches {action: "index", controller: "guides", lang: :fi, ref: "x y"}, missing required keys: [:locale]
+guides l: /app/en/guides?lang=fi&ref=x+y
+guides l:: /app/en/guides?lang=fi&q=1&ref=x+y
+guide: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", lang: :fi, locale: 3, ref: "x y"}, missing required keys: [:id]
+guide r: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", format: :pdf, lang: :fi, locale: #<Place 3>, ref: "x y"}, missin
+guide 2: /app/en/guides/3?lang=fi&ref=x+y
+guide l:: /app/en/guides/3?lang=fi&ref=x+y
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, lang: :fi, locale: nil, ref: "x y"}, possible unmatched c
+cities: /app/cities?lang=fi&ref=x+y
+city: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", lang: :fi, locale: 4, ref: "x y"}, missing required keys: [:id]
+city l:: /app/en/cities/4?lang=fi&ref=x+y
+city bad: /app/xx/cities/4?lang=fi&ref=x+y
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", lang: :fi, ref: "x y"}, missing required keys: [:locale]
+parks l: /app/en/parks?lang=fi&q=1&ref=x+y
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", lang: :fi, locale: 4, ref: "x y"}, missing required keys: [:id], 
+park 2: /app/en/parks/4?lang=fi&ref=x+y
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, lang: :fi, locale: "xx", ref: "x y"}, possible unmatched c
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", lang: :fi, locale: "en", ref: "x y"}, possible unmatche
+park nl: /app/en/parks/4%0A?lang=fi&ref=x+y
+park l:: /app/ja/parks/4?lang=fi&ref=x+y
+city 2: /app/en/cities/4?lang=fi&ref=x+y
+city id:: /app/cities/4?lang=fi&ref=x+y
+city f: ActionController::UrlGenerationError: No route matches {action: "show", controller: "cities", format: :json, lang: :fi, locale: 4, ref: "x y"}, missing requir
+cities l: /app/en/cities?lang=fi&ref=x+y
+towns: /app/fi/towns?ref=x+y
+town: /app/fi/towns/4?ref=x+y
+town l:: /app/en/towns/4?ref=x+y
+town l nil: /app/towns/4?ref=x+y
+town 2: /app/sv/towns/4?ref=x+y
+town q: /app/fi/towns/4?q=1&ref=x+y
+town id:: /app/fi/towns/4?ref=x+y
+file: /app/files/a.b?lang=fi&ref=x+y
+file f: /app/files/a.xml?lang=fi&ref=x+y
+file same: /app/files/a?lang=fi&ref=x+y
+days: /app/years/2026?lang=fi&ref=x+y
+days m: /app/years/2026/5?lang=fi&ref=x+y
+days d: /app/years/2026/5/6?lang=fi&ref=x+y
+days gap: /app/years/2026?lang=fi&ref=x+y
+days m:: /app/years/1/2?lang=fi&ref=x+y
+list: /app/pages?lang=fi&ref=x+y
+list 1: /app/pages?lang=fi&ref=x+y
+list 2: /app/pages/2?lang=fi&ref=x+y
+list 1:: /app/pages?lang=fi&q=2&ref=x+y
+number: /app/numbers/5?lang=fi&ref=x+y
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x", lang: :fi, ref: "x y"}, possible unmatched constraints
+all: /app/all/a/b?lang=fi&ref=x+y
+old: /app/old?lang=fi&ref=x+y&x=1
+kind: /app/a.b?lang=fi&ref=x+y
+order: /app/admin/orders/1?lang=fi&locale=sv&ref=x+y
+url: http://shop.test/app/shops/5?lang=fi&q=1&ref=x+y
+link: <a href="/app/shops/5?a=1&amp;b=2&amp;lang=fi&amp;ref=x+y">x</a>
+parameters: /app/shops/5?lang=fi&q=1&ref=x+y
+== host
+root: /
+root q: /?a=1
+about: /about
+about #: /about#a%20b/?%23%C3%A9
+about f: /about.html
+about script: /other/about
+about slash: /about/
+about params: /about?b=2
+about only: /about
+shops: /shops
+shops q: /shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&z=1%262
+shops q2: /shops?b=3&blank=&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /shops
+shops f: /shops.json
+shops too many: /shops.json
+shop: /shops/5
+shop r: /shops/7-shop%20&%20co
+shop s: /shops/a%2Fb%20c%3F%C3%A9
+shop id:: /shops/5
+shop id: r: /shops/6-shop%20&%20co?q=8-shop+%26+co
+shop f: /shops/5.pdf
+shop f2: /shops/5.pdf
+shop f nil: /shops/5
+shop f blank: /shops/5
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop empty: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: ""}, missing required keys: [:id]
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil}, missing required keys: [:id]
+shop none: /shops/9
+shop q: /shops/5?q=1#x
+shop arr: /shops/1%2F2
+shop false: NoMethodError
+shop float: /shops/1.5?r=2.5
+shop both: /shops/6.5
+shop action: /shops/5
+edit: /shops/5/edit
+review: /shops/1/reviews/2
+review one: /shops/2/reviews/9
+review keys: /shops/1/reviews/2?x=3
+reviews: /shops/3-shop%20&%20co/reviews?page=2
+reviews none: ActionController::UrlGenerationError: No route matches {action: "index", controller: "reviews", id: "9", lang: "de"}, missing required keys: [:shop_id]
+guides: ActionController::UrlGenerationError: No route matches {action: "index", controller: "guides", id: "9", lang: "de"}, missing required keys: [:locale]
+guides l: /en/guides
+guides l:: /en/guides?q=1
+guide: /3/guides/9
+guide r: /3-shop%20&%20co/guides/9.pdf
+guide 2: /en/guides/3
+guide l:: /en/guides/3
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, lang: "de", locale: nil}, possible unmatched constraints:
+cities: /cities
+city: /4/cities/9
+city l:: /en/cities/4
+city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", lang: "de"}, missing required keys: [:locale]
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "9", lang: "de", locale: 4}, possible unmatched constraints: 
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, lang: "de", locale: "xx"}, possible unmatched constraints:
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", lang: "de", locale: "en"}, possible unmatched constrain
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: /4/cities/9.json
+cities l: /en/cities
+towns: /towns
+town: /towns/4
+town l:: /en/towns/4
+town l nil: /towns/4
+town 2: /sv/towns/4
+town q: /4/towns/9?q=1
+town id:: /de/towns/4
+file: /files/a.b
+file f: /files/a.xml
+file same: /files/a
+days: /years/2026
+days m: /years/2026/5
+days d: /years/2026/5/6
+days gap: /years/2026
+days m:: /years/1/2
+list: /pages
+list 1: /pages
+list 2: /pages/2
+list 1:: /pages?q=2
+number: /numbers/5
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x", lang: "de"}, possible unmatched constraints: [:id]
+all: /all/a/b
+old: /old?x=1
+kind: /a.b
+order: /admin/orders/1?locale=sv
+url: http://example.com:81/shops/5?q=1
+link: <a href="/shops/5?a=1&amp;b=2">x</a>
+parameters: /shops/5?q=1
+== none
+root: /
+root q: /?a=1
+about: /about
+about #: /about#a%20b/?%23%C3%A9
+about f: /about.html
+about script: /other/about
+about slash: /about/
+about params: /about?b=2
+about only: /about
+shops: /shops
+shops q: /shops?a%5B%5D=1&a%5B%5D=2&b=3&h%5Bk%5D=v&z=1%262
+shops q2: /shops?b=3&blank=&sort=name&yes=true&z=1%262+%C3%A9~%2A
+shops {}: /shops
+shops f: /shops.json
+shops too many: /shops.json
+shop: /shops/5
+shop r: /shops/7-shop%20&%20co
+shop s: /shops/a%2Fb%20c%3F%C3%A9
+shop id:: /shops/5
+shop id: r: /shops/6-shop%20&%20co?q=8-shop+%26+co
+shop f: /shops/5.pdf
+shop f2: /shops/5.pdf
+shop f nil: /shops/5
+shop f blank: /shops/5
+shop nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: nil, locale: nil}, possible unmatched constraints: [:id]
+shop empty: /shops/
+shop new: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: #<Place >, locale: nil}, possible unmatched constraints: [:id
+shop none: /shops/9
+shop q: /shops/5?q=1#x
+shop arr: /shops/1%2F2
+shop false: ActionController::UrlGenerationError: No route matches {action: "show", controller: "shops", id: false, locale: nil}, possible unmatched constraints: [:id]
+shop float: /shops/1.5?r=2.5
+shop both: /shops/6.5
+shop action: /shops/5
+edit: /shops/5/edit
+review: /shops/1/reviews/2
+review one: /shops/2/reviews/9
+review keys: /shops/1/reviews/2?x=3
+reviews: /shops/3-shop%20&%20co/reviews?page=2
+reviews none: ActionController::UrlGenerationError: No route matches {action: "index", controller: "reviews", id: "9", locale: nil}, missing required keys: [:shop_id]
+guides: ActionController::UrlGenerationError: No route matches {action: "index", controller: "guides", id: "9", locale: nil}, possible unmatched constraints: [:locale
+guides l: /en/guides
+guides l:: /en/guides?q=1
+guide: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, locale: nil}, possible unmatched constraints: [:locale]
+guide r: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", format: :pdf, id: #<Place 3>, locale: nil}, possible unmatched c
+guide 2: /en/guides/3
+guide l:: /en/guides/3
+guide l nil: ActionController::UrlGenerationError: No route matches {action: "show", controller: "guides", id: 3, locale: nil}, possible unmatched constraints: [:locale]
+cities: /cities
+city: /cities/4
+city l:: /en/cities/4
+city bad: /xx/cities/4
+parks: ActionController::UrlGenerationError: No route matches {action: "index", controller: "parks", id: "9", locale: nil}, possible unmatched constraints: [:locale]
+parks l: /en/parks?q=1
+park: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: nil}, possible unmatched constraints: [:locale]
+park 2: /en/parks/4
+park bad: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: 4, locale: "xx"}, possible unmatched constraints: [:locale]
+park bad id: ActionController::UrlGenerationError: No route matches {action: "show", controller: "parks", id: "4x", locale: "en"}, possible unmatched constraints: [:id]
+park nl: /en/parks/4%0A
+park l:: /ja/parks/4
+city 2: /en/cities/4
+city id:: /cities/4
+city f: /cities/4.json
+cities l: /en/cities
+towns: /towns
+town: /4/towns/9
+town l:: /en/towns/4
+town l nil: /towns/4
+town 2: /sv/towns/4
+town q: /4/towns/9?q=1
+town id:: /towns/4
+file: /files/a.b
+file f: /files/a.xml
+file same: /files/a
+days: /years/2026
+days m: /years/2026/5
+days d: /years/2026/5/6
+days gap: /years/2026
+days m:: /years/1/2
+list: /pages
+list 1: /pages
+list 2: /pages/2
+list 1:: /pages?q=2
+number: /numbers/5
+number bad: ActionController::UrlGenerationError: No route matches {action: "number", controller: "pages", id: "x", locale: nil}, possible unmatched constraints: [:id]
+all: /all/a/b
+old: /old?x=1
+kind: /a.b
+order: /admin/orders/1?locale=sv
+url: http://shop.test/shops/5?q=1
+link: <a href="/shops/5?a=1&amp;b=2">x</a>
+parameters: /shops/5?q=1
+"/towns"
+"/towns"
+"/towns/3"
+"/towns/3"
+"/towns"
+"/towns"
+"/towns"
+"/shops"
+"/mnt/shops"
+"/mnt/shops"
+"/other/shops"
+"/other/shops"
+"/about"
+"/about?ref=sv"
+"/about"
+"/shops/1"
+"/mount/shops/1"
+"/shops/1#top"
+"/shops/1?q=1"
+"/l/shops?locale=ja"
+"/l/ja/guides/3"
+"/ja/guides/3"
+"/about?locale=ja"
+"/towns/4?locale=ja"
+"/en/guides/3"
+"/shops/5?q=1"
+"/sv/guides/3"
+"/about?locale=sv"
+"/en/guides/3"
+"/shops/3?q=1"

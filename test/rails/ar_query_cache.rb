@@ -80,3 +80,32 @@ ActiveRecord::QueryCache.install_executor_hooks(AppExecutor)
   AppExecutor.wrap { show "request #{i}", 2.times.map { Post.where(id: 2).load.map(&:title) } }
 end
 show "after", 2.times.map { Post.where(id: 2).load.map(&:title) }
+
+# which queries are the same one: by each value, its kind and its column's type
+ActiveRecord::Schema.define do
+  create_table(:parcels) { |t| t.string :code; t.decimal :weight, precision: 8, scale: 2; t.date :due; t.datetime :sent_at; t.boolean :paid; t.integer :state; t.float :size; t.text :tags }
+end
+class Parcel < ActiveRecord::Base
+  enum :state, { open: 0, closed: 1 }
+  serialize :tags, coder: JSON
+end
+day = Date.new(2024, 2, 29)
+time = Time.utc(2024, 2, 29, 12)
+Parcel.create!(code: "1", weight: BigDecimal("1.5"), due: day, sent_at: time, paid: true, state: :open, size: 1.0, tags: ["a"])
+Parcel.create!(code: "1.0", weight: 9, due: day + 9, sent_at: time + 9, paid: nil, state: :open, size: 9, tags: [])
+Parcel.create!(code: "2", weight: 2, due: day + 1, sent_at: time + 1, paid: false, state: :closed, size: 2.5, tags: ["b"])
+seen
+ActiveRecord::Base.cache do
+  { code: ["1", "2", 1, 1.0, 2.0, 2], weight: [BigDecimal("1.5"), 1.5, 2, "1.5"], due: [day, day + 1, "2024-02-29"], sent_at: [time, time + 1], paid: [true, false, nil],
+    state: [:open, "open", :closed, 0], size: [1, 1.0, 2.5], tags: [["a"], ["b"]], id: [1, "1", 1.0] }.each do |column, values|
+    show column.to_s, (values + values).map { |v| Parcel.where(column => v).pluck(:id) }
+  end
+  show "limit", [1, 2, 1, 2].map { |n| Parcel.order(:id).limit(n).pluck(:id) }
+  show "offset", [[1, 0], [1, 1], [1, 0]].map { |n, m| Parcel.order(:id).limit(n).offset(m).pluck(:id) }
+  show "two columns", [["1", 1], ["1", 2], ["1", 1]].map { |c, i| Parcel.where(code: c, id: i).count }
+  show "sql with values", ["1", "2", "1"].map { |c| Parcel.where("code = ? OR id = ?", c, 7).count }
+  show "exists?", [1, 2, 1].map { |i| Parcel.exists?(i) }
+  rows = Parcel.where(id: 1).to_a
+  rows.first.code = "changed"
+  show "a record of the cache is its own", [Parcel.where(id: 1).to_a.first.code, rows.first.code]
+end

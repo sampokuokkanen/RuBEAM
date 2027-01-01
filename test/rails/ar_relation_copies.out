@@ -1,0 +1,54 @@
+5
+2
+nil
+2
+true
+nil
+["n3"]
+5
+5
+6
+6
+6
+6
+false
+true
+[]
+0
+1
+["n3", "n4", "new"]
+["N3", "N4", "NEW"]
+"new"
+[1, 1, 1, 6]
+5
+5
+"new"
+6
+false
+2
+[1]
+6
+6
+1
+["new"]
+1
+"SELECT \"notes\".* FROM \"notes\" WHERE \"notes\".\"stars\" = 1 AND (\"notes\".\"title\" = 'n1' OR \"notes\".\"stars\" = 2)"
+1
+1
+2
+ActiveRecord::UnmodifiableRelation
+3
+2
+"SELECT \"notes\".* FROM \"notes\""
+"SELECT \"shelves\".* FROM \"shelves\""
+6
+"SELECT \"animals\".* FROM \"animals\""
+"SELECT \"animals\".* FROM \"animals\""
+"SELECT \"animals\".* FROM \"animals\""
+"SELECT \"animals\".* FROM \"animals\" WHERE \"animals\".\"type\" = 'Cat'"
+1
+2
+["Tom"]
+nil
+"copied"
+"SELECT \"notes\".* FROM \"notes\" LIMIT 1"

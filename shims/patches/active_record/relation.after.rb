@@ -76,11 +76,19 @@ module ActiveRecord
     alias_method :__rails_initialize, :initialize
     alias_method :__rails_where, :where
     alias_method :__rails_order, :order
+    alias_method :__rails_spawn, :spawn
 
     def initialize(model, table: nil, predicate_builder: nil, values: {})
       __rails_initialize(model, table: table, predicate_builder: predicate_builder, values: values)
       # (an alias of the table, in a join)
       @__own_table = table.nil? && predicate_builder.nil?
+    end
+
+    # A relation that hasn't been read holds nothing that its copy would have to forget, and is a value: it's its own copy.
+    def spawn
+      __native__(:Shape, :copy, self) ||
+        (@delegate_to_model && !Scoping::ScopeRegistry.current_scope(model, true) && __native__(:Shape, :copy_in_scope, self)) ||
+        __rails_spawn
     end
 
     def where(*args)
@@ -356,6 +364,48 @@ module ActiveRecord
     rescue NotImplementedError
       raise if block || !(modules.size == 1 && modules[0].is_a?(Array))
       self.extending_values |= modules.flatten
+      self
+    end
+  end
+end
+
+# RuBEAM: a scope's block, run on this relation (see scoping/named.after.rb)
+module ActiveRecord
+  class Relation
+    alias_method :__rails_exec_scope, :_exec_scope
+
+    def _exec_scope(*args, **options, &body) # :nodoc:
+      return __rails_exec_scope(*args, **options, &body) if Scoping::ScopeRegistry.current_scope(model, true)
+      __run_scope(body, *args, **options)
+    end
+
+    def __to_scope = clone # :nodoc:
+
+    # (with @delegate_to_model, as Rails: a block in it may put a scope in force, which is then asked for)
+    def __run_scope(body, *args, **options) # :nodoc:
+      @delegate_to_model = true
+      __native__(:Shape, :out_of_scope, instance_exec(*args, **options, &body) || self)
+    end
+  end
+end
+
+# RuBEAM: the same, with the writes next to each other, which are then one (a relation is reset each time it's copied, by
+# every `where` and `order`)
+module ActiveRecord
+  class Relation
+    def reset
+      @future_result&.cancel
+      @future_result = nil
+      @delegate_to_model = false
+      @to_sql = nil
+      @arel = nil
+      @loaded = nil
+      @should_eager_load = nil
+      @offsets = nil
+      @take = nil
+      @cache_keys = nil
+      @cache_versions = nil
+      @records = nil
       self
     end
   end

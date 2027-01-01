@@ -29,6 +29,10 @@ module ActionController
       end
     end
 
+    alias_method :__rails_xor_byte_strings, :xor_byte_strings
+    # (a byte at a time, each of them a copy of the String: 12 us)
+    def xor_byte_strings(s1, s2) = __native__(:Digest, :xor, s1, s2) || __rails_xor_byte_strings(s1, s2)
+
     def valid_authenticity_token?(session, encoded_masked_token)
       return false if !encoded_masked_token.is_a?(String) || encoded_masked_token.empty?
 

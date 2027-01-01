@@ -30,6 +30,20 @@ defmodule RuBEAM.Builtins do
   defp no_hash(o), do: err("TypeError", "no implicit conversion of #{Values.class_of(o)} into Hash")
 
   # (a Hash subclass instance, HashWithIndifferentAccess; a default isn't merged, only the entries)
+  defp merged(h, others, env), do: Enum.reduce(others, h, fn other, h -> Values.merge_pairs(h, merged_pairs(other, env)) end)
+
+  # the same, in pairs whatever the size. There 1 and 1.0 are one key, so with a Float it's one pair at a time
+  defp merged_into_pairs(p, others, env) do
+    qs = Enum.map(others, &merged_pairs(&1, env))
+
+    if Enum.any?([p | qs], fn q -> Enum.any?(q, fn {k, _} -> is_float(k) end) end) do
+      Enum.reduce(qs, p, fn q, p -> Enum.reduce(q, p, fn {k, v}, p -> Values.h_put(p, k, v) end) end)
+    else
+      {:hash, p} = qs |> Enum.reduce({:hash, p}, &Values.merge_pairs(&2, &1)) |> Values.hn()
+      p
+    end
+  end
+
   defp merged_pairs({:hash, q}, _), do: q
   defp merged_pairs({:dhash, q, _}, _), do: q
   defp merged_pairs({:mhash, _, _} = h, _), do: elem(Values.hn(h), 1)
@@ -891,6 +905,9 @@ defmodule RuBEAM.Builtins do
   # every write)
   def mutate({:dhash, p, d}, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, {:dhash, Values.h_put(p, k, v), d}}
 
+  def mutate({:dhash, p, d}, op__m, _op, others, nil, env) when op__m in [:merge!, :update],
+    do: (n = {:dhash, merged_into_pairs(p, others, env), d}; {n, n})
+
   def mutate({:dhash, p, d}, op__m, op, args, blk, env) do
     # (a hash with a default stays pairs: Values.hn on what grew)
     case (case mutate({:hash, p}, op__m, op, args, blk, env) do
@@ -914,6 +931,8 @@ defmodule RuBEAM.Builtins do
       :error -> {nil, {:hash, p}}
     end
   end
+
+  def mutate({:hash, _} = h, op__m, _op, others, nil, env) when op__m in [:merge!, :update], do: (n = merged(h, others, env); {n, n})
 
   def mutate({:hash, _} = h, op__m, _op, others, blk, env) when op__m in [:merge!, :update],
     do: (n = Values.mh(call(h, :merge, "merge", others, blk, env)); {n, n})
@@ -1191,6 +1210,7 @@ defmodule RuBEAM.Builtins do
   # (the name's atom given by the compiler, which knows it: no lookup per call)
   def str_call(s, ma, name, args, blk, env), do: checked(string(s, ma, name, args, blk, env))
   def arr_call(a, ma, name, args, blk, env), do: checked(arr(a, ma, name, args, blk, env))
+  def hsh_call({:hash, _} = h, :merge, _, others, nil, env), do: merged(h, others, env)
   def hsh_call(h, ma, name, args, blk, env), do: checked(hsh(h, ma, name, mh_args(args), blk, env))
 
   # Object methods that act on the object itself, not on a value subclass's value
@@ -1507,9 +1527,7 @@ defmodule RuBEAM.Builtins do
     do: (Enum.each(Values.mh_keys(h), &I.call_block(blk, [[&1, :erlang.map_get(&1, m)]], env)); h)
 
   def call({:mhash, _, rev} = h, :merge, _, others, nil, env) when is_list(rev) do
-    Enum.reduce(others, h, fn other, h ->
-      Enum.reduce(merged_pairs(other, env), h, fn {k, v}, h -> Values.mh_put(h, k, v) end)
-    end)
+    Enum.reduce(others, h, fn other, h -> Values.merge_pairs(h, merged_pairs(other, env)) end)
   end
 
   def call({:mhash, _, _} = h, name__m, name, args, blk, env), do: call(Values.hn(h), name__m, name, args, blk, env)
@@ -1600,6 +1618,7 @@ defmodule RuBEAM.Builtins do
   def call({:sym, _} = r, name__m, name, args, blk, env), do: checked(sym(r, name__m, name, args, blk, env))
   def call({:encoding, _} = e, name__m, name, args, blk, env), do: encoding(e, name__m, name, args, blk, env)
   def call(r, name__m, name, args, blk, env) when is_list(r), do: checked(arr(r, name__m, name, args, blk, env))
+  def call({:hash, _} = h, :merge, _, others, nil, env), do: merged(h, others, env)
   def call({:hash, _} = r, name__m, name, args, blk, env), do: checked(hsh(r, name__m, name, mh_args(args), blk, env))
 
   def call({:enum, a, kind}, n__m, _n, off, nil, _env) when n__m in [:with_index, :each_with_index] and (kind in ["each", "reverse_each", "map"] or elem(kind, 0) == :over),
@@ -3842,6 +3861,9 @@ defmodule RuBEAM.Builtins do
 
   defp hsh({:hash, _}, :default, _, [_], _, _), do: nil
   defp hsh({:hash, _}, n__m, _n, [], _, _) when n__m in [:default, :default_proc], do: nil
+
+  # (pairs, whatever its size: those who call this put a default around them)
+  defp hsh({:hash, p}, :merge, _, others, nil, env), do: {:hash, merged_into_pairs(p, others, env)}
 
   defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =
