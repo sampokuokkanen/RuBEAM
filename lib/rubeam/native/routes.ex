@@ -202,6 +202,10 @@ defmodule RuBEAM.Native.Routes do
       given == nil ->
         false
 
+      # (before its arguments are asked for their to_param, which Rails would ask again)
+      Enum.any?(given, fn {k, v} -> k in @reserved or k in @of_host or k in @of_controller or not match?({:sym, _}, k) or (k == {:sym, "anchor"} and not (v == nil or is_binary(v))) end) ->
+        false
+
       not Enum.all?(args, &(text(&1) != :other)) ->
         nil
 
@@ -214,12 +218,20 @@ defmodule RuBEAM.Native.Routes do
         takes = Enum.reject(takes, &List.keymember?(given, &1, 0))
 
         cond do
-          Enum.any?(given, fn {k, _} -> k in @reserved or k in @of_host or k in @of_controller or not match?({:sym, _}, k) end) -> false
-          not (anchor == nil or is_binary(anchor)) -> false
           Enum.any?(given, fn {_, v} -> text(v) == :other end) or Enum.any?(extra, fn {_, v} -> text(v) == :other end) -> nil
           true -> extra |> put(defaults) |> put(Enum.zip(takes, args)) |> put(given) |> finish(recall, segments, required, defaults, scoped, template, tests, script, anchor)
         end
     end
+  end
+
+  @doc "a route was added, all were taken away, or their defaults changed: what a view keeps of them is of before"
+  def redrawn, do: (:atomics.add(drawing(), 1, 1); nil)
+
+  @doc "how many times that was"
+  def drawn, do: :atomics.get(drawing(), 1)
+
+  defp drawing do
+    with nil <- :persistent_term.get({__MODULE__, :drawing}, nil), do: RuBEAM.Once.put({__MODULE__, :drawing}, :atomics.new(1, []))
   end
 
   defp pairs(nil), do: []

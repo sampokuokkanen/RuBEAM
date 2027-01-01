@@ -31,6 +31,19 @@ defmodule RuBEAM.Builtins do
 
   # (a Hash subclass instance, HashWithIndifferentAccess; a default isn't merged, only the entries)
   defp merged(h, others, env), do: Enum.reduce(others, h, fn other, h -> Values.merge_pairs(h, merged_pairs(other, env)) end)
+
+  # the same, in pairs whatever the size. There 1 and 1.0 are one key, so with a Float it's one pair at a time
+  defp merged_into_pairs(p, others, env) do
+    qs = Enum.map(others, &merged_pairs(&1, env))
+
+    if Enum.any?([p | qs], fn q -> Enum.any?(q, fn {k, _} -> is_float(k) end) end) do
+      Enum.reduce(qs, p, fn q, p -> Enum.reduce(q, p, fn {k, v}, p -> Values.h_put(p, k, v) end) end)
+    else
+      {:hash, p} = qs |> Enum.reduce({:hash, p}, &Values.merge_pairs(&2, &1)) |> Values.hn()
+      p
+    end
+  end
+
   defp merged_pairs({:hash, q}, _), do: q
   defp merged_pairs({:dhash, q, _}, _), do: q
   defp merged_pairs({:mhash, _, _} = h, _), do: elem(Values.hn(h), 1)
@@ -891,6 +904,9 @@ defmodule RuBEAM.Builtins do
   # hash's `[]=` it would become a large one, Values.mh, and pairs again, on
   # every write)
   def mutate({:dhash, p, d}, op__m, _op, [k, v], _, _) when op__m in [:"[]=", :store], do: {v, {:dhash, Values.h_put(p, k, v), d}}
+
+  def mutate({:dhash, p, d}, op__m, _op, others, nil, env) when op__m in [:merge!, :update],
+    do: (n = {:dhash, merged_into_pairs(p, others, env), d}; {n, n})
 
   def mutate({:dhash, p, d}, op__m, op, args, blk, env) do
     # (a hash with a default stays pairs: Values.hn on what grew)
@@ -3846,14 +3862,8 @@ defmodule RuBEAM.Builtins do
   defp hsh({:hash, _}, :default, _, [_], _, _), do: nil
   defp hsh({:hash, _}, n__m, _n, [], _, _) when n__m in [:default, :default_proc], do: nil
 
-  # (pairs, whatever its size: those who call this put a default around them. In pairs 1 and 1.0 are one key: one at a time)
-  defp hsh({:hash, p} = h, :merge, _, others, nil, env) do
-    qs = Enum.map(others, &merged_pairs(&1, env))
-
-    if Enum.any?(qs, fn q -> Enum.any?(q, fn {k, _} -> is_float(k) end) end),
-      do: {:hash, Enum.reduce(qs, p, fn q, p -> Enum.reduce(q, p, fn {k, v}, p -> Values.h_put(p, k, v) end) end)},
-      else: h |> merged(others, env) |> Values.hn()
-  end
+  # (pairs, whatever its size: those who call this put a default around them)
+  defp hsh({:hash, p}, :merge, _, others, nil, env), do: {:hash, merged_into_pairs(p, others, env)}
 
   defp hsh({:hash, p}, :merge, _, others, blk, env) do
     merged =

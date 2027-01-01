@@ -47,3 +47,17 @@ floats = (0...10).to_h { |i| [i.to_f, :f] }
   one = 1.0
   p m.size, m[1.0], m[one], m[1], m.fetch(one), m.keys.include?(1.0), m.to_a.last, m.keys.last
 end
+
+# what's merged is asked for its to_hash once
+class Counted
+  @@n = 0
+  def to_hash = (@@n += 1; { a: @@n })
+end
+c = Hash.new(7)
+p Hash.new(7).merge(Counted.new), c.merge!(Counted.new), c[:none], { c: 1 }.merge(Counted.new)
+
+# 1.0 and 1 in a Hash with a default
+d = Hash.new(7)
+24.times { |i| d["k#{i}"] = i }
+d[1.0] = :old
+p d.merge({ 1 => :new })[1], d.merge!({ 1 => :newer })[1], d[:none]

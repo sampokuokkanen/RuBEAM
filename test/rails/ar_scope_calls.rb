@@ -109,3 +109,22 @@ show "redefined", Item.all.redefined
 Item.scope :late, -> { where(price: 3) }
 show "late", Item.where(listed: true).late
 p Item.all.respond_to?(:listed), Shop.all.respond_to?(:listed), Item.all.listed.is_a?(ActiveRecord::Relation)
+
+puts "== a scope's block that puts another in force"
+class Item
+  scope :nested, -> { Item.where(name: "b").scoping { where(price: 10) } }
+  scope :nested_own, -> { where(price: 1).scoping { cheap } }
+  scope :itself, -> { self }
+  scope :secret, -> { where(listed: true) }
+  private_class_method :secret
+end
+show "nested", Item.where(name: "a").nested
+show "and after", Item.where(name: "a").nested.where(listed: true)
+show "nested, its own", Item.where(name: "a").nested_own
+show "itself", Item.where(name: "a").itself
+show "itself, and after", Item.where(name: "a").itself.listed
+begin
+  Item.all.secret
+rescue NoMethodError => e
+  p e.name
+end

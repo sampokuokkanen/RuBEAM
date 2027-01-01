@@ -201,3 +201,10 @@ late: SELECT "items".* FROM "items" WHERE "items"."listed" = TRUE AND "items"."p
 true
 false
 true
+== a scope's block that puts another in force
+nested: SELECT "items".* FROM "items" WHERE "items"."name" = 'b' AND "items"."price" = 10 []
+and after: SELECT "items".* FROM "items" WHERE "items"."name" = 'b' AND "items"."price" = 10 AND "items"."listed" = TRUE []
+nested, its own: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' AND "items"."price" = 1 AND "items"."price" BETWEEN 0 AND 15 []
+itself: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' [1, 4]
+itself, and after: SELECT "items".* FROM "items" WHERE "items"."name" = 'a' AND "items"."listed" = TRUE [1, 4]
+:secret

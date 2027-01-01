@@ -68,3 +68,14 @@ Cat.reset_column_information
 Cat.create!(name: "Tom")
 Animal.create!(name: "Any")
 p Animal.unscoped.to_sql, Cat.unscoped.to_sql, Cat.count, Animal.count, Cat.limit(5).to_a.map(&:name)
+
+# a module's own copying
+module Marked
+  attr_reader :mark
+  def initialize_copy(other)
+    super
+    @mark = "copied"
+  end
+end
+marked = Note.extending(Marked)
+p marked.mark, marked.limit(1).mark, marked.limit(1).to_sql

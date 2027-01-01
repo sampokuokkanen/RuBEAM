@@ -382,7 +382,7 @@ The links of a chain are kept too: `where(status: x)` and `order(:id)` put their
 for columns of the model's own table with one plain value (`test/rails/ar_chains.rb`). So is the scope of an association
 that has none of its own, no extension, and no default or current scope (`ar_association_scopes.rb`), and what a
 reflection works out about its class and keys. `owner.records.find(id)` through such an association keeps its statement:
-104 to 45 µs under the query cache (CRuby 33; `ar_association_find.rb`).
+104 to 45 µs under the query cache (CRuby 33; `ar_association_find.rb`; M1 Pro, load average 3-8, as the next group's).
 
 **A relation that hasn't been read is its own copy** (`Relation#spawn`): as a value it can't be changed by what's made from it.
 A model's new relation is kept with its other facts, unless it's one by its type (STI). Each link lost a copy and a
@@ -391,7 +391,7 @@ reset: `where(column: value)` 5.9 to 3.1 µs (CRuby 2.7), `limit` 4.3 to 1.7 (0.
 
 **The query cache** answers a query asked again in a request until something is written
 (`test/rails/ar_query_cache.rb`). A query's key is its SQL with its plain values, where Rails asks each bind and its type
-for a hash, 15 calls for a query by id: 10 µs less a query. Decimal and float columns, and values that are objects, have
+for a hash, 15 calls for a query by id: 10 µs less a query (M1 Pro, load average 3-8). Decimal and float columns, and values that are objects, have
 Rails' key.
 
 ### Records
@@ -407,7 +407,7 @@ Rails' key.
 - **JSON** made of core values only is checked, written and escaped in one native call; any other object goes Rails'
   way.
 - **Stored times** are parsed and written natively in the one form a database holds: 1.0 µs a read (CRuby 0.5), 5.3 through
-  the steps of the time zone's type (`ar_time_zones_read.rb`).
+  the steps of the time zone's type (`ar_time_zones_read.rb`; M1 Pro, load average 3-8).
 - **Records loaded through an association note their owner** (`shop.products`) as its name and key, and take the owner's
   value when something asks `product.shop`. Setting the owner in each one built an association object a record: 20 products
   through a shop 430 µs to 135 (CRuby 72). (`bench/rails/shop_pieces.rb`, this and the next two; M1 Max, load average 3-5.)
@@ -415,10 +415,10 @@ Rails' key.
 ## Views and tags
 
 - **Tags natively** (`RuBEAM.Native.View`). `content_tag` and a tag's attributes are written in one call when names,
-  keys and values are strings, `SafeBuffer`s, symbols, integers, booleans or nil. Nested `data:` and `aria:` hashes,
-  class arrays, a textarea and anything else go to Rails. `link_to` takes 2.6 µs (CRuby 2.2).
+  keys and values are strings, `SafeBuffer`s, symbols, integers, booleans or nil. So are `data:` and `aria:` hashes of
+  such values. Hashes and arrays in those, class arrays, a textarea and anything else go to Rails. `link_to` takes 2.6 µs (CRuby 2.2).
   `test/rails/tag_helpers.rb` compares the results.
-- **The CSRF tag** takes 15 µs (CRuby 8), 38 before: Base64, the mask and the token are native.
+- **The CSRF tag** takes 15 µs (CRuby 8), 38 before: Base64, the mask and the token are native (M1 Pro, load average 3-8).
 - **Partial collections** are set up once, and each item only sets its locals and calls the template's compiled method:
   1.66 µs a row for an empty partial (CRuby 1.5). Only for templates compiled with the program, without a block or
   spacer.

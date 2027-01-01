@@ -30,6 +30,7 @@ defmodule RuBEAM.Native.Scopes do
 
     with true <- k != nil,
          {entry, body} when body != false <- :persistent_term.get({:rubeam_scope, main, k, name}),
+         :public <- Interpreter.visibility({:class, c}, name, program),
          {:dynamic, ^entry} <- MethodCache.plain(Interpreter.user_method({:class, c}, name, program, false)) do
       {:scope_of, k}
     else

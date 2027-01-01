@@ -85,7 +85,11 @@ module ActiveRecord
     end
 
     # A relation that hasn't been read holds nothing that its copy would have to forget, and is a value: it's its own copy.
-    def spawn = __native__(:Shape, :copy, self) || __rails_spawn
+    def spawn
+      __native__(:Shape, :copy, self) ||
+        (@delegate_to_model && !Scoping::ScopeRegistry.current_scope(model, true) && __native__(:Shape, :copy_in_scope, self)) ||
+        __rails_spawn
+    end
 
     def where(*args)
       if @__own_table && args.length == 1 && (opts = args[0]).instance_of?(Hash) && (asked = __native__(:Shape, :asked, opts))
@@ -377,10 +381,10 @@ module ActiveRecord
 
     def __to_scope = clone # :nodoc:
 
-    # (@delegate_to_model, which Rails sets meanwhile, asks for the scope in force, and there's none. A block that
-    # puts one in force does so for a block of its own)
+    # (with @delegate_to_model, as Rails: a block in it may put a scope in force, which is then asked for)
     def __run_scope(body, *args, **options) # :nodoc:
-      instance_exec(*args, **options, &body) || self
+      @delegate_to_model = true
+      __native__(:Shape, :out_of_scope, instance_exec(*args, **options, &body) || self)
     end
   end
 end

@@ -140,6 +140,18 @@ p first, v.shops_path, v.controller.shops_path
 v.controller.request.script_name = "/other"
 p v.shops_path, v.controller.shops_path
 
+# the routes' own defaults, changed between two links
+v = view(PlainController)
+p v.about_path, (Rails.application.routes.default_url_options = { ref: "sv" }; v.about_path), (Rails.application.routes.default_url_options = {}; v.about_path)
+
+# to_param is asked once, also for what Rails writes
+class Turning
+  def initialize = @@n = 0
+  def to_param = (@@n += 1).to_s
+end
+v = view(PlainController)
+p v.shop_path(Turning.new), v.shop_path(Turning.new, script_name: "/mount"), v.shop_path(Turning.new, anchor: :top), v.shop_path(Turning.new, q: 1)
+
 # another controller
 v.assign_controller(view(LocaleController, script_name: "/l").controller)
 p v.shops_path, v.guide_path(3)

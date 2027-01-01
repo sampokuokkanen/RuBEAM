@@ -49,3 +49,6 @@ ActiveRecord::UnmodifiableRelation
 1
 2
 ["Tom"]
+nil
+"copied"
+"SELECT \"notes\".* FROM \"notes\" LIMIT 1"

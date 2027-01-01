@@ -195,6 +195,11 @@ module ActionDispatch
         @plain_params && @script_namer.nil? && (default_url_options.empty? || default_url_options.each_key.all? { |key| OF_HOST.include?(key) })
       end
 
+      def default_url_options=(options)
+        __native__(:Routes, :redrawn)
+        @default_url_options = options
+      end
+
       OF_HOST = [:host, :protocol, :port, :subdomain, :domain, :tld_length, :only_path].freeze
 
       def finalize!
@@ -202,13 +207,17 @@ module ActionDispatch
         @append.each { |blk| eval_block(blk) }
         @finalized = true
         @set.matcher
-        @plain_params = [1, ""].all? { |x| x.method(:to_param).owner.equal?(Object) } && :a.to_param == "a"
+        @plain_params = [1, ""].all? { |x| x.method(:to_param).owner.equal?(Object) } && __own_symbols?
         @formatter.eager_load!
         __native__(:Holder, :publish, self)
         nil
       end
 
+      # (a program's Symbol#to_param changes some of them)
+      def __own_symbols? = [:a, :a_b, :aB, :"a b"].all? { |x| x.to_param == x.name }
+
       def clear!
+        __native__(:Routes, :redrawn)
         @finalized = false
         @named_routes.clear!
         @set.clear

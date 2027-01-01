@@ -28,7 +28,7 @@ defmodule RuBEAM.Native.Shape do
   @doc "a relation's copy, if it has nothing yet of what reading it gives; or nil"
   def copy(%Obj{ivars: %{"@loaded": loaded} = iv} = relation) when loaded in [nil, false] do
     cond do
-      not unread(@read, iv) -> nil
+      not unread(@read, iv) or extended?(iv) -> nil
       loaded == nil -> relation
       # (as `reset` leaves it)
       true -> %{relation | ivars: %{iv | "@loaded": nil}}
@@ -36,6 +36,21 @@ defmodule RuBEAM.Native.Shape do
   end
 
   def copy(_), do: nil
+
+  # (a module given to `extending` may have an initialize_copy)
+  defp extended?(%{"@values": {:hash, vs}}), do: List.keymember?(vs, {:sym, "extending"}, 0)
+  defp extended?(%{"@values": {:mhash, m, _}}), do: is_map_key(m, {:sym, "extending"})
+  defp extended?(_), do: false
+
+  @doc "the same, of one that runs a scope's block (@delegate_to_model), with no scope in force"
+  def copy_in_scope(%Obj{ivars: %{"@delegate_to_model": true} = iv} = relation), do: copy(out_of_scope(relation, iv))
+  def copy_in_scope(_), do: nil
+
+  @doc "what a scope's block gave, when that's the relation it ran on"
+  def out_of_scope(%Obj{ivars: %{"@delegate_to_model": true} = iv} = relation), do: out_of_scope(relation, iv)
+  def out_of_scope(v), do: v
+
+  defp out_of_scope(relation, iv), do: %{relation | ivars: %{iv | "@delegate_to_model": false}}
 
   defp unread([k | rest], iv) do
     case iv do

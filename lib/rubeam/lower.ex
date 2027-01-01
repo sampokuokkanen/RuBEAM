@@ -2353,6 +2353,7 @@ defmodule RuBEAM.Lower do
 
           as =
             Enum.map(as, fn
+              %{"type" => "def_node"} = d when kind == :public -> Map.put(d, "__public", true)
               %{"type" => "def_node"} = d -> mark.(d, kind)
               %{"type" => "call_node", "receiver" => nil, "name" => k} = a when k in @attrs -> mark.(a, kind)
               a -> a

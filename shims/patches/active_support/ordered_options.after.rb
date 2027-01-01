@@ -29,10 +29,24 @@ module ActiveSupport
       while at.is_a?(InheritableOptions)
         own = __native__(:Options, :own, at, key)
         return own[0] if own
+        return at._get(key) if at.__own_default?
         at = at.__rubeam_parent
       end
       at && at[key]
     end
+
+    # (a default that a program gives it takes the parent's place)
+    def default=(value)
+      @__own_default = true
+      super
+    end
+
+    def default_proc=(block)
+      @__own_default = true
+      super
+    end
+
+    def __own_default? = @__own_default ? true : false
 
     def to_h
       __rubeam_parent.to_h.merge(self)

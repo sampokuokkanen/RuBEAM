@@ -33,7 +33,8 @@ module ActionView
       controller = @_controller
       if !@__path_base.nil? && @__path_base_for.equal?(controller)
         request = controller.request
-        return @__path_base if @__path_base_request.equal?(request) && @__path_base_script == request.script_name
+        return @__path_base if @__path_base_request.equal?(request) && @__path_base_script == request.script_name &&
+          @__path_base_drawn == __native__(:Routes, :drawn)
       end
       base = super
       if controller.is_a?(ActionController::UrlFor) && (request = controller.request) &&
@@ -41,6 +42,7 @@ module ActionView
         @__path_base_for = controller
         @__path_base_request = request
         @__path_base_script = request.script_name
+        @__path_base_drawn = __native__(:Routes, :drawn)
         @__path_base = base
       end
       base
