@@ -1,0 +1,198 @@
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [1, 1]
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [2, 1]
+one:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+another owner:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [2, 3, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 3, [false, "A"]]
+a String:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 2, 1]
+  [Novel(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 2, [true, nil]]
+with more in it:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+of another owner:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 3, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 3]
+none:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 99, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=99 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 99]
+not an id:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, nil, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'="x" [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", "x"]
+too big:
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=1000000000000000000000000000000 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 1000000000000000000000000000000]
+nil:
+  ActiveRecord::RecordNotFound: Couldn't find Book without an ID
+  ["Book", "id", nil]
+nothing:
+  ActiveRecord::RecordNotFound: Couldn't find Book without an ID
+  ["Book", "id", nil]
+an Array:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  ["b1"]
+two:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" IN (?, ?) [1, 1, 2]
+  ["b1", "b2"]
+a block:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? [1]
+  [Novel(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 2, [true, nil]]
+a subclass:
+  Novel Load: SELECT "books".* FROM "books" WHERE "books"."type" = ? AND "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? ["Novel", 1, 2, 1]
+  Novel Load: SELECT "books".* FROM "books" WHERE "books"."type" = ? AND "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? ["Novel", 1, 1, 1]
+  [#<Novel id: 2, shelf_id: 1, title: "b2", type: "Novel", gone: true, shelf_code: nil>, ActiveRecord::RecordNotFound]
+a default scope:
+  Kept Load: SELECT "books".* FROM "books" WHERE "books"."gone" = ? AND "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [0, 1, 2, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Kept with 'id'=2 [WHERE "books"."gone" = ? AND "books"."shelf_id" = ?]
+  ["Kept", "id", 2]
+unscoped:
+  Kept Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 2, 1]
+  [Kept(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 2, [true, nil]]
+another key:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_code" = ? AND "books"."id" = ? LIMIT ? ["A", 3, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 3, [false, "A"]]
+a scope of its own:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND (title LIKE 'b%') AND "books"."id" = ? LIMIT ? [2, 3, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ? AND (title LIKE 'b%')]
+  ["Book", "id", 3]
+polymorphic:
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."subject_id" = ? AND "notes"."subject_type" = ? AND "notes"."id" = ? LIMIT ? [1, "Shelf", 1, 1]
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."subject_id" = ? AND "notes"."subject_type" = ? AND "notes"."id" = ? LIMIT ? [1, "Shelf", 3, 1]
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."subject_id" = ? AND "notes"."subject_type" = ? AND "notes"."id" = ? LIMIT ? [1, "Book", 3, 1]
+  ["on a", ActiveRecord::RecordNotFound, "on b1"]
+through:
+  Page Load: SELECT "pages".* FROM "pages" INNER JOIN "books" ON "pages"."book_id" = "books"."id" WHERE "books"."shelf_id" = ? AND "pages"."id" = ? LIMIT ? [1, 1, 1]
+  Page Load: SELECT "pages".* FROM "pages" INNER JOIN "books" ON "pages"."book_id" = "books"."id" WHERE "books"."shelf_id" = ? AND "pages"."id" = ? LIMIT ? [1, 2, 1]
+  [1, ActiveRecord::RecordNotFound]
+an extension's:
+  [:own, 5]
+scoping:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+loaded:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+loaded, with an inverse:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? [1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", [3]]
+a new owner:
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=1 [WHERE "books"."shelf_id" IS NULL AND (1=0)]
+  ["Book", "id", 1]
+its owner:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [true, false, false, false]
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [1, 1]
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [2, 1]
+one:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+another owner:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [2, 3, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 3, [false, "A"]]
+a String:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 2, 1]
+  [Novel(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 2, [true, nil]]
+with more in it:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+of another owner:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 3, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 3]
+none:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 99, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=99 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 99]
+not an id:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, nil, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'="x" [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", "x"]
+too big:
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=1000000000000000000000000000000 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 1000000000000000000000000000000]
+nil:
+  ActiveRecord::RecordNotFound: Couldn't find Book without an ID
+  ["Book", "id", nil]
+nothing:
+  ActiveRecord::RecordNotFound: Couldn't find Book without an ID
+  ["Book", "id", nil]
+an Array:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  ["b1"]
+two:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" IN (?, ?) [1, 1, 2]
+  ["b1", "b2"]
+a block:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? [1]
+  [Novel(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 2, [true, nil]]
+a subclass:
+  Novel Load: SELECT "books".* FROM "books" WHERE "books"."type" = ? AND "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? ["Novel", 1, 2, 1]
+  Novel Load: SELECT "books".* FROM "books" WHERE "books"."type" = ? AND "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? ["Novel", 1, 1, 1]
+  [#<Novel id: 2, shelf_id: 1, title: "b2", type: "Novel", gone: true, shelf_code: nil>, ActiveRecord::RecordNotFound]
+a default scope:
+  Kept Load: SELECT "books".* FROM "books" WHERE "books"."gone" = ? AND "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [0, 1, 2, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Kept with 'id'=2 [WHERE "books"."gone" = ? AND "books"."shelf_id" = ?]
+  ["Kept", "id", 2]
+unscoped:
+  Kept Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 2, 1]
+  [Kept(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 2, [true, nil]]
+another key:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_code" = ? AND "books"."id" = ? LIMIT ? ["A", 3, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 3, [false, "A"]]
+a scope of its own:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND (title LIKE 'b%') AND "books"."id" = ? LIMIT ? [2, 3, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ? AND (title LIKE 'b%')]
+  ["Book", "id", 3]
+polymorphic:
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."subject_id" = ? AND "notes"."subject_type" = ? AND "notes"."id" = ? LIMIT ? [1, "Shelf", 1, 1]
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."subject_id" = ? AND "notes"."subject_type" = ? AND "notes"."id" = ? LIMIT ? [1, "Shelf", 3, 1]
+  Note Load: SELECT "notes".* FROM "notes" WHERE "notes"."subject_id" = ? AND "notes"."subject_type" = ? AND "notes"."id" = ? LIMIT ? [1, "Book", 3, 1]
+  ["on a", ActiveRecord::RecordNotFound, "on b1"]
+through:
+  Page Load: SELECT "pages".* FROM "pages" INNER JOIN "books" ON "pages"."book_id" = "books"."id" WHERE "books"."shelf_id" = ? AND "pages"."id" = ? LIMIT ? [1, 1, 1]
+  Page Load: SELECT "pages".* FROM "pages" INNER JOIN "books" ON "pages"."book_id" = "books"."id" WHERE "books"."shelf_id" = ? AND "pages"."id" = ? LIMIT ? [1, 2, 1]
+  [1, ActiveRecord::RecordNotFound]
+an extension's:
+  [:own, 5]
+scoping:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+loaded:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [Book(id: integer, shelf_id: integer, title: string, type: string, gone: boolean, shelf_code: string), 1, [false, "B"]]
+loaded, with an inverse:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? [1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", [3]]
+a new owner:
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=1 [WHERE "books"."shelf_id" IS NULL AND (1=0)]
+  ["Book", "id", 1]
+its owner:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  [true, false, false, false]
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [1, 1]
+strict loading:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  Page Load: SELECT "pages".* FROM "pages" WHERE "pages"."book_id" = ? [1]
+  [false, [#<Page id: 1, book_id: 1, number: 1>]]
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [1, 1]
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+the owner's key changed:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 3, 1]
+  ActiveRecord::RecordNotFound: Couldn't find Book with 'id'=3 [WHERE "books"."shelf_id" = ?]
+  ["Book", "id", 3]
+  Shelf Load: SELECT "shelves".* FROM "shelves" WHERE "shelves"."id" = ? LIMIT ? [1, 1]
+cached:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  ["b1", "b1"]
+  Book Update All: UPDATE "books" SET "title" = ? WHERE "books"."id" = ? ["changed", 1]
+written:
+  Book Load: SELECT "books".* FROM "books" WHERE "books"."shelf_id" = ? AND "books"."id" = ? LIMIT ? [1, 1, 1]
+  "changed"
