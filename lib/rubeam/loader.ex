@@ -1025,8 +1025,7 @@ defmodule RuBEAM.Loader do
         case chosen(st) do
           nil ->
             # (what a variable has after it isn't known)
-            written = RuBEAM.Locals.written(st, MapSet.new())
-            {conditional(st, &elem(written_autoloads(&1, vars), 0)), Map.new(vars, fn {k, v} -> {k, if(MapSet.member?(written, k), do: nil, else: v)} end)}
+            {conditional(st, &elem(written_autoloads(&1, vars), 0)), unknown(vars, RuBEAM.Locals.written(st, MapSet.new()))}
 
           stmts ->
             {stmts, vars} = written_autoloads(stmts, vars)
@@ -1034,10 +1033,13 @@ defmodule RuBEAM.Loader do
                "statements" => %{"type" => "statements_node", "line" => st["line"], "body" => stmts}}, vars}
         end
 
+      # (nor after a `case`, a loop or a `begin`)
       st, vars ->
-        {st, vars}
+        {st, if(vars == %{}, do: vars, else: unknown(vars, RuBEAM.Locals.written(st, MapSet.new())))}
     end)
   end
+
+  defp unknown(vars, written), do: Map.new(vars, fn {k, v} -> {k, if(MapSet.member?(written, k), do: nil, else: v)} end)
 
   # the statements that run, of a condition that's known here; or nil
   defp chosen(%{"type" => t, "predicate" => p} = n) do

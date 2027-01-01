@@ -1316,6 +1316,12 @@ defmodule RuBEAM.Runtime do
     end
   end
 
+  # (an object's own `public_send` that ends in Ruby's, whose method may change it)
+  def value_super(env, %Obj{} = s, name, [_ | _] = args, kw, blk) when name in ["send", "public_send"] do
+    {v, new, _} = mutating(env, s, if(name == "send", do: "__send__", else: name), args, kw, blk)
+    {v, new}
+  end
+
   def value_super(env, s, name, args, kw, blk), do: {obj_builtin(env, s, name, args, kw, blk), s}
 
   defp value_size({:hash, p}) when is_list(p), do: length(p)
@@ -1361,7 +1367,7 @@ defmodule RuBEAM.Runtime do
   @doc "super_dyn from a method that may change self: {value, self}"
   def super_dyn_mut(env, s, owner, name, args, kw, blk) do
     case dyn_after(env, s, owner, name) do
-      nil when name in @object_changers -> value_super(env, s, name, args, kw, blk)
+      nil when name in @object_changers or name in ["send", "public_send"] -> value_super(env, s, name, args, kw, blk)
 
       nil ->
         {obj_builtin(env, s, name, args, kw, blk), s}
@@ -1942,12 +1948,12 @@ defmodule RuBEAM.Runtime do
   defp called_by_name(env, recv, s, args, kw, blk) do
     case Map.get(apply(env.program.main, :__mut__, []), s) do
       nil ->
-        {call(env, recv, s, args, kw, blk), recv, :same, tl(args)}
+        {call(env, recv, s, args, kw, blk), recv, :same, Enum.drop(args, 1)}
 
       inout ->
         {v, new, outs} = mcall(env, recv, s, args, kw, blk, inout)
         args = Enum.zip(inout, outs) |> Enum.reduce(args, fn {i, o}, acc -> List.replace_at(acc, i, unvec(o)) end)
-        {v, new, if(new !== recv, do: :mutated, else: :same), tl(args)}
+        {v, new, if(new !== recv, do: :mutated, else: :same), Enum.drop(args, 1)}
     end
   end
 
@@ -2531,9 +2537,15 @@ defmodule RuBEAM.Runtime do
   end
 
   def const_set(main, name, v) do
-    if const_read(main, name) != @undef do
-      # (a class body's local variable is a hidden constant: Namespaces.locals_to_consts)
-      case Regex.run(~r/\A(?:(.*)::)?LOCAL__(\w+?)__\w+\z/, name) do
+    now = const_read(main, name)
+
+    if now != @undef do
+      # (a class body's local variable is a hidden constant: Namespaces.locals_to_consts. In a branch that wasn't taken
+      # it has the value it had)
+      case now !== v and Regex.run(~r/\A(?:(.*)::)?LOCAL__(\w+?)__\w+\z/, name) do
+        false ->
+          if String.contains?(name, "LOCAL__"), do: :same, else: RubyError.raise!("ImmutableError", "constant #{name} is already defined; constants can't be reassigned")
+
         [_, in_class, l] ->
           RubyError.raise!("ImmutableError", "the local variable #{l} of #{if in_class == "", do: "the program", else: in_class}'s body is assigned again after a block that may run later (a method's, a lambda) has read it, " <>
             "and the block would have the old value. Give the new value a variable of its own")
@@ -2547,8 +2559,8 @@ defmodule RuBEAM.Runtime do
     v
   end
 
-  @doc "a constant that the statement it's in has set already"
-  def const_published(main, name, v), do: if(const_read(main, name) == @undef, do: const_set(main, name, v), else: v)
+  @doc "a constant that a statement before has set, or not"
+  def const_published(main, name), do: (v = const_read(main, name); if(v == @undef, do: nil, else: v))
 
   # A constant Hash of many pairs keeps a map of them beside it, for
   # `CONST[key]` (const_aref): Rack::Headers::KNOWN_HEADERS, 150 pairs, is read

@@ -213,3 +213,8 @@ RangeError
 RangeError
 "float -1.5e+19 out of range of integer"
 8.0
+5
+false
+0
+Integer
+2

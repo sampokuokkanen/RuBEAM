@@ -6,3 +6,8 @@
 [:add]
 [:new, 1]
 [:add]
+[1, 2]
+[5]
+[:bump, :bump]
+[{status: 1}]
+2

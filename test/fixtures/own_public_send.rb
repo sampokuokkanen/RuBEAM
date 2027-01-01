@@ -37,3 +37,43 @@ class Sent
 end
 s = Sent.new
 p s.send(:add, 1, 2), s.calls, Sent.public_send(:new, 1), s.public_send(:calls)
+# one that ends in Ruby's, whose method changes the object; and without arguments
+class Guarded
+  attr_reader :log
+  def initialize = @log = []
+  def public_send(n, *a, &b)
+    raise NoMethodError, "no" unless respond_to?(n)
+    super
+  end
+  def add(x) = @log << x
+  def log=(x); @log = x; end
+end
+b = Guarded.new
+b.public_send(:add, 1)
+b.public_send(:log=, b.log + [2])
+p b.log
+class GuardedForm
+  def initialize = @c = Guarded.new
+  def go(h) = h.each { |k, v| @c.public_send(k, v) }
+  def log = @c.log
+end
+f = GuardedForm.new; f.go({add: 5}); p f.log
+class Logged
+  attr_reader :log
+  def initialize = @log = []
+  def public_send(n, *a) = (@log << n; super)
+  def bump = @log << :bump
+end
+b = Logged.new
+b.public_send(:bump)
+p b.log
+class Pipe
+  attr_reader :out
+  def initialize = @out = []
+  def send(**m) = @out << m
+end
+k = Pipe.new
+k.send(status: 1)
+p k.out
+k.send(**{})
+p k.out.size

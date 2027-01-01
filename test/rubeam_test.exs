@@ -582,6 +582,28 @@ defmodule RuBEAMTest do
     end
   end
 
+  test "an object in an instance variable that its own each and the block both change raises" do
+    code = """
+    class Feed
+      attr_accessor :n
+      def initialize = @n = 0
+      def each = (@n += 10; yield 1)
+    end
+    class Reader
+      def initialize = @feed = Feed.new
+      def run = @feed.each { |x| @feed.n += 1 }
+    end
+    Reader.new.run
+    """
+
+    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "Feed#each changes its object"
+  end
+
+  test "an autoload whose path isn't known when the program is compiled raises" do
+    code = "module Kit; path = 'a'; path = 'b' if ENV['HOME']; autoload :Thing, path; end"
+    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "autoload :Thing in Kit, with a path that isn't known"
+  end
+
   test "a class method that mixes in a module where that can't be told ahead raises, with what to write instead" do
     refused = fn body ->
       code = """

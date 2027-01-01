@@ -2051,6 +2051,10 @@ defmodule RuBEAM.Builtins do
   # load-time constant updates (e.g. a gem filling a table); later reads see the new value
   # constant visibility isn't enforced
   defp klass(_c, v__m, _v, _names, _, _env) when v__m in [:private_constant, :public_constant, :deprecate_constant], do: nil
+  defp klass(c, :autoload, _, [name, _], _, _env),
+    do: RubyError.raise!("NotImplementedError", "autoload :#{const_str(name)} in #{c}, with a path that isn't known when the program is compiled: write the path out (`File.expand_path(\"x\", __dir__)`), " <>
+      "or `require` the file where it's chosen")
+
   # (autoloads are loaded with the program: none is ever pending)
   defp klass(_c, :autoload?, _, [_ | _], _, _env), do: nil
   # (a class's singleton class is the class itself here: never one)

@@ -68,3 +68,10 @@ why { Random.bytes(-1) }
 why { Math.ldexp(1.0, 1e30) }
 why { Math.ldexp(1.0, -1.5e19) }
 why { Math.ldexp(1.0, 3.9) }
+# (and a @seed of its own)
+class Die < Random
+  def initialize(seed) = (@seed = seed)
+  def mine = @seed
+end
+d = Die.new(5)
+p d.mine, d.seed == 5, d.rand(1), Random.allocate.rand(3).class, Random.allocate.bytes(2).size

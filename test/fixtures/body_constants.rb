@@ -105,3 +105,64 @@ class Versions
   if Gem::Version.new("3") == Gem::Version.new("3") then puts "eq" end
   if Gem::Version.new(RUBY_VERSION) >= Gem::Version.new("3") then puts "ge" end
 end
+# changed in place after it was set, by the statement or by what it calls; and set again in a retry
+class Grown
+  x = 0
+  if ENV["HOME"]
+    x = 1
+    LIST = [1]
+    LIST << 2
+    LIST.push(3)
+  end
+  p LIST, x
+end
+p Grown::LIST
+class B
+  x = nil
+  if ENV["HOME"]
+    H = {}
+    x = %w(a b)
+    x.each { |k| H[k] = k.upcase }
+  end
+  p H
+  def self.h = H
+end
+p B.h, B::H.size
+y = 0
+if ENV["HOME"]
+  y = 2
+  TAB = {}
+  TAB[:a] = y
+end
+p TAB
+class Reg
+  def self.add(k) = TABLE[k] = 1
+  n = 0
+  if ENV["HOME"]
+    TABLE = {}
+    add(:x)
+    p TABLE
+    n = TABLE.size
+  end
+  p n, TABLE
+end
+class Retried
+  attempts = 0
+  begin
+    attempts += 1
+    NAME = "n#{attempts}"
+    raise "a" if attempts < 2
+  rescue
+    retry
+  end
+  p NAME, attempts
+end
+# a local that a block has read, in a branch that isn't taken
+class NotTaken
+  x = 1
+  define_method(:v) { x }
+  if ENV["RUBEAM_NOPE"]
+    x = 2
+  end
+  p x, new.v
+end

@@ -4339,13 +4339,14 @@ defmodule RuBEAM.Compiler do
         {q, %{ctx | vars: after_it.vars}}
       end
 
-    {if(n["__published"], do: quote(do: RT.const_published(unquote(ctx.main), unquote(name), unquote(q))), else: quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q)))), ctx}
+    {if(n["__published"], do: quote(do: RT.const_published(unquote(ctx.main), unquote(name))), else: quote(do: RT.const_set(unquote(ctx.main), unquote(name), unquote(q)))), ctx}
   end
 
-  # (see Namespaces.constants_as_locals)
+  # (see Namespaces.constants_now)
   defp node("__const_now", %{"name" => name} = n, ctx) do
     {q, ctx} = c(n["value"], ctx)
-    {quote(do: RT.const_set(unquote(ctx.main), unquote(if(ctx.kind == :class, do: ctx.class <> "::" <> name, else: name)), unquote(q))), ctx}
+    t = tmp()
+    {block([quote(do: unquote(t) = unquote(q)), quote(do: RT.put_const(unquote(ctx.main), unquote(if(ctx.kind == :class, do: ctx.class <> "::" <> name, else: name)), unquote(t))), t]), ctx}
   end
 
   # `ActiveStorage::VIPS_AVAILABLE = true` inside begin or if
@@ -7721,7 +7722,10 @@ defmodule RuBEAM.Compiler do
           %{"type" => "instance_variable_read_node", "name" => iv} ->
             if (ctx.init? or ctx.mut?) and ctx.kind == :instance and not (ctx.in_block and not ctx.self_boxed) do
               {cur, _} = node("instance_variable_read_node", recv, ctx)
-              [unless_holder(new, given || cur, elem(set_receiver_ivar(n, iv, new, ctx), 0))]
+              set = elem(set_receiver_ivar(n, iv, new, ctx), 0)
+              # (`@c.each { @c.n += 1 }`, as above)
+              set = if given && block_writes?(recv, n["block"]), do: block([quote(do: RT.one_changed!(unquote(given), unquote(cur), unquote(name))), set]), else: set
+              [unless_holder(new, given || cur, set)]
             else
               {cur, _} = node("instance_variable_read_node", recv, ctx)
               [quote(do: if(not unquote(holder_q(new)) and unquote(new) !== unquote(given || cur), do: unquote(elem(set_receiver_ivar(n, iv, new, ctx), 0))))]

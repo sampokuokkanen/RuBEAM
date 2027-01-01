@@ -1765,23 +1765,17 @@ defmodule RuBEAM.Compiler.Namespaces do
   defp constants_set(l) when is_list(l), do: Enum.flat_map(l, &constants_set/1)
   defp constants_set(_), do: []
 
-  defp constants_as_locals(%{"type" => "constant_write_node", "name" => c, "line" => l} = n, consts) do
-    write = fn x, v -> %{"type" => "local_variable_write_node", "name" => x, "value" => v, "line" => l} end
-    # (the value first: its initializer may raise. And the constant is there from here on, for the methods called in the rest)
-    body = [write.("__set_" <> c, %{"type" => "__const_now", "name" => c, "line" => l, "value" => constants_as_locals(n["value"], consts)}),
-            write.("__is_" <> c, %{"type" => "true_node", "line" => l}), %{"type" => "local_variable_read_node", "name" => "__set_" <> c, "line" => l}]
-    %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => body}}
-  end
+  # (set where its statement is, for what's called in the rest of it: and again when that runs again, in a `retry`)
+  defp constants_now(%{"type" => "constant_write_node"} = n), do: %{n | "type" => "__const_now", "value" => constants_now(n["value"])}
+  defp constants_now(%{} = n) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, constants_now(v)} end)
+  defp constants_now(l) when is_list(l), do: Enum.map(l, &constants_now/1)
+  defp constants_now(x), do: x
 
-  defp constants_as_locals(%{"type" => "constant_read_node", "name" => c} = n, consts), do: if(c in consts, do: %{"type" => "local_variable_read_node", "name" => "__set_" <> c, "line" => n["line"]}, else: n)
-  defp constants_as_locals(%{} = n, consts) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, constants_as_locals(v, consts)} end)
-  defp constants_as_locals(l, consts) when is_list(l), do: Enum.map(l, &constants_as_locals(&1, consts))
-  defp constants_as_locals(x, _), do: x
-
-  defp set_constants(consts, from, nth, l) do
-    for {c, i} <- Enum.with_index(consts) do
-      write = %{"type" => "constant_write_node", "name" => c, "value" => nth.(from + 2 * i), "line" => l, "__published" => true}
-      %{"type" => "if_node", "line" => l, "predicate" => nth.(from + 2 * i + 1), "subsequent" => nil, "statements" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
+  # (by then they're set, or not: these only say that the class has them)
+  defp set_constants(consts, l) do
+    for c <- consts do
+      write = %{"type" => "constant_write_node", "name" => c, "value" => %{"type" => "nil_node", "line" => l}, "line" => l, "__published" => true}
+      %{"type" => "if_node", "line" => l, "predicate" => %{"type" => "__q__", "q" => false}, "subsequent" => nil, "statements" => %{"type" => "statements_node", "line" => l, "body" => [write]}}
     end
   end
 
@@ -1793,11 +1787,9 @@ defmodule RuBEAM.Compiler.Namespaces do
     before = for n <- names, do: write.(n, if(env[n], do: read.(env[n]), else: %{"type" => "nil_node", "line" => l}))
     later = later(st, kept)
     {st, const} = if st["type"] == "constant_write_node", do: {st["value"], st}, else: {st, nil}
-    # (the constants it sets, each with whether it did)
     consts = st |> constants_set() |> Enum.uniq()
-    st = if consts == [], do: st, else: constants_as_locals(st, consts)
-    all_names = names ++ Enum.flat_map(consts, &["__set_" <> &1, "__is_" <> &1])
-    values = %{"type" => "array_node", "line" => l, "elements" => Enum.map(all_names, &%{"type" => "local_variable_read_node", "name" => &1, "line" => l})}
+    st = if consts == [], do: st, else: constants_now(st)
+    values = %{"type" => "array_node", "line" => l, "elements" => Enum.map(names, &%{"type" => "local_variable_read_node", "name" => &1, "line" => l})}
     st = Locals.to_consts(st, Map.drop(env, names))
     first = if const, do: [write.("__value", st), %{values | "elements" => values["elements"] ++ [%{"type" => "local_variable_read_node", "name" => "__value", "line" => l}]}], else: [st, values]
     all = "LOCAL__all__#{RuBEAM.Fresh.id(l)}"
@@ -1816,7 +1808,7 @@ defmodule RuBEAM.Compiler.Namespaces do
     block = %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => before ++ first}}
 
     [%{"type" => "constant_write_node", "name" => all, "value" => block, "line" => l} | writes] ++
-      set_constants(consts, length(names), nth, l) ++ if(const, do: [%{const | "value" => nth.(length(all_names))}], else: []) ++ body_locals(rest, env, later)
+      set_constants(consts, l) ++ if(const, do: [%{const | "value" => nth.(length(names))}], else: []) ++ body_locals(rest, env, later)
   end
 
   # `A, B, *C = "1.2.3".split "."` (rake/version.rb) or `a, b = …` in a body:

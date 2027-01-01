@@ -25,7 +25,8 @@ class Random
   def self.urlsafe_base64(n = nil, padding = false) = SecureRandom.urlsafe_base64(n, padding)
   def self.alphanumeric(n = nil, chars: SecureRandom::ALPHANUMERIC) = SecureRandom.alphanumeric(n, chars: chars)
 
-  attr_reader :seed
+  # (the names are ones that a subclass doesn't have for its own)
+  def seed = @__seed || Random.new_seed
 
   # (a subclass's initialize may not call this one: it has a seed all the same)
   def self.new(...) = super.__seeded
@@ -35,28 +36,29 @@ class Random
     raise TypeError, "no implicit conversion of #{seed.class} into Integer" unless seed.respond_to?(:to_int)
     n = seed.to_int
     raise TypeError, "can't convert #{seed.class} into Integer (#{seed.class}#to_int gives #{n.class})" unless n.is_a?(Integer)
-    @seed = n
-    @state = __native__(:Mt, :new, n)
+    @__seed = n
+    @__state = __native__(:Mt, :new, n)
   end
 
   def __seeded
-    if @state.nil?
-      @seed = Random.new_seed
-      @state = __native__(:Mt, :new, @seed)
+    if @__state.nil?
+      @__seed = Random.new_seed
+      @__state = __native__(:Mt, :new, @__seed)
     end
     self
   end
 
-  def initialize_copy(other) = @state = __native__(:Mt, :copy, @state)
-  def rand(n = (none = true)) = none ? __native__(:Mt, :real, @state) : __native__(:Mt, :rand, @state, n, true)
-  def random_number(n = 0) = __native__(:Mt, :rand, @state, n, false)
+  def initialize_copy(other) = @__state = (__native__(:Mt, :copy, @__state) unless @__state.nil?)
+  # (one that's only allocated has no seed)
+  def rand(n = (none = true)) = @__state.nil? ? (none ? Random.rand : Random.rand(n)) : none ? __native__(:Mt, :real, @__state) : __native__(:Mt, :rand, @__state, n, true)
+  def random_number(n = 0) = @__state.nil? ? Random.random_number(n) : __native__(:Mt, :rand, @__state, n, false)
 
   def bytes(n)
     raise ArgumentError, "negative string size (or size too big)" if n.is_a?(Integer) && n < 0
-    __native__(:Mt, :bytes, @state, n).b
+    @__state.nil? ? Random.bytes(n) : __native__(:Mt, :bytes, @__state, n).b
   end
 
-  def ==(other) = other.is_a?(Random) && @seed == other.seed && __native__(:Mt, :same, @state, other.__state)
-  def __state = @state
+  def ==(other) = other.is_a?(Random) && @__seed == other.seed && __native__(:Mt, :same, @__state, other.__state)
+  def __state = @__state
   def inspect = "#<Random>"
 end
