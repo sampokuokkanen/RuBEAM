@@ -553,11 +553,24 @@ defmodule RuBEAMTest do
     assert e =~ "calls User's name" and e =~ "as a parameter"
   end
 
+  test "a for with a break over an infinite Range, and a method defined twice under a condition, raise" do
+    code = "begin; for i in (1..Float::INFINITY); break if i > 2; end; rescue NotImplementedError => e; puts e.message; end"
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "endless"
+    code = "class A; def who = 1; if ENV['HOME']; X = 1; def who = 2; end; end"
+    assert capture_io(:stderr, fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :compile}) end) =~ "defined again under a condition (who)"
+  end
+
   test "a patch for one gem isn't another's that has the same files" do
     for {root, patched} <- [{"i18n-1.15.2", true}, {"i18n-1.15.2-java", true}, {"i18n-0a1b2c3d4e5f", true}, {"i18n", true}, {"slim-i18n-0.1.0", false}, {"slim-i18n", false}] do
       {replacement, nil} = RuBEAM.Native.patch("/ruby/lib/gems/#{root}/lib/i18n/locale/fallbacks.rb")
       assert {root, is_binary(replacement)} == {root, patched}
     end
     assert {nil, <<_::binary>>} = RuBEAM.Native.patch("/gems/rack-3.2.0/lib/rack/response.rb")
+  end
+
+  test "a patch says when the gem is of another version than it was written for" do
+    patch = fn gem -> capture_io(:stderr, fn -> assert {<<_::binary>>, nil} = RuBEAM.Native.patch("/gems/#{gem}/lib/rouge.rb") end) end
+    assert patch.("rouge-4.7.0") == ""
+    assert patch.("rouge-5.1.0") =~ "written for version 4 of the gem, and this is 5.1.0"
   end
 end

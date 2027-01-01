@@ -1,3 +1,4 @@
+# gem: rouge 4
 # RuBEAM: the files are required, so they're compiled with the program (Rouge `load`s them by
 # computed paths). A lexer that needs another says `load_lexer`, which the loader follows.
 # Two lexers are left out, so Rouge says they're unknown: Isabelle's and Wollok's `def` a method

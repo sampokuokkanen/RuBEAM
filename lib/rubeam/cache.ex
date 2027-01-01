@@ -44,7 +44,7 @@ defmodule RuBEAM.Cache do
   see `shared/1`).
   """
 
-  @version 7
+  @version 8
   # the compile context's file, in an entry's directory
   @ctx "ctx"
 
@@ -229,6 +229,7 @@ defmodule RuBEAM.Cache do
   def ready?(key) do
     with %{version: @version} = e <- index(path(key)),
          true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end),
+         true <- Enum.all?(e.env, fn {name, v} -> System.get_env(name) == v end),
          true <- Enum.all?(e.globs, fn {g, h} -> glob_hash(Path.wildcard(g)) == h end),
          do: File.exists?(Path.join([dir(), e.dir, @ctx])),
          else: (_ -> false)
@@ -245,6 +246,7 @@ defmodule RuBEAM.Cache do
 
     with %{version: @version} = e <- index(path(key)),
          true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end),
+         true <- Enum.all?(e.env, fn {name, v} -> System.get_env(name) == v end),
          true <- Enum.all?(e.globs, fn {g, h} -> glob_hash(Path.wildcard(g)) == h end),
          d = Path.join(dir(), e.dir),
          :ok <- mark(d),
@@ -558,6 +560,8 @@ defmodule RuBEAM.Cache do
       file_table: files,
       files: for(p <- sources, File.regular?(p), into: %{}, do: {p, file_hash(p)}),
       globs: Process.delete(:rubeam_globs) || %{},
+      # (`require_relative ENV["X"] == "1" ? "a" : "b"`: what was chosen by)
+      env: Process.delete(:rubeam_env_asked) || %{},
       own_methods: :persistent_term.get({:rubeam_own_methods, main}),
       memo: :persistent_term.get({:rubeam_memo_readers, main}, %{}),
       evals: %{}

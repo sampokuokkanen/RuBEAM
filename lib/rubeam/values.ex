@@ -601,7 +601,7 @@ defmodule RuBEAM.Values do
 
   def to_list({:range, a, b, ex}) when is_binary(a) and is_binary(b), do: RuBEAM.Str.upto(a, b, ex)
 
-  def to_list({:range, _, nil, _}),
+  def to_list({:range, _, b, _}) when b in [nil, :infinity],
     do: RuBEAM.RubyError.raise!("NotImplementedError", "endless ranges can't be expanded")
 
   def to_list(v), do: [v]

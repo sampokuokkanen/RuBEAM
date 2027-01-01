@@ -77,12 +77,14 @@ defmodule RuBEAM.Native do
   @doc """
   Patches for a gem file at `path` (…/lib/<rel>.rb, or an engine's …/app/models/<rel>.rb) -> {replacement | nil, appended | nil}:
   `patches/<rel>.rb` replaces the file, `patches/<rel>.after.rb` runs after it. One that starts with `# gem: <name>` is only for
-  that gem: another can have files of the same names (slim-i18n, in i18n's place).
+  that gem: another can have files of the same names (slim-i18n, in i18n's place). `# gem: rouge 4` says which version it was
+  written for: with another, compiling warns.
   """
   def patch(path) do
     lookup = fn want ->
       with "# gem: " <> rest = found <- source("patches/" <> want) do
-        if hd(String.split(rest, "\n", parts: 2)) == gem_name(path), do: found
+        [name | version] = rest |> String.split("\n", parts: 2) |> hd() |> String.split(" ")
+        if name == gem_name(path), do: (another_version(version, path, want); found)
       end
     end
 
@@ -94,6 +96,14 @@ defmodule RuBEAM.Native do
       nil -> {nil, nil}
     end
   end
+
+  defp another_version([version], path, patch) do
+    with [_, had] <- Regex.run(~r{-(\d+(?:\.\w+)*)(?:-[\w.-]+)?/(?:lib|app)/}, path),
+         false <- had == version or String.starts_with?(had, version <> "."),
+         do: IO.puts(:stderr, "warning: RuBEAM's patch for #{patch}.rb is written for version #{version} of the gem, and this is #{had}: check that it still fits")
+  end
+
+  defp another_version([], _, _), do: :ok
 
   # The gem a file of its lib/ is in: as its gemspec is called (a checkout), or its folder, without the version or commit
   defp gem_name(path) do
