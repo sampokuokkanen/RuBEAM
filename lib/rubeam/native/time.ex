@@ -9,6 +9,8 @@ defmodule RuBEAM.Native.Time do
   @epoch :calendar.datetime_to_gregorian_seconds({{1970, 1, 1}, {0, 0, 0}})
   @days ~w(Sunday Monday Tuesday Wednesday Thursday Friday Saturday)
   @months ~w(January February March April May June July August September October November December)
+  @day_names List.to_tuple(@days)
+  @month_names List.to_tuple(@months)
 
   def now_ns, do: :os.system_time(:nanosecond)
 
@@ -94,13 +96,66 @@ defmodule RuBEAM.Native.Time do
 
   # --- strftime ----------------------------------------------------------------
 
-  # (the database's format, and the start of most others)
-  def strftime(ns, off, _utc, _zone, "%Y-%m-%d %H:%M:%S") when ns > 0 do
-    {{y, mo, d}, {h, mi, s}} = :calendar.gregorian_seconds_to_datetime(div(ns, 1_000_000_000) + off + @epoch)
-    <<pad4(y)::binary, ?-, two(mo)::16, ?-, two(d)::16, ?\s, two(h)::16, ?:, two(mi)::16, ?:, two(s)::16>>
+  # (the directives most formats are made of, without flags, are written as they're read: 1.3 -> 0.15 us for a
+  # date; the first that isn't among them leaves it all to render/3)
+  def strftime(ns, off, utc, zone, fmt) do
+    with true <- ns > 0,
+         sec = div(ns, 1_000_000_000) + off,
+         true <- sec >= 0 and sec < 200_000_000_000,
+         days = div(sec, 86_400),
+         sec = rem(sec, 86_400),
+         text when is_binary(text) <- quick(fmt, date(days), div(sec, 3600), rem(sec, 3600), days, <<>>) do
+      text
+    else
+      _ -> strftime(ns, off, utc, zone, fmt, {0, 1})
+    end
   end
 
-  def strftime(ns, off, utc, zone, fmt), do: strftime(ns, off, utc, zone, fmt, {0, 1})
+  # days since 1970 -> {y, mo, d} (the civil_from_days everyone uses, for days that aren't negative)
+  defp date(days) do
+    z = days + 719_468
+    era = div(z, 146_097)
+    doe = z - era * 146_097
+    yoe = div(doe - div(doe, 1460) + div(doe, 36_524) - div(doe, 146_096), 365)
+    doy = doe - (365 * yoe + div(yoe, 4) - div(yoe, 100))
+    mp = div(5 * doy + 2, 153)
+    d = doy - div(153 * mp + 2, 5) + 1
+    if mp < 10, do: {yoe + era * 400, mp + 3, d}, else: {yoe + era * 400 + 1, mp - 9, d}
+  end
+
+  defp quick(<<?%, c, rest::binary>>, {y, mo, d} = ymd, h, s, days, acc) do
+    case c do
+      ?Y -> quick(rest, ymd, h, s, days, <<acc::binary, pad4(y)::binary>>)
+      ?m -> quick(rest, ymd, h, s, days, <<acc::binary, two(mo)::16>>)
+      ?d -> quick(rest, ymd, h, s, days, <<acc::binary, two(d)::16>>)
+      ?H -> quick(rest, ymd, h, s, days, <<acc::binary, two(h)::16>>)
+      ?M -> quick(rest, ymd, h, s, days, <<acc::binary, two(div(s, 60))::16>>)
+      ?S -> quick(rest, ymd, h, s, days, <<acc::binary, two(rem(s, 60))::16>>)
+      ?B -> quick(rest, ymd, h, s, days, <<acc::binary, elem(@month_names, mo - 1)::binary>>)
+      ?b -> quick(rest, ymd, h, s, days, <<acc::binary, binary_part(elem(@month_names, mo - 1), 0, 3)::binary>>)
+      ?A -> quick(rest, ymd, h, s, days, <<acc::binary, elem(@day_names, rem(days + 4, 7))::binary>>)
+      ?a -> quick(rest, ymd, h, s, days, <<acc::binary, binary_part(elem(@day_names, rem(days + 4, 7)), 0, 3)::binary>>)
+      ?y -> quick(rest, ymd, h, s, days, <<acc::binary, two(rem(y, 100))::16>>)
+      ?I -> quick(rest, ymd, h, s, days, <<acc::binary, two(hour12(h))::16>>)
+      ?p -> quick(rest, ymd, h, s, days, <<acc::binary, ampm(h)::binary>>)
+      ?F -> quick(rest, ymd, h, s, days, <<acc::binary, pad4(y)::binary, ?-, two(mo)::16, ?-, two(d)::16>>)
+      ?T -> quick(rest, ymd, h, s, days, <<acc::binary, two(h)::16, ?:, two(div(s, 60))::16, ?:, two(rem(s, 60))::16>>)
+      ?R -> quick(rest, ymd, h, s, days, <<acc::binary, two(h)::16, ?:, two(div(s, 60))::16>>)
+      ?- -> quick_bare(rest, ymd, h, s, days, acc)
+      _ -> nil
+    end
+  end
+
+  defp quick(<<c, rest::binary>>, ymd, h, s, days, acc), do: quick(rest, ymd, h, s, days, <<acc::binary, c>>)
+  defp quick(<<>>, _, _, _, _, acc), do: acc
+
+  # (`%-d`, `%-m`: no zero in front)
+  defp quick_bare(<<c, rest::binary>>, {_, mo, d} = ymd, h, s, days, acc) when c in ~c"dmHI" do
+    n = case c, do: (?d -> d; ?m -> mo; ?H -> h; ?I -> hour12(h))
+    quick(rest, ymd, h, s, days, <<acc::binary, Integer.to_string(n)::binary>>)
+  end
+
+  defp quick_bare(_, _, _, _, _, _), do: nil
 
   @doc "of a Rational of nanoseconds: `%12N` shows what is finer than one"
   def strftime_exact(num, den, off, utc, zone, fmt),
@@ -109,7 +164,7 @@ defmodule RuBEAM.Native.Time do
   defp strftime(ns, off, utc, zone, fmt, finer) do
     [y, mo, d, h, mi, s, wday, yday] = civil(ns, off)
     nsec = Integer.mod(ns, 1_000_000_000)
-    t = %{y: y, mo: mo, d: d, h: h, mi: mi, s: s, wday: wday, yday: yday, nsec: nsec, finer: finer, off: off, utc: utc, zone: zone, ns: ns}
+    t = %{y: y, mo: mo, d: d, h: h, mi: mi, s: s, wday: wday, yday: yday, nsec: nsec, finer: finer, off: off, utc: utc, zone: zone, ns: ns, fmt: fmt}
     render(fmt, t, [])
   end
 
@@ -186,8 +241,11 @@ defmodule RuBEAM.Native.Time do
         out = directive(<<c::utf8>>, flags, width, colons, t)
         render(rest, t, [out | acc])
 
+      <<>> when colons > 0 ->
+        render(<<>>, t, ["%" <> String.duplicate(":", colons) | acc])
+
       <<>> ->
-        render(<<>>, t, ["%" | acc])
+        RuBEAM.RubyError.raise!("ArgumentError", "invalid format: #{t.fmt}")
     end
   end
 

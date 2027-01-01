@@ -405,6 +405,17 @@ defmodule RuBEAM.Native.View do
 
   defp tag_option(_k, nil, _escape, _types, acc), do: acc
 
+  # `data: { product_id: 5 }`, `aria: { label: "x" }` and any other Hash but a class's: an attribute for each
+  defp tag_option(k, {:hash, pairs}, escape, types, acc) when is_list(pairs) do
+    if match?(%{^k => {:sym, "class"}}, types), do: throw(:fallback)
+    name = key_name(k)
+
+    Enum.reduce(pairs, acc, fn
+      {_, nil}, acc -> acc
+      {k, v}, acc -> [acc, " " | attr(name <> "-" <> dashed(key_name(k)), v, escape)]
+    end)
+  end
+
   defp tag_option(k, v, escape, types, acc) do
     name = key_name(k)
 
@@ -424,6 +435,8 @@ defmodule RuBEAM.Native.View do
   defp key_name({:sym, n}) when is_binary(n), do: blank_key(n)
   defp key_name(n) when is_binary(n), do: blank_key(n)
   defp key_name(_), do: throw(:fallback)
+
+  defp dashed(n), do: if(:binary.match(n, "_") == :nomatch, do: n, else: :binary.replace(n, "_", "-", [:global]))
 
   # (a blank name is skipped by Rails: rare enough to leave to it)
   defp blank_key(n), do: if(String.trim(n) == "", do: throw(:fallback), else: n)
