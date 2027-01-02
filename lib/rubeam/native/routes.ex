@@ -22,6 +22,7 @@ defmodule RuBEAM.Native.Routes do
   Precedence is clause order, as in both Rails and Phoenix.
   """
 
+  alias RuBEAM.{Holder, Obj}
   alias RuBEAM.Native.Params
   alias RuBEAM.Values
 
@@ -203,7 +204,7 @@ defmodule RuBEAM.Native.Routes do
         false
 
       # (before its arguments are asked for their to_param, which Rails would ask again)
-      Enum.any?(given, fn {k, v} -> k in @reserved or k in @of_host or k in @of_controller or not match?({:sym, _}, k) or (k == {:sym, "anchor"} and not (v == nil or is_binary(v))) end) ->
+      rails?(given) ->
         false
 
       not Enum.all?(args, &(text(&1) != :other)) ->
@@ -221,6 +222,131 @@ defmodule RuBEAM.Native.Routes do
           Enum.any?(given, fn {_, v} -> text(v) == :other end) or Enum.any?(extra, fn {_, v} -> text(v) == :other end) -> nil
           true -> extra |> put(defaults) |> put(Enum.zip(takes, args)) |> put(given) |> finish(recall, segments, required, defaults, scoped, template, tests, script, anchor)
         end
+    end
+  end
+
+  # (an option that only Rails knows what to do with)
+  defp rails?(given), do: Enum.any?(given, fn {k, v} -> k in @reserved or k in @of_host or k in @of_controller or not match?({:sym, _}, k) or (k == {:sym, "anchor"} and not (v == nil or is_binary(v))) end)
+
+  # --- a path helper called in compiled code ------------------------------------
+
+  @again 1000
+
+  @doc """
+  The path of `shop_path(shop)` in a view, straight from its compiled code: what method_missing, the route set and the
+  helper would come to (shims/patches/action_dispatch/routing/route_set.after.rb), for a helper that a view has used
+  (`note/3`) since a method was last defined or a route drawn. nil: they do it.
+  """
+  def quick(env, %Obj{class: c, ivars: iv}, name, args, options) when options == nil or is_list(options) do
+    with {methods, drawn, _, pieces, count, tests, first?, plan} <- :persistent_term.get({__MODULE__, :quick, c, name}, nil),
+         true <- methods == RuBEAM.MethodCache.version() and drawn == drawn(),
+         {:path_base, script, _, extra, _, given?} = base <- kept_base(iv) do
+      if pieces != nil and options == nil and extra == [] and (first? or not given?) and length(args) == count and Enum.all?(args, &asks?/1),
+        do: written(pieces, args, tests, env, [script]),
+        else: asked(plan, base, args, options || [], env)
+    else
+      _ -> nil
+    end
+  end
+
+  def quick(_, _, _, _, _), do: nil
+
+  # (nothing is asked for its to_param before it's known that Rails won't ask it again)
+  defp asked(plan, base, args, options, env) do
+    with false <- rails?(options),
+         true <- Enum.all?(args, &asks?/1) and Enum.all?(options, fn {_, v} -> asks?(v) end),
+         args when is_list(args) <- params(args, env),
+         options when is_list(options) <- options(options, env),
+         path when is_binary(path) <- general(plan, base, args, {:hash, options}) do
+      path
+    else
+      _ -> nil
+    end
+  end
+
+  # (a view's, while it has the controller, request and script name it was worked out for: rubeam/app_routes.rb)
+  defp kept_base(iv) do
+    with {:path_base, _, _, _, _, _} = base <- Holder.get(iv, :"@__path_base"),
+         %Obj{ivars: controller} = c <- Holder.get(iv, :"@_controller"),
+         true <- Holder.get(iv, :"@__path_base_for") == c,
+         %Obj{ivars: request} = r <- Holder.get(controller, :"@_request"),
+         true <- Holder.get(iv, :"@__path_base_request") == r,
+         true <- Holder.get(iv, :"@__path_base_drawn") == drawn(),
+         true <- Holder.get(iv, :"@__path_base_script") == script_name(Holder.get(request, :"@env")),
+         do: base
+  end
+
+  defp script_name({:mhash, %{"SCRIPT_NAME" => s}, _}), do: s
+  defp script_name({:hash, l}), do: (case List.keyfind(l, "SCRIPT_NAME", 0) do {_, s} -> s; _ -> "" end)
+  defp script_name(%Obj{ivars: %{__value__: v}}), do: script_name(v)
+  defp script_name(%Obj{ivars: %{__holder__: _} = iv}), do: with(v when is_tuple(v) <- Holder.get(iv, :__value__), do: script_name(v))
+  defp script_name(_), do: nil
+
+  defp written([text | pieces], args, tests, env, acc) when is_binary(text), do: written(pieces, args, tests, env, [acc | text])
+
+  defp written([key | pieces], [arg | args], tests, env, acc) do
+    with v when is_binary(v) and v != "" <- param(arg, env), true <- passes?(tests, key, v), do: written(pieces, args, tests, env, [acc | escape(v)]), else: (_ -> nil)
+  end
+
+  defp written([], [], _, _, acc), do: IO.iodata_to_binary(acc)
+
+  defp passes?([], _, _), do: true
+  defp passes?(tests, key, v), do: Enum.all?(tests, fn {k, re} -> k != key or RuBEAM.Regexp.match(re, v) != nil end)
+
+  defp params([], _), do: []
+  defp params([arg | args], env), do: with(v when v != :other <- param(arg, env), l when is_list(l) <- params(args, env), do: [v | l])
+
+  defp options([], _), do: []
+  defp options([{k, v} | l], env), do: with(v when v != :other <- param(v, env), l when is_list(l) <- options(l, env), do: [{k, v} | l])
+
+  # an argument's to_param; :other for a Hash, an Array and what else Rails looks at
+  defguardp own_param(m, c, iv) when m != nil and c != "ActionController::Parameters" and not is_map_key(iv, :__value__)
+
+  defp asks?(%Obj{mod: m, class: c, ivars: iv}) when own_param(m, c, iv), do: true
+  defp asks?(v), do: text(v) != :other
+
+  defp param(%Obj{mod: m, class: c, ivars: iv} = o, env) when own_param(m, c, iv),
+    do: text(RuBEAM.Runtime.call(env, o, :to_param, "to_param", [], nil, nil))
+
+  defp param(v, _), do: text(v)
+
+  @doc """
+  nil when `quick/5` knows the helper as it is now, or can't use it. Otherwise which methods and routes there are: what
+  the caller finds out after asking, and gives to `note/4`, is of those or newer.
+  """
+  def unnoted(%Obj{class: c, ivars: iv}, {:sym, name}) do
+    now = {RuBEAM.MethodCache.version(), drawn()}
+
+    case :persistent_term.get({__MODULE__, :quick, c, String.to_atom(name)}, nil) do
+      # (known, and not for quick/5 all the same: a view that isn't the code's self)
+      {methods, drawn, _, _, _, _, _, _} when {methods, drawn} == now -> nil
+      _ -> if Holder.get(iv, :"@__path_base") != nil, do: {:routes_at, now}
+    end
+  end
+
+  def unnoted(_, _), do: nil
+
+  @doc "a view's class has no method of this name, and the helper has this plan: for quick/5"
+  def note(%Obj{class: c}, {:sym, name}, {:path_plan, _, required, _, _, _, template, _, first?, tests, short?} = plan, {:routes_at, now}) do
+    key = {__MODULE__, :quick, c, String.to_atom(name)}
+    note(key, :persistent_term.get(key, nil), now, required, template, first?, tests, short?, plan)
+    nil
+  end
+
+  defp note(key, known, {methods, drawn}, required, template, first?, tests, short?, plan) do
+    now = System.monotonic_time(:millisecond)
+    texts = for t <- template, is_binary(t) or match?({:sym, _}, t), do: t
+    # (an optional group is written when it's given, and what's required stands outside of them, in order)
+    # (one of text alone, `foo(/bar)`, is always written: general/4 does)
+    always = Enum.any?(template, &(is_list(&1) and not Enum.any?(&1, fn p -> match?({:sym, _}, p) end)))
+    pieces = if short? and not always and for({:sym, _} = k <- texts, do: k) == required, do: texts
+    made = {methods, drawn, now, pieces, length(required), tests, first?, plan}
+
+    # (replacing one makes the VM scan every process: a second apart at least, as in Facts)
+    case known do
+      nil -> RuBEAM.Once.put(key, made)
+      {_, _, at, _, _, _, _, _} when now - at >= @again -> :persistent_term.put(key, made)
+      _ -> nil
     end
   end
 

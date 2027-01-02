@@ -23,9 +23,13 @@ defmodule RuBEAM.Native.Facts do
 
   @doc """
   the facts `ns` of the class, or :__missing__ (work them out and `keep` them); `on` is
-  :methods for ones that depend on which methods there are, and on no setting
+  :methods for ones that depend on which methods there are, and on no setting. An object in place of the
+  class: one that was extended has facts of its own.
   """
-  def get(ns, {:class, c}, on \\ nil) do
+  def get(ns, class, on \\ nil)
+  def get(ns, %RuBEAM.Obj{class: c}, on), do: get(ns, {:class, c}, on)
+
+  def get(ns, {:class, c}, on) do
     key = {__MODULE__, ns, c}
     notify = if on == nil, do: Notify.version()
     methods = RuBEAM.MethodCache.version()
@@ -49,7 +53,10 @@ defmodule RuBEAM.Native.Facts do
   end
 
   @doc "keeps the facts, worked out since `get` said they were missing; returns them"
-  def keep(ns, {:class, c}, facts, on \\ nil) do
+  def keep(ns, class, facts, on \\ nil)
+  def keep(ns, %RuBEAM.Obj{class: c}, facts, on), do: keep(ns, {:class, c}, facts, on)
+
+  def keep(ns, {:class, c}, facts, on) do
     key = {__MODULE__, ns, c}
     notify = if on == nil, do: Notify.version()
     methods = RuBEAM.MethodCache.version()

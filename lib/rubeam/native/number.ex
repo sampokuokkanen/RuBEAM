@@ -27,6 +27,25 @@ defmodule RuBEAM.Native.Number do
   def delimit(n, delimiter) when n < 0, do: "-" <> delimit(-n, delimiter)
   def delimit(n, delimiter), do: delimited(Integer.to_string(n), delimiter)
 
+  # `kept`: [format, negative format, unit, precision, separator, delimiter] (NumberConverter.__format). Each gives
+  # nil when Rails has to write it
+
+  @doc "number_to_currency"
+  def currency(number, [format, negative, unit, precision, separator, delimiter]) when is_binary(format) and is_binary(negative) and is_binary(unit),
+    do: with([text, minus?] <- rounded(number, precision, separator, delimiter, true), do: fill(if(minus?, do: negative, else: format), text, unit))
+
+  def currency(_, _), do: nil
+
+  @doc "number_to_percentage"
+  def percentage(number, [format, _, _, precision, separator, delimiter]) when is_binary(format),
+    do: with([text, minus?] <- rounded(number, precision, separator, delimiter), do: fill(format, if(minus?, do: "-" <> text, else: text), "%u"))
+
+  def percentage(_, _), do: nil
+
+  @doc "number_to_rounded"
+  def plain(number, [_, _, _, precision, separator, delimiter]),
+    do: with([text, minus?] <- rounded(number, precision, separator, delimiter), do: if(minus?, do: "-" <> text, else: text))
+
   @doc "a format's %n and %u filled in; nil for a text that gsub would read as more (`\\\\1`)"
   def fill(format, number, unit) do
     if :binary.match(unit, "\\") == :nomatch and :binary.match(number, "\\") == :nomatch,

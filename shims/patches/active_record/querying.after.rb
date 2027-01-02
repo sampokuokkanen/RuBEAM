@@ -166,10 +166,13 @@ module ActiveRecord
       return facts unless :__missing__ == facts
 
       plain = _find_callbacks.empty? && _initialize_callbacks.empty? && inheritance_column &&
-        __rails_own?(:inheritance_column, :attributes_builder, :primary_key, :strict_loading_by_default, :strict_loading_mode, :name)
+        __rails_own?(:_load_from_sql, :inheritance_column, :attributes_builder, :primary_key, :strict_loading_by_default, :strict_loading_mode, :name)
       __native__(:Facts, :keep, :load, self,
         plain ? [inheritance_column, attributes_builder, [primary_key, strict_loading_by_default, strict_loading_mode], name] : [])
     end
+
+    # no callback runs as its records are loaded
+    def __loads_plainly? = !__load_facts.empty? # :nodoc:
 
     def __build_records(result_set, builder, key) # :nodoc:
       rows, indexes = result_set.__rubeam_laid_out(builder.indexes)

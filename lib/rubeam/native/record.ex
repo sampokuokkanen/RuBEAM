@@ -61,6 +61,31 @@ defmodule RuBEAM.Native.Record do
 
   def build_rows(_, _, _, _), do: nil
 
+  @doc """
+  `records`, all just loaded, note the owner they were loaded through (`note` = [the belongs_to's name, the owner, its
+  key]: associations/association.after.rb). false, and none has it, when one of them has another key in `column`, or
+  associations already.
+  """
+  def note_inverse([%Obj{class: c} | _] = records, column, [_, _, key] = note) do
+    if Enum.all?(records, &notes?(&1, c, column, key)) do
+      Enum.each(records, &Holder.put(&1, :"@__inverse", note))
+      true
+    else
+      false
+    end
+  end
+
+  def note_inverse(_, _, _), do: false
+
+  defp notes?(%Obj{class: c, ivars: %{__holder__: id} = iv}, c, column, key) when is_integer(id) do
+    case Holder.state(iv) do
+      %{"@attributes": set} = st -> Map.get(st, :"@__inverse") == nil and Map.get(st, :"@association_cache") == nil and value_named(set, column) === key
+      _ -> false
+    end
+  end
+
+  defp notes?(_, _, _, _), do: false
+
   @doc "are `columns` the first of an attribute set's, in its order? Its rows are then used as they are"
   def in_order?(columns, {:hash, pairs}), do: in_order?(RuBEAM.Values.to_list(RuBEAM.Runtime.unvec(columns)), pairs, 0)
   def in_order?(_, _), do: false
