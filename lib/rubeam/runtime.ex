@@ -1850,12 +1850,13 @@ defmodule RuBEAM.Runtime do
   end
 
   @doc "does the object's class have a writer for attr (anything but an object of a class without one)"
-  def writer?(env, %Obj{} = o, attr), do: I.user_method(o, attr <> "=", env.program, true) != nil
-  def writer?(_, _, _), do: true
+  def writer?(env, %Obj{} = o, attr), do: not RuBEAM.Mutation.fresh_name?(attr) and I.user_method(o, attr <> "=", env.program, true) != nil
+  # (`cart.entries << x`, a name that core methods have too: write_through finds the ivar)
+  def writer?(_, _, attr), do: not RuBEAM.Mutation.fresh_name?(attr)
 
   @doc "the object with `new` where its reader `attr`, which has no public writer, reads it from"
   def back_through(env, outer, attr, new, m) do
-    if I.call(outer, attr, [], nil, nil, env) === new,
+    if not RuBEAM.Mutation.fresh_name?(attr) and I.call(outer, attr, [], nil, nil, env) === new,
       do: outer,
       else: env |> write_through(outer, attr, new, :mutated, m) |> elem(1)
   end
@@ -2031,7 +2032,36 @@ defmodule RuBEAM.Runtime do
   # a Holder changed in place: everyone who has it sees the change
   def write_through(_env, outer, _r, %Obj{ivars: %{__holder__: _}}, _kind, _m), do: {nil, outer, :same}
 
-  def write_through(env, %Obj{} = outer, r, new, kind, m) do
+  def write_through(env, outer, r, new, kind, m) do
+    if RuBEAM.Mutation.fresh_name?(r), do: into_held(env, outer, r, new), else: into_reader(env, outer, r, new, kind, m)
+  end
+
+  # `cart.entries << x`, `h.keys.sort!`: a name that core methods have too. What the reader gives goes back into its ivar;
+  # a core value's answer, or a method's that makes one, is new, and nothing else holds it
+  defp into_held(env, %Obj{} = outer, r, new) do
+    case held_ivar(env, outer.class, outer.class, r) do
+      iv when iv in [nil, :none] -> {nil, outer, :same}
+      iv -> if(RuBEAM.Holder.get(outer.ivars, iv) === new, do: {nil, outer, :same}, else: {nil, RuBEAM.Holder.put(outer, iv, new), :mutated})
+    end
+  end
+
+  defp into_held(env, {:class, c} = outer, r, new) do
+    iv = held_ivar(env, c, outer, r)
+    if iv not in [nil, :none] and :persistent_term.get({:rubeam_civar, env.program.main, c, iv}, :__rubeam_undef__) !== new, do: set_civar(env.program.main, outer, iv, new)
+    {nil, outer, :same}
+  end
+
+  defp into_held(_, outer, _, _), do: {nil, outer, :same}
+
+  # (the first class that defines it decides)
+  defp held_ivar(env, c, key, r) do
+    RuBEAM.MethodCache.static(env.program, {:held_ivar, key, r}, fn ->
+      memo = :persistent_term.get({:rubeam_memo_readers, env.program.main}, %{})
+      Enum.find_value(RuBEAM.Values.ancestors(c, env.program), &memo[{:held, if(is_tuple(key), do: {:class, &1}, else: &1), r}])
+    end)
+  end
+
+  defp into_reader(env, %Obj{} = outer, r, new, kind, m) do
     iv = String.to_atom("@" <> r)
     memo = :persistent_term.get({:rubeam_memo_readers, env.program.main}, %{})
 
@@ -2096,12 +2126,12 @@ defmodule RuBEAM.Runtime do
   # class-level state (class_attribute, singleton readers): through the
   # class's writer; the class value itself doesn't change
   # `rows.last.cells << c`
-  def write_through(_env, [_ | _] = outer, r, new, _kind, _m) when r in ["first", "last"] do
+  defp into_reader(_env, [_ | _] = outer, r, new, _kind, _m) when r in ["first", "last"] do
     i = if r == "first", do: 0, else: -1
     if Enum.at(outer, i) === new, do: {nil, outer, :same}, else: {nil, List.replace_at(outer, i, new), :mutated}
   end
 
-  def write_through(env, {:class, c} = outer, r, new, kind, m) do
+  defp into_reader(env, {:class, c} = outer, r, new, kind, m) do
     cond do
       # unchanged (a method guessed mutating by its name): a writer of its own
       # may do more than store (`notifier=` records the subscriptions again)
@@ -2135,8 +2165,8 @@ defmodule RuBEAM.Runtime do
     end
   end
 
-  def write_through(_env, outer, _r, _new, :maybe, _m), do: {nil, outer, :same}
-  def write_through(_env, _outer, _r, _new, _kind, m), do: temp_mutation_error(m)
+  defp into_reader(_env, outer, _r, _new, :maybe, _m), do: {nil, outer, :same}
+  defp into_reader(_env, _outer, _r, _new, _kind, m), do: temp_mutation_error(m)
 
   # What the reader answers is what would be stored: asked, as the ivar behind it
   # may have another name. (`x.except(@model.inheritance_column)` reset the

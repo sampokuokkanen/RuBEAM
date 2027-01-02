@@ -55,6 +55,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `ENV` is read as a Hash and changed in place (`ENV["X"] = "y"`, `delete`, `update`); a copy of it
   (`e = ENV; e["X"] = "y"`) is a Hash of its own, which doesn't change the environment.
 - `x[k] = v` has the value `[]=` returned, not `v`, when the class defines its own `[]=`.
+- A reader with the name of a core method that makes a new value (`entries`, `keys`, `values`, `lines`, `chars`, `sort`, …)
+  gives back what its object holds only when it's an attribute, `@x` or `@x ||= …`. Through an `alias`, a `delegate` or
+  a method that finds the value some other way, `cart.entries << x` changes a copy, with no error. Another name hasn't got
+  this limit. Nor is a change to what `to_s`, `dup` or `inspect` gives kept.
 
 ## Blocks
 

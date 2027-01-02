@@ -65,9 +65,9 @@ defmodule RuBEAM.Mutation do
   @bangs :rubeam_defined_bangs
 
   @doc "Records the `!` names among the program's method names (see mutator?/1)"
-  def put_defined(names), do: Process.put(@bangs, MapSet.new(for n <- names, String.ends_with?(n, "!"), do: n))
+  def put_defined(names, readers), do: Process.put(@bangs, MapSet.new(for(n <- names, String.ends_with?(n, "!"), do: n) ++ readers))
 
-  # (the names that end in !, picked before)
+  # (the names that end in !, and fresh_value?'s that are readers in the program, picked before)
   def put_defined_bangs(set), do: Process.put(@bangs, set)
 
   # (before put_defined: every `!` name)
@@ -991,9 +991,17 @@ defmodule RuBEAM.Mutation do
   # (`Hash.new(0).compare_by_identity`)
   def fresh_value?(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => c}}) when c in ["Hash", "Array", "String"], do: true
   def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => args}) when r != nil and n in ~w(first last sub gsub tr slice except merge), do: args != nil
-  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
+  # (`cart.entries << x`, where a class of the program has a reader of that name: what the object holds)
+  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r} = c) when r != nil,
+    do: n in @fresh and not (c["arguments"] == nil and c["block"] == nil and reader?(n) and reader_root(c) != nil)
   def fresh_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: fresh_value?(e)
   def fresh_value?(_), do: false
+
+  # (not a conversion or a copy: an object's `to_s` may give an ivar, but `x.to_s` is everywhere)
+  for n <- @fresh -- ~w(to_s to_str inspect dup clone join), n =~ ~r/^[a-z]/, do: def(fresh_name?(unquote(n)), do: true)
+  def fresh_name?(_), do: false
+
+  defp reader?(n), do: MapSet.member?(Process.get(@bangs) || MapSet.new(), n)
 
   @doc "Variable at the root of an index chain (`@a` in `@a[i][j]`), or nil."
   def root(%{"type" => t} = n) when t in ["local_variable_read_node", "instance_variable_read_node"], do: n
