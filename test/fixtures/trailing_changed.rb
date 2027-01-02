@@ -54,3 +54,20 @@ end
 p Keeps.new.go
 def top(a, b = 2, c) = (c << 1; [a, b, c])
 l = []; top(1, l); top(1, 5, l); p l
+
+# an optional one that the returned call changes, and an ensure
+class Both
+  def add(a)
+    a << 1
+    7
+  end
+  def f(a = [], b)
+    return add(a)
+  ensure
+    seen = 1
+  end
+end
+l = []
+Both.new.f(l, [])
+p l
+o = []; Both.new.f([], o); p o

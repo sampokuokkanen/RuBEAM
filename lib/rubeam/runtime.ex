@@ -997,6 +997,13 @@ defmodule RuBEAM.Runtime do
 
   def static_rest(env, r, name, args, kw, blk), do: call(env, r, name, args, kw, blk)
 
+  @doc "`catch(:tag) { … }`, unless a method of the name was defined as the program ran"
+  def catching(env, self, tag, blk) do
+    if is_map_key(:persistent_term.get({:rubeam_dyn_names, env.program.main}, %{}), "catch"),
+      do: call(env, self, :catch, "catch", [tag], nil, blk),
+      else: RuBEAM.Builtins.catching(tag, blk, env)
+  end
+
   @doc "`o.class` and `o.nil?` of an object whose class defines neither (Compiler.core_fallback)"
   def obj_class(env, %Obj{class: c} = r) do
     if is_map_key(:persistent_term.get({:rubeam_dyn_names, env.program.main}, %{}), "class"),
@@ -2721,6 +2728,11 @@ defmodule RuBEAM.Runtime do
             v =
               try do
                 f.()
+              catch
+                kind, e ->
+                  # (it's tried again at the next read: what was kept as missing meanwhile isn't)
+                  RuBEAM.MethodCache.constant_added()
+                  :erlang.raise(kind, e, __STACKTRACE__)
               after
                 PD.delete({:rubeam_forcing, name})
               end

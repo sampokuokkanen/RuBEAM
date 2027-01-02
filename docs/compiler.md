@@ -24,8 +24,9 @@ known at compile time.
   a class held in a variable (`klass = self.class; klass.primary_key`). A plain `attr_reader` is inlined as a map match.
   Every method without `*rest`/keywords gets a positional entry point per accepted arity (`prb_dot(self, other, blk)`;
   optional parameters get one clause per arity that fills the defaults), so calls build no argument list. One with
-  `*rest` or keywords matches each count of arguments it takes as a pattern, and a call that gives no keywords goes to
-  the keyword entry. An `initialize` that only assigns ivars builds the object in one step.
+  `*rest` or keywords matches each count of arguments it takes as a pattern (`RT.bind_posts` sorts them out if it has
+  parameters after a splat or an optional one). One with keywords and only required parameters has an entry for them
+  too, which a call that gives none goes to. An `initialize` that only assigns ivars builds the object in one step.
 - **`x.send(:name, …)`** with the name written out is the call `x.name(…)` that may reach a private method
   (`RuBEAM.Sent`), unless a class of the program has a `send` of its own (a def, an alias, a macro given the
   name). Left as they are: names of Kernel's and Module's own methods, of methods that Object has from the program,

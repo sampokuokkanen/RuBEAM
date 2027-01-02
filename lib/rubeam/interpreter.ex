@@ -1662,6 +1662,9 @@ defmodule RuBEAM.Interpreter do
     {args, kw} = if (ps.kw == [] and ps.kwrest == nil) and kw != nil, do: {args ++ [Values.mh({:hash, kw})], nil}, else: {args, kw}
     nreq = length(ps.req)
     nopt = length(ps.opt)
+    # (a method's parameters after an optional one or a splat: its body takes them off the end of the rest, see Desugar.posts)
+    least = nreq + ps.posts
+    open? = ps.rest != nil and ps.open?
 
     args =
       if mode == :block and match?([l] when is_list(l), args) and
@@ -1671,12 +1674,12 @@ defmodule RuBEAM.Interpreter do
 
     n = length(args)
 
-    if mode == :strict and (n < nreq or (ps.rest == nil and n > nreq + nopt)) do
+    if mode == :strict and (n < least or (not open? and n > least + nopt)) do
       expected =
         cond do
-          ps.rest -> "#{nreq}+"
-          nopt > 0 -> "#{nreq}..#{nreq + nopt}"
-          true -> "#{nreq}"
+          open? -> "#{least}+"
+          nopt > 0 -> "#{least}..#{least + nopt}"
+          true -> "#{least}"
         end
 
       RubyError.raise!("ArgumentError", "wrong number of arguments (given #{n}, expected #{expected}) in '#{name}'")
@@ -1688,12 +1691,12 @@ defmodule RuBEAM.Interpreter do
 
     {env, rest} =
       Enum.reduce(ps.opt, {env, rest}, fn
-        {pn, _default}, {env, [v | rest]} ->
+        {pn, _default}, {env, [v | rest]} when length(rest) >= ps.posts ->
           {put_local(env, pn, v), rest}
 
-        {pn, default}, {env, []} ->
+        {pn, default}, {env, rest} ->
           {v, env} = ev(default, env)
-          {put_local(env, pn, v), []}
+          {put_local(env, pn, v), rest}
       end)
 
     env = if ps.rest, do: put_local(env, ps.rest, rest), else: env
@@ -1961,7 +1964,7 @@ defmodule RuBEAM.Interpreter do
   defp cmp3(a, b) when a > b, do: 1
   defp cmp3(_, _), do: 0
 
-  @every_value ~w(inspect to_s == class is_a? nil? then tap with method respond_to? send public_send object_id instance_variables
+  @every_value ~w(inspect to_s == class is_a? nil? then yield_self tap with method respond_to? send public_send object_id instance_variables
                   instance_variable_get frozen? freeze dup clone hash eql? equal? !=  ! instance_of? kind_of? itself display)
 
   @doc "methods every value answers (respond_to?), whatever its class"

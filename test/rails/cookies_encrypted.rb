@@ -47,10 +47,13 @@ both = encryptor(cipher: "aes-256-gcm", serializer: JSON)
 both.rotate("z" * 32, cipher: "aes-256-gcm", serializer: JSON)
 p both.decrypt_and_verify(ActiveSupport::MessageEncryptor.new("z" * 32, cipher: "aes-256-gcm", serializer: JSON).encrypt_and_sign("old key")), both.decrypt_and_verify(m) == data
 
-# jars: each request makes one, of its own settings
+# jars: each request makes one, of its own settings; the key generator is the application's
+GENERATORS = %w[1 2].to_h do |digit|
+  [digit * 64, ActiveSupport::CachingKeyGenerator.new(ActiveSupport::KeyGenerator.new(digit * 64, iterations: 10))]
+end
 def env(secret, **o)
   { "HTTP_HOST" => "example.com", "rack.input" => StringIO.new, "REQUEST_METHOD" => "GET",
-    "action_dispatch.key_generator" => ActiveSupport::CachingKeyGenerator.new(ActiveSupport::KeyGenerator.new(secret, iterations: 10)),
+    "action_dispatch.key_generator" => GENERATORS.fetch(secret),
     "action_dispatch.secret_key_base" => secret, "action_dispatch.cookies_serializer" => :json,
     "action_dispatch.signed_cookie_salt" => "signed", "action_dispatch.encrypted_cookie_salt" => "encrypted",
     "action_dispatch.encrypted_signed_cookie_salt" => "signed encrypted", "action_dispatch.authenticated_encrypted_cookie_salt" => "authenticated",

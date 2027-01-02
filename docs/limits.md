@@ -71,6 +71,11 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   block of `catch` changed when a `throw` ends it. (`return` and `break` keep both.)
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
+- `x.tap { |r| r << 1 }` gives the changed object, but `x` stays as it was: write `x = x.tap { … }`, or `x << 1`. With
+  several parameters the changes go back into the Array, except those in a parameter after a splat or an optional one
+  (`|a, *b|`), in an object's own `to_ary`, and in an `ensure` that a `next` leaves through. A parameter that the block
+  assigns an equal value (`r = r.to_a`) is taken to be the same object still, unless it's a literal or a method like `dup`
+  that always copies. A class's own `tap` isn't called when its block has one parameter.
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A block or lambda with a required parameter and keywords (`->(h, k: 1)`), called with nothing but a Hash whose keys are
   all names of its keywords (`{ k: 5 }`), takes the Hash for the keywords. Keywords it doesn't have (`k.call(z: 1)`, an
@@ -190,6 +195,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the lock, as
   Erlang has no `flock`. So two programs rotating the same log file at the same moment aren't kept apart either.
+- `socket.send(:close)`, a method's name written out, calls that method. (In Ruby a socket's `send` takes data, and raises.)
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting), `TCPServer` and `Addrinfo` (IP addresses only, no flags) work ([how](rails.md#sockets-and-redis)). UDP,
   `Socket.new` with its raw calls, `IO.select` and `open-uri` (use `Net::HTTP`) don't yet. A
   socket the program drops without closing stays open until it ends: no garbage collector closes it.

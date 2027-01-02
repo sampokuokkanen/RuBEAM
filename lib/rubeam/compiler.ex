@@ -1060,7 +1060,7 @@ defmodule RuBEAM.Compiler do
   # Object's methods a column may share: the builtin is compiled in, so the
   # column keeps Rails' reader
   @object_names ~w(class hash display method methods send object_id freeze frozen? dup clone inspect to_s format type
-                   then tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
+                   then yield_self tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
                    puts p system exit raise fail catch throw loop lambda proc binding caller require load trap)
 
   # how a model gets a method named n at compile time: :own (its own body
@@ -1604,7 +1604,7 @@ defmodule RuBEAM.Compiler do
   # other method a class neither defines nor inherits goes through the module's
   # $handle_undefined_function, which does the same thing, more slowly.
   @core_names ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
-                 then tap itself)
+                 then yield_self tap itself)
 
   # Does a class get a stub calling the method it inherits? Not for what every
   # class inherits from Object (the gems' extensions of it, and the hidden
@@ -6267,18 +6267,16 @@ defmodule RuBEAM.Compiler do
           # (an argument that went into *rest isn't a variable: it stays)
           into = Enum.map(back, fn {n, _, c} = var when is_atom(n) and is_atom(c) -> var; _ -> quote(do: _) end)
           # (a parameter after an optional one: its place is known as it runs, see RT.post_out)
-          posts = case Enum.find(ctx.mconv, &match?({{:., _, [_, :post_out]}, _, _}, &1)) do
-            {_, _, args} -> List.last(args)
-            nil -> []
-          end
-          outs = for {{{:., _, [_, :post_out]}, _, [a, kw, kw?, i | _]}, k} <- Enum.with_index(ctx.mconv), do: {a, kw, kw?, i, k}
           posts_back =
-            for {{n, _, c} = var, at} when is_atom(n) and is_atom(c) <- Enum.with_index(posts), {a, kw, kw?, i, k} <- outs do
+            for {{{:., _, [_, :post_out]}, _, [a, kw, kw?, i, nreq, opts, posts]}, k} <- Enum.with_index(ctx.mconv),
+                {{n, _, c} = var, mine} when is_atom(n) and is_atom(c) <-
+                  Enum.with_index(posts, &{&1, quote(do: at__ == unquote(&2))}) ++ Enum.with_index(opts, &{&1, quote(do: at__ < 0 and unquote(i - nreq == &2))}) do
               quote do
                 unquote(var) =
                   case unquote(res) do
                     {:throw, {:rb_ret, unquote(ctx.ret_tag), {_, _, o__}}, _} ->
-                      if RT.post_at(unquote(a), unquote(kw), unquote(kw?), unquote(i), unquote(length(posts))) == unquote(at), do: Enum.at(o__, unquote(k)), else: unquote(var)
+                      at__ = RT.post_at(unquote(a), unquote(kw), unquote(kw?), unquote(i), unquote(length(posts)))
+                      if unquote(mine), do: Enum.at(o__, unquote(k)), else: unquote(var)
                     _ -> unquote(var)
                   end
               end
@@ -7299,7 +7297,9 @@ defmodule RuBEAM.Compiler do
                                  "rest" => %{"type" => "rest_parameter_node", "name" => "__bargs", "line" => l},
                                  "keywords" => [], "keyword_rest" => nil, "block" => nil}}
 
-    body = %{"type" => "statements_node", "line" => l, "body" => prologue ++ body_list(b["body"])}
+    # (an empty one gives nil, not what a parameter was set to)
+    own = case body_list(b["body"]) do [] -> [%{"type" => "nil_node", "line" => l}]; own -> own end
+    body = %{"type" => "statements_node", "line" => l, "body" => prologue ++ own}
     # (what Proc#arity and #parameters answer)
     last = case b["__params"] do {%{last: [_ | _] = l}} -> l; _ -> ps.last end
     told = %{ps | last: last, opt: Enum.map(ps.opt, fn {n, _} -> {n, nil} end), kw: Enum.map(ps.kw, fn {k, v} -> {k, if(v == :required, do: v)} end)}
@@ -8554,7 +8554,7 @@ defmodule RuBEAM.Compiler do
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
 
             name == "catch" and match?([{:sym, _}], aq) and bq != nil and kw == nil and not MapSet.member?(ctx.user_names, name) ->
-              quote(do: RuBEAM.Builtins.catching(unquote(hd(aq)), unquote(bq), env()))
+              quote(do: RT.catching(env(), rb_self, unquote(hd(aq)), unquote(bq)))
 
             name in @kernel ->
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))

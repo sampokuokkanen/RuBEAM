@@ -220,6 +220,7 @@ defmodule RuBEAM.Builtins do
   defp k("gem", [_ | _], _, _), do: {:ok, true}
   # see Desugar: parameter defaults that assign locals
   defp k("__rubeam_undef", [], _, _), do: {:ok, :__rubeam_undef__}
+  defp k("__rubeam_env", [], _, env), do: {:ok, env}
   defp k("__rubeam_undef?", [x], _, _), do: {:ok, x === :__rubeam_undef__}
   defp k("puts", [], _, _), do: (IO.puts(""); {:ok, nil})
   defp k("system", args, _, _) do
@@ -1777,7 +1778,7 @@ defmodule RuBEAM.Builtins do
 
   def call(%Obj{} = r, name__m, name, args, blk, env), do: obj(r, name__m, name, args, blk, env)
 
-  def call({:regex, _, _} = r, name__m, name, args, blk, env) when name__m in ~w(is_a? kind_of? instance_of? class nil? hash frozen? respond_to? then tap dup itself eql? equal? !=)a,
+  def call({:regex, _, _} = r, name__m, name, args, blk, env) when name__m in ~w(is_a? kind_of? instance_of? class nil? hash frozen? respond_to? then yield_self tap dup itself eql? equal? !=)a,
     do: generic(r, name__m, name, args, blk, env)
 
   def call({:regex, _, _} = r, _name__m, name, args, blk, env), do: RuBEAM.Regexp.re(r, name, args, blk, env)
@@ -4070,7 +4071,7 @@ defmodule RuBEAM.Builtins do
   defp rng(r, :each, _, [], nil, _), do: {:enum, Values.to_list(r), {:over, r}}
   defp rng(r, :each, _, [], blk, env) when blk != nil, do: (arr(Values.to_list(r), :each, "each", [], blk, env); r)
   defp rng(r, n__m, _n, [], _, _) when n__m in [:to_a, :entries], do: Values.to_list(r)
-  defp rng(r, n__m, n, args, blk, env) when n__m in [:"==", :"!=", :class, :is_a?, :nil?, :hash, :frozen?, :then, :tap, :send, :public_send, :__send__, :method, :instance_of?, :kind_of?, :respond_to?, :"!"],
+  defp rng(r, n__m, n, args, blk, env) when n__m in [:"==", :"!=", :class, :is_a?, :nil?, :hash, :frozen?, :then, :yield_self, :tap, :send, :public_send, :__send__, :method, :instance_of?, :kind_of?, :respond_to?, :"!"],
     do: generic(r, n__m, n, args, blk, env)
 
   defp rng(r, n__m, n, args, blk, env), do: arr(Values.to_list(r), n__m, n, args, blk, env)
@@ -4110,7 +4111,10 @@ defmodule RuBEAM.Builtins do
   end
 
   defp prc(%Proc{params: ps} = pr, :parameters, _, [], _, _) do
-    name = fn k, n -> [{:sym, k}, {:sym, n}] end
+    # (as they were written: RuBEAM.Parser renames one that would assign a variable outside, and (a, b) has no name)
+    name = fn k, n ->
+      if n =~ ~r/\A__destructure_\d+x\d+\z/, do: [{:sym, k}], else: [{:sym, k}, {:sym, String.replace(n, ~r/__own\d+x\d+\z/, "")}]
+    end
 
     Enum.map(ps.req, &name.(if(pr.lambda, do: "req", else: "opt"), &1)) ++
       Enum.map(ps.opt, &name.("opt", elem(&1, 0))) ++

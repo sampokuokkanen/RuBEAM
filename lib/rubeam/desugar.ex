@@ -808,7 +808,7 @@ defmodule RuBEAM.Desugar do
         end)
 
       {opts2, kws2} = Enum.split(params, length(opts))
-      body = %{"type" => "statements_node", "line" => l, "body" => pre ++ ((d["body"] && d["body"]["body"]) || [])}
+      body = %{"type" => "statements_node", "line" => l, "body" => pre ++ nil_if_none((d["body"] && d["body"]["body"]) || [], l)}
       run(Map.put(%{d | "parameters" => %{ps | "optionals" => opts2, "keywords" => kws2}, "body" => body}, "__defaults_hoisted", true))
     else
       run(Map.put(d, "__defaults_hoisted", true))
@@ -898,7 +898,7 @@ defmodule RuBEAM.Desugar do
     %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
   end
 
-  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.then { |t| t.uniq!; t }`, as below
+  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.yield_self { |t| t.uniq!; t }`, as below
   def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
             "block" => %{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => m}}} = c)
       when recv != nil and is_binary(m) do
@@ -910,23 +910,15 @@ defmodule RuBEAM.Desugar do
                "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => t, "line" => l}],
                                  "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil}}
     blk = %{"type" => "block_node", "line" => l, "parameters" => params, "body" => %{"type" => "statements_node", "body" => [call, read], "line" => l}}
-    run(%{c | "name" => "then", "block" => blk})
+    run(%{c | "name" => "yield_self", "block" => blk})
   end
 
-  # `obj.tap { |o| o.name = n }` -> `obj.then { |o| o.name = n; o }`: with value
-  # semantics the block's own `o` (as it ends) is the result
-  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
-            "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => o}]}} = bp} = blk} = c)
-      when recv != nil do
-    body = (blk["body"] && blk["body"]["body"]) || []
-
-    if Enum.any?(body, &has_next?/1) do
-      Map.new(c, fn {k, v} -> {k, run(v)} end)
-    else
-      line = c["line"]
-      body = body ++ [%{"type" => "local_variable_read_node", "name" => o, "line" => line}]
-      blk = %{blk | "parameters" => bp, "body" => %{"type" => "statements_node", "body" => body, "line" => line}}
-      run(%{c | "name" => "then", "block" => blk})
+  # `obj.tap { |o| o.name = n }`: with value semantics the block's own `o` (as it ends) is the result (RuBEAM.Tap)
+  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil, "block" => %{"type" => "block_node"}} = c)
+      when recv != nil and not is_map_key(c, "__as_written") do
+    case RuBEAM.Tap.rewrite(c) do
+      nil -> Map.new(c, fn {k, v} -> {k, run(v)} end)
+      call -> run(call)
     end
   end
 
@@ -1252,13 +1244,6 @@ defmodule RuBEAM.Desugar do
     do: steady?(r) and Enum.all?((c["arguments"] && c["arguments"]["arguments"]) || [], &pure?/1)
   defp steady?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node self_node)
 
-  defp has_next?(%{"type" => "next_node"}), do: true
-
-  defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
-  defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
-  defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)
-  defp has_next?(_), do: false
-
   defp accessor_names(%{"type" => "local_variable_write_node",
                         "value" => %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil},
                                      "arguments" => %{"arguments" => args}}}) when m in ["attr_accessor", "attr_reader", "attr_writer"] do
@@ -1546,9 +1531,38 @@ defmodule RuBEAM.Desugar do
       b -> List.wrap(b)
     end
 
-    body = %{"type" => "statements_node", "line" => l, "body" => pops ++ own}
+    # (`def m(a = 1, b, k: b)`: a keyword's default that reads one of them, and those after it, wait for them)
+    names = Enum.map(posts, & &1["name"])
+    {kws, late} = Enum.split_while(ps["keywords"] || [], &(not reads_any?(&1["value"], names)))
+
+    {late, set} =
+      late
+      |> Enum.map(fn
+        %{"value" => v, "name" => n} = k when v != nil ->
+          call = &%{"type" => "call_node", "name" => &1, "receiver" => nil, "arguments" => &2, "block" => nil, "line" => l}
+          test = call.("__rubeam_undef?", %{"type" => "arguments_node", "line" => l, "arguments" => [%{"type" => "local_variable_read_node", "name" => n, "line" => l}]})
+          assign = %{"type" => "local_variable_write_node", "name" => n, "line" => l, "value" => v}
+          {%{k | "value" => call.("__rubeam_undef", nil)},
+           [%{"type" => "if_node", "line" => l, "predicate" => test, "subsequent" => nil, "statements" => %{"type" => "statements_node", "line" => l, "body" => [assign]}}]}
+
+        k ->
+          {k, []}
+      end)
+      |> Enum.unzip()
+
+    ps = Map.put(ps, "keywords", kws ++ late)
+    body = %{"type" => "statements_node", "line" => l, "body" => pops ++ Enum.concat(set) ++ nil_if_none(own, l)}
     %{d | "parameters" => %{ps | "posts" => [], "rest" => rest} |> Map.put("__posts", Enum.map(ps["posts"], & &1["name"])), "body" => body}
   end
 
   def posts(d), do: d
+
+  # (a method with nothing in it gives nil, not what its parameters were set to)
+  defp nil_if_none([], l), do: [%{"type" => "nil_node", "line" => l}]
+  defp nil_if_none(body, _), do: body
+
+  defp reads_any?(%{"type" => "local_variable_read_node", "name" => n}, names), do: n in names
+  defp reads_any?(%{} = n, names) when not is_struct(n), do: Enum.any?(n, fn {_, v} -> reads_any?(v, names) end)
+  defp reads_any?(l, names) when is_list(l), do: Enum.any?(l, &reads_any?(&1, names))
+  defp reads_any?(_, _), do: false
 end
