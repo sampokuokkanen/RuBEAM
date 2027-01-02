@@ -9,6 +9,7 @@ end
 class Shop < ActiveRecord::Base
   has_many :items
   has_many :coded, class_name: "Item"
+  has_many :lines, class_name: "Item"
 end
 class Item < ActiveRecord::Base
 end
@@ -47,6 +48,40 @@ class Cart
   def coded = Recorder.new([])
 end
 
+# builders whose calls aren't written `def where`
+class Aliased < Report
+  def filter(**c)
+    @wheres << c
+    self
+  end
+  alias where filter
+end
+class Defined
+  attr_reader :asked
+  def initialize = @asked = []
+  define_method(:where) do |**c|
+    @asked << c
+    self
+  end
+  def count = @asked.size
+end
+class Listed
+  attr_reader :parts
+  def initialize = @parts = { where: [], order: [] }
+  def method_missing(name, *args, **opts)
+    return super unless @parts.key?(name)
+    @parts[name] << [*args, opts]
+    self
+  end
+  def respond_to_missing?(name, all = false) = @parts.key?(name) || super
+  def count = @parts[:where].size
+end
+class Pages
+  attr_reader :items, :lines
+  attr_accessor :coded
+  def initialize = (@items, @rows, @coded = Aliased.new, Defined.new, Listed.new)
+end
+
 # not an association
 class Bare
   def items = nil
@@ -67,6 +102,14 @@ page = Page.new
 p page.narrow(3), page.items.wheres
 page.items.where(z: 1).count
 p page.items.wheres, Cart.new.coded.where(a: 1).order(:b).to_a
+
+pages = Pages.new
+2.times do |i|
+  pages.items.where(shop: i).count
+  pages.rows.where(shop: i).count
+  pages.coded.where(shop: i).count
+end
+p pages.items.wheres, pages.rows.asked, pages.coded.parts
 
 puts "== not an association"
 p Shelf.new.items.order(:id).first, Shelf.new.items.where(x: 1).order(:id).to_a
