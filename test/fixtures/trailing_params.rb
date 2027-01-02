@@ -62,3 +62,26 @@ told { c.x }; told { c.x(1, 2, 3) }; told { c.y(1) }; told { c.y(1, 2) }; told {
 told { proc { |h, k: 1| [h, k] }.call({ a: 1 }) }
 told { key.call(k: 2) }; told { ->(h, **o) { [h, o] }.call({ a: 1 }) }; told { proc { |h, k: 1| [h, k] }.call(k: 5) }; told { proc { |h, k: 1| [h, k] }.call({}) }
 p proc { |*a, b, k: 1| }.parameters, proc { |*a, b, k: 1| }.arity
+
+# nothing in them: nil, not the last parameter. And keyword defaults that read a trailing one
+def empty(a = 1, b); end
+p empty(7)
+class Nothing
+  define_method(:e) { |a = 1, b| }
+  define_method(:x) { |*a, b| }
+end
+p Nothing.new.e(7), Nothing.new.x(1, 2), proc { |a = 1, b| }.call(3, 4), ->(a = 1, b) {}.call(5)
+def late(a = 1, b, k: b) = [a, b, k]
+p late(7), late(7, 8), late(7, k: 3)
+def later(a = 1, *r, b, k: [b, a], j: k) = [a, r, b, k, j]
+p later(7), later(1, 2, 3, 4), later(1, 2, j: 0)
+p ->(a = 1, b, k: b) { [a, b, k] }.call(7), proc { |a = 1, b, k: b| [a, b, k] }.call(7)
+class Late
+  define_method(:k) { |a = 1, b, k: b| [a, b, k] }
+end
+p Late.new.k(9)
+
+# named as they were written, where an outer variable has the name
+z = 100
+p proc { |a = 0, z| }.parameters, ->(a, *b, z) {}.parameters, proc { |z, (b, c)| }.parameters, lambda { |x, k: 1, &z| }.parameters
+p proc { |a = 0, z| z }.call(1, 2), z

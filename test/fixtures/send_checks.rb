@@ -29,3 +29,10 @@ class Object
   include Helpers
 end
 p String.send(:helped, 1), "x".send(:helped)
+
+# a `__send__` of its own
+class Own
+  def __send__(*) = :custom
+  def value = :value
+end
+p Own.new.__send__(:value)

@@ -107,10 +107,11 @@ defmodule RuBEAM.Sent do
 
   # (`alias send x`, `alias_method :send, …`, `define_method(:send)`, `def_delegator :@io, :send`, `a_macro_of_its_own :send`)
   @asks ~w(respond_to? method instance_method public_method send public_send __send__ method_defined? p puts)
-  defp own_send?(%{"type" => "def_node", "name" => "send"}), do: true
+  @names ~w(send __send__)
+  defp own_send?(%{"type" => "def_node", "name" => name}) when name in @names, do: true
   defp own_send?(%{"type" => "alias_node", "new_name" => name} = n), do: names_send?(name) or own_send?(Map.values(n))
   # (the socket's own: RuBEAM's shim, which is told apart as it runs)
-  defp own_send?(%{"type" => "call_node", "name" => "alias_method", "arguments" => %{"arguments" => [_, %{"unescaped" => "__" <> _}]}}), do: false
+  defp own_send?(%{"type" => "call_node", "name" => "alias_method", "arguments" => %{"arguments" => [_, %{"unescaped" => "__send_string"}]}}), do: false
 
   defp own_send?(%{"type" => "call_node", "name" => name, "receiver" => r, "arguments" => args} = n)
        when name not in @asks and (r == nil or name in ["alias_method", "define_method", "define_singleton_method"]),
@@ -120,8 +121,8 @@ defmodule RuBEAM.Sent do
   defp own_send?(l) when is_list(l), do: Enum.any?(l, &own_send?/1)
   defp own_send?(_), do: false
 
-  defp names_send?("send"), do: true
-  defp names_send?(%{"unescaped" => "send"}), do: true
+  defp names_send?(name) when name in @names, do: true
+  defp names_send?(%{"unescaped" => name}) when name in @names, do: true
   defp names_send?(%{"type" => t}) when t in ["block_node", "def_node", "call_node"], do: false
   defp names_send?(%{} = n) when not is_struct(n), do: Enum.any?(n, fn {_, v} -> names_send?(v) end)
   defp names_send?(l) when is_list(l), do: Enum.any?(l, &names_send?/1)

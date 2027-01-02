@@ -190,6 +190,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `at_exit` blocks run when the program ends and on SIGTERM, not on Ctrl-C: the VM keeps that for itself.
 - `File#flock` keeps a program's own threads and requests out of each other's way. Other programs don't see the lock, as
   Erlang has no `flock`. So two programs rotating the same log file at the same moment aren't kept apart either.
+- `socket.send(:close)`, a method's name written out, calls that method. (In Ruby a socket's `send` takes data, and raises.)
 - `TCPSocket`, `Socket.tcp`, `UNIXSocket` (connecting), `TCPServer` and `Addrinfo` (IP addresses only, no flags) work ([how](rails.md#sockets-and-redis)). UDP,
   `Socket.new` with its raw calls, `IO.select` and `open-uri` (use `Net::HTTP`) don't yet. A
   socket the program drops without closing stays open until it ends: no garbage collector closes it.

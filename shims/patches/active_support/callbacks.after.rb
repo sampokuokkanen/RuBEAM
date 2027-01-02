@@ -157,7 +157,8 @@ module ActiveSupport
       # chain's own terminator; nil is master's DefaultTerminator)
       def __callback_halts?(filter, scope, how, terminator, value)
         if terminator.nil?
-          catch(:abort) { __invoke_filter(filter, how, value, scope); :__went_on } != :__went_on
+          # (nothing thrown is this)
+          !__rubeam_undef?(catch(:abort) { __invoke_filter(filter, how, value, scope); __rubeam_undef })
         else
           result = __invoke_filter(filter, how, value, scope)
           terminator.call(self, -> { result })

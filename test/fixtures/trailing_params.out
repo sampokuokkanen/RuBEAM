@@ -80,3 +80,23 @@ ArgumentError: wrong number of arguments (given 0, expected 1)
 [{}, 1]
 [[:rest, :a], [:opt, :b], [:key, :k]]
 -2
+nil
+nil
+nil
+nil
+nil
+[1, 7, 7]
+[7, 8, 8]
+[1, 7, 3]
+[1, [], 7, [7, 1], [7, 1]]
+[1, [2, 3], 4, [4, 1], [4, 1]]
+[1, [], 2, [2, 1], 0]
+[1, 7, 7]
+[1, 7, 7]
+[1, 9, 9]
+[[:opt, :a], [:opt, :z]]
+[[:req, :a], [:rest, :b], [:req, :z]]
+[[:opt, :z], [:opt]]
+[[:req, :x], [:key, :k], [:block, :z]]
+2
+100
