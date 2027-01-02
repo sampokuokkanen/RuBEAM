@@ -104,7 +104,7 @@ defmodule RuBEAM.Compiler do
                    itself object_id class dup clone inspect to_s hash nil? __method__ __native__ binding caller
                    instance_variable_get instance_variable_set instance_variables method methods attr_accessor
                    attr_reader attr_writer private public protected include extend define_method instance_eval
-                   instance_exec yield_self with ==)
+                   instance_exec yield_self __rubeam_tap with ==)
   @int_ops %{"+" => :+, "-" => :-, "*" => :*, ">>" => :bsr, "<<" => :bsl, "&" => :band, "|" => :bor, "^" => :bxor}
   # methods that need the full dispatcher (kernel-level / reflective)
   @no_direct Map.new(~w(send public_send __send__ respond_to? method instance_variable_get is_a? kind_of? instance_of? class), &{&1, true})
@@ -1060,7 +1060,7 @@ defmodule RuBEAM.Compiler do
   # Object's methods a column may share: the builtin is compiled in, so the
   # column keeps Rails' reader
   @object_names ~w(class hash display method methods send object_id freeze frozen? dup clone inspect to_s format type
-                   then yield_self tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
+                   then tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
                    puts p system exit raise fail catch throw loop lambda proc binding caller require load trap)
 
   # how a model gets a method named n at compile time: :own (its own body
@@ -1601,7 +1601,7 @@ defmodule RuBEAM.Compiler do
   # other method a class neither defines nor inherits goes through the module's
   # $handle_undefined_function, which does the same thing, more slowly.
   @core_names ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
-                 then yield_self tap itself)
+                 then __rubeam_tap tap itself)
 
   # Does a class get a stub calling the method it inherits? Not for what every
   # class inherits from Object (the gems' extensions of it, and the hidden
@@ -7010,7 +7010,7 @@ defmodule RuBEAM.Compiler do
       name == "instance_variable_set" -> [:ivars, :writes]
       # (Object's: of the object it's run with)
       name in ~w(send public_send __send__ respond_to? is_a? kind_of? instance_of? class method methods inspect to_s hash nil? object_id
-                 dup clone itself frozen? freeze tap then yield_self ==) -> [:self]
+                 dup clone itself frozen? freeze tap then yield_self __rubeam_tap ==) -> [:self]
       name in @kernel_names or Map.has_key?(ctx.top, name) -> []
       true -> [:self]
     end

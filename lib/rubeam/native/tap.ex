@@ -4,9 +4,7 @@ defmodule RuBEAM.Native.Tap do
 
   @doc "has the object's class a `tap` of its own?"
   def own?(env, x), do: own?(env, x, "tap")
-
-  defp own?(env, x, name) when is_struct(x, Obj) or (is_tuple(x) and elem(x, 0) == :class), do: Interpreter.user_method(x, name, env.program, false) != nil
-  defp own?(_, _, _), do: false
+  defp own?(env, x, name), do: Interpreter.user_method(x, name, env.program, false) != nil
 
   @doc """
   `x` with what the block left in its parameters, `shape` a list where they are `(a, b)`. What isn't an Array is the
@@ -31,5 +29,5 @@ defmodule RuBEAM.Native.Tap do
   defp put(rest, _, _, _), do: rest
 
   def same?(a, b), do: a === b
-  def merged?(a, b), do: is_struct(a, Obj) and a === b
+  def same_object?(a, b), do: is_struct(a, Obj) and a === b
 end

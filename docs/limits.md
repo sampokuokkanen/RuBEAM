@@ -74,7 +74,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   several parameters the changes go back into the Array, except those in a parameter after a splat or an optional one
   (`|a, *b|`), in an object's own `to_ary`, and in an `ensure` that a `next` leaves through. A parameter that the block
   assigns an equal value (`r = r.to_a`) is taken to be the same object still, unless it's a literal or a method like `dup`
-  that always copies. A class's own `tap` isn't called when its block has one parameter.
+  that always copies. Changed through another variable and assigned back (`s = r; s << 1; r = s`), it loses what's changed
+  after that. A class's own `tap` isn't called when its block has one parameter.
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block that also has a
   default (`|a = 1, *b, last|`), and raises.

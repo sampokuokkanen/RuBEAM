@@ -109,3 +109,17 @@ p [1].tap { |r| r = r.each { |x1| x1 }; r << 2 }, [1].tap { |r| r = case 1 when 
 p 5.tap { |n| n = n << 1 }, 5.tap { |n| n <<= 1 }
 p [2, 1].tap { |r| r = r.sort; r << 3 }, [1, 2].tap { |r| r = r.sort; r << 3 }, [1].tap { |r| r = r.map { |x1| x1 }; r << 3 }
 p Set[1].tap { |s1| s1 = s1.add(2); s1 << 3 }, Set[1].tap { |s1| s1 = s1.merge([2]); s1 << 3 }, { a: 1 }.tap { |h2| h2 = h2.merge({}); h2[:b] = 1 }
+# targets, a break in a tap inside, a map that gives self, a splat after next, an own yield_self
+p [1].tap { |r| r, other = [r, 9]; r << 2 }, [[1], 2].tap { |a1, b1| a1, b1 = [a1.push(3), b1] }, [1].tap { |r| q, r = (r << 2; 1), 2 }
+p [1].tap { |r| begin; r << 2; rescue => r; end; r << 3 }, [1].tap { |r| begin; r << 2; raise "x"; rescue => r; end }
+p [1].tap { |r| r << 2; for r in [5, 6]; end }, [1].tap { |r| r << 2; (r, z = 1, 2); z }, [1].tap { |r| case { k: 1 }; in { k: r }; end }
+p [[1], 2].tap { |a1, b1| a1 = a1.tap { |q| break [9] }; a1 << 2 }, [[1], 2].tap { |a1, b1| a1 = a1.tap { |q| q << 9 }; a1 << 2 }
+class Mapped
+  attr_reader :items
+  def initialize = @items = []
+  def map = self
+  def add = @items << 1
+  def yield_self = :wrong
+end
+p Mapped.new.tap { |c| c = c.map; c.add }.items, Mapped.new.tap { |c| }.class, Mapped.new.tap(&:itself).class
+p [1].tap { |r| next 0, *[2] }, [1].tap { |r| r << 2; next *r }, [1].tap { |r| next r << 2 }
