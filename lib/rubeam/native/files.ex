@@ -21,6 +21,73 @@ defmodule RuBEAM.Native.Files do
     {Enum.at(args, 0) || opts["mode"] || "r", Enum.at(args, 1) || opts["perm"]}
   end
 
+  @doc """
+  Is there surely no file for a request's path (ActionDispatch::FileHandler)? Only for a path of plain names: the top
+  one isn't there, nor, if it's the only one, with any of the endings.
+  """
+  def nothing_for?(root, "/" <> path, endings) when is_binary(root) do
+    case top_name(path, path, 0) do
+      nil -> false
+      {name, :below} -> not there?(root, name)
+      {name, :only} -> not Enum.any?(endings, &there?(root, name <> &1))
+    end
+  end
+
+  def nothing_for?(_, _, _), do: false
+
+  # A name that isn't there isn't asked for again for @missing_for ms: the VM's file calls run on threads of their own, and
+  # waking one takes 20-30 us (3 when it's awake). Until then a file that another program adds isn't seen; one that this
+  # program makes is (made/1). @names_most names are kept: a client can ask for any.
+  @missing_for 100
+  @names_most 1_000
+
+  defp there?(root, name) do
+    {t, version} = missing()
+    now = :erlang.monotonic_time(:millisecond)
+    v = :counters.get(version, 1)
+    key = {root, name}
+
+    case :ets.lookup(t, key) do
+      [{_, ^v, at}] when now - at < @missing_for ->
+        false
+
+      _ ->
+        gone? = :file.read_file_info(root <> "/" <> name, [:raw]) == {:error, :enoent}
+
+        if gone? do
+          if :ets.info(t, :size) >= @names_most, do: :ets.delete_all_objects(t)
+          :ets.insert(t, {{root, :binary.copy(name)}, v, now})
+        end
+
+        not gone?
+    end
+  end
+
+  defp missing, do: :persistent_term.get({__MODULE__, :missing}, nil) || RuBEAM.Once.put({__MODULE__, :missing}, {names_table(), :counters.new(1, [])})
+
+  defp names_table do
+    me = self()
+    spawn(fn -> send(me, {:names, :ets.new(:rubeam_missing_files, [:public, read_concurrency: true])}); Process.sleep(:infinity) end)
+    receive do: ({:names, t} -> t)
+  end
+
+  @doc "this program has made a file, or renamed one: what wasn't there may be now. Gives x back"
+  def made(x) do
+    with {_, version} <- :persistent_term.get({__MODULE__, :missing}, nil), do: :counters.add(version, 1, 1)
+    x
+  end
+
+  defp top_name(<<c, rest::binary>>, path, n) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in [?_, ?-], do: top_name(rest, path, n + 1)
+  defp top_name("", path, n) when n > 0, do: {path, :only}
+  defp top_name("/" <> rest, path, n) when n > 0, do: if(plain?(rest, ?/), do: {binary_part(path, 0, n), :below})
+  defp top_name(_, _, _), do: nil
+
+  # names with one slash between them, and none after
+  defp plain?(<<c, rest::binary>>, _) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in [?_, ?-], do: plain?(rest, c)
+  defp plain?("/" <> rest, before) when before != ?/, do: plain?(rest, ?/)
+  defp plain?("", before), do: before != ?/
+  defp plain?(_, _), do: false
+
   @doc "An Erlang file device for File.open (binary; Ruby mode string, or File::WRONLY & co.)"
   def open_device(path, mode, perm) do
     path = path_arg(path)
@@ -91,7 +158,10 @@ defmodule RuBEAM.Native.Files do
   end
 
   defp device(path, modes) do
-    case :file.open(path, [:binary | modes]) do
+    opened = :file.open(path, [:binary | modes])
+    if modes != [:read], do: made(nil)
+
+    case opened do
       {:ok, dev} -> (:ets.insert(paths(), {dev, path}); send(:persistent_term.get({__MODULE__, :owner}), {:watch, dev}); dev)
       {:error, e} -> errno(e, path)
     end
@@ -319,11 +389,11 @@ defmodule RuBEAM.Native.Files do
   end
   defp file_call("File", "delete", paths), do: (Enum.each(paths, &File.rm!/1); length(paths))
   defp file_call("File", "unlink", paths), do: call("File", "delete", paths)
-  defp file_call("File", "rename", [a, b]), do: done(:file.rename(a, b), "rb_file_s_rename - (#{a}, #{b})")
+  defp file_call("File", "rename", [a, b]), do: a |> :file.rename(b) |> made() |> done("rb_file_s_rename - (#{a}, #{b})")
   defp file_call("Dir", "mkdir", [p | rest]) do
     opts = case List.last(rest) do {:hash, o} -> o; _ -> [] end
     {_, parents} = List.keyfind(opts, {:sym, "parents"}, 0, {nil, nil})
-    if parents in [nil, false], do: mkdir(p), else: (File.mkdir_p!(p); 0)
+    if parents in [nil, false], do: mkdir(p), else: (made(File.mkdir_p!(p)); 0)
   end
   defp file_call("Dir", n, [p]) when n in ["rmdir", "delete", "unlink"], do: done(:file.del_dir(p), "dir_s_rmdir - #{p}")
   defp file_call("Dir", "pwd", []), do: File.cwd!()
@@ -472,7 +542,7 @@ defmodule RuBEAM.Native.Files do
   end
 
   defp write!(p, data) do
-    case File.write(p, data) do
+    case made(File.write(p, data)) do
       :ok -> :ok
       {:error, reason} -> errno(reason, p)
     end
@@ -480,7 +550,7 @@ defmodule RuBEAM.Native.Files do
 
   defp lines(s), do: s |> String.split(~r/(?<=\n)/) |> Enum.reject(&(&1 == ""))
 
-  defp mkdir(p), do: done(:file.make_dir(p), "dir_s_mkdir - #{p}")
+  defp mkdir(p), do: p |> :file.make_dir() |> made() |> done("dir_s_mkdir - #{p}")
   defp done(:ok, _), do: 0
   defp done({:error, reason}, at), do: raise_errno(reason, at)
 

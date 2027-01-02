@@ -119,7 +119,7 @@ defmodule RuBEAM.Native.LogFile do
   # a file made here gets the header; one that was there is appended to
   defp open_file(path, header) do
     case :file.open(path, [:append, :exclusive, :raw, :binary]) do
-      {:ok, fd} -> (if header, do: :file.write(fd, header); {:ok, fd})
+      {:ok, fd} -> (if header, do: :file.write(fd, header); RuBEAM.Native.Files.made({:ok, fd}))
       {:error, :eexist} -> :file.open(path, [:append, :raw, :binary])
       e -> e
     end

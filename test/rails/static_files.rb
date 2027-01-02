@@ -3,6 +3,7 @@ require "action_controller"
 require "action_dispatch"
 require "tmpdir"
 require "fileutils"
+require "logger"
 
 ROOT = Dir.mktmpdir
 def put(name, text = name)
@@ -43,6 +44,20 @@ put("late.html")
 ask("/late")
 File.delete("#{ROOT}/late.html")
 ask("/late")
+
+ask("/later")
+system("cp", "#{ROOT}/about.html", "#{ROOT}/later.html")
+ask("/later")
+ask("/last")
+File.open("#{ROOT}/last.html", "w") { |f| f << "opened" }
+ask("/last")
+ask("/moved")
+File.rename("#{ROOT}/last.html", "#{ROOT}/moved.html")
+ask("/moved")
+ask("/last")
+ask("/log")
+Logger.new("#{ROOT}/log").info("made by a logger")
+p SERVED.call({ "REQUEST_METHOD" => "GET", "PATH_INFO" => "/log" })[0]
 
 # without the compressed ones, with another index, headers of its own
 other = ActionDispatch::Static.new(->(env) { [404, {}, ["the app"]] }, ROOT, index: "guide", headers: { "x-from" => "files" })

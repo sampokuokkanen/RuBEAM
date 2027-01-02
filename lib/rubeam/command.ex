@@ -136,6 +136,8 @@ defmodule RuBEAM.Command do
         # (its exit signal, in a process that traps them)
         receive do {:EXIT, ^port, _} -> :ok after 0 -> :ok end
         put_status(pid, code)
+        # (it may have made files)
+        RuBEAM.Native.Files.made(nil)
         IO.iodata_to_binary(acc)
     after
       # (left running, as CRuby leaves it)
