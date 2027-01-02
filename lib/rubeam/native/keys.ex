@@ -24,6 +24,22 @@ defmodule RuBEAM.Native.Keys do
   def values({:mhash, m, _}, keys), do: for(k <- keys, do: Map.get(m, k))
   def values({:dhash, h, _}, keys), do: values(h, keys)
 
+  @doc "an ASCII text in lower case (Rack::Headers' names); nil for anything else"
+  def lower(k) when is_binary(k) do
+    case lower?(k) do
+      true -> k
+      false -> String.downcase(k, :ascii)
+      nil -> nil
+    end
+  end
+
+  def lower(_), do: nil
+
+  defp lower?(<<c, rest::binary>>) when c in ?A..?Z, do: if(ascii?(rest), do: false)
+  defp lower?(<<c, rest::binary>>) when c < 128, do: lower?(rest)
+  defp lower?(<<>>), do: true
+  defp lower?(_), do: nil
+
   # (mostly they're all of one kind: then no two become one)
   defp texts?([{k, _} | rest]), do: is_binary(k) and ascii?(k) and (rest == [] or texts?(rest))
   defp texts?([]), do: false
