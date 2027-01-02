@@ -88,8 +88,10 @@ defmodule RuBEAM.CLI do
 
     case File.read(path) do
       {:ok, src} ->
+        {before, src} = before_builder(src, path)
+
         code =
-          ~s(require "rack"; require "rubeam/server"; ::RuBEAM::Server.run\(::Rack::Builder.new do; ) <>
+          ~s(require "rack"; require "rubeam/server"; ) <> before <> "::RuBEAM::Server.run(::Rack::Builder.new do; " <>
             src <> ~s(\nend.to_app, Port: #{String.to_integer(port)}, Host: #{inspect(host)}\))
 
         with 0 <- compile_apart(code, path, opts), do: run_source(code, path, opts)
@@ -99,6 +101,37 @@ defmodule RuBEAM.CLI do
         2
     end
   end
+
+  # What a rackup file does before it builds the app (`ENV["X"] ||= "1"`, then `require_relative "config/environment"`) stays
+  # out of the block: what a block requires is run before it starts. Up to a local variable that's assigned again further
+  # down, which the block couldn't do.
+  @doc false
+  def before_builder(src, path) do
+    before = src |> statements(path) |> outside()
+    lines = String.split(src, "\n")
+    {above, below} = Enum.split(lines, Enum.at(statements(src, path), length(before))["line"] - 1)
+    above = Enum.map_join(above, &(&1 <> "\n"))
+
+    # (`x = 1; run app` on one line: all of it in the block)
+    if before != [] and length(statements(above, path)) == length(before), do: {above, Enum.join(below, "\n")}, else: {"", src}
+  rescue
+    # (a file without an app, or that doesn't parse, is told of as it's compiled)
+    _ -> {"", src}
+  end
+
+  defp statements(src, path), do: Parser.parse_string!(src, path)["statements"]["body"] || []
+
+  defp outside([st | rest]) do
+    if builds?(st) or not MapSet.disjoint?(RuBEAM.Mutation.reassigned([st]), RuBEAM.Mutation.reassigned(rest)), do: [], else: [st | outside(rest)]
+  end
+
+  defp outside([]), do: []
+
+  defp builds?(%{"type" => "call_node", "receiver" => nil, "name" => n}) when n in ["use", "run", "map", "warmup", "freeze_app"], do: true
+  defp builds?(%{"type" => t}) when t in ["def_node", "class_node", "module_node"], do: false
+  defp builds?(%{} = n) when not is_struct(n), do: Enum.any?(n, fn {_, v} -> builds?(v) end)
+  defp builds?(l) when is_list(l), do: Enum.any?(l, &builds?/1)
+  defp builds?(_), do: false
 
   # A server that compiled its program keeps what compiling left: every module
   # loaded, the compiler's context, and allocator carriers half full of freed

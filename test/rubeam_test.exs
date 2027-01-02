@@ -370,6 +370,15 @@ defmodule RuBEAMTest do
   test "reading a missing key of a defaulting hash doesn't store it (reads never mutate)" do
     assert run("h = Hash.new { |hh, k| hh[k] = [] }\np h[1], h.size\nh[1] << 5\np h") == "[]\n0\n{1 => [5]}\n"
   end
+  test "what a rackup file does before it builds the app is outside of the builder's block" do
+    split = &RuBEAM.CLI.before_builder(&1, "config.ru")
+    assert split.("# a comment\nENV[\"A\"] = \"1\"\nrequire_relative \"app\"\nuse X\nrun App\n") == {"# a comment\nENV[\"A\"] = \"1\"\nrequire_relative \"app\"\n", "use X\nrun App\n"}
+    assert split.("a = 1\nif a\n  use X\nend\nrun App") == {"a = 1\n", "if a\n  use X\nend\nrun App"}
+    # a variable that the block would assign again
+    assert split.("ENV[\"A\"] = \"1\"\napp = 1\nrequire \"x\"\napp = 2\nrun app") == {"ENV[\"A\"] = \"1\"\n", "app = 1\nrequire \"x\"\napp = 2\nrun app"}
+    for src <- ["run App\n", "a = 1; run App", "a = [\n1]; run App", "def x", ""], do: assert(split.(src) == {"", src})
+  end
+
   test "the server keeps an HTTP/1.0 connection open when asked, and says so" do
     {:ok, l} = :gen_tcp.listen(0, [])
     {:ok, port} = :inet.port(l)
