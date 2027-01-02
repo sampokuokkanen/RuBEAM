@@ -235,6 +235,9 @@ defmodule RuBEAM.Cache do
          else: (_ -> false)
   end
 
+  @doc "Whether there's an entry for the program, but something changed as it was compiled"
+  def stale?(key), do: match?(%{version: @version}, index(path(key))) and not ready?(key)
+
   @doc """
   Readies a cached program when every source file still matches.
   Returns {:ok, main} or :miss, which leaves what can be used again of the
@@ -243,6 +246,7 @@ defmodule RuBEAM.Cache do
   """
   def load(key) do
     Process.put(:rubeam_last_units, %{})
+    Process.put({__MODULE__, :read}, %{})
 
     with %{version: @version} = e <- index(path(key)),
          true <- Enum.all?(e.files, fn {p, h} -> file_hash(p) == h end),
@@ -579,7 +583,7 @@ defmodule RuBEAM.Cache do
       main: main,
       units: Process.get(:rubeam_units, []),
       file_table: files,
-      files: for(p <- sources, File.regular?(p), into: %{}, do: {p, file_hash(p)}),
+      files: as_read(sources),
       globs: Process.delete(:rubeam_globs) || %{},
       # (`require_relative ENV["X"] == "1" ? "a" : "b"`: what was chosen by)
       env: Process.delete(:rubeam_env_asked) || %{},
@@ -830,6 +834,33 @@ defmodule RuBEAM.Cache do
   end
 
   defp glob_hash(paths), do: paths |> Enum.sort() |> :erlang.term_to_binary() |> :erlang.md5()
+
+  @doc """
+  A source's text, its hash noted for the entry: the file may be another one by the time the program is compiled and
+  stored, and the next run has to see that it changed.
+  """
+  def read_source(path) do
+    with {:ok, src} <- :file.read_file(path, [:raw]) do
+      read = Process.get({__MODULE__, :read}, %{})
+      h = :erlang.md5(src)
+      # (read twice, and edited between: a hash that no file has)
+      Process.put({__MODULE__, :read}, Map.update(read, Path.expand(path), h, &if(&1 == h, do: h, else: :changed)))
+      {:ok, src}
+    end
+  end
+
+  def read_source!(path) do
+    case read_source(path) do
+      {:ok, src} -> src
+      {:error, reason} -> raise File.Error, reason: reason, action: "read file", path: path
+    end
+  end
+
+  @doc "path -> hash, of these sources: as they were read, or as they are now if they weren't (a patch is compiled in their place)"
+  def as_read(sources) do
+    read = Process.delete({__MODULE__, :read}) || %{}
+    for p <- sources, h = read[Path.expand(p)] || file_hash(p), into: %{}, do: {p, h}
+  end
 
   # (whether a source changed: md5 is built in, crypto a NIF to load)
   defp file_hash(p) do

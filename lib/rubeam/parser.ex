@@ -19,7 +19,7 @@ defmodule RuBEAM.Parser do
     defexception [:message, :line]
   end
 
-  def parse_file!(path, label \\ nil), do: parse!(File.read!(path), label || path)
+  def parse_file!(path, label \\ nil), do: parse!(RuBEAM.Cache.read_source!(path), label || path)
 
   # opts, for a file that's part of a bigger program (see RuBEAM.Loader):
   #   offset: added to every line number (but those in error messages)
