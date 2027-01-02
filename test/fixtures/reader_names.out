@@ -1,0 +1,121 @@
+[5, 2, nil, 6, 9, 10]
+{a: 1, b: [2]}
+2
+2
+"xy"
+[1, 3]
+[:s]
+[1, 2]
+[4]
+== through another object
+[1, 7, 8, 2]
+1
+{z: 0}
+[1]
+1
+== what's made new
+[:a, :b]
+[:b, :a, :c]
+[1, 2, 3]
+{b: 1, a: 2}
+3
+3
+[[:b, 1], [:a, 2]]
+{b: 1, a: 2}
+["a\n", "b", "c"]
+"a"
+98
+["a", "b", 1]
+"a\nb"
+[1, 3, 1]
+[3, 1, 2]
+[1, 3, 9]
+[3, 1]
+[5, 6, 9, 10, 0]
+[10, 9, 6, nil, 2, 5, 0]
+[5, 2, nil, 6, 9, 10]
+3
+2
+{b: 1, a: 2}
+{x: 1}
+== a Struct's members
+[1, 2]
+{a: 1, b: 2}
+[[1, 2], {a: 1, b: 2}]
+#<struct Row values=[1, 2], keys={a: 1, b: 2}>
+4
+[1, 2]
+2
+"ef"
+[:size, :hash, :to_h, :each]
+[4, [1, 2], 2, "ef"]
+true
+[1, 2]
+3
+2
+3
+3
+true
+== a class's own
+[1, 2]
+[1, 2]
+== a value just made
+[:a, :b]
+[:b, :a, 2]
+[1, 2]
+[1, 2, 3, 4]
+["a", "b"]
+["a", "b"]
+[3, 2, 0]
+"12x"
+== a method that makes its answer
+[1, 3]
+{x: 3, y: 1}
+[1, 2]
+[1, 2]
+["> a", "> b"]
+[:a, :b]
+[{b: 2, a: 1}, {b: 2, a: 1}, [2, 1], ["b", "a"]]
+["> a", "> b"]
+["b", "a"]
+["> b", "> a"]
+== in the object's own methods, a reader written in any way
+1
+2
+[["a", nil, nil, "b", "b"], ["a", "b"], [3], {"a" => 1, "b" => 1}, ["a", "b"], ["a", "b"]]
+[1, 2]
+== what a Struct's own methods use
+[1]
+[[1], 2]
+[:none]
+[1, 1]
+[1, 2]
+2
+"#<struct Own2 to_h={a: 5}, inspect=\"i\", a=2>"
+"i"
+{a: 5}
+5
+[[1]]
+== self, a number or a string, in a method of Object
+"q=i2"
+"q=s"
+"q=o"
+"q=h"
+"q=o"
+"i2"
+"nx"
+== names that are only a core method's with arguments
+"sx"
+[1]
+[2]
+[["c", nil, nil, "c"], ["c"], [2, 3], {"c" => 1}, ["c"], ["c"]]
+[3]
+[4]
+[1]
+[1, 2]
+"cbab!"
+[:a, :b]
+[:b, 3]
+[10, 5, 6]
+false
+true

@@ -70,7 +70,7 @@ defmodule RuBEAM.Compiler.Structs do
         line = cw["line"]
         own = block_body |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
         %{"type" => "class_node", "name" => cw["name"], "line" => line, "superclass" => under(value),
-          "body" => %{"type" => "statements_node", "line" => line, "body" => members(cw["name"], fields, kw?, own, line)}}
+          "body" => %{"type" => "statements_node", "line" => line, "body" => members(cw["name"], fields, kw?, own, line, :block)}}
     end
   end
 
@@ -283,7 +283,7 @@ defmodule RuBEAM.Compiler.Structs do
   defp sub_struct(c, name, base, fields, kw?, body) do
     line = c["line"]
     own = body |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
-    names = MapSet.new(["initialize", "members", "__struct_values"] ++ fields ++ Enum.map(fields, &(&1 <> "=")) ++ ["__struct_initialize"] ++ Enum.flat_map(fields, &["__struct_" <> &1, "__struct_" <> &1 <> "="]))
+    names = MapSet.new(["initialize", "members", "__struct_values"] ++ fields ++ Enum.map(fields, &(&1 <> "=")) ++ [below("initialize")] ++ Enum.flat_map(fields, &[below(&1), below(&1 <> "=")]))
     mine = Enum.reject(members(name, fields, kw?, own, line), &(&1["type"] == "def_node" and &1["receiver"] == nil and not MapSet.member?(names, &1["name"])))
     # (what the class writes itself is there whatever its name)
     kept = Enum.filter(own, &(&1["type"] == "def_node" and &1["receiver"] == nil and not MapSet.member?(names, &1["name"])))
@@ -427,10 +427,11 @@ defmodule RuBEAM.Compiler.Structs do
 
   # the generated methods and the class's own. One that overrides a member and
   # calls super (`def model = super || default`) reaches it under a hidden name
-  defp members(name, fields, kw?, own, line) do
+  # (:block: what's written in the block is in the class that has the members, so its `super` is Struct's own method)
+  defp members(name, fields, kw?, own, line, form \\ :class) do
     if Enum.any?(own, &match?(%{"type" => "call_node", "name" => "include", "receiver" => nil}, &1)),
       do: members_below(name, fields, kw?, own, line),
-      else: members_of(name, fields, kw?, own, line)
+      else: members_of(name, fields, kw?, own, line, form)
   end
 
   # `class Req < Struct.new(:a); include Defaults`: a method of the module comes before the
@@ -446,23 +447,31 @@ defmodule RuBEAM.Compiler.Structs do
       ] ++ own
   end
 
-  defp members_of(name, fields, kw?, own, line) do
+  defp members_of(name, fields, kw?, own, line, form) do
     over = for %{"type" => "def_node", "receiver" => nil, "name" => n} = d <- own, RuBEAM.Compiler.Namespaces.calls_super?(d["body"]), into: MapSet.new(), do: n
-    gen = generated(name, fields, kw?, Enum.reject(own, &(&1["type"] == "def_node" and &1["name"] in over)), line)
+    won = if form == :block, do: Enum.reject(fields, &(&1 in over)), else: fields
+    gen = generated(name, fields, kw?, Enum.reject(own, &(&1["type"] == "def_node" and &1["name"] in over)), line, won)
     over = MapSet.intersection(over, MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- gen, do: n))
 
     Enum.map(gen, fn
-      %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: %{d | "name" => "__struct_" <> n}, else: d
+      %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: %{d | "name" => below(n)}, else: d
       st -> st
     end) ++
       Enum.map(own, fn
-        %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: RuBEAM.Compiler.Namespaces.super_to_call(d, "__struct_" <> n), else: d
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: RuBEAM.Compiler.Namespaces.super_to_call(d, below(n)), else: d
         st -> st
       end)
   end
 
+  # the generated method that one of the class's own calls with `super` (not `__struct_`, as __struct_values is another)
+  defp below(n), do: "__struct_below_" <> n
+
   # Data: immutable, built from keywords or positions (all required)
-  defp generated(_name, fields, :data, own, line) do
+  # (won: the members that have their name instead of a method of Struct's: `Struct.new(:values, :size)`. Not `members`,
+  # which the others here ask)
+  defp generated(name, fields, kw?, own, line), do: generated(name, fields, kw?, own, line, fields)
+
+  defp generated(_name, fields, :data, own, line, won) do
     defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
     syms = Enum.map_join(fields, ", ", &":#{&1}")
     ivars = Enum.map_join(fields, ", ", &iv/1)
@@ -494,26 +503,26 @@ defmodule RuBEAM.Compiler.Structs do
       {"to_h", "  def to_h(&block) = block ? {#{to_h}}.to_h(&block) : {#{to_h}}"},
       {"members", "  def members = [#{syms}]"},
       {"deconstruct", "  def deconstruct = [#{ivars}]"},
-      {"deconstruct_keys", "  def deconstruct_keys(keys)\n    return to_h unless keys\n    names = members\n    keys.size > names.size ? {} : to_h.slice(*keys.take_while { |k| names.include?(k) })\n  end"},
-      {"with", "  def with(**kw) = kw.empty? ? self : self.class.new(**to_h.merge(kw))"},
+      {"deconstruct_keys", "  def deconstruct_keys(keys)\n    return {#{to_h}} unless keys\n    names = members\n    keys.size > names.size ? {} : {#{to_h}}.slice(*keys.take_while { |k| names.include?(k) })\n  end"},
+      {"with", "  def with(**kw) = kw.empty? ? self : self.class.new(**{#{to_h}}.merge(kw))"},
       {"==", "  def ==(other) = other.class == self.class && other.__struct_values == __struct_values"},
       {"eql?", "  def eql?(other) = self == other"},
       {"hash", "  def hash = [self.class, __struct_values].hash"},
       {"inspect", "  def inspect = \"#<data \#{self.class.name} #{inspect}>\""},
-      {"to_s", "  def to_s = inspect"}
+      {"to_s", (if "inspect" in won, do: "  def to_s = \"#<data \#{self.class.name} #{inspect}>\"", else: "  def to_s = inspect")}
     ]
 
     readers = for f <- fields, not MapSet.member?(defined, f), do: "  def #{f} = #{iv(f)}"
 
     src =
       ["class Generated", "  def self.members = [#{syms}]"] ++
-        readers ++ for({m, code} <- methods, not MapSet.member?(defined, m), do: code) ++ ["end"]
+        readers ++ for({m, code} <- methods, not MapSet.member?(defined, m) and (m in ["members", "__struct_values"] or m not in won), do: code) ++ ["end"]
 
     %{"statements" => %{"body" => [%{"body" => %{"body" => body}}]}} = Parser.parse_string!(Enum.join(src, "\n"), "data")
     Enum.map(body, &relines(&1, line))
   end
 
-  defp generated(_name, fields, kw?, own, line) do
+  defp generated(_name, fields, kw?, own, line, won) do
     defined = MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- own, do: n)
     syms = Enum.map_join(fields, ", ", &":#{&1}")
     ivars = Enum.map_join(fields, ", ", &iv/1)
@@ -545,9 +554,9 @@ defmodule RuBEAM.Compiler.Structs do
       # (the generated methods use __struct_values, never a user-overridable to_a)
       {"__struct_values", "  def __struct_values = [#{ivars}]"},
       {"to_a", "  def to_a = [#{ivars}]"},
-      {"deconstruct", "  def deconstruct = to_a"},
-      {"deconstruct_keys", "  def deconstruct_keys(keys)\n    return to_h unless keys\n    names = members\n    keys.size > names.size ? {} : to_h.slice(*keys.take_while { |k| names.include?(k) })\n  end"},
-      {"values", "  def values = to_a"},
+      {"deconstruct", "  def deconstruct = [#{ivars}]"},
+      {"deconstruct_keys", "  def deconstruct_keys(keys)\n    return {#{to_h}} unless keys\n    names = members\n    keys.size > names.size ? {} : {#{to_h}}.slice(*keys.take_while { |k| names.include?(k) })\n  end"},
+      {"values", "  def values = [#{ivars}]"},
       {"to_h", "  def to_h(&block) = block ? {#{to_h}}.to_h(&block) : {#{to_h}}"},
       {"members", "  def members = [#{syms}]"},
       {"size", "  def size = #{length(fields)}"},
@@ -563,7 +572,7 @@ defmodule RuBEAM.Compiler.Structs do
       {"eql?", "  def eql?(other) = self == other"},
       {"hash", "  def hash = __struct_values.hash"},
       {"inspect", "  def inspect = \"#<struct \#{(n = self.class.name) ? n + \" \" : \"\"}#{inspect}>\""},
-      {"to_s", "  def to_s = inspect"}
+      {"to_s", (if "inspect" in won, do: "  def to_s = \"#<struct \#{(n = self.class.name) ? n + \" \" : \"\"}#{inspect}>\"", else: "  def to_s = inspect")}
     ]
 
     # (`exclude_end?=` can't be written as a def: such members are set through []=)
@@ -573,7 +582,7 @@ defmodule RuBEAM.Compiler.Structs do
 
     src =
       ["class Generated", "  def self.members = [#{syms}]"] ++
-        accessors ++ for({n, code} <- methods, not MapSet.member?(defined, n), do: code) ++ ["end"]
+        accessors ++ for({n, code} <- methods, not MapSet.member?(defined, n) and (n in ["members", "__struct_values"] or n not in won), do: code) ++ ["end"]
 
     %{"statements" => %{"body" => [%{"body" => %{"body" => body}}]}} = Parser.parse_string!(Enum.join(src, "\n"), "struct")
     Enum.map(body, &relines(&1, line))

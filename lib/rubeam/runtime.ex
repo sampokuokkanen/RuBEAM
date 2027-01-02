@@ -1851,10 +1851,18 @@ defmodule RuBEAM.Runtime do
 
   @doc "does the object's class have a writer for attr (anything but an object of a class without one)"
   def writer?(env, %Obj{} = o, attr), do: I.user_method(o, attr <> "=", env.program, true) != nil
-  def writer?(_, _, _), do: true
+  def writer?(_, {:class, _}, _), do: true
+  # (`text.split.push(x)`, where some class has an accessor called split: see write_held)
+  def writer?(_, _, attr), do: not RuBEAM.Mutation.fresh_name?(attr)
 
   @doc "the object with `new` where its reader `attr`, which has no public writer, reads it from"
   def back_through(env, outer, attr, new, m) do
+    if is_struct(outer, Obj) or match?({:class, _}, outer) or not RuBEAM.Mutation.fresh_name?(attr),
+      do: back_in(env, outer, attr, new, m),
+      else: outer
+  end
+
+  defp back_in(env, outer, attr, new, m) do
     if I.call(outer, attr, [], nil, nil, env) === new,
       do: outer,
       else: env |> write_through(outer, attr, new, :mutated, m) |> elem(1)
@@ -2137,6 +2145,35 @@ defmodule RuBEAM.Runtime do
 
   def write_through(_env, outer, _r, _new, :maybe, _m), do: {nil, outer, :same}
   def write_through(_env, _outer, _r, _new, _kind, m), do: temp_mutation_error(m)
+
+  @doc """
+  `cart.entries << x`, `h.keys.sort!`: through a variable, a name that core methods have too. What a plain reader gives
+  goes back into its ivar; a core value's answer, or a method's that makes one, is new, and nothing else holds it.
+  """
+  def write_held(_env, outer, _r, _new, kind) when kind not in [:mutated, :maybe], do: {nil, outer, kind}
+
+  def write_held(env, %Obj{} = outer, r, new, _kind) do
+    case held_ivar(env, outer.class, outer.class, r) do
+      iv when iv in [nil, :none] -> {nil, outer, :same}
+      iv -> if(RuBEAM.Holder.get(outer.ivars, iv) === new, do: {nil, outer, :same}, else: {nil, RuBEAM.Holder.put(outer, iv, new), :mutated})
+    end
+  end
+
+  def write_held(env, {:class, c} = outer, r, new, _kind) do
+    iv = held_ivar(env, c, outer, r)
+    if iv not in [nil, :none] and :persistent_term.get({:rubeam_civar, env.program.main, c, iv}, :__rubeam_undef__) !== new, do: set_civar(env.program.main, outer, iv, new)
+    {nil, outer, :same}
+  end
+
+  def write_held(_, outer, _, _, _), do: {nil, outer, :same}
+
+  # (the first class that defines it decides)
+  defp held_ivar(env, c, key, r) do
+    RuBEAM.MethodCache.static(env.program, {:held_ivar, key, r}, fn ->
+      memo = :persistent_term.get({:rubeam_memo_readers, env.program.main}, %{})
+      Enum.find_value(RuBEAM.Values.ancestors(c, env.program), &memo[{:held, if(is_tuple(key), do: {:class, &1}, else: &1), r}])
+    end)
+  end
 
   # What the reader answers is what would be stored: asked, as the ivar behind it
   # may have another name. (`x.except(@model.inheritance_column)` reset the

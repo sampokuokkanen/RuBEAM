@@ -526,7 +526,7 @@ defmodule RuBEAM.Cache do
   def ctx_names(main, ctx) do
     with nil <- :persistent_term.get({:rubeam_ctx_names, main}, nil) do
       names = MapSet.new(RuBEAM.Compiler.defined_names(ctx.classes, %{}))
-      found = {names, MapSet.filter(names, &String.ends_with?(&1, "!"))}
+      found = {names, names |> MapSet.filter(&String.ends_with?(&1, "!")) |> MapSet.union(MapSet.new(RuBEAM.Compiler.reader_names(ctx.classes)))}
       :persistent_term.put({:rubeam_ctx_names, main}, found)
       found
     end

@@ -134,7 +134,7 @@ defmodule RuBEAM.Compiler do
           {classes, top} = collect(stmts, main)
           {stmts, classes, top}
       end
-    RuBEAM.Mutation.put_defined(defined_names(classes, top))
+    RuBEAM.Mutation.put_defined(defined_names(classes, top), reader_names(classes))
     stmts = self_bangs(stmts)
     {classes, top} = collect(stmts, main)
     ivars = RuBEAM.Timing.phase("ivar types", fn -> RuBEAM.Compiler.IvarTypes.infer(stmts, classes, file) end)
@@ -186,7 +186,7 @@ defmodule RuBEAM.Compiler do
 
     # memoizing readers (`def errors = @errors ||= Errors.new(self)`), for
     # writing a mutation back through `record.errors.add(...)`
-    :persistent_term.put({:rubeam_memo_readers, main}, memo_readers(classes))
+    :persistent_term.put({:rubeam_memo_readers, main}, Map.merge(memo_readers(classes), held_readers(classes)))
 
     holder_mode(ctx)
 
@@ -791,6 +791,24 @@ defmodule RuBEAM.Compiler do
   @doc false
   def defined_names(classes, top),
     do: Map.keys(top) ++ Enum.flat_map(classes, fn {_, c} -> Map.keys(c.methods) ++ Map.keys(c.smethods) end)
+
+  @doc "names, of core methods that make a new value, that are readers in the program: attributes, `@x`, `@x ||= …`"
+  def reader_names(classes), do: for({{:held, _, m}, iv} <- held_readers(classes), iv != :none, do: m)
+
+  # {:held, class, name} -> the ivar whose value such a reader gives; :none for a method that may give something else,
+  # whose changed answer is dropped, as a core value's is
+  defp held_readers(classes) do
+    for {c, k} <- classes,
+        {owner, m, iv} <-
+          for({m, d} <- k.smethods, RuBEAM.Mutation.fresh_name?(m), do: {{:class, c}, m, held_ivar(d)}) ++
+            for({a, kind} <- k.attrs, kind != :writer, RuBEAM.Mutation.fresh_name?(a), do: {c, a, String.to_atom("@" <> a)}) ++
+            for({m, d} <- k.methods, RuBEAM.Mutation.fresh_name?(m), do: {c, m, held_ivar(d)}),
+        into: %{},
+        do: {{:held, owner, m}, iv}
+  end
+
+  def held_ivar(%{"parameters" => nil, "body" => body}), do: with(%{"name" => iv} <- memo_body(body), do: String.to_atom(iv), else: (_ -> :none))
+  def held_ivar(_), do: :none
 
   defp collect(stmts, main) do
     # every class the program defines, for superclass resolution: an
@@ -7735,6 +7753,18 @@ defmodule RuBEAM.Compiler do
             end
           end])
 
+        # (the same, with arguments that come back)
+        recv == nil and ctx.kind == :instance and Values.builtin?(ctx.class) and find_method(ctx, ctx.class, name) != nil ->
+          {pre, aq, kw, bq} = once(aq, kw, bq)
+          static = self_static(ctx, name, aq, kw, bq)
+
+          block(pre ++ [quote do
+            case rb_self do
+              %RuBEAM.Obj{} -> unquote(static)
+              _ -> RT.ext_name_mcall(rb_self, unquote(fname(name)), unquote(name_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq), unquote(m.inout), false, env())
+            end
+          end])
+
         recv == nil and ctx.kind == :instance and find_method(ctx, ctx.class, name) != nil ->
           self_static(ctx, name, aq, kw, bq)
 
@@ -7865,7 +7895,7 @@ defmodule RuBEAM.Compiler do
           %{"type" => "call_node"} = r ->
             if through_reader?(r) and not RuBEAM.Mutation.fresh_value?(r) do
               {oq, _} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
-              outer = holder_or(new, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), :maybe, unquote(name))))
+              outer = holder_or(new, oq, back_call(r, oq, quote(do: unquote(new)), :maybe, name))
 
               outer =
                 case orig do
@@ -8003,7 +8033,7 @@ defmodule RuBEAM.Compiler do
        when rt in ["local_variable_read_node", "instance_variable_read_node"] do
     if through_reader?(r) and not RuBEAM.Mutation.fresh_value?(r) do
       {oq, _} = c(r["receiver"], ctx)
-      outer = holder_or(got, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name))))
+      outer = holder_or(got, oq, back_call(r, oq, quote(do: RT.unvec(unquote(got))), :maybe, name))
       {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
       [upd]
     else
@@ -9653,7 +9683,7 @@ defmodule RuBEAM.Compiler do
 
           through_reader?(r) ->
             {oq, ctx} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
-            outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), unquote(kind), unquote(name)))
+            outer = back_call(r, oq, quote(do: unquote(new)), kind, name)
             {upd, ctx} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
             {block([head, upd]), ctx}
 
@@ -9767,6 +9797,13 @@ defmodule RuBEAM.Compiler do
   # is rebound — Swift's get/modify/set
   defp through_reader?(%{"type" => "call_node"} = c), do: RuBEAM.Mutation.reader_root(c) not in [nil]
   defp through_reader?(_), do: false
+
+  # (`lines << x`, without a receiver, is never a core value's: Mutation.fresh_value?)
+  defp back_call(%{"receiver" => recv, "name" => r}, oq, new, kind, name) do
+    if recv != nil and RuBEAM.Mutation.fresh_name?(r),
+      do: quote(do: RT.write_held(env(), unquote(oq), unquote(r), unquote(new), unquote(kind))),
+      else: quote(do: RT.write_through(env(), unquote(oq), unquote(r), unquote(new), unquote(kind), unquote(name)))
+  end
 
   defp temp_error(head, kind, name, _n, ctx),
     do: {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.temp_mutation_error(unquote(name))))]), ctx}

@@ -98,7 +98,7 @@ defmodule RuBEAM.Eval do
 
     if defs != [] do
       {compiled, bangs} = RuBEAM.Timing.part("names", fn -> RuBEAM.Cache.ctx_names(main, ctx) end)
-      RuBEAM.Mutation.put_defined_bangs(for %{"name" => n} <- defs, String.ends_with?(n, "!"), into: bangs, do: n)
+      RuBEAM.Mutation.put_defined_bangs(for %{"name" => n} = d <- defs, String.ends_with?(n, "!") or (RuBEAM.Mutation.fresh_name?(n) and RuBEAM.Compiler.held_ivar(d) != :none), into: bangs, do: n)
       # A name already defined (compiled, or eval'd before) keeps its calling
       # convention: its methods return what that convention says, so code
       # eval'd here calling them must expect it, and a method eval'd under the

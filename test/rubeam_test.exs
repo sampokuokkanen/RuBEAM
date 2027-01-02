@@ -367,6 +367,19 @@ defmodule RuBEAMTest do
     for src <- ["class T\n  def go = 1\nend\n", "def go = 1\n", "", "# nothing\n"], do: assert(run(src) == "")
   end
 
+  test "a program that only the interpreter can run, after the compiler tried" do
+    code = """
+    class Names
+      attr_reader :keys
+    end
+    h = { b: 1, a: 2 }
+    p h.keys.sort!
+    [1].each { class Foo; def a = 5; end; p Foo.new.a }
+    """
+
+    assert capture_io(fn -> RuBEAM.CLI.run_source(code, "-e", %{mode: :auto}) end) == "[:a, :b]\n5\n"
+  end
+
   test "reading a missing key of a defaulting hash doesn't store it (reads never mutate)" do
     assert run("h = Hash.new { |hh, k| hh[k] = [] }\np h[1], h.size\nh[1] << 5\np h") == "[]\n0\n{1 => [5]}\n"
   end

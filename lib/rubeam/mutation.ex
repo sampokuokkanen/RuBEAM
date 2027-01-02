@@ -65,9 +65,9 @@ defmodule RuBEAM.Mutation do
   @bangs :rubeam_defined_bangs
 
   @doc "Records the `!` names among the program's method names (see mutator?/1)"
-  def put_defined(names), do: Process.put(@bangs, MapSet.new(for n <- names, String.ends_with?(n, "!"), do: n))
+  def put_defined(names, readers), do: Process.put(@bangs, MapSet.new(for(n <- names, String.ends_with?(n, "!"), do: n) ++ readers))
 
-  # (the names that end in !, picked before)
+  # (the names that end in !, and fresh_value?'s that are readers in the program, picked before)
   def put_defined_bangs(set), do: Process.put(@bangs, set)
 
   # (before put_defined: every `!` name)
@@ -985,15 +985,32 @@ defmodule RuBEAM.Mutation do
             transform_values transform_keys slice except merge invert to_s to_str inspect join downcase upcase
             capitalize swapcase strip lstrip rstrip gsub sub tr squeeze chomp chop center ljust rjust format sprintf)
 
+  @with_arguments ~w(first last sub gsub tr slice except merge)
+
   @doc "Does the expression produce a fresh value (a call returning a new array/hash/string)?"
   # (`rows.first << x` changes the element, `rows.first(2) << x` a new array;
   # `part.sub`, with no arguments, is no String#sub)
   # (`Hash.new(0).compare_by_identity`)
-  def fresh_value?(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => c}}) when c in ["Hash", "Array", "String"], do: true
-  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => args}) when r != nil and n in ~w(first last sub gsub tr slice except merge), do: args != nil
-  def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
   def fresh_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: fresh_value?(e)
-  def fresh_value?(_), do: false
+  # (`cart.entries << x`, where a class of the program has a reader of that name: what the object holds)
+  def fresh_value?(n), do: new_value?(n) and not held_reader?(n)
+
+  @doc "the same, whatever readers the program's classes have: for the interpreter, which writes nothing back through one"
+  def new_value?(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => c}}) when c in ["Hash", "Array", "String"], do: true
+  def new_value?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => args}) when r != nil and n in @with_arguments, do: args != nil
+  def new_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
+  def new_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: new_value?(e)
+  def new_value?(_), do: false
+
+  defp held_reader?(%{"type" => "call_node", "name" => n, "arguments" => nil, "block" => nil} = c) when n not in @with_arguments, do: reader?(n) and reader_root(c) != nil
+  defp held_reader?(_), do: false
+
+  # (not a conversion or a copy: an object's `to_s` may give an ivar, but `x.to_s` is everywhere. Nor those that are only
+  # a core method's with arguments: without, they're a reader of the program's like any other)
+  for n <- @fresh -- (~w(to_s to_str inspect dup clone join) ++ @with_arguments), n =~ ~r/^[a-z]/, do: def(fresh_name?(unquote(n)), do: true)
+  def fresh_name?(_), do: false
+
+  defp reader?(n), do: MapSet.member?(Process.get(@bangs) || MapSet.new(), n)
 
   @doc "Variable at the root of an index chain (`@a` in `@a[i][j]`), or nil."
   def root(%{"type" => t} = n) when t in ["local_variable_read_node", "instance_variable_read_node"], do: n

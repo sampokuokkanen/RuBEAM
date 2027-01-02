@@ -702,7 +702,7 @@ defmodule RuBEAM.Interpreter do
     do: env
 
   defp rebind(r, op, new, env) do
-    if RuBEAM.Mutation.fresh_value?(r), do: env, else: rebind_error(r, op, new, env)
+    if RuBEAM.Mutation.new_value?(r), do: env, else: rebind_error(r, op, new, env)
   end
 
   defp rebind_error(_, op, _, _) do

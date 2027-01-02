@@ -5,7 +5,14 @@ defmodule RuBEAM.HeartbeatTest do
 
   setup do
     pid = Heartbeat.start()
-    on_exit(fn -> if Process.alive?(pid), do: Process.exit(pid, :kill) end)
+
+    # (gone before the next test starts one of the same name)
+    on_exit(fn ->
+      ref = Process.monitor(pid)
+      Process.exit(pid, :kill)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end)
+
     {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
     {:ok, port} = :inet.port(l)
 
