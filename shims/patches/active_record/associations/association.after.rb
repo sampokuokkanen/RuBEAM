@@ -68,7 +68,10 @@ module ActiveRecord
           return unless String === origin && String === column && !constrained
 
           values = __rails_scope(routes).instance_variable_get(:@values)
+          # (the key taken when the association was first used stays)
+          key = @__scope_key
           reset_scope
+          @__scope_key = key
           [values, column, origin] if __native__(:Shape, :scope_template, values, column, owner.read_attr(origin))
         end
 

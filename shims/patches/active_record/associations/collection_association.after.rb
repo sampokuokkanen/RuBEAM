@@ -188,11 +188,11 @@ module ActiveRecord
         def __kept_records(statement, given, connection)
           marks = __marks_strict_loading?
           if !marks && klass.__loads_plainly?
-            records = statement.execute(given, connection)
+            records = statement.__records(given, connection)
             records.each { |record| set_inverse_instance_from_queries(record) } unless __note_inverses(records)
             records
           else
-            statement.execute(given, connection) do |record|
+            statement.__records(given, connection) do |record|
               set_inverse_instance_from_queries(record)
               set_strict_loading(record) if marks
             end

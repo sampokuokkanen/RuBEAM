@@ -371,7 +371,9 @@ Four shortcuts, tried in this order:
    Chains on an association are kept too, `shop.products.listed.order(:id).limit(20).to_a`, for the name of a `has_many`
    of the application's (`__kept_through`, `test/rails/ar_kept_through.rb`), and `where.not(column: value)` in both. Whether `shop` is a
    record, and its association a plain one (no scope of its own, no `through`, no methods of its own), is asked when it
-   runs, and is kept with the class's facts. One record through its shop: 67 to 33 µs (CRuby 35); `count` 29 (32), `pluck` of
+   runs, and is kept with the class's facts. Not for a record that created others through the association, which keeps Rails'
+   scope, and for no chain with a name that a class of the application's defines with parameters (`def where(…)` of a query
+   builder, which may change itself), nor with a scope that's also defined with more than literals. One record through its shop: 67 to 33 µs (CRuby 35); `count` 29 (32), `pluck` of
    two columns of 19 rows 60 to 36 (36), its values cast in one native call (M1 Pro, load average 4; a process for each run).
 2. **A relation's SQL kept by its shape** (`RuBEAM::Native::Shape`). The values sent as binds are taken out of the
    relation and the rest is looked up; a hit builds no Arel tree. Rails builds each shape's first query, and it's kept

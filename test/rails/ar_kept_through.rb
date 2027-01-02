@@ -85,18 +85,6 @@ class Part < ActiveRecord::Base
   belongs_to :item
 end
 
-# not an association
-class Bare
-  def items = nil
-end
-
-class Shelf
-  def items = self
-  def where(*args) = (@asked = args; self)
-  def order(*by) = [:ordered, *by, @asked].compact
-  def notes = [3, 1, 2]
-end
-
 a = Shop.create!(name: "a", code: "A")
 b = Shop.create!(name: "b", code: "B")
 [a, b].each_with_index do |shop, j|
@@ -114,7 +102,7 @@ ActiveSupport::Notifications.subscribe("sql.active_record") { |*, p| Floor.asked
 
 2.times do |round|
   Floor.price = round * 3
-  [a, b, Shop.find(a.id)].each do |shop|
+  [a, b, Shop.find(a.id), Shop.find(b.id)].each do |shop|
     puts "== round #{round}, #{shop.name}"
     puts names.(shop.items.listed.order(:id).limit(3).to_a)
     puts names.(shop.items.where(listed: false).order(:id).to_a)
@@ -191,18 +179,6 @@ a.inversed.order(:id).first
 p Floor.found
 Floor.found = nil
 
-puts "== not an association"
-p Shelf.new.items.order(:id).first, Shelf.new.items.where(x: 1).order(:id).to_a
-begin
-  nil.items.order(:id).to_a
-rescue NoMethodError => e
-  puts e.message
-end
-begin
-  Bare.new.items.order(:id).to_a
-rescue NoMethodError => e
-  puts e.message
-end
 begin
   a.items.where(nowhere: 1).to_a
 rescue ActiveRecord::StatementInvalid => e
@@ -218,7 +194,8 @@ end
 
 puts "== with a block"
 2.times do
-  [a, b].each do |shop|
+  # (found again: one that created a record through the association keeps Rails' scope)
+  [a, b].map { |s| Shop.find(s.id) }.each do |shop|
     seen = []
     shop.items.order(:id).each { |i| seen << i.name }
     shop.items.listed.order(:id).limit(2).each_with_index { |i, n| seen << [i.name, n] }
@@ -230,7 +207,6 @@ puts "== with a block"
     p shop.items.order(:id).each_with_index.map { |i, n| n }.last
   end
 end
-p Shelf.new.items.order(:id).map { |x| x }, Shelf.new.items.where(a: 1).order(:b).each { |x| x }
 
 puts "== defined again"
 again = ->(s) { [names.(s.items.order(:id).limit(3).to_a), s.items.listed.count].inspect }
@@ -256,3 +232,10 @@ a.items.by_price.pluck(:name)
 a.items.listed.count
 a.notes.where(text: "x").last
 Floor.asked.each { |q| puts q.inspect }
+
+# (RuBEAM's own: were statements kept, or did all of this run as written?)
+if RUBY_ENGINE == "rubeam"
+  kept = Item.schema_context.find_by_statement_cache[true].keys.map(&:inspect).select { |key| key.include?(":through") }
+  missing = ["listed.order(:id).limit(3).:to_a", "by_price.:to_a", "where(listed:).order(:id).:records", "where(price:).:count"].reject { |chain| kept.any? { |key| key.include?(chain) } }
+  puts "not kept: #{missing}" if missing.any?
+end

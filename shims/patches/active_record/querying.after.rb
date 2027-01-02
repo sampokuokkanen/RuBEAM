@@ -24,8 +24,8 @@ module ActiveRecord
           __kept_end(yield(values), ending)
         else
           case ending
-          when :to_a, :records then statement.execute(values, connection)
-          when :first, :last then statement.execute(values, connection).first
+          when :to_a, :records then statement.__records(values, connection)
+          when :first, :last then statement.__records(values, connection).first
           else __kept_answer(statement, values, connection, ending)
           end
         end
@@ -63,12 +63,11 @@ module ActiveRecord
     end
 
     # Whether each of these values is bound as it is. One that is nil to the database Rails writes as IS NULL
-    # (QueryAttribute#nil?): a name that an enum doesn't have, a text that `normalizes` takes away. And a number that
-    # the column can't hold equals no row, which is what a statement answers then, and differs from all of them.
+    # (QueryAttribute#nil?): a name that an enum doesn't have, a text that `normalizes` takes away. And one that the
+    # column can't hold equals no row, which is what a statement answers then, but differs from all of them.
     def __bound_plainly?(asked, values)
       asked.all? do |i, type, unequal|
-        given = type.serializable?(values[i]) ? type.serialize(values[i]) : values[i]
-        !given.nil? && !(unequal && Integer === given && given.abs >= 2_147_483_648)
+        type.serializable?(values[i]) ? !type.serialize(values[i]).nil? : !unequal
       end
     end
 
@@ -122,18 +121,28 @@ module ActiveRecord
   end
 
   class StatementCache
-    def __rows(params, connection, name)
-      binds = @bind_map.bind(params)
-      sql = @query_builder.sql_for(binds, connection)
-      connection.select_all(sql, name, binds, preparable: true, allow_retry: @query_builder.retryable).rows
-    rescue ::RangeError
-      []
+    def __rows(params, connection, name) = __result(params, connection, name)&.rows || []
+
+    # as a relation loads: `execute` is find's, which asks a find_by_sql of the model's own, and takes a RangeError of a
+    # callback's for a value that the column can't hold
+    def __records(params, connection, &block)
+      result = __result(params, connection, @__name)
+      result ? @model._load_from_sql(result, &block) : []
     end
+
+    private
+      def __result(params, connection, name)
+        binds = @bind_map.bind(params)
+        sql = @query_builder.sql_for(binds, connection)
+        connection.select_all(sql, name, binds, preparable: true, allow_retry: @query_builder.retryable)
+      rescue ::RangeError
+        nil
+      end
   end
 end
 
 # a chain written the same way on something that isn't a model
-class Object
+class BasicObject
   def __kept_query(_key, _columns, values, ending) = __kept_ending(yield(values), ending)
 
   # (`shop.products.order(:id).to_a`, for what isn't an association, or not one that's kept)
