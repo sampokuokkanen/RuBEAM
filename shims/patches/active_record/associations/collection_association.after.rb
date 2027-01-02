@@ -104,7 +104,7 @@ module ActiveRecord
             as = AssociationScope.create { |_, column| params.bind(column) }
             target_scope.merge!(as.scope(self, routes)).where(klass.primary_key => params.bind(:__id)).limit(1)
           end
-          values = ->(name) { name == :__id ? id : name == origin ? key : owner.read_attr(name) }
+          values = routes[0].__one_key? ? { origin => key, :__id => id } : ->(name) { name == :__id ? id : name == origin ? key : owner.read_attr(name) }
 
           if reflection.inverse_of || __marks_strict_loading?
             statement.execute(values, c) do |record|
@@ -160,7 +160,8 @@ module ActiveRecord
           end
           next if statement.nil? || asked && !model.__bound_plainly?(asked, values)
 
-          given = ->(name) { Integer === name ? values[name] : name == origin ? own : owner.read_attr(name) }
+          given = { origin => own }
+          values.each_with_index { |value, i| given[i] = value }
           case ending
           when :to_a, :records then [true, __kept_records(statement, given, c)]
           when :first, :last then [true, __kept_records(statement, given, c).first]
@@ -171,15 +172,15 @@ module ActiveRecord
 
       private
         # What a chain asks of the association, kept until a setting changes: [the owner's column, the key of its
-        # statements, its model, the model's statements]; [] for one whose scope isn't kept, or with methods of its own
-        # (one may be in the chain)
+        # statements, its model, the model's statements]; [] for one whose scope isn't kept, that binds more than one key, or
+        # with methods of its own (one may be in the chain)
         def __chain_facts
           facts = __native__(:Facts, :get, [:chain, reflection.name], owner.class)
           return facts unless :__missing__ == facts
 
           origin = (route = __routes[0]).reference_origin_key&.name if reflection.__plain? && !disable_joins && !CollectionProxy.rubeam_own(reflection)
           __native__(:Facts, :keep, [:chain, reflection.name], owner.class,
-            String === origin ? [origin, [:through, reflection.__statement_key(owner.class, route)], klass, klass.schema_context.find_by_statement_cache] : [])
+            String === origin && route.__one_key? ? [origin, [:through, reflection.__statement_key(owner.class, route)], klass, klass.schema_context.find_by_statement_cache] : [])
         end
 
         def __routes = reflection.association_route_chain(origin_class: owner.class, destination_class: klass)

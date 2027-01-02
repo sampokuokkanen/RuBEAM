@@ -375,6 +375,8 @@ Four shortcuts, tried in this order:
    scope, and for no chain with a name that a class of the application's defines with parameters (`def where(…)` of a query
    builder, which may change itself), nor with a scope that's also defined with more than literals. One record through its shop: 67 to 33 µs (CRuby 35); `count` 29 (32), `pluck` of
    two columns of 19 rows 60 to 36 (36), its values cast in one native call (M1 Pro, load average 4; a process for each run).
+   Integers, strings and booleans are bound to a kept statement natively, also by the name of an association's key
+   (`Native.Record.bind`, `test/rails/ar_plain_binds.rb`): these take another 3-6 µs less (28 for the record through its shop).
 2. **A relation's SQL kept by its shape** (`RuBEAM::Native::Shape`). The values sent as binds are taken out of the
    relation and the rest is looked up; a hit builds no Arel tree. Rails builds each shape's first query, and it's kept
    only if every value taken out is one bind of its SQL. Not taken: `nil`, `select`, `group`, `from`, arrays, eager

@@ -96,18 +96,19 @@ module ActiveRecord
               target_scope.merge!(as.scope(self, routes))
             end
 
+            values = String === origin && routes[0].__one_key? ? { origin => owner.read_attr(origin) } : ->(name) { owner.read_attr(name) }
             marks = __marks_strict_loading?
             if !marks && reflection.inverse_of && klass.__loads_plainly?
-              records = sc.execute(->(name) { owner.read_attr(name) }, c)
+              records = sc.execute(values, c)
               records.each { |record| set_inverse_instance(record) } unless __note_inverses(records)
               records
             elsif marks || reflection.inverse_of
-              sc.execute(->(name) { owner.read_attr(name) }, c) do |record|
+              sc.execute(values, c) do |record|
                 set_inverse_instance(record)
                 set_strict_loading(record)
               end
             else
-              sc.execute(->(name) { owner.read_attr(name) }, c)
+              sc.execute(values, c)
             end
           end
         end
