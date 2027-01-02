@@ -5,13 +5,32 @@ defmodule RuBEAM.Native.Keys do
   """
   @other :__rubeam_undef__
 
-  def symbols({:hash, pairs} = h), do: all(h, pairs, &symbol/1)
+  def symbols({:hash, pairs} = h) do
+    if texts?(pairs), do: {:hash, as_symbols(pairs)}, else: all(h, pairs, &symbol/1)
+  end
+
   def symbols({:mhash, m, rev} = h) when is_list(rev), do: large(h, m, rev, &symbol/1)
   def symbols(_), do: @other
 
-  def strings({:hash, pairs} = h), do: all(h, pairs, &string/1)
+  def strings({:hash, pairs} = h) do
+    if symbols?(pairs), do: {:hash, as_strings(pairs)}, else: all(h, pairs, &string/1)
+  end
+
   def strings({:mhash, m, rev} = h) when is_list(rev), do: large(h, m, rev, &string/1)
   def strings(_), do: @other
+
+  # (mostly they're all of one kind: then no two become one)
+  defp texts?([{k, _} | rest]), do: is_binary(k) and ascii?(k) and (rest == [] or texts?(rest))
+  defp texts?([]), do: false
+  defp as_symbols([{k, v} | rest]), do: [{{:sym, k}, v} | as_symbols(rest)]
+  defp as_symbols([]), do: []
+  defp symbols?([{{:sym, s}, _} | rest]) when is_binary(s), do: rest == [] or symbols?(rest)
+  defp symbols?(_), do: false
+  defp as_strings([{{:sym, s}, v} | rest]), do: [{s, v} | as_strings(rest)]
+  defp as_strings([]), do: []
+
+  defp ascii?(<<c, rest::binary>>), do: c < 128 and ascii?(rest)
+  defp ascii?(<<>>), do: true
 
   defp symbol({:sym, _} = k), do: k
   # (`to_sym` raises, and the key stays)
