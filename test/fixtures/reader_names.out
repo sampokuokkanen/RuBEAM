@@ -79,7 +79,15 @@ true
 ["> a", "> b"]
 ["b", "a"]
 ["> b", "> a"]
+== in the object's own methods, a reader written in any way
+1
+2
+[["a", nil, nil, "b", "b"], ["a", "b"], [3], {"a" => 1, "b" => 1}, ["a", "b"], ["a", "b"]]
+[1, 2]
 == what a Struct's own methods use
+[1]
+[[1], 2]
+[:none]
 [1, 1]
 [1, 2]
 2

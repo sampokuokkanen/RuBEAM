@@ -79,7 +79,7 @@ nothing keeps, so the change stays in the row.
 A result of `keys`, `values`, `entries`, `lines` and the like is new, so `h.keys.sort!` changes nothing else. But
 `cart.entries << x` goes back into the cart where its class has a plain reader of that name: an attribute, `@x` or `@x ||= …`
 (`Mutation.fresh_value?`, `test/fixtures/reader_names.rb`). A method of such a name that does anything else makes its
-answer, as far as RuBEAM knows: a change to that is lost (`docs/limits.md`).
+answer, as far as RuBEAM knows, and a change to that is lost (`docs/limits.md`).
 
 Arguments run before the call takes its receiver, when they change it: in `via(name)`, with `def name = @name ||= …`,
 `via` sees the `@name` just set, and `s + s.slice!(0)` adds to what's left of `s` (`test/fixtures/arg_order.rb`).

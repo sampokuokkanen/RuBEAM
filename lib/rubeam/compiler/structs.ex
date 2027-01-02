@@ -283,7 +283,7 @@ defmodule RuBEAM.Compiler.Structs do
   defp sub_struct(c, name, base, fields, kw?, body) do
     line = c["line"]
     own = body |> body_list() |> run() |> alias_generated(fields, kw?, line) |> RuBEAM.Lower.mark_private()
-    names = MapSet.new(["initialize", "members", "__struct_values"] ++ fields ++ Enum.map(fields, &(&1 <> "=")) ++ ["__struct_initialize"] ++ Enum.flat_map(fields, &["__struct_" <> &1, "__struct_" <> &1 <> "="]))
+    names = MapSet.new(["initialize", "members", "__struct_values"] ++ fields ++ Enum.map(fields, &(&1 <> "=")) ++ [below("initialize")] ++ Enum.flat_map(fields, &[below(&1), below(&1 <> "=")]))
     mine = Enum.reject(members(name, fields, kw?, own, line), &(&1["type"] == "def_node" and &1["receiver"] == nil and not MapSet.member?(names, &1["name"])))
     # (what the class writes itself is there whatever its name)
     kept = Enum.filter(own, &(&1["type"] == "def_node" and &1["receiver"] == nil and not MapSet.member?(names, &1["name"])))
@@ -454,14 +454,17 @@ defmodule RuBEAM.Compiler.Structs do
     over = MapSet.intersection(over, MapSet.new(for %{"type" => "def_node", "receiver" => nil, "name" => n} <- gen, do: n))
 
     Enum.map(gen, fn
-      %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: %{d | "name" => "__struct_" <> n}, else: d
+      %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: %{d | "name" => below(n)}, else: d
       st -> st
     end) ++
       Enum.map(own, fn
-        %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: RuBEAM.Compiler.Namespaces.super_to_call(d, "__struct_" <> n), else: d
+        %{"type" => "def_node", "receiver" => nil, "name" => n} = d -> if n in over, do: RuBEAM.Compiler.Namespaces.super_to_call(d, below(n)), else: d
         st -> st
       end)
   end
+
+  # the generated method that one of the class's own calls with `super` (not `__struct_`, as __struct_values is another)
+  defp below(n), do: "__struct_below_" <> n
 
   # Data: immutable, built from keywords or positions (all required)
   # (won: the members that have their name instead of a method of Struct's: `Struct.new(:values, :size)`. Not `members`,

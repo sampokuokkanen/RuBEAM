@@ -7895,7 +7895,7 @@ defmodule RuBEAM.Compiler do
           %{"type" => "call_node"} = r ->
             if through_reader?(r) and not RuBEAM.Mutation.fresh_value?(r) do
               {oq, _} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
-              outer = holder_or(new, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), :maybe, unquote(name))))
+              outer = holder_or(new, oq, back_call(r, oq, quote(do: unquote(new)), :maybe, name))
 
               outer =
                 case orig do
@@ -8033,7 +8033,7 @@ defmodule RuBEAM.Compiler do
        when rt in ["local_variable_read_node", "instance_variable_read_node"] do
     if through_reader?(r) and not RuBEAM.Mutation.fresh_value?(r) do
       {oq, _} = c(r["receiver"], ctx)
-      outer = holder_or(got, oq, quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), RT.unvec(unquote(got)), :maybe, unquote(name))))
+      outer = holder_or(got, oq, back_call(r, oq, quote(do: RT.unvec(unquote(got))), :maybe, name))
       {upd, _} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
       [upd]
     else
@@ -9683,7 +9683,7 @@ defmodule RuBEAM.Compiler do
 
           through_reader?(r) ->
             {oq, ctx} = c(r["receiver"] || %{"type" => "self_node", "line" => r["line"]}, ctx)
-            outer = quote(do: RT.write_through(env(), unquote(oq), unquote(r["name"]), unquote(new), unquote(kind), unquote(name)))
+            outer = back_call(r, oq, quote(do: unquote(new)), kind, name)
             {upd, ctx} = rebind_receiver(r["receiver"], r["name"] <> "=", outer, n, ctx)
             {block([head, upd]), ctx}
 
@@ -9797,6 +9797,13 @@ defmodule RuBEAM.Compiler do
   # is rebound — Swift's get/modify/set
   defp through_reader?(%{"type" => "call_node"} = c), do: RuBEAM.Mutation.reader_root(c) not in [nil]
   defp through_reader?(_), do: false
+
+  # (`lines << x`, without a receiver, is never a core value's: Mutation.fresh_value?)
+  defp back_call(%{"receiver" => recv, "name" => r}, oq, new, kind, name) do
+    if recv != nil and RuBEAM.Mutation.fresh_name?(r),
+      do: quote(do: RT.write_held(env(), unquote(oq), unquote(r), unquote(new), unquote(kind))),
+      else: quote(do: RT.write_through(env(), unquote(oq), unquote(r), unquote(new), unquote(kind), unquote(name)))
+  end
 
   defp temp_error(head, kind, name, _n, ctx),
     do: {block([head, quote(do: if(unquote(kind) == :mutated, do: RT.temp_mutation_error(unquote(name))))]), ctx}

@@ -127,17 +127,17 @@ class Made
   def self.entries = @entries.values
   def self.raw = @entries
   attr_reader :raw
-  def initialize = (@raw, @values, @chars, @lines = { b: 2, a: 1 }, { b: 2, a: 1 }, [2, 1], %w[b a])
-  def values = list
-  def list = @values.values
+  def initialize = (@raw, @entries, @chars, @lines = { b: 2, a: 1 }, { b: 2, a: 1 }, [2, 1], %w[b a])
+  def entries = list
+  def list = @entries.values
   def chars = [*@chars]
   def lines = @lines.map { |l| "> #{l}" }
   def keys = @raw.keys
-  def kept = [@raw, @values, @chars, @lines]
+  def kept = [@raw, @entries, @chars, @lines]
 end
 p Made.entries.sort!, Made.raw
 made_one = Made.new
-p made_one.values.sort!, made_one.chars.sort!, made_one.lines.sort!, made_one.keys.sort!, made_one.kept
+p made_one.entries.sort!, made_one.chars.sort!, made_one.lines.sort!, made_one.keys.sort!, made_one.kept
 class Plain
   attr_reader :lines
   def initialize = @lines = %w[b a]
@@ -149,7 +149,58 @@ end
 quoted = Quoted.new
 p quoted.lines.sort!, quoted.raw, quoted.lines
 
+puts "== in the object's own methods, a reader written in any way"
+class Report
+  def lines
+    @lines = [] unless defined?(@lines)
+    @lines
+  end
+
+  def chars
+    return @chars if @chars
+    @chars = []
+  end
+
+  def bytes
+    load unless @loaded
+    @bytes
+  end
+  def load = (@loaded, @bytes = true, [1, 2, 3])
+  def keys = (@keys || (@keys = {}))
+  def sort(dir = nil) = @sort ||= []
+  def reverse
+    if @reverse then @reverse else @reverse = [] end
+  end
+  def add(x)
+    lines << x
+    chars.push(x)
+    keys[x] = 1
+    sort.concat([x])
+    reverse << x
+    lines[3] = x
+    bytes.shift
+  end
+  def all = [lines, chars, bytes, keys, sort, reverse]
+end
+report = Report.new
+p report.add("a"), report.add("b"), report.all
+class Steps
+  def self.entries
+    @entries = [] unless @entries
+    @entries
+  end
+  def self.add(x) = entries << x
+end
+Steps.add(1)
+Steps.add(2)
+p Steps.entries
+
 puts "== what a Struct's own methods use"
+class OverValues < Struct.new(:values, :a)
+  def values = super || [:none]
+end
+over = OverValues.new([1], 2)
+p over.values, over.to_a, OverValues.new(nil).values
 Sup = Struct.new(:a) do
   def values = super + [1]
   def deconstruct = super + [2]
