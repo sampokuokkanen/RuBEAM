@@ -5,7 +5,8 @@ require "active_record/railtie"
 class ShopApp < Rails::Application
   config.load_defaults 8.1
   config.root = File.expand_path("..", __dir__)
-  config.eager_load = false
+  # (behind a server, as an app in production)
+  config.eager_load = ENV["RACK_ENV"] == "production"
   config.enable_reloading = false
   config.logger = Logger.new(IO::NULL)
   config.log_level = :warn
