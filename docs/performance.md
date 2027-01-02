@@ -372,8 +372,9 @@ Four shortcuts, tried in this order:
    of the application's (`__kept_through`, `test/rails/ar_kept_through.rb`), and `where.not(column: value)` in both. Whether `shop` is a
    record, and its association a plain one (no scope of its own, no `through`, no methods of its own), is asked when it
    runs, and is kept with the class's facts. Not for a record that created others through the association, which keeps Rails'
-   scope, and for no chain with a name that a class of the application's defines with parameters (`def where(…)` of a query
-   builder, which may change itself), nor with a scope that's also defined with more than literals. One record through its shop: 67 to 33 µs (CRuby 35); `count` 29 (32), `pluck` of
+   scope, and for no chain that may start at a query builder of the
+   program's own, which may change itself: one whose reader (`items`) is also defined as something else than an association
+   and whose calls (`where`) the program defines too, in whatever way. Nor with a scope that's also defined with more than literals. One record through its shop: 67 to 33 µs (CRuby 35); `count` 29 (32), `pluck` of
    two columns of 19 rows 60 to 36 (36), its values cast in one native call (M1 Pro, load average 4; a process for each run).
    Integers, strings and booleans are bound to a kept statement natively, also by the name of an association's key
    (`Native.Record.bind`, `test/rails/ar_plain_binds.rb`): these take another 3-6 µs less (28 for the record through its shop).

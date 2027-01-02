@@ -40,11 +40,11 @@ defmodule RuBEAM.KeptQueries do
       Process.put(__MODULE__, models(stmts))
       many = many(stmts, MapSet.new())
       Process.put({__MODULE__, :many}, many)
-      Process.put({__MODULE__, :others}, if(MapSet.size(many) == 0, do: many, else: others(stmts, MapSet.new())))
+      Process.put({__MODULE__, :defined}, if(MapSet.size(many) == 0, do: {many, many}, else: defined(stmts)))
       out = Enum.map(stmts, &walk/1)
       Process.delete(__MODULE__)
       Process.delete({__MODULE__, :many})
-      Process.delete({__MODULE__, :others})
+      Process.delete({__MODULE__, :defined})
       out
     else
       stmts
@@ -56,7 +56,8 @@ defmodule RuBEAM.KeptQueries do
   defp models(stmts) do
     all = classes(stmts, [])
     models = for {n, true, _} <- all, into: MapSet.new(), do: n
-    concerns = for(%{"type" => "module_node"} = m <- stmts, not Loader.library_line?(m["line"]), do: m) |> other_scopes([])
+    # (and those given from outside the class: in a module, `Item.class_eval do … end`, `base.scope :x, …`)
+    concerns = outside(stmts, [])
 
     for {n, body} <- Enum.group_by(all, &elem(&1, 0), &elem(&1, 2)), n in models, into: %{} do
       # (a later definition counts, in the class opened again or in a concern: one that isn't literal leaves none)
@@ -66,56 +67,108 @@ defmodule RuBEAM.KeptQueries do
     end
   end
 
-  # names of scopes that aren't written with literals only (:any: one whose name is made), and of class methods
+  # in a class only what's given to another one: its own scopes are its own
+  defp outside(l, acc) when is_list(l), do: Enum.reduce(l, acc, &outside/2)
+  defp outside(%{"type" => "class_node"} = c, acc), do: given(c["body"], acc)
+  defp outside(n, acc), do: other_scopes(n, acc)
+
+  defp given(%{"type" => "call_node", "name" => n, "receiver" => %{}, "block" => %{} = b}, acc) when n in ["class_eval", "class_exec", "instance_eval", "instance_exec"], do: other_scopes(b, acc)
+  defp given(%{"type" => "call_node", "name" => n, "receiver" => %{}} = c, acc) when n in ["scope", "send", "public_send", "__send__"], do: other_scopes(c, acc)
+  defp given(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: given(v, acc), else: acc) end)
+  defp given(l, acc) when is_list(l), do: Enum.reduce(l, acc, &given/2)
+  defp given(_, acc), do: acc
+
+  # names of scopes that aren't written with literals only (:any: one whose name is made), and of methods, which may be in
+  # a scope's place; a library's own methods aside
   defp other_scopes(l, acc) when is_list(l), do: Enum.reduce(l, acc, &other_scopes/2)
 
-  defp other_scopes(%{"type" => "call_node", "name" => "scope", "receiver" => nil, "arguments" => %{"arguments" => [name | _]}} = c, acc) do
+  defp other_scopes(%{"type" => "call_node", "name" => "scope", "arguments" => %{"arguments" => [name, %{"type" => t} | _]}} = c, acc) when t in ["lambda_node", "call_node", "local_variable_read_node", "constant_read_node", "constant_path_node"] do
     cond do
+      not Loader.app_line?(c["line"]) and name["type"] not in ["symbol_node", "string_node"] -> acc
       name["type"] not in ["symbol_node", "string_node"] -> [:any | acc]
-      map_size(fixed_scopes([c])) == 1 -> acc
+      map_size(fixed_scopes([%{c | "receiver" => nil}])) == 1 -> acc
       true -> [name["unescaped"] | acc]
     end
   end
 
-  defp other_scopes(%{"type" => "def_node", "name" => n}, acc), do: [n | acc]
+  defp other_scopes(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => to} | args]}} = c, acc)
+       when n in ["send", "public_send", "__send__"] and to in ["scope", "define_method", "define_singleton_method"],
+       do: other_scopes(%{c | "name" => to, "arguments" => %{c["arguments"] | "arguments" => args}}, acc)
+
+  defp other_scopes(%{"type" => "def_node", "name" => n, "line" => l} = d, acc), do: other_scopes(d["body"], if(Loader.app_line?(l), do: [n | acc], else: acc))
+  defp other_scopes(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => args}} = c, acc) when n in ["define_singleton_method", "define_method"],
+    do: other_scopes(c["block"], if(Loader.app_line?(c["line"]), do: names(args) ++ acc, else: acc))
+
   defp other_scopes(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: other_scopes(v, acc), else: acc) end)
   defp other_scopes(_, acc), do: acc
 
-  # Methods that a chain's call may reach on something that isn't a relation, by name: a query builder may change itself
-  # in them, which a block's parameter would lose. In the application's code each counts (but a model's `def order`,
-  # a reader); in a library's `where` and the like, and others that are seen to change their object.
-  # (:all: a method_missing that does, for it takes every name.)
+  # A chain's receiver may be something else than an association: `page.items`, a query builder that changes itself in
+  # `where`, which a block's parameter would lose. So no chain is taken whose reader (`items`) is also defined otherwise,
+  # if something but Active Record may define a name of its calls: in the application in any way, in a library by `def`.
+  # (:all: every name, by a method_missing or a define_method of a name that's made.)
   @query ~w(where order limit)
-  @known ~w(ActiveRecord Arel ActiveModel ActiveSupport Mail Net)
+  @known ~w(ActiveRecord Arel ActiveModel ActiveSupport ActionCable Mail Net)
+  @readers ~w(attr attr_reader attr_accessor)
+  @definers ~w(define_method alias_method delegate def_delegator def_delegators def_instance_delegator def_instance_delegators instance_delegate class_attribute mattr_reader mattr_accessor cattr_reader cattr_accessor)
 
-  defp others(stmts, acc) when is_list(stmts), do: Enum.reduce(stmts, acc, &others/2)
+  # {names defined, names that a reader has}
+  defp defined(stmts), do: defined(stmts, {MapSet.new(), MapSet.new()})
 
-  defp others(%{"type" => t, "constant_path" => path} = n, acc) when t in ["class_node", "module_node"],
-    do: if(path["name"] in @known and path["parent"] == nil, do: acc, else: others(n["body"], acc))
+  defp defined(l, acc) when is_list(l), do: Enum.reduce(l, acc, &defined/2)
 
-  defp others(%{"type" => "def_node", "name" => n, "receiver" => nil, "parameters" => ps} = d, acc) do
-    counts? =
+  defp defined(%{"type" => t, "constant_path" => path} = n, acc) when t in ["class_node", "module_node"],
+    do: if(path["name"] in @known and path["parent"] == nil, do: acc, else: defined([n["superclass"], n["body"]], acc))
+
+  defp defined(%{"type" => "def_node", "name" => n, "line" => l} = d, {calls, readers}) do
+    own? = Loader.app_line?(l)
+
+    calls =
       cond do
-        n in @query and ps == nil -> false
-        n == "method_missing" -> not Loader.library_line?(d["line"]) and changes?(d["body"])
-        n in @query or not Loader.library_line?(d["line"]) -> true
-        true -> changes?(d["body"])
+        n == "method_missing" -> if(own?, do: MapSet.put(calls, :all), else: calls)
+        # (a model's `def order`, a reader)
+        n in @query and d["parameters"] == nil -> calls
+        own? or n in @query -> MapSet.put(calls, n)
+        true -> calls
       end
 
-    if counts?, do: MapSet.put(acc, if(n == "method_missing", do: :all, else: n)), else: acc
+    defined(d["body"], {calls, MapSet.put(readers, if(n == "method_missing" and own?, do: :all, else: n))})
   end
 
-  # (class methods; and an association's own methods, whose chains aren't kept)
-  defp others(%{"type" => t}, acc) when t in ["def_node", "singleton_class_node"], do: acc
-  defp others(%{"type" => "call_node", "name" => "has_many", "receiver" => nil}, acc), do: acc
-  defp others(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: others(v, acc), else: acc) end)
-  defp others(_, acc), do: acc
+  defp defined(%{"type" => "alias_node", "new_name" => name}, {calls, readers}), do: {MapSet.put(calls, name), MapSet.put(readers, name)}
+  # (an association's own methods: its chains aren't kept)
+  defp defined(%{"type" => "call_node", "name" => "has_many", "receiver" => nil}, acc), do: acc
 
-  defp changes?(l) when is_list(l), do: Enum.any?(l, &changes?/1)
-  defp changes?(%{"type" => "instance_variable_" <> how}) when how != "read_node", do: true
-  defp changes?(%{"type" => "call_node", "name" => n, "receiver" => %{"type" => "instance_variable_read_node"}}) when n in ~w(<< []= push append concat add store merge! update unshift prepend insert), do: true
-  defp changes?(%{} = n), do: Enum.any?(n, fn {_, v} -> changes?(v) end)
-  defp changes?(_), do: false
+  defp defined(%{"type" => "call_node", "arguments" => %{"arguments" => args}} = c, {calls, readers} = acc) do
+    {name, args} = sent(c["name"], args)
+
+    acc =
+      cond do
+        name in @readers and c["receiver"] == nil -> {calls, MapSet.union(readers, MapSet.new(names(args)))}
+        name in @definers -> both(acc, args)
+        name in ["new", "define"] and c["receiver"]["name"] in ["Struct", "Data", "OpenStruct"] -> {calls, MapSet.union(readers, MapSet.new(names(args)))}
+        true -> acc
+      end
+
+    defined([c["receiver"], args, c["block"]], acc)
+  end
+
+  defp defined(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: defined(v, acc), else: acc) end)
+  defp defined(_, acc), do: acc
+
+  defp both({calls, readers}, args) do
+    made = if match?([%{"type" => t} | _] when t not in ["symbol_node", "string_node"], args) and Loader.app_line?(hd(args)["line"]), do: [:all], else: []
+    {MapSet.union(calls, MapSet.new(made ++ names(args))), MapSet.union(readers, MapSet.new(made ++ names(args)))}
+  end
+
+  # (`base.send(:scope, :x, …)`)
+  defp sent(name, [%{"type" => "symbol_node", "unescaped" => n} | args]) when name in ["send", "__send__", "public_send"], do: {n, args}
+  defp sent(name, args), do: {name, args}
+
+  defp names(args), do: Enum.flat_map(args, fn
+    %{"type" => t, "unescaped" => n} when t in ["symbol_node", "string_node"] -> [n]
+    %{"type" => "keyword_hash_node", "elements" => els} -> for(%{"key" => %{"unescaped" => n}} <- els, do: n)
+    _ -> []
+  end)
 
   defp classes(l, acc) when is_list(l), do: Enum.reduce(l, acc, &classes/2)
 
@@ -214,8 +267,7 @@ defmodule RuBEAM.KeptQueries do
   defp chain(%{"type" => "call_node", "block" => nil, "safe_navigation" => false, "arguments" => nil} = c, acc) do
     with :error <- chain(c["receiver"], [c | acc]),
          true <- acc != [] and MapSet.member?(Process.get({__MODULE__, :many}), c["name"]),
-         others = Process.get({__MODULE__, :others}),
-         false <- MapSet.member?(others, :all) or Enum.any?(acc, &(MapSet.member?(others, &1["name"]) or (is_map_key(&1, "__where") and MapSet.member?(others, "where")))),
+         true <- an_association?(c["name"], acc),
          models when models != [] <- with_scopes(for %{"arguments" => nil, "name" => n} <- acc, do: n),
          do: {:ok, {:many, c, models}, acc},
          else: (on when is_tuple(on) -> on; _ -> :error)
@@ -232,6 +284,13 @@ defmodule RuBEAM.KeptQueries do
   end
 
   defp chain(_, _), do: :error
+
+  defp an_association?(reader, calls) do
+    {defined, readers} = Process.get({__MODULE__, :defined})
+
+    not (MapSet.member?(readers, reader) or MapSet.member?(readers, :all)) or
+      not (MapSet.member?(defined, :all) or Enum.any?(calls, &(MapSet.member?(defined, &1["name"]) or (is_map_key(&1, "__where") and MapSet.member?(defined, "where")))))
+  end
 
   # the models that have all of these scopes, always the same; nil: none are asked for
   defp with_scopes([]), do: nil

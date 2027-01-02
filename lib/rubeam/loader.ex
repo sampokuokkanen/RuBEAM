@@ -477,6 +477,14 @@ defmodule RuBEAM.Loader do
     end
   end
 
+  @doc "is it a line of the application's: not a library's, nor one of shims/, whose lines name no file"
+  def app_line?(l) do
+    case is_integer(l) and decode_line(l) do
+      {file, _} when is_binary(file) -> not library?(file, Process.get(:rubeam_load_path, []))
+      _ -> false
+    end
+  end
+
   defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/") or
       # (Ruby's standard library, found without being on the load path)
       ((dir = :persistent_term.get(:rubeam_ruby_lib, nil)) not in [nil, :unset] and String.starts_with?(path, dir <> "/"))

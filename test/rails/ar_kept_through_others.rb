@@ -15,6 +15,11 @@ module Priced
   extend ActiveSupport::Concern
   included { scope :priced, -> { where("price < ?", Setting.price) } }
 end
+module Hooked
+  def self.included(base)
+    base.class_eval { scope :hooked, -> { where("price < ?", Setting.price) } }
+  end
+end
 class Shop < ActiveRecord::Base
   has_many :items
   has_many :swapped, class_name: "Item"
@@ -26,10 +31,21 @@ class Item < ActiveRecord::Base
   scope :cheap, -> { where("price < ?", Setting.price) }
   scope :priced, -> { where(price: 1) }
   scope :listed, -> { where(listed: true) }
+  scope :hooked, -> { where(price: 1) }
+  scope :opened, -> { where(price: 1) }
+  scope :called, -> { where(price: 1) }
+  scope :sent, -> { where(price: 1) }
   include Priced
+  include Hooked
   after_find { |i| raise RangeError, "found" if Setting.found }
   def self.find_by_sql(*) = raise("not asked")
 end
+
+Item.class_eval do
+  scope :opened, -> { where("price < ?", Setting.price) }
+end
+Item.scope :called, -> { where("price < ?", Setting.price) }
+Item.send(:scope, :sent, -> { where("price < ?", Setting.price) })
 
 shops = %w[a b].map { |n| Shop.create!(name: n).tap { |s| 3.times { |i| s.items.create!(name: "#{n}#{i}", price: i, stars: i, state: :fresh) } } }.map { |s| Shop.find(s.id) }
 
@@ -47,6 +63,7 @@ puts "== a scope defined again"
 [1, 2, 3].each do |price|
   Setting.price = price
   p shops.map { |s| [s.items.cheap.count, s.items.priced.count, s.items.cheap.order(:id).map(&:name)] }, Item.cheap.count, Item.priced.order(:id).first&.name
+  p shops.map { |s| [s.items.hooked.count, s.items.opened.count, s.items.called.count, s.items.sent.count] }, [Item.hooked.count, Item.opened.count, Item.called.count, Item.sent.count]
 end
 
 puts "== the key of the first use"

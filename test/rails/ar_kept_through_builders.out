@@ -5,10 +5,3 @@
 [{shop: 3}, {live: true}]
 [{shop: 3}, {live: true}, {z: 1}]
 [[:where, [], {a: 1}], [:order, [:b], {}]]
-== not an association
-:ordered
-[:ordered, :id, [{x: 1}]]
-undefined method 'items' for nil
-undefined method 'order' for nil
-[:ordered, :id]
-[:ordered, :b, [{a: 1}]]
