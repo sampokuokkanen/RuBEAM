@@ -61,7 +61,7 @@ defmodule RuBEAM.SchemaReaders do
   # `create_table "posts" do |t| t.string "title" …`, as Rails' dumper writes it.
   # Anything else is passed over: a column not seen only has no compiled reader.
   defp schema_rb(path) do
-    path |> File.read!() |> RuBEAM.Parser.parse_string!(path) |> created(%{})
+    path |> RuBEAM.Cache.read_source!() |> RuBEAM.Parser.parse_string!(path) |> created(%{})
   end
 
   @not_columns ~w(index foreign_key check_constraint exclusion_constraint unique_constraint primary_key)
@@ -82,7 +82,7 @@ defmodule RuBEAM.SchemaReaders do
 
   defp cache(path) do
     path
-    |> File.read!()
+    |> RuBEAM.Cache.read_source!()
     |> String.split("\n")
     |> Enum.reduce(%{section: nil, table: nil, anchor: nil, anchors: %{}, out: %{}}, &line/2)
     |> Map.fetch!(:out)
