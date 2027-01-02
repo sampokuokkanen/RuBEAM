@@ -122,6 +122,7 @@ defmodule RuBEAM.MethodCache do
   """
   def keep?(name, found) when found in [nil, false, :none, :own, :missing], do: odd(name)
   def keep?(name, {false, _}), do: odd(name)
+  def keep?(name, {:const, _, nil}), do: odd(name)
   def keep?(_, _), do: true
 
   defp odd(name) do
@@ -146,6 +147,29 @@ defmodule RuBEAM.MethodCache do
         end
     end
   end
+
+  @doc """
+  Where `find` finds the constant `name` from a class (`self.class::LIMIT`, `const_get`), until another constant is
+  defined: that has a version of its own, as an application defines them all through its boot.
+  """
+  def constant(program, key, name, find) do
+    {t, c} = state()
+    now = :counters.get(c, 4)
+
+    case method(program, key, name, fn -> {:const, now, find.()} end) do
+      {:const, ^now, found} ->
+        found
+
+      _ ->
+        found = {:const, now, find.()}
+        k = {program.main, key}
+        if keep?(name, found), do: keep(t, k, :counters.get(c, 1), put(t, k, :counters.get(c, 1), found))
+        elem(found, 2)
+    end
+  end
+
+  @doc "a constant that wasn't there is now"
+  def constant_added, do: :counters.add(elem(state(), 1), 4, 1)
 
   def plain({:dynamic_in, _, e}), do: {:dynamic, e}
   def plain(m), do: m
@@ -198,10 +222,10 @@ defmodule RuBEAM.MethodCache do
   end
 
   # (counter 1: the version; 2: rows added since the last publish; 3: misses
-  # kept for names that are no atom)
+  # kept for names that are no atom; 4: the constants' version)
   defp start do
     me = self()
-    c = :counters.new(3, [])
+    c = :counters.new(4, [])
     # (version 0 is of static/3's rows alone, which every version takes over)
     :counters.put(c, 1, 1)
 

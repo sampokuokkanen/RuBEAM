@@ -17,6 +17,17 @@ defmodule RuBEAM.Native.Cell do
   def get(id), do: PD.get({:rubeam_cell, id})
   def set(id, v), do: (PD.put({:rubeam_cell, id}, v); v)
 
+  @doc "a cell that holds a map, by keys that are the same term: put, and [value] or nil"
+  def put_in(id, k, v), do: (PD.put({:rubeam_cell, id}, Map.put(held(id), k, v)); v)
+  def get_in(id, k), do: (case held(id) do %{^k => v} -> [v]; _ -> nil end)
+
+  defp held(id) do
+    get(id) || RuBEAM.RubyError.raise!("ThreadError", "what one thread started (ActiveSupport::ExecutionWrapper.run!) was ended by another. " <>
+      "Its state stays with the thread that made it: call complete! there, or use wrap")
+  end
+
+  def map, do: new(%{})
+
   @doc "String append; returns the new length"
   def append(id, s) when is_binary(s) do
     cur = PD.get({:rubeam_cell, id}) || ""

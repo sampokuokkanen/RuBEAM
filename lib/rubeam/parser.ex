@@ -1958,7 +1958,7 @@ defmodule RuBEAM.Parser do
             {v, st} = expr(skip_nl(skip1(st)), default_bp(closer))
             {%{acc | opt: [node("optional_parameter_node", l, %{"name" => n, "value" => v}) | acc.opt]}, st}
 
-          acc.rest != nil ->
+          acc.rest != nil or acc.opt != [] ->
             {%{acc | post: [node("required_parameter_node", l, %{"name" => unused_name(n, acc)}) | acc.post]}, st}
 
           true ->
@@ -2006,7 +2006,7 @@ defmodule RuBEAM.Parser do
       {:op, "(", l, _} ->
         {tmp, writes, st} = destructure_param(st, l)
         param_node = node("required_parameter_node", l, %{"name" => tmp})
-        acc = if acc.rest != nil, do: %{acc | post: [param_node | acc.post]}, else: %{acc | req: [param_node | acc.req]}
+        acc = if acc.rest != nil or acc.opt != [], do: %{acc | post: [param_node | acc.post]}, else: %{acc | req: [param_node | acc.req]}
         {%{acc | destr: Enum.reverse(writes) ++ acc.destr}, st}
 
       # `def f(a, ...)`: hidden *rest, **kw and &block that `g(...)` passes on

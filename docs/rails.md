@@ -102,8 +102,9 @@ its `x_settings` declared by the compiler.
 - **Callbacks run inside their target** (`shims/patches/active_support/callbacks.after.rb`). Rails runs each through a
   lambda given the target, which here would change a copy. Each chain's plan is built when the chain is stored, at boot.
   An around callback that changes the object and also yields to callbacks that change it keeps only its own changes.
-- The executor's run hooks leave what they returned for the complete hooks in a hash on the wrapper, changed in place
-  (`active_support/execution_wrapper.after.rb`).
+- The executor's run hooks leave what they returned for the complete hooks in a cell that every copy of the wrapper
+  shares, and are called by their class, not by a method's name (`active_support/execution_wrapper.after.rb`). The cell
+  is its thread's: `complete!` in a thread other than the one that called `run!` raises.
 
 `caller_locations` and `caller` read the BEAM stack (`Native.Thread`): frames of compiled Ruby, with the tagged line of
 each, else the line the method was defined on, else the top-level statement running. `Rails::Engine.inherited` finds the
@@ -399,7 +400,9 @@ session, its options, the cookie jar and the flash (`shims/patches/action_dispat
   other's (`sessions_cookies`). `ActionDispatch::Cookies` makes the jar before it calls the app. Signed, encrypted and
   permanent cookies and CSRF tokens work as in Rails. A controller stores its CSRF token itself, as the middleware can't
   find the controller in its `env`. A decrypted cookie comes out in one piece, once its tag is checked: `Cipher#update`
-  returns an empty string and `final` all the data. Untested: sessions in a cache or a database.
+  returns an empty string and `final` all the data. The encryptor of the cookies is kept from one request to the next,
+  with the settings it was made of, and a message in a GCM cipher is sealed and opened in one native call
+  (`message_encryptor.after.rb`, `cookies_encrypted`). Untested: sessions in a cache or a database.
 - **The policy headers** are written by middlewares, from what the controller put in its request: its policy, its nonce,
   and itself, for procs that ask it. A middleware that reads something after the call puts an `ActionDispatch::LeftEnv`
   in `env` before it, and the controller leaves its own `env` in that. The policies are holders, and `RequestId` gives

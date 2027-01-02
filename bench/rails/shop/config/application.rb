@@ -3,6 +3,7 @@ require "action_controller/railtie"
 require "active_record/railtie"
 
 class ShopApp < Rails::Application
+  config.load_defaults 8.1
   config.root = File.expand_path("..", __dir__)
   config.eager_load = false
   config.enable_reloading = false
