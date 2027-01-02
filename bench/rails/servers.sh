@@ -26,7 +26,7 @@ V=${RAILS:-~/rubeam-vendor/rails-master}
 I=(-I $V/activesupport/lib -I $V/activemodel/lib -I $V/activerecord/lib -I $V/actionview/lib -I $V/actionpack/lib -I $V/railties/lib)
 export APP_DB=$(mktemp -d)/app.db SHOP_DB=$(mktemp -d)/shop.db
 CONFIG=bench/rails/servers.ru VIEWS=()
-SHOP=(/shops /shops/2-shop-1 /shops/2-shop-1/products/25 /ja/guides /things7/3/parts/4 /admin/orders)
+SHOP=(${=PAGES:-/shops /shops/2-shop-1 /shops/2-shop-1/products/25 /ja/guides /things7/3/parts/4 /admin/orders})
 U=http://127.0.0.1:9378 N=${N:-8} S=${SECS:-3}s
 [ $# -eq 0 ] && set -- rubeam puma falcon
 if [ "$APP" = shop ]; then
