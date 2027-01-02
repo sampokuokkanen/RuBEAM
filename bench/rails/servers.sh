@@ -31,8 +31,8 @@ U=http://127.0.0.1:9378 N=${N:-8} S=${SECS:-3}s
 [ $# -eq 0 ] && set -- rubeam puma falcon
 if [ "$APP" = shop ]; then
   CONFIG=bench/rails/shop/config.ru VIEWS=(--views bench/rails/shop/app/views)
-  export PAGES="$SHOP" RUBEAM_SCHEMA_CACHE=$PWD/bench/rails/shop/db/schema.rb
-  DATABASE_URL=sqlite3:$SHOP_DB ruby $I -e 'require "./bench/rails/shop/config/environment"; load "./bench/rails/shop/db/seeds.rb"' || exit 1
+  export PAGES="$SHOP" DATABASE_URL=sqlite3:$SHOP_DB RUBEAM_SCHEMA_CACHE=$PWD/bench/rails/shop/db/schema.rb
+  ruby $I -e 'require "./bench/rails/shop/config/environment"; load "./bench/rails/shop/db/seeds.rb"' || exit 1
 else
   ruby $I -e 'require "./bench/rails/app"' || exit 1
 fi
