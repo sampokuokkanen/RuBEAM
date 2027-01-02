@@ -216,6 +216,22 @@ Item.cache do
   puts a.items.listed.order(:id).limit(2).to_a.first.name
 end
 
+puts "== with a block"
+2.times do
+  [a, b].each do |shop|
+    seen = []
+    shop.items.order(:id).each { |i| seen << i.name }
+    shop.items.listed.order(:id).limit(2).each_with_index { |i, n| seen << [i.name, n] }
+    p seen, shop.items.by_price.map(&:price), shop.items.where(listed: false).order(:id).map { |i| [i.name, i.shop.name] }
+    p shop.items.where(price: 1).order(:id).to_h { |i| [i.name, i.price] }, shop.items.listed.order(:id).group_by(&:price).keys, shop.items.order(:id).index_by(&:name).size
+    p shop.items.order(:id).each_with_object([]) { |i, l| l << i.id if i.price > 4 }.size, shop.items.where(price: 99).order(:id).each { |i| p i }.to_a
+    p shop.items.order(:id).each { |i| i.name = "x" }.map(&:name).uniq, Item.where(shop_id: shop.id).order(:id).filter_map { |i| i.name if i.price == 2 }
+    p shop.own.order(:id).map(&:price), Item.order(price: :desc).limit(2).sort_by(&:name).map(&:price)
+    p shop.items.order(:id).each_with_index.map { |i, n| n }.last
+  end
+end
+p Shelf.new.items.order(:id).map { |x| x }, Shelf.new.items.where(a: 1).order(:b).each { |x| x }
+
 puts "== defined again"
 again = ->(s) { [names.(s.items.order(:id).limit(3).to_a), s.items.listed.count].inspect }
 class Shop

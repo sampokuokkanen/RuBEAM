@@ -162,7 +162,7 @@ module ActiveRecord
 
           given = ->(name) { Integer === name ? values[name] : name == origin ? own : owner.read_attr(name) }
           case ending
-          when :to_a then [true, __kept_records(statement, given, c)]
+          when :to_a, :records then [true, __kept_records(statement, given, c)]
           when :first, :last then [true, __kept_records(statement, given, c).first]
           else [true, model.__kept_answer(statement, given, c, ending)]
           end

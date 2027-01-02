@@ -1,8 +1,8 @@
 
 # RuBEAM: the compiler turns `Post.where(id: x).order(:id).to_a` into a call
 # of __kept_query with the chain in a block (RuBEAM.KeptQueries), and the same
-# for `first`, `last`, `exists?` and `count`, and for `pluck` of literal names
-# (`ending` is then their array). Its statement is kept as find's are, in the
+# for `first`, `last`, `exists?` and `count`, for `pluck` of literal names
+# (`ending` is then their array), and before `each { … }` and the like (:records: as written it's the relation). Its statement is kept as find's are, in the
 # statement cache of the model's schema context, and later runs only bind the
 # values.
 module ActiveRecord
@@ -24,7 +24,7 @@ module ActiveRecord
           __kept_end(yield(values), ending)
         else
           case ending
-          when :to_a then statement.execute(values, connection)
+          when :to_a, :records then statement.execute(values, connection)
           when :first, :last then statement.execute(values, connection).first
           else __kept_answer(statement, values, connection, ending)
           end
@@ -75,6 +75,7 @@ module ActiveRecord
     private
       def __kept_end(relation, ending)
         case ending
+        when :records then relation
         when :to_a then relation.to_a
         when :first then relation.first
         when :last then relation.last
@@ -104,7 +105,7 @@ module ActiveRecord
     # the relation whose query answers `ending`, as Rails makes it
     def __kept_relation(ending)
       case ending
-      when :to_a then self
+      when :to_a, :records then self
       when :first then ordered_relation.limit(1)
       when :last then ordered_relation.limit(1).reverse_order!
       when Array
@@ -140,6 +141,7 @@ class Object
 
   def __kept_ending(found, ending)
     case ending
+    when :records then found
     when :to_a then found.to_a
     when :first then found.first
     when :last then found.last

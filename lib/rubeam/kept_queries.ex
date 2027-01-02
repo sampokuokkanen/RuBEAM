@@ -11,7 +11,7 @@ defmodule RuBEAM.KeptQueries do
   statement would depend on more than the values.
 
   Only the application's code, and chains on a constant that end in a bare
-  `to_a`, `first`, `last`, `exists?` or `count`, or in `pluck` of literal symbols
+  `to_a`, `first`, `last`, `exists?` or `count`, in `each`, `map` and the like with a block, or in `pluck` of literal symbols
   (its last argument is then their array), and are made of: `where(column: value, …)`,
   `order` by literal symbols, `limit` with a literal number (before `to_a`), and
   the model's scopes that take nothing and are written with literals only
@@ -31,6 +31,9 @@ defmodule RuBEAM.KeptQueries do
   @on "__kept_on"
 
   @ends ~w(to_a first last exists? count)
+
+  # what a relation has its records do: `shop.products.order(:id).each { … }` keeps the query before it
+  @each ~w(each map flat_map filter_map each_with_index each_with_object index_by group_by sort_by to_h)
 
   def run(stmts) do
     if Enum.any?(stmts, &active_record?/1) do
@@ -108,15 +111,25 @@ defmodule RuBEAM.KeptQueries do
       else: descend(n)
   end
 
+  defp walk(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "call_node"} = chain, "block" => %{}, "safe_navigation" => false} = n) when name in @each do
+    case query(n, chain, "records", ":records") do
+      nil -> descend(n)
+      kept -> Map.new(n, fn {k, v} -> {k, if(k == "receiver", do: kept, else: walk(v))} end)
+    end
+  end
+
   defp walk(%{} = n), do: descend(n)
   defp walk(l) when is_list(l), do: Enum.map(l, &walk/1)
   defp walk(x), do: x
 
   # (ending: the method's name; how: what __kept_query is told, as Ruby source)
-  defp ended(n, chain, ending, how) do
+  defp ended(n, chain, ending, how), do: query(n, chain, ending, how) || descend(n)
+
+  defp query(n, chain, ending, how) do
     with false <- Loader.library_line?(n["line"]),
          {:ok, on, calls} <- chain(chain, []),
-         true <- ending == "to_a" or Enum.all?(calls, &(&1["name"] != "limit")),
+         true <- ending in ["to_a", "records"] or Enum.all?(calls, &(&1["name"] != "limit")),
+         true <- ending != "records" or calls != [],
          {:ok, parts, {_, cols, vals}} <- parts(calls),
          {cols, vals} = {Enum.reverse(cols), vals |> Enum.reverse() |> Enum.map(&walk/1)} do
       case on do
@@ -124,7 +137,7 @@ defmodule RuBEAM.KeptQueries do
         const -> kept(n, how, const, parts, cols, vals)
       end
     else
-      _ -> descend(n)
+      _ -> nil
     end
   end
 

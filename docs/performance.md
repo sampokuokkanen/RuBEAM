@@ -362,8 +362,8 @@ Four shortcuts, tried in this order:
 1. **Queries kept by how they're written** (`RuBEAM.KeptQueries`, `test/rails/ar_kept.rb`). In
    `Post.where(id: x).order(:id).to_a` only `x` changes, so the compiler passes the values and the chain to
    `__kept_query`, which keeps the statement as `Post.find` does. It takes the application's chains on a constant that
-   end in `to_a`, `first`, `last`, `exists?`, `count` or `pluck` of literal column names, of `where(column: value)`,
-   `order` by literal symbols, `limit` with a literal number (before `to_a`), and scopes that take nothing and hold only
+   end in `to_a`, `first`, `last`, `exists?`, `count`, `pluck` of literal column names, or `each`, `map` and the like with a block, of `where(column: value)`,
+   `order` by literal symbols, `limit` with a literal number (before `to_a` or a block), and scopes that take nothing and hold only
    literals. (`last` took 50 µs before, and `pluck` 46: the page of ten queries, with one `last`, answers 6-10% more
    requests/s.) The chain runs as written under a default scope or `scoping`, for a value that isn't a number, string, symbol or boolean, a key that isn't a column,
    an encrypted attribute, or a model with its own `where`, `order`, `limit` or `all`. A gem that changes those on
