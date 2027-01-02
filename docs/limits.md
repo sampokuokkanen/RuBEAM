@@ -57,9 +57,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - `x[k] = v` has the value `[]=` returned, not `v`, when the class defines its own `[]=`.
 - Through a variable (`cart.entries << x`), a reader with the name of a core method that makes a new value (`entries`, `keys`,
   `values`, `lines`, `chars`, `sort`, …) gives back what its object holds only when it's an attribute, `@x` or `@x ||= …`.
-  Through an `alias`, a `delegate` or a method that finds the value some other way, the change is made to a copy, with no
-  error. Other names haven't got this limit, nor has `entries << x` in the object's own methods. A change to what `to_s`,
-  `dup` or `inspect` gives isn't kept either.
+  Through an `alias`, a `delegate`, a `method_missing` (an OpenStruct's too) or a method that finds the value some other way, the
+  change is made to a copy, with no error. So it is when the object is in no variable (`carts.fetch(:a).entries << x`), where other
+  names raise. `entries << x` in the object's own methods has neither limit, nor have names that only a program gives.
+  A change to what `to_s`, `dup` or `inspect` gives isn't kept either.
 
 ## Blocks
 

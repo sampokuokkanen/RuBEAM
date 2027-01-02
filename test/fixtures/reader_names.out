@@ -104,3 +104,15 @@ true
 "q=o"
 "i2"
 "nx"
+== names that are only a core method's with arguments
+"sx"
+[1]
+[2]
+[["c", nil, nil, "c"], ["c"], [2, 3], {"c" => 1}, ["c"], ["c"]]
+[3]
+[4]
+[1]
+[1, 2]
+"cbab!"
+[:a, :b]
+[:b, 3]

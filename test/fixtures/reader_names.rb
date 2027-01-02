@@ -239,3 +239,52 @@ end
 into = +"n"
 {}.conv(into)
 p 2.via("q"), "a".via("q"), nil.via("q"), {}.via("q"), Made.new.via("q"), 2.conv, into
+
+puts "== names that are only a core method's with arguments"
+class Edits
+  attr_writer :sub
+  def sub
+    @sub ||= +"s"
+    @sub
+  end
+  def except
+    @except = [] unless @except
+    @except
+  end
+  def gsub(x = nil) = @gsub ||= []
+  def tr
+    return @tr if @tr
+    @tr = Report.new
+  end
+  def self.slice
+    @slice = [] unless @slice
+    @slice
+  end
+end
+class MoreEdits < Edits
+  def except = super
+end
+edits = Edits.new
+edits.sub << "x"
+edits.except << 1
+edits.gsub << 2
+edits.tr.add("c")
+Edits.slice << 3
+more = MoreEdits.new
+more.except << 4
+p edits.sub, edits.except, edits.gsub, edits.tr.all, Edits.slice, more.except
+class Options
+  def initialize = @all = {}
+  def method_missing(name, *args) = name.end_with?("=") ? @all[name.to_s.chomp("=").to_sym] = args[0] : @all[name]
+  def respond_to_missing?(*) = true
+end
+options = Options.new
+options.merge = []
+options.merge << 1
+p options.merge
+class Cut < Struct.new(:sub)
+  def sub = super || []
+end
+cut = Cut.new([1])
+cut.sub << 2
+p cut.sub, "abab".sub("a", "c") << "!", { a: 1 }.merge({ b: 2 }).keys.sort!, { a: 1, b: 2 }.except(:a).keys << 3
