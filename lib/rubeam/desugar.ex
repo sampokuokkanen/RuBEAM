@@ -898,7 +898,7 @@ defmodule RuBEAM.Desugar do
     %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
   end
 
-  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.then { |t| t.uniq!; t }`, as below
+  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.__rubeam_tap { |t| t.uniq!; t }`, as below
   def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
             "block" => %{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => m}}} = c)
       when recv != nil and is_binary(m) do
@@ -910,23 +910,15 @@ defmodule RuBEAM.Desugar do
                "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => t, "line" => l}],
                                  "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil}}
     blk = %{"type" => "block_node", "line" => l, "parameters" => params, "body" => %{"type" => "statements_node", "body" => [call, read], "line" => l}}
-    run(%{c | "name" => "then", "block" => blk})
+    run(%{c | "name" => "__rubeam_tap", "block" => blk})
   end
 
-  # `obj.tap { |o| o.name = n }` -> `obj.then { |o| o.name = n; o }`: with value
-  # semantics the block's own `o` (as it ends) is the result
-  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
-            "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => o}]}} = bp} = blk} = c)
-      when recv != nil do
-    body = (blk["body"] && blk["body"]["body"]) || []
-
-    if Enum.any?(body, &has_next?/1) do
-      Map.new(c, fn {k, v} -> {k, run(v)} end)
-    else
-      line = c["line"]
-      body = body ++ [%{"type" => "local_variable_read_node", "name" => o, "line" => line}]
-      blk = %{blk | "parameters" => bp, "body" => %{"type" => "statements_node", "body" => body, "line" => line}}
-      run(%{c | "name" => "then", "block" => blk})
+  # `obj.tap { |o| o.name = n }`: with value semantics the block's own `o` (as it ends) is the result (RuBEAM.Tap)
+  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil, "block" => %{"type" => "block_node"}} = c)
+      when recv != nil and not is_map_key(c, "__as_written") do
+    case RuBEAM.Tap.rewrite(c) do
+      nil -> Map.new(c, fn {k, v} -> {k, run(v)} end)
+      call -> run(call)
     end
   end
 
@@ -1251,13 +1243,6 @@ defmodule RuBEAM.Desugar do
   defp steady?(%{"type" => "call_node", "name" => "[]", "receiver" => %{} = r} = c),
     do: steady?(r) and Enum.all?((c["arguments"] && c["arguments"]["arguments"]) || [], &pure?/1)
   defp steady?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node self_node)
-
-  defp has_next?(%{"type" => "next_node"}), do: true
-
-  defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
-  defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
-  defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)
-  defp has_next?(_), do: false
 
   defp accessor_names(%{"type" => "local_variable_write_node",
                         "value" => %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil},
