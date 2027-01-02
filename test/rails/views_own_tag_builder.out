@@ -1,0 +1,6 @@
+<a data-own="1" href="/x">x</a>
+<a data-own="1" class="b" href="/y">y</a>
+<p data-own="1">z</p>
+<a data-own="1" href="/x">x</a>
+<a data-own="1" class="b" href="/y">y</a>
+<p data-own="1">z</p>

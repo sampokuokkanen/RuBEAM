@@ -441,3 +441,150 @@ foo q <p foo-q="[]">x</p>
 foo-one-two="1"
 <p data-user-id="1" aria-label="a_b" data-c="2">x</p>
 <a data-turbo-confirm="Sure?" data-id="7" class="a b" rel="nofollow" data-method="delete" href="/x">Delete</a>
+<a href="/x">a &amp; b</a>
+<a class="c" href="/x">a &amp; b</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">a &amp; b</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">a &amp; b</a>
+<a href="/y&amp;">a &amp; b</a>
+<a class="c" href="/y&amp;">a &amp; b</a>
+<a href="">a &amp; b</a>
+<a class="c" href="">a &amp; b</a>
+<a href="#">a &amp; b</a>
+<a class="c" href="#">a &amp; b</a>
+<a href="/x"><b>x</b></a>
+<a class="c" href="/x"><b>x</b></a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;"><b>x</b></a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;"><b>x</b></a>
+<a href="/y&amp;"><b>x</b></a>
+<a class="c" href="/y&amp;"><b>x</b></a>
+<a href=""><b>x</b></a>
+<a class="c" href=""><b>x</b></a>
+<a href="#"><b>x</b></a>
+<a class="c" href="#"><b>x</b></a>
+<a href="/x">sym</a>
+<a class="c" href="/x">sym</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">sym</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">sym</a>
+<a href="/y&amp;">sym</a>
+<a class="c" href="/y&amp;">sym</a>
+<a href="">sym</a>
+<a class="c" href="">sym</a>
+<a href="#">sym</a>
+<a class="c" href="#">sym</a>
+<a href="/x">5</a>
+<a class="c" href="/x">5</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">5</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">5</a>
+<a href="/y&amp;">5</a>
+<a class="c" href="/y&amp;">5</a>
+<a href="">5</a>
+<a class="c" href="">5</a>
+<a href="#">5</a>
+<a class="c" href="#">5</a>
+<a href="/x">/x</a>
+<a class="c" href="/x">/x</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">/x?a=1&amp;b=&quot;2&quot;&#39;</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">/x?a=1&amp;b=&quot;2&quot;&#39;</a>
+<a href="/y&amp;">/y&amp;</a>
+<a class="c" href="/y&amp;">/y&amp;</a>
+<a href=""></a>
+<a class="c" href=""></a>
+<a href="#">#</a>
+<a class="c" href="#">#</a>
+<a href="/x"></a>
+<a class="c" href="/x"></a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;"></a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;"></a>
+<a href="/y&amp;"></a>
+<a class="c" href="/y&amp;"></a>
+<a href=""></a>
+<a class="c" href=""></a>
+<a href="#"></a>
+<a class="c" href="#"></a>
+<a href="/x"> </a>
+<a class="c" href="/x"> </a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;"> </a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;"> </a>
+<a href="/y&amp;"> </a>
+<a class="c" href="/y&amp;"> </a>
+<a href=""> </a>
+<a class="c" href=""> </a>
+<a href="#"> </a>
+<a class="c" href="#"> </a>
+<a href="/x">1.5</a>
+<a class="c" href="/x">1.5</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">1.5</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">1.5</a>
+<a href="/y&amp;">1.5</a>
+<a class="c" href="/y&amp;">1.5</a>
+<a href="">1.5</a>
+<a class="c" href="">1.5</a>
+<a href="#">1.5</a>
+<a class="c" href="#">1.5</a>
+<a href="/x">&lt;shown&gt;</a>
+<a class="c" href="/x">&lt;shown&gt;</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">&lt;shown&gt;</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">&lt;shown&gt;</a>
+<a href="/y&amp;">&lt;shown&gt;</a>
+<a class="c" href="/y&amp;">&lt;shown&gt;</a>
+<a href="">&lt;shown&gt;</a>
+<a class="c" href="">&lt;shown&gt;</a>
+<a href="#">&lt;shown&gt;</a>
+<a class="c" href="#">&lt;shown&gt;</a>
+<a href="/x">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a class="c" href="/x">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a href="/y&amp;">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a class="c" href="/y&amp;">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a href="">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a class="c" href="">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a href="#">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a class="c" href="#">[&quot;a&quot;, &quot;&lt;b&gt;&quot;]</a>
+<a href="/x">/x</a>
+<a class="c" href="/x">/x</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">/x?a=1&amp;b=&quot;2&quot;&#39;</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">/x?a=1&amp;b=&quot;2&quot;&#39;</a>
+<a href="/y&amp;">/y&amp;</a>
+<a class="c" href="/y&amp;">/y&amp;</a>
+<a href=""></a>
+<a class="c" href=""></a>
+<a href="#">#</a>
+<a class="c" href="#">#</a>
+<a href="/x">true</a>
+<a class="c" href="/x">true</a>
+<a href="/x?a=1&amp;b=&quot;2&quot;&#39;">true</a>
+<a class="c" href="/x?a=1&amp;b=&quot;2&quot;&#39;">true</a>
+<a href="/y&amp;">true</a>
+<a class="c" href="/y&amp;">true</a>
+<a href="">true</a>
+<a class="c" href="">true</a>
+<a href="#">true</a>
+<a class="c" href="#">true</a>
+: <a href="/x">t</a> ActiveSupport::SafeBuffer true
+{}: <a href="/x">t</a> ActiveSupport::SafeBuffer true
+{class: "a b"}: <a class="a b" href="/x">t</a> ActiveSupport::SafeBuffer true
+{"class" => "a", id: "<1>"}: <a class="a" id="&lt;1&gt;" href="/x">t</a> ActiveSupport::SafeBuffer true
+{class: ["a", "b"], data: {a: 1}}: <a class="a b" data-a="1" href="/x">t</a> ActiveSupport::SafeBuffer true
+{class: {on: true, off: false}}: <a class="on" href="/x">t</a> ActiveSupport::SafeBuffer true
+{href: "/own"}: <a href="/own">t</a> ActiveSupport::SafeBuffer true
+{"href" => nil}: <a href="/x">t</a> ActiveSupport::SafeBuffer true
+{method: :delete}: <a rel="nofollow" data-method="delete" href="/x">t</a> ActiveSupport::SafeBuffer true
+{"method" => "get", rel: "next"}: <a rel="next" data-method="get" href="/x">t</a> ActiveSupport::SafeBuffer true
+{remote: true}: <a data-remote="true" href="/x">t</a> ActiveSupport::SafeBuffer true
+{data: {method: :post, remote: true}}: <a data-method="post" data-remote="true" href="/x">t</a> ActiveSupport::SafeBuffer true
+{title: nil, hidden: true, disabled: false}: <a hidden="hidden" href="/x">t</a> ActiveSupport::SafeBuffer true
+{target: "_blank", rel: :noopener}: <a target="_blank" rel="noopener" href="/x">t</a> ActiveSupport::SafeBuffer true
+{"data-remote" => 1}: <a data-remote="1" href="/x">t</a> ActiveSupport::SafeBuffer true
+{"a b" => 1}: <a a_b="1" href="/x">t</a> ActiveSupport::SafeBuffer true
+{onclick: "f('x')"}: <a onclick="f('x')" href="/x">t</a> ActiveSupport::SafeBuffer true
+{class: nil}: <a href="/x">t</a> ActiveSupport::SafeBuffer true
+{class: ""}: <a class="" href="/x">t</a> ActiveSupport::SafeBuffer true
+{"class" => "x", class: "y"}: <a class="y" href="/x">t</a> ActiveSupport::SafeBuffer true
+<a href="/x">a block</a>
+<a class="k" href="/x">&lt;i&gt;</a>
+"<a href=\"/x\">t</a>&lt;&amp;&gt;"
+true
+"<a class=\"a\" href=\"/x\">t</a>"
+<a href="/own/b">a</a>
+<a href="/b">a</a>

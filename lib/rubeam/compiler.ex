@@ -8446,6 +8446,12 @@ defmodule RuBEAM.Compiler do
             value_self_builtin?(ctx, name) ->
               quote(do: RT.static_rest(env(), rb_self, unquote(String.to_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
 
+            # (`shop_path(shop)` in a view: a route's helper, that no class has as a method)
+            ctx.kind == :instance and bq == nil and String.ends_with?(name, "_path") ->
+              {pre, aq, kw, nil} = once(aq, kw, nil)
+              block(pre ++ [quote(do: RuBEAM.Native.Routes.quick(env(), rb_self, unquote(String.to_atom(name)), unquote(aq), unquote(kw)) ||
+                RT.call(env(), rb_self, unquote(name_atom(name)), unquote(name), unquote(aq), unquote(kw), nil))])
+
             true ->
               quote(do: RT.call(env(), rb_self, unquote(name_atom(name)), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
           end

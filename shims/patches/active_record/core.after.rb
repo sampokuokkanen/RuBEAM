@@ -52,6 +52,13 @@ module ActiveRecord
         names.all? { |m| method(m).owner == Base.method(m).owner }
       end
 
+      # does the model have a strict_loading! of its own, that Rails would call on each record of an association?
+      def __own_strict_loading? # :nodoc:
+        own = __native__(:Facts, :get, :own_strict_loading, self, :methods)
+        return own unless :__missing__ == own
+        __native__(:Facts, :keep, :own_strict_loading, self, instance_method(:strict_loading!).owner != Core, :methods)
+      end
+
       private
         alias_method :__rails_relation, :relation
 

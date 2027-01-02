@@ -1,0 +1,52 @@
+number_to_currency: ["$0.00", true] ["$5.00", true] ["-$1,234,567.00", true] ["$1,234.50", true] ["$0.00", true] ["$100,000,000,000,000,000,000.00", true] ["$12,345.68", true] ["-$0.10", true] ["$1,234.50", true] ["$x<y", false] ["$", false] [nil, false] ["$3.00", true] ["$1,234,567,890,123.00", true]
+  "$5.00""$5.00" "-$1,234.50""-$1,234.50" "$<""$<"
+number_to_percentage: ["0.000%", true] ["5.000%", true] ["-1234567.000%", true] ["1234.500%", true] ["-0.004%", true] ["100000000000000000000.000%", true] ["12345.675%", true] ["-0.100%", true] ["1234.500%", true] ["x<y%", false] ["%", false] [nil, false] ["3.000%", true] ["1234567890123.000%", true]
+  "5.000%""5.000%" "-1234.500%""-1234.500%" "<%""<%"
+number_with_delimiter: ["0", true] ["5", true] ["-1,234,567", true] ["1,234.5", true] ["-0.004", true] ["1.0e+20", true] ["12,345.675", true] ["-0.1", true] ["1,234.5", true] ["x<y", false] ["", false] [nil, false] ["3/1", true] ["1,234,567,890,123", true]
+  "5""5" "-1,234.5""-1,234.5" "<""<"
+number_with_precision: ["0.000", true] ["5.000", true] ["-1234567.000", true] ["1234.500", true] ["-0.004", true] ["100000000000000000000.000", true] ["12345.675", true] ["-0.100", true] ["1234.500", true] ["x<y", false] ["", false] [nil, false] ["3.000", true] ["1234567890123.000", true]
+  "5.000""5.000" "-1234.500""-1234.500" "<""<"
+number_to_human: ["0", true] ["5", true] ["-1.23 Million", true] ["1.23 Thousand", true] ["-0.004", true] ["100000 Quadrillion", true] ["12.3 Thousand", true] ["-0.1", true] ["1.23 Thousand", true] ["x<y", false] ["", false] [nil, false] ["3", true] ["1.23 Trillion", true]
+  "5""5" "-1.23 Thousand""-1.23 Thousand" "<""<"
+number_to_human_size: ["0 Bytes", true] ["5 Bytes", true] ["-1.18 MB", true] ["1.21 KB", true] ["0 Bytes", true] ["86.7 EB", true] ["12.1 KB", true] ["0 Bytes", true] ["1.21 KB", true] ["x<y", false] ["", false] [nil, false] ["3 Bytes", true] ["1.12 TB", true]
+  "5 Bytes""5 Bytes" "-1.21 KB""-1.21 KB" "<""<"
+number_to_phone: ["0", true] ["5", true] ["-123-4567", true] ["1234.5", true] ["-0.004", true] ["1.0e+20", true] ["12345.675", true] ["-0.1", true] ["1234.5", true] ["x&lt;y", true] ["", true] [nil, false] ["3/1", true] ["123456-789-0123", true]
+  "5""5" "-1234.5""-1234.5" "&lt;""&lt;"
+"$NaN"
+"NaN"
+"Inf%"
+$1,234.50
+1,234
+number_to_currency: ["0.00 <£>", true] ["5.00 <£>", true] ["-<£>1,234,567.00", true] ["1,234.50 <£>", true] ["0.00 <£>", true] ["100,000,000,000,000,000,000.00 <£>", true] ["12,345.68 <£>", true] ["-<£>0.10", true] ["1,234.50 <£>", true] ["x<y <£>", false] [" <£>", false] [nil, false] ["3.00 <£>", true] ["1,234,567,890,123.00 <£>", true]
+  "5.00 <£>""5.00 <£>" "-<£>1,234.50""-<£>1,234.50" "< <£>""< <£>"
+number_to_percentage: ["0.000%", true] ["5.000%", true] ["-1234567.000%", true] ["1234.500%", true] ["-0.004%", true] ["100000000000000000000.000%", true] ["12345.675%", true] ["-0.100%", true] ["1234.500%", true] ["x<y%", false] ["%", false] [nil, false] ["3.000%", true] ["1234567890123.000%", true]
+  "5.000%""5.000%" "-1234.500%""-1234.500%" "<%""<%"
+number_with_delimiter: ["0", true] ["5", true] ["-1,234,567", true] ["1,234.5", true] ["-0.004", true] ["1.0e+20", true] ["12,345.675", true] ["-0.1", true] ["1,234.5", true] ["x<y", false] ["", false] [nil, false] ["3/1", true] ["1,234,567,890,123", true]
+  "5""5" "-1,234.5""-1,234.5" "<""<"
+number_with_precision: ["0.000", true] ["5.000", true] ["-1234567.000", true] ["1234.500", true] ["-0.004", true] ["100000000000000000000.000", true] ["12345.675", true] ["-0.100", true] ["1234.500", true] ["x<y", false] ["", false] [nil, false] ["3.000", true] ["1234567890123.000", true]
+  "5.000""5.000" "-1234.500""-1234.500" "<""<"
+number_to_human: ["0", true] ["5", true] ["-1.23 Million", true] ["1.23 Thousand", true] ["-0.004", true] ["100000 Quadrillion", true] ["12.3 Thousand", true] ["-0.1", true] ["1.23 Thousand", true] ["x<y", false] ["", false] [nil, false] ["3", true] ["1.23 Trillion", true]
+  "5""5" "-1.23 Thousand""-1.23 Thousand" "<""<"
+number_to_human_size: ["0 Bytes", true] ["5 Bytes", true] ["-1.18 MB", true] ["1.21 KB", true] ["0 Bytes", true] ["86.7 EB", true] ["12.1 KB", true] ["0 Bytes", true] ["1.21 KB", true] ["x<y", false] ["", false] [nil, false] ["3 Bytes", true] ["1.12 TB", true]
+  "5 Bytes""5 Bytes" "-1.21 KB""-1.21 KB" "<""<"
+number_to_phone: ["0", true] ["5", true] ["-123-4567", true] ["1234.5", true] ["-0.004", true] ["1.0e+20", true] ["12345.675", true] ["-0.1", true] ["1234.5", true] ["x&lt;y", true] ["", true] [nil, false] ["3/1", true] ["123456-789-0123", true]
+  "5""5" "-1234.5""-1234.5" "&lt;""&lt;"
+"NaN <£>"
+"NaN"
+"Inf%"
+$1,234.50
+1,234
+I18n::InvalidLocale
+"5k"
+"7k"
+"5.0 <£>"
+"5.00 <£>"
+"5.0 <£>"
+"5.00 <£>"
+"5.00 <£>"
+"5.0 <£>"
+"5.00 <£>"
+"5.0 <£>"
+"1.235"
+"1.23"
+"1.235"

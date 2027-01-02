@@ -93,7 +93,12 @@ module ActiveRecord
               target_scope.merge!(as.scope(self, routes))
             end
 
-            if reflection.inverse_of || __marks_strict_loading?
+            marks = __marks_strict_loading?
+            if !marks && reflection.inverse_of && klass.__loads_plainly?
+              records = sc.execute(->(name) { owner.read_attr(name) }, c)
+              records.each { |record| set_inverse_instance(record) } unless __note_inverses(records)
+              records
+            elsif marks || reflection.inverse_of
               sc.execute(->(name) { owner.read_attr(name) }, c) do |record|
                 set_inverse_instance(record)
                 set_strict_loading(record)
@@ -108,7 +113,8 @@ module ActiveRecord
         # row's type, may have settings of its own)
         public def __marks_strict_loading?
           klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
-            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column)
+            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column) ||
+            klass.__own_strict_loading?
         end
     end
   end
@@ -161,6 +167,18 @@ module ActiveRecord
       def set_inverse_instance_from_queries(record)
         __note_inverse(record) || __rails_set_inverse_instance_from_queries(record)
         record
+      end
+
+      # all of a load's records, in one pass (RuBEAM.Native.Record.note_inverse); false when one of them can't take the note
+      def __note_inverses(records)
+        return true if records.empty?
+        record = records[0]
+        to = @__inverse_to
+        to = @__inverse_to = __inverse_to(record) if to.nil? || !to[0].equal?(record.class)
+        return false unless name = to[1]
+        key = owner._read_attribute(to[3])
+        return false if key.nil?
+        __native__(:Record, :note_inverse, records, to[2], [name, owner, key])
       end
 
       # What inversed_from_queries leaves, for a record that had this key when it was noted

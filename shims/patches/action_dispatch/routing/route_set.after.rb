@@ -101,9 +101,19 @@ module ActionDispatch
           if @plan && (base = target.__path_base)
             path = __native__(:Routes, :general, @plan, base, args, options)
             path = __with_params(base, args, options) if path.nil?
+            # (from now on a view's compiled code asks the native itself: RuBEAM.Native.Routes.quick)
+            at = __native__(:Routes, :unnoted, target, name)
+            __native__(:Routes, :note, target, name, @plan, at) if at && __answers?(target, name)
             return path if path
           end
           @helper.call(target, name, args, options, @path ? PATH : UNKNOWN)
+        end
+
+        # does the view answer with this helper, and not with a method or a method_missing of its own that called super?
+        def __answers?(target, name)
+          klass = target.class
+          !klass.method_defined?(name) && !klass.private_method_defined?(name) &&
+            RouteHelpers.equal?(target.method(:method_missing).owner) && equal?(target._routes&.named_routes&.helper(name))
         end
 
         # (records, mostly: what their to_param gives)
@@ -147,6 +157,7 @@ module ActionDispatch
         def clear!
           @routes = {}
           @helpers = {}
+          __native__(:Routes, :redrawn)
         end
         alias clear clear!
 
@@ -163,6 +174,7 @@ module ActionDispatch
 
         private
           def add_helpers(name, helper, custom)
+            __native__(:Routes, :redrawn)
             @helpers[:"#{name}_path"] = NamedHelper.new(helper, true, custom)
             @helpers[:"#{name}_url"] = NamedHelper.new(helper, false, custom)
           end
@@ -217,7 +229,6 @@ module ActionDispatch
       def __own_symbols? = [:a, :a_b, :aB, :"a b"].all? { |x| x.to_param == x.name }
 
       def clear!
-        __native__(:Routes, :redrawn)
         @finalized = false
         @named_routes.clear!
         @set.clear
