@@ -41,7 +41,7 @@ defmodule RuBEAM.Sealed do
 
   @parents ~w(Object Kernel BasicObject)
   @everyones MapSet.new(~w(nil? is_a? kind_of? instance_of? == != ! === =~ !~ eql? <=> class frozen? freeze dup clone itself
-                           then yield_self tap hash inspect to_s respond_to? send public_send __send__ object_id __id__
+                           then yield_self __rubeam_tap tap hash inspect to_s respond_to? send public_send __send__ object_id __id__
                            instance_variables instance_variable_get instance_variable_defined? method methods display
                            enum_for to_enum extend singleton_class))
 
