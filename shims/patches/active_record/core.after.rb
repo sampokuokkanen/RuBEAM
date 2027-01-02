@@ -59,6 +59,14 @@ module ActiveRecord
         __native__(:Facts, :keep, :own_strict_loading, self, instance_method(:strict_loading!).owner != Core, :methods)
       end
 
+      # [whether any record of the model's may be marked for strict loading, its mode]
+      def __strict_loading_facts # :nodoc:
+        facts = __native__(:Facts, :get, :strict_loading, self)
+        return facts unless :__missing__ == facts
+        __native__(:Facts, :keep, :strict_loading, self,
+          [strict_loading_by_default || _has_attribute?(inheritance_column) || __own_strict_loading?, strict_loading_mode])
+      end
+
       private
         alias_method :__rails_relation, :relation
 

@@ -1,0 +1,28 @@
+1
+1
+"ABC"
+["ABC"]
+1
+0
+"DEF"
+["DEF"]
+1
+1
+"ABC"
+["ABC"]
+1
+0
+"DEF"
+["DEF"]
+== declared again
+["ABC"]
+1
+["DEF"]
+["ABC"]
+["ABC"]
+"ABC"
+["DEF"]
+== what the arguments write is there
+["ABC", "DEF", "GHI", "new"]
+["DEF", "newer"]
+{2 => "DEF", 5 => "newer"}

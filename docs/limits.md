@@ -259,6 +259,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A name in double quotes that isn't a column is an error, as exqlite builds SQLite: `Post.pluck(:nope)` raises
   `ActiveRecord::StatementInvalid`, where the `sqlite3` gem's SQLite takes it for a string and gives `"nope"` for each row.
+- A program that changes one of Rails' own column types (`ActiveModel::Type::String.prepend(M)`, `class ActiveModel::Type::Boolean`
+  opened again) has its methods asked for every value, and reads and binds all columns the slower way. `serialize` is asked
+  for a write too, where Rails takes `serialize_cast_value` for a class that has both.
 
 ## Controllers, views and Action Cable
 

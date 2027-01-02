@@ -300,6 +300,8 @@ defmodule RuBEAM.Native.Record do
   @integers ["ActiveRecord::ConnectionAdapters::SQLite3Adapter::SQLite3Integer", "ActiveModel::Type::Integer", "ActiveModel::Type::BigInteger"]
   @strings ["ActiveModel::Type::String", "ActiveModel::Type::ImmutableString", "ActiveRecord::Type::Text"]
 
+  @boolean "ActiveModel::Type::Boolean"
+
   defp kind(tc) when tc in @integers, do: :integer
   defp kind(tc) when tc in @strings, do: :string
   defp kind(tc) when is_binary(tc), do: tc
@@ -323,15 +325,43 @@ defmodule RuBEAM.Native.Record do
 
   @query_attribute "ActiveRecord::Relation::QueryAttribute"
 
-  @doc "the statement's attributes with `values` in them; nil when one isn't plain"
-  def bind(substitutes, attributes, values) do
-    bind(list(substitutes), list(attributes), list(values), [])
+  @doc "rows as `pluck` gives them, each value cast by its column's type: one value a row, or a list; nil when a cast isn't plain"
+  def cast_rows(rows, types) do
+    case for(%Obj{class: tc} <- list(types), do: tc) do
+      [tc] -> plain(list(rows), &(&1 |> list() |> hd() |> then(fn v -> cast(tc, v) end)), [])
+      tcs -> plain(list(rows), &plain_row(tcs, list(&1), []), [])
+    end
   end
 
-  defp bind([%Obj{class: "ActiveRecord::StatementCache::Substitute", ivars: %{"@key": k}} | subs], [%Obj{class: @query_attribute, ivars: %{"@name": name, "@type": %Obj{class: tc} = type}} = a | attrs], values, acc) do
-    v = if is_integer(k), do: at(values, k), else: :__none
+  defp plain([x | rest], f, acc) do
+    case f.(x) do
+      @fallback -> nil
+      v -> plain(rest, f, [v | acc])
+    end
+  end
 
-    if (is_integer(v) and tc in @integers) or (is_binary(v) and tc in @strings) do
+  defp plain([], _, acc), do: :lists.reverse(acc)
+
+  defp plain_row([tc | tcs], [v | vs], acc) do
+    case cast(tc, v) do
+      @fallback -> @fallback
+      v -> plain_row(tcs, vs, [v | acc])
+    end
+  end
+
+  defp plain_row([], [], acc), do: :lists.reverse(acc)
+  defp plain_row(_, _, _), do: @fallback
+
+  @doc "the statement's attributes with `values` in them, an Array or a Hash by column; nil when one isn't plain"
+  def bind(substitutes, attributes, {:hash, _} = values), do: bind(list(substitutes), list(attributes), values, [])
+  # (a lambda, a large Hash: Rails asks them)
+  def bind(_, _, values) when is_map(values) or is_function(values) or (is_tuple(values) and elem(values, 0) not in [:vt, :pv]), do: nil
+  def bind(substitutes, attributes, values), do: bind(list(substitutes), list(attributes), list(values), [])
+
+  defp bind([%Obj{class: "ActiveRecord::StatementCache::Substitute", ivars: %{"@key": k}} | subs], [%Obj{class: @query_attribute, ivars: %{"@name": name, "@type": %Obj{class: tc} = type}} = a | attrs], values, acc) do
+    v = given(values, k)
+
+    if (is_integer(v) and tc in @integers) or (is_binary(v) and tc in @strings) or (is_boolean(v) and tc == @boolean) do
       a = %{a | ivars: %{"@name": name, "@value_before_type_cast": v, "@type": type, "@original_attribute": nil}}
       bind(subs, attrs, values, [a | acc])
     end
@@ -342,12 +372,23 @@ defmodule RuBEAM.Native.Record do
   defp bind([], attrs, _values, acc), do: :lists.reverse(acc, attrs)
   defp bind(_, _, _, _), do: nil
 
-  @doc "integers in the range of their columns' type, as they are: `type_casted_binds`; nil when there's something else"
+  defp given({:hash, pairs}, k), do: with([{_, v} | _] <- Enum.filter(pairs, &(elem(&1, 0) === k)), do: v, else: (_ -> :__none))
+  defp given(values, k) when is_integer(k), do: at(values, k)
+  defp given(_, _), do: :__none
+
+  @doc "`type_casted_binds` of integers in the range of their columns' type, strings and booleans; nil when there's something else"
   def casted_binds(binds), do: casted(list(binds), [])
 
   defp casted([%Obj{class: @query_attribute, ivars: %{"@value_before_type_cast": v, "@type": %Obj{class: tc, ivars: %{"@min": min, "@max": max}}}} | rest], acc)
        when is_integer(v) and tc in @integers and is_integer(min) and is_integer(max) and v >= min and v < max,
        do: casted(rest, [v | acc])
+
+  defp casted([%Obj{class: @query_attribute, ivars: %{"@value_before_type_cast": v, "@type": %Obj{class: @boolean}}} | rest], acc) when is_boolean(v),
+    do: casted(rest, [if(v, do: 1, else: 0) | acc])
+
+  # (one that isn't UTF-8 has to be encoded, or is refused)
+  defp casted([%Obj{class: @query_attribute, ivars: %{"@value_before_type_cast": v, "@type": %Obj{class: tc}}} | rest], acc) when is_binary(v) and tc in @strings,
+    do: if(String.valid?(v), do: casted(rest, [v | acc]))
 
   # (a LIMIT's)
   defp casted([%Obj{class: "ActiveModel::Attribute::WithCastValue", ivars: %{"@value_before_type_cast": v, "@type": %Obj{class: "ActiveModel::Type::Value"}}} | rest], acc)

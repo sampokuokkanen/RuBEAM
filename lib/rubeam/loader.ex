@@ -48,7 +48,7 @@ defmodule RuBEAM.Loader do
     Process.delete(:rubeam_hook_constants)
     ast = ast |> set_superclasses() |> hook_constants(nil) |> RuBEAM.Devise.written_out() |> RuBEAM.FriendlyId.written_out() |> application_helpers()
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
-    {stmts, seen} = expand_stmts(ast |> body() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
+    {stmts, seen} = expand_stmts(ast |> body() |> mark_entry() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
     stmts = stmts |> Enum.reject(&is_map_key(&1, "__file")) |> raise_unloadable()
@@ -476,6 +476,23 @@ defmodule RuBEAM.Loader do
       _ -> false
     end
   end
+
+  @doc "is it the application's: not a library's, nor one of shims/, whose lines name no file, as the first file's don't"
+  def app_node?(%{"__entry" => true}), do: true
+
+  def app_node?(%{"line" => l}) do
+    case is_integer(l) and decode_line(l) do
+      {file, _} when is_binary(file) -> not library?(file, Process.get(:rubeam_load_path, []))
+      _ -> false
+    end
+  end
+
+  defp mark_entry(%{"type" => t} = n) when t in ["def_node", "call_node", "class_node", "module_node"], do: n |> marked_entry() |> Map.put("__entry", true)
+  defp mark_entry(%{} = n) when not is_struct(n), do: marked_entry(n)
+  defp mark_entry(l) when is_list(l), do: Enum.map(l, &mark_entry/1)
+  defp mark_entry(x), do: x
+
+  defp marked_entry(n), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: mark_entry(v), else: v)} end)
 
   defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/") or
       # (Ruby's standard library, found without being on the load path)
