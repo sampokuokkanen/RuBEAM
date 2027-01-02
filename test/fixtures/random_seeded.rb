@@ -74,7 +74,7 @@ class Die < Random
   def mine = @seed
 end
 d = Die.new(5)
-p d.mine, d.seed == 5, d.rand(1), Random.allocate.rand(3).class, Random.allocate.bytes(2).size
+p d.mine, d.seed == 5, d.rand(1), Random.allocate.rand(3).class, Random.allocate.bytes(2).bytesize
 # sizes that aren't Integers
 class Unseeded < Random
   def initialize = nil
