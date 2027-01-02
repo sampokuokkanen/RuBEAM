@@ -322,7 +322,7 @@ defmodule RuBEAMTest do
   # recorded output: a new fixture is its two files, no list to add it to. The
   # few the interpreter runs too, and those a test of their own runs (with a
   # load path), are named here; both lists only shrink.
-  @both_backends ~w(args_once collections2 element_order hash_literals_large is_a_own own_each_loops recursive_lambda syntax_more)
+  @both_backends ~w(args_once collections2 element_order hash_literals_large is_a_own own_each_loops recursive_lambda syntax_more trailing_bound)
   @own_test ~w(regexp encoding encoding_zruby loofah_sanitize rack_app active_support_core)
 
   for path <- Path.wildcard("test/fixtures/*.rb") |> Enum.sort(),
@@ -387,6 +387,15 @@ defmodule RuBEAMTest do
 
     :gen_tcp.close(s)
     Task.await(server)
+  end
+
+  test "the state of an execution is the thread's that started it" do
+    cell = RuBEAM.Native.Cell.map()
+    RuBEAM.Native.Cell.put_in(cell, :hook, nil)
+    assert RuBEAM.Native.Cell.get_in(cell, :hook) == [nil]
+    assert RuBEAM.Native.Cell.get_in(cell, :other) == nil
+    message = fn -> try do RuBEAM.Native.Cell.get_in(cell, :hook) rescue e -> Exception.message(e) end end
+    assert Task.await(Task.async(message)) =~ "ended by another"
   end
 
   test "a request past RUBEAM_REQUEST_MAX_HEAP is killed and answered 500, and the others go on" do

@@ -3,6 +3,7 @@ require "action_controller/railtie"
 require "active_record/railtie"
 
 class ShopApp < Rails::Application
+  config.load_defaults 8.1
   config.root = File.expand_path("..", __dir__)
   # (behind a server, as an app in production)
   config.eager_load = ENV["RACK_ENV"] == "production"

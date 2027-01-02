@@ -1,0 +1,62 @@
+5
+5
+10
+7
+107
+202
+[:ghost, [], {}]
+"NoMethodError: private method 'secret' called for an instance of Account"
+"NoMethodError: protected method 'kept' called for an instance of Account"
+:kept
+"NoMethodError: private method 'secret' called for an instance of Account"
+10
+"NoMethodError: undefined method 'nothing' for an instance of Account"
+15
+16
+["add 1"]
+18
+36
+22
+2
+true
+[1, 2]
+3
+[1, 2, [], 0, {}, nil]
+[1, 3, [4], 5, {z: 6}, 10]
+[1, 2, [3], 1, {}, nil]
+[0, 22]
+[1, 22]
+[0, 22]
+6
+"NoMethodError: private method 'build' called for class Account"
+nil
+22
+"NoMethodError: undefined method 'secret' for nil"
+"ABC"
+"abcd"
+"abcd"
+[1, 3]
+[2, 3]
+8
+1
+1
+{b: 2}
+4
+4
+4
+4
+puts
+its puts
+"007"
+Account
+true
+false
+true
+[:top, 1]
+[:top, 2]
+"22"
+"22"
+22
+"1 of everybody"
+"2 of everybody"
+"1 of everybody"

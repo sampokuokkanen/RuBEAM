@@ -1,0 +1,11 @@
+"turned away"
+"turned away"
+3
+:raw
+"turned away"
+[:hid, [[:missing, :hid, [2]]]]
+[:missing, :hid, [1]]
+[:hid, [3]]
+[:helped, 1]
+[:helped, 0]
+:custom

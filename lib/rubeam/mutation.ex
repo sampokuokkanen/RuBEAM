@@ -511,6 +511,9 @@ defmodule RuBEAM.Mutation do
           mutates_local?(body, p, info),
           do: i
 
+    # (`def m(a, b = 1, h)`: h is the second or the third, by what was given)
+    inout = Enum.uniq(inout ++ for({p, at} <- posts(d), not MapSet.member?(reassigned, p), mutates_local?(body, p, info), i <- at, do: i))
+
     {writes? and not holder?(d), inout, writes?}
   end
 
@@ -519,6 +522,14 @@ defmodule RuBEAM.Mutation do
     do: for(%{"type" => "required_parameter_node", "name" => n} <- reqs, do: n) ++ for(%{"name" => n} <- ps["optionals"] || [], do: n)
 
   def req_params(_), do: []
+
+  # the parameters after optional ones, each with the positions it can have (after a splat: any, so none)
+  defp posts(%{"parameters" => %{"rest" => %{"__posts" => posts, "__open" => false}} = ps}) do
+    {nreq, nopt} = {length(ps["requireds"] || []), length(ps["optionals"] || [])}
+    for {p, k} <- Enum.with_index(posts), do: {p, Enum.to_list((nreq + k)..(nreq + k + nopt))}
+  end
+
+  defp posts(_), do: []
 
   defp mutates_self?(node, info), do: any?(node, &self_mut_node?(&1, info))
 
@@ -674,6 +685,8 @@ defmodule RuBEAM.Mutation do
   defp writes(%{"type" => "if_node", "predicate" => %{"name" => "__rubeam_undef?", "arguments" => %{"arguments" => [%{"name" => p}]}},
                 "statements" => %{"body" => [%{"type" => "local_variable_write_node", "name" => p, "value" => v}]}}, acc), do: writes(v, acc)
 
+  # (a parameter taking its value, see Desugar.posts)
+  defp writes(%{"type" => "local_variable_write_node", "__post" => true}, acc), do: acc
   defp writes(%{"type" => t, "name" => n} = node, acc) when t in @local_writes, do: writes_children(node, MapSet.put(acc, n))
   defp writes(%{"type" => t}, acc) when t in ~w(def_node class_node module_node), do: acc
   defp writes(%{"type" => _} = node, acc), do: writes_children(node, acc)

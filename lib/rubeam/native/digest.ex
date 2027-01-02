@@ -32,6 +32,47 @@ defmodule RuBEAM.Native.Digest do
     end
   end
 
+  @doc """
+  `text` as MessageEncryptor writes it in a GCM cipher: the ciphertext, the iv and the tag in Base64, `--` between. Nil when
+  the key isn't the cipher's (Rails' way has the error).
+  """
+  def seal(cipher, key, text) do
+    if gcm?(cipher, key) do
+      iv = :crypto.strong_rand_bytes(12)
+      {out, tag} = :crypto.crypto_one_time_aead(@ciphers[cipher], key, iv, text, "", 16, true)
+      IO.iodata_to_binary([Base.encode64(out), "--", Base.encode64(iv), "--", Base.encode64(tag)])
+    end
+  end
+
+  @doc "the text of a sealed message, or nil when it isn't one or its tag is wrong (Rails' way says which)"
+  def unseal(cipher, key, sealed) do
+    # (an iv of 12 bytes is 16 characters, a tag of 16 is 24)
+    size = byte_size(sealed) - 44
+
+    with true <- size >= 0 and gcm?(cipher, key),
+         <<out::binary-size(^size), "--", iv::binary-16, "--", tag::binary-24>> <- sealed,
+         {:ok, out} <- strict64(out),
+         {:ok, <<_::binary-12>> = iv} <- strict64(iv),
+         {:ok, <<_::binary-16>> = tag} <- strict64(tag),
+         text when is_binary(text) <- :crypto.crypto_one_time_aead(@ciphers[cipher], key, iv, out, "", tag, false) do
+      text
+    else
+      _ -> nil
+    end
+  end
+
+  # (Base takes bits set after the last byte, which Ruby's strict decoding refuses: a message has one spelling)
+  defp strict64(text) do
+    with {:ok, bytes} = ok <- Base.decode64(text) do
+      n = byte_size(bytes)
+      last = binary_part(bytes, n - rem(n, 3), rem(n, 3))
+      if last == "" or String.ends_with?(text, Base.encode64(last)), do: ok, else: :error
+    end
+  end
+
+  defp gcm?(<<"aes-", bits::binary-3, "-gcm">> = cipher, key), do: is_map_key(@ciphers, cipher) and bits == Integer.to_string(byte_size(key) * 8)
+  defp gcm?(_, _), do: false
+
   @doc "the text, or nil when the tag (GCM) or the padding (CBC) is wrong"
   def decrypt(cipher, key, iv, data, aad, tag) do
     if String.ends_with?(cipher, "gcm") do

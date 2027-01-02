@@ -63,8 +63,7 @@ defmodule RuBEAM.Loader do
     ast
     |> put_in(["statements"], %{"type" => "statements_node", "body" => stmts, "line" => ast["line"] || 1})
     |> update_in(["statements"], &(&1 |> RuBEAM.Noticed.run() |> RuBEAM.AssociationMethods.run() |> RuBEAM.Compiler.Structs.attr_lists()))
-    |> RuBEAM.Desugar.program()
-    |> RuBEAM.Lower.run()
+    |> then(&(&1 |> RuBEAM.Desugar.program() |> RuBEAM.Lower.run() |> RuBEAM.Sent.run(RuBEAM.Sent.own?(&1))))
   end
 
   # `alias $CHILD_STATUS $?` (all there is in Ruby's English.rb): the one name

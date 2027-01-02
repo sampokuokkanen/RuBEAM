@@ -12,6 +12,49 @@ module ActionDispatch
       def unwritten? = !@committed && !(@set_cookies.empty? && @delete_cookies.empty?)
     end
 
+    # The encryptor follows from the application's settings: kept with what it was made of (the jar of each request
+    # made two, their keys and five ciphers; RuBEAM.Native.Facts)
+    class EncryptedKeyRotatingCookieJar
+      private
+        alias_method :__rails_encryptor, :encryptor
+
+        def encryptor
+          @encryptor ||= begin
+            made_of = [
+              request.key_generator, request.secret_key_base, request.use_authenticated_cookie_encryption, encrypted_cookie_cipher,
+              request.authenticated_encrypted_cookie_salt, request.encrypted_cookie_salt, request.encrypted_signed_cookie_salt,
+              request.cookies_rotations.encrypted, digest
+            ]
+            kept = __native__(:Facts, :get, :cookie_encryptor, self.class)
+            if kept == :__missing__
+              __native__(:Facts, :keep, :cookie_encryptor, self.class, [made_of, __rails_encryptor])[1]
+            elsif kept[0] == made_of
+              kept[1]
+            else
+              __rails_encryptor
+            end
+          end
+        end
+
+        # (Rails' lambda sets a local of the method, which here it can't: in a cell)
+        def parse(name, encrypted_message, purpose: nil)
+          rotated = __native__(:Cell, :new, false)
+          data = encryptor.decrypt_and_verify(encrypted_message, purpose: purpose, on_rotation: -> { __native__(:Cell, :set, rotated, true) })
+          super(name, data, force_reserialize: __native__(:Cell, :get, rotated))
+        rescue ActiveSupport::MessageEncryptor::InvalidMessage, ActiveSupport::MessageVerifier::InvalidSignature
+          nil
+        end
+    end
+
+    class SignedKeyRotatingCookieJar
+      private
+        def parse(name, signed_message, purpose: nil)
+          rotated = __native__(:Cell, :new, false)
+          data = verifier.verified(signed_message, purpose: purpose, on_rotation: -> { __native__(:Cell, :set, rotated, true) })
+          super(name, data, force_reserialize: __native__(:Cell, :get, rotated))
+        end
+    end
+
     def call(env)
       cookie_jar = ActionDispatch::Request.new(env).cookie_jar
       env["action_dispatch.cookies"] = cookie_jar

@@ -1616,7 +1616,7 @@ defmodule RuBEAM.Interpreter do
   # Parameters
   # ===================================================================
 
-  @empty_params %{req: [], opt: [], rest: nil, kw: [], kwrest: nil, block: nil}
+  @empty_params %{req: [], opt: [], rest: nil, posts: 0, open?: true, last: [], kw: [], kwrest: nil, block: nil}
 
   def params(nil), do: @empty_params
   def params(%{"type" => "block_parameters_node", "parameters" => p}), do: params(p)
@@ -1626,14 +1626,15 @@ defmodule RuBEAM.Interpreter do
     do: %{@empty_params | req: Enum.map(1..m, &"_#{&1}")}
 
   def params(%{"type" => "parameters_node"} = p) do
-    if p["posts"] != [] do
-      RubyError.raise!("NotImplementedError", "parameters after a splat aren't supported")
-    end
-
     %{
       req: Enum.map(p["requireds"], &req_name/1),
       opt: Enum.map(p["optionals"], &{&1["name"], &1["value"]}),
       rest: p["rest"] && (p["rest"]["name"] || "*"),
+      # (`*r, z`: how many come off the end of the rest, and whether there's a `*` at all: RuBEAM.Desugar)
+      posts: length((p["rest"] || %{})["__posts"] || []),
+      open?: (p["rest"] || %{})["__open"] != false,
+      # (a block's after an optional one or a splat: Compiler.rest_block binds them. A method's are RuBEAM.Desugar's)
+      last: Enum.map(p["posts"], & &1["name"]),
       kw: Enum.map(p["keywords"], fn k -> {k["name"], k["value"] || :required} end),
       # **opts (or bare **) collects the keywords not named above
       kwrest:
@@ -1656,9 +1657,14 @@ defmodule RuBEAM.Interpreter do
   end
 
   defp bind(ps, args, kw, blk, env, mode, name) do
+    if ps.last != [], do: RubyError.raise!("NotImplementedError", "the interpreter can't bind a block's parameters after an optional one or a splat: run it compiled")
+
     {args, kw} = if (ps.kw == [] and ps.kwrest == nil) and kw != nil, do: {args ++ [Values.mh({:hash, kw})], nil}, else: {args, kw}
     nreq = length(ps.req)
     nopt = length(ps.opt)
+    # (a method's parameters after an optional one or a splat: its body takes them off the end of the rest, see Desugar.posts)
+    least = nreq + ps.posts
+    open? = ps.rest != nil and ps.open?
 
     args =
       if mode == :block and match?([l] when is_list(l), args) and
@@ -1668,12 +1674,12 @@ defmodule RuBEAM.Interpreter do
 
     n = length(args)
 
-    if mode == :strict and (n < nreq or (ps.rest == nil and n > nreq + nopt)) do
+    if mode == :strict and (n < least or (not open? and n > least + nopt)) do
       expected =
         cond do
-          ps.rest -> "#{nreq}+"
-          nopt > 0 -> "#{nreq}..#{nreq + nopt}"
-          true -> "#{nreq}"
+          open? -> "#{least}+"
+          nopt > 0 -> "#{least}..#{least + nopt}"
+          true -> "#{least}"
         end
 
       RubyError.raise!("ArgumentError", "wrong number of arguments (given #{n}, expected #{expected}) in '#{name}'")
@@ -1685,12 +1691,12 @@ defmodule RuBEAM.Interpreter do
 
     {env, rest} =
       Enum.reduce(ps.opt, {env, rest}, fn
-        {pn, _default}, {env, [v | rest]} ->
+        {pn, _default}, {env, [v | rest]} when length(rest) >= ps.posts ->
           {put_local(env, pn, v), rest}
 
-        {pn, default}, {env, []} ->
+        {pn, default}, {env, rest} ->
           {v, env} = ev(default, env)
-          {put_local(env, pn, v), []}
+          {put_local(env, pn, v), rest}
       end)
 
     env = if ps.rest, do: put_local(env, ps.rest, rest), else: env
