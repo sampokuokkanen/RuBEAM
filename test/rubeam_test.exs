@@ -375,8 +375,24 @@ defmodule RuBEAMTest do
     assert split.("# a comment\nENV[\"A\"] = \"1\"\nrequire_relative \"app\"\nuse X\nrun App\n") == {"# a comment\nENV[\"A\"] = \"1\"\nrequire_relative \"app\"\n", "use X\nrun App\n"}
     assert split.("a = 1\nif a\n  use X\nend\nrun App") == {"a = 1\n", "if a\n  use X\nend\nrun App"}
     # a variable that the block would assign again
-    assert split.("ENV[\"A\"] = \"1\"\napp = 1\nrequire \"x\"\napp = 2\nrun app") == {"ENV[\"A\"] = \"1\"\n", "app = 1\nrequire \"x\"\napp = 2\nrun app"}
+    assert split.("ENV[\"A\"] = \"1\"\napp = 1\nrequire \"x\"\nuse X\napp = 2\nrun app") == {"ENV[\"A\"] = \"1\"\n", "app = 1\nrequire \"x\"\nuse X\napp = 2\nrun app"}
+    # (assigned again, but not by the block)
+    assert split.("app = 1\napp = 2\nrun app") == {"app = 1\napp = 2\n", "run app"}
+    assert split.("a = 1\nb = 2; run b") == {"a = 1\n", "b = 2; run b"}
+    assert split.("def one = 1\na = one\nrun a") == {"def one = 1\na = one\n", "run a"}
     for src <- ["run App\n", "a = 1; run App", "a = [\n1]; run App", "def x", ""], do: assert(split.(src) == {"", src})
+    # what the builder is, or has
+    for st <- ["@a = 1", "@a ||= {}", "b = self", "self.use X", "send(:use, X)", "p options", "extend H", "def m = use(X)", "[X].each { |x| use x }"],
+        do: assert(split.(st <> "\nrun App") == {"", st <> "\nrun App"})
+  end
+
+  test "a rackup file's setting is there for what it requires next" do
+    dir = Path.join(System.tmp_dir!(), "rubeam_ru_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    File.write!(Path.join(dir, "lib_a.rb"), "SEEN = [ENV[\"RUBEAM_TEST_SET\"]]\n")
+    {before, _} = RuBEAM.CLI.before_builder("app = nil\nENV[\"RUBEAM_TEST_SET\"] = \"yes\"\nrequire \"#{dir}/lib_a\"\napp = SEEN\nrun app\n", "config.ru")
+    assert capture_io(fn -> RuBEAM.CLI.run_source(before <> "p app", "config.ru", %{mode: :compile}) end) == "[\"yes\"]\n"
   end
 
   test "the server keeps an HTTP/1.0 connection open when asked, and says so" do

@@ -129,6 +129,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   is. So does all of a branch whose condition also asks about a method (`if ENV["X"] && respond_to?(:y)`).
 - A gem's initializer that leaves early (`next unless app.config.x.enabled`): an `include` after that raises if it's
   reached, but what an `on_load(:active_record) { include X }` after it adds is there even if it isn't reached.
+- **In a `config.ru`, a `require` below the first `use` or `run`** runs before the app is built, so it doesn't see what the lines
+  above it set (`ENV["X"] = "1"`), with no error. So it is below a line that names the builder (`@x`, `self`, `options`, a method
+  that calls `use`) or sets a variable that's set again after the first `use`. Keep settings and `require`s above those.
 - `require_relative ENV["X"] == "1" ? "a" : "b"` is decided when compiling; another value of X compiles the program again.
 - A `class_attribute` declared under a condition is there either way; it gets its value where the condition holds.
 - A `method_missing` that changes its object keeps the change only when it's called for a name ending in `=`

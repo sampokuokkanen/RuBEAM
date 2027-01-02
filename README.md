@@ -131,7 +131,7 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 | most memory, serving pages | 337 MB | 722 MB | 782 MB |
 | most memory in the whole run, with 256 requests computing at once | 630 MB | 824 MB | 979 MB |
 
-An application with all of Rails' middleware, 183 routes, a session and bigger pages is where RuBEAM is still behind:
+An application with all of Rails' middleware, 183 routes and a session is where RuBEAM is still behind:
 
 | requests/s, 32 connections | RuBEAM | Puma | Falcon |
 |---|---:|---:|---:|
@@ -153,7 +153,7 @@ Redis between them:
 | memory with 1,000 clients | 152 MB | 445 MB | 493 MB |
 
 One request alone still takes longer than on YJIT: 1.1-1.2 times as long in the small app (0.17 ms for the list of posts,
-against 0.16), and up to twice as long in the bigger one.
+against 0.16), and 1.2-2.3 times in the bigger one.
 
 In small benchmarks against CRuby 4.1, not counting startup, integer loops take 0.6 times as long as on YJIT, collections as long,
 strings 1.3 times, calls 1.4 and objects 1.6. [Performance](docs/performance.md) has the benchmarks and

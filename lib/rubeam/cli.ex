@@ -103,17 +103,12 @@ defmodule RuBEAM.CLI do
   end
 
   # What a rackup file does before it builds the app (`ENV["X"] ||= "1"`, then `require_relative "config/environment"`) stays
-  # out of the block: what a block requires is run before it starts. Up to a local variable that's assigned again further
-  # down, which the block couldn't do.
+  # out of the block: what a block requires is run before it starts. Only what means the same out of it, where `self` isn't the
+  # builder, and up to a local variable that the block would assign again, which it couldn't do.
   @doc false
   def before_builder(src, path) do
-    before = src |> statements(path) |> outside()
-    lines = String.split(src, "\n")
-    {above, below} = Enum.split(lines, Enum.at(statements(src, path), length(before))["line"] - 1)
-    above = Enum.map_join(above, &(&1 <> "\n"))
-
-    # (`x = 1; run app` on one line: all of it in the block)
-    if before != [] and length(statements(above, path)) == length(before), do: {above, Enum.join(below, "\n")}, else: {"", src}
+    sts = statements(src, path)
+    split(src, path, sts, sts |> outside([]) |> assigned_once(sts))
   rescue
     # (a file without an app, or that doesn't parse, is told of as it's compiled)
     _ -> {"", src}
@@ -121,17 +116,44 @@ defmodule RuBEAM.CLI do
 
   defp statements(src, path), do: Parser.parse_string!(src, path)["statements"]["body"] || []
 
-  defp outside([st | rest]) do
-    if builds?(st) or not MapSet.disjoint?(RuBEAM.Mutation.reassigned([st]), RuBEAM.Mutation.reassigned(rest)), do: [], else: [st | outside(rest)]
+  defp split(src, _, _, 0), do: {"", src}
+
+  defp split(src, path, sts, n) do
+    {above, below} = src |> String.split("\n") |> Enum.split(Enum.at(sts, n)["line"] - 1)
+    above = Enum.map_join(above, &(&1 <> "\n"))
+    # (`x = 1; run app` on one line: all of the line in the block)
+    if length(statements(above, path)) == n, do: {above, Enum.join(below, "\n")}, else: split(src, path, sts, n - 1)
   end
 
-  defp outside([]), do: []
+  # how many statements can be outside (`defs`: the methods they define)
+  defp outside([%{"type" => "def_node", "receiver" => nil, "name" => n} = st | rest], defs),
+    do: if(same_outside?(st["body"], [n | defs]) and same_outside?(st["parameters"], defs), do: 1 + outside(rest, [n | defs]), else: 0)
 
-  defp builds?(%{"type" => "call_node", "receiver" => nil, "name" => n}) when n in ["use", "run", "map", "warmup", "freeze_app"], do: true
-  defp builds?(%{"type" => t}) when t in ["def_node", "class_node", "module_node"], do: false
-  defp builds?(%{} = n) when not is_struct(n), do: Enum.any?(n, fn {_, v} -> builds?(v) end)
-  defp builds?(l) when is_list(l), do: Enum.any?(l, &builds?/1)
-  defp builds?(_), do: false
+  defp outside([st | rest], defs), do: if(same_outside?(st, defs), do: 1 + outside(rest, defs), else: 0)
+  defp outside([], _), do: 0
+
+  defp assigned_once(n, sts) do
+    {above, below} = Enum.split(sts, n)
+    again = RuBEAM.Mutation.reassigned(below)
+    case Enum.find_index(above, &(not MapSet.disjoint?(RuBEAM.Mutation.reassigned([&1]), again))) do
+      nil -> n
+      i -> assigned_once(i, sts)
+    end
+  end
+
+  @kernel ~w(require require_relative load autoload puts p pp print warn raise abort exit sleep rand format sprintf lambda proc loop
+             Integer Float String Array Hash Rational __dir__ __method__ block_given? catch throw at_exit trap srand)
+
+  # a call to `self`, or to what it holds, is the builder's (`use`, `run`, `options`, `send`)
+  defp same_outside?(%{"type" => "call_node", "receiver" => nil, "name" => name} = n, defs),
+    do: (name in @kernel or name in defs) and same_outside?(Map.drop(n, ["receiver"]) |> Map.values(), defs)
+
+  defp same_outside?(%{"type" => "self_node"}, _), do: false
+  defp same_outside?(%{"type" => "instance_variable" <> _}, _), do: false
+  defp same_outside?(%{"type" => t}, _) when t in ["class_node", "module_node"], do: true
+  defp same_outside?(%{} = n, defs) when not is_struct(n), do: Enum.all?(n, fn {_, v} -> same_outside?(v, defs) end)
+  defp same_outside?(l, defs) when is_list(l), do: Enum.all?(l, &same_outside?(&1, defs))
+  defp same_outside?(_, _), do: true
 
   # A server that compiled its program keeps what compiling left: every module
   # loaded, the compiler's context, and allocator carriers half full of freed

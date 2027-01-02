@@ -23,7 +23,7 @@ rack-session's session, which is a holder.
 rubeam serve [config.ru] [-p 9292] [-o 0.0.0.0]
 ```
 
-`serve` turns `config.ru` into a `Rack::Builder` block at compile time (no `eval`) and runs it on `RuBEAM::Server`
+`serve` turns `config.ru` into a `Rack::Builder` block at compile time (no `eval`; the settings and `require`s above the first `use` or `run` stay before the block, in their order) and runs it on `RuBEAM::Server`
 (`require "rubeam/server"`; also `Rackup::Handler::RuBEAM`). The server is [Bandit](https://github.com/mtrudel/bandit),
 Phoenix's own, with the app as its Plug (`lib/rubeam/native/server.ex`). `mix.exs` takes it from a fork with three pull
 requests that write what a WebSocket is given at once in one go.

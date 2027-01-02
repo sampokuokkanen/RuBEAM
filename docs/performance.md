@@ -101,7 +101,7 @@ load average 6-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
 ### A Rails application with everything in it
 
 The app above has only what its pages need. `APP=shop zsh bench/rails/servers.sh` serves `bench/rails/shop` instead: 183
-routes, all of Rails' default middleware, a session in an encrypted cookie, filters, helpers, pages of 20 to 60 records
+routes, all of Rails' default middleware, a session in an encrypted cookie, filters, helpers, pages of up to 21 records
 from three tables. Requests/s, with the 99th percentile of the latency in brackets; the mean of two rounds of 5 s a cell,
 the servers in the opposite order in the second (they differ by about 4% at most). Apple M1 Max, 2027-01-02 (b7bbe2c), load
 average 5-8, the bench's own included:

@@ -18,8 +18,8 @@
 #                      ("max", looked at twice a second) and in the whole run, and after the
 #                      load. It's resident memory added up, so pages that forked processes
 #                      share are counted in each.
-# APP=shop serves the Rails application of shop.rb instead (190 routes, all of Rails' middleware, a session, pages
-# with 20 to 60 records): each of its pages with 1 and 32 connections, and the memory.
+# APP=shop serves the Rails application of shop.rb instead (183 routes, all of Rails' middleware, a session, pages
+# with up to 21 records): each of its pages with 1 and 32 connections, and the memory.
 # wrk runs on the same machine and takes its share of the cores.
 cd "${0:A:h}/../.."
 V=${RAILS:-~/rubeam-vendor/rails-master}
@@ -27,6 +27,7 @@ I=(-I $V/activesupport/lib -I $V/activemodel/lib -I $V/activerecord/lib -I $V/ac
 export APP_DB=$(mktemp -d)/app.db SHOP_DB=$(mktemp -d)/shop.db
 CONFIG=bench/rails/servers.ru VIEWS=()
 SHOP=(${=PAGES:-/shops /shops/2-shop-1 /shops/2-shop-1/products/25 /ja/guides /things7/3/parts/4 /admin/orders})
+FIRST=(${=PAGES:-/posts/3})
 U=http://127.0.0.1:9378 N=${N:-8} S=${SECS:-3}s
 [ $# -eq 0 ] && set -- rubeam puma falcon
 if [ "$APP" = shop ]; then
@@ -75,7 +76,7 @@ for s in $@; do
   esac > $LOG 2>&1 </dev/null &
   P=$!
   for i in {1..600}; do nc -z 127.0.0.1 9378 2>/dev/null && break; kill -0 $P 2>/dev/null || break; sleep 0.5; done
-  if ! ruby bench/rails/check.rb > $LOG.pages 2>&1 || ! grep -q "^${${=PAGES}[1]:-/posts/3} 200" $LOG.pages; then
+  if ! ruby bench/rails/check.rb > $LOG.pages 2>&1 || ! grep -q "^$FIRST[1] 200" $LOG.pages; then
     echo "$s didn't serve the pages:"; tail -5 $LOG $LOG.pages | cut -c1-300; stop; continue
   fi
   sleep 2
