@@ -63,6 +63,49 @@ defmodule RuBEAM.CacheTest do
     end
   end
 
+  test "a source is in the entry as it was read", %{dir: dir} do
+    [a, b, c] = for n <- ~w(a b c), do: Path.join(dir, n <> ".rb")
+    for p <- [a, b, c], do: File.write!(p, "puts 1\n")
+    assert {:ok, "puts 1\n"} = RuBEAM.Cache.read_source(a)
+    for p <- [a, b], do: RuBEAM.Cache.read_source!(p)
+    File.write!(a, "puts 2\n")
+    File.rm!(b)
+    old = :erlang.md5("puts 1\n")
+    assert RuBEAM.Cache.as_read([a, b, c, "(eval)"]) == %{a => old, b => old, c => old}
+    RuBEAM.Cache.read_source!(a)
+    File.write!(a, "puts 3\n")
+    RuBEAM.Cache.read_source!(a)
+    assert RuBEAM.Cache.as_read([a]) == %{a => :changed}
+  end
+
+  test "a file edited, or whose directory was replaced, while the program compiled: the next run compiles it", %{dir: dir} do
+    for d <- ~w(lib new), do: File.mkdir_p!(Path.join(dir, d))
+    a = Path.join(dir, "lib/a.rb")
+    File.write!(Path.join(dir, "main.rb"), "require_relative \"lib/a\"\nputs A.x\n" <> Enum.map_join(1..60, "\n", &"class B#{&1}\n  def x(y) = y + #{&1}\nend"))
+    File.write!(a, "module A\n  def self.x = :old\nend\n")
+    File.write!(Path.join(dir, "new/a.rb"), "module A\n  def self.x = :new\nend\n")
+
+    first = Task.async(fn -> dir |> run() |> elem(0) end)
+    wait_read(first.pid, a)
+    # (stopped, and not yet done: the entry hasn't been stored)
+    :erlang.suspend_process(first.pid)
+    wait_read(first.pid, a)
+    File.rename!(Path.join(dir, "lib"), Path.join(dir, "old"))
+    File.rename!(Path.join(dir, "new"), Path.join(dir, "lib"))
+    :erlang.resume_process(first.pid)
+    assert Task.await(first, 60_000) == "old\n"
+    assert fresh_run(dir) == "new\n"
+    assert fresh_run(dir) == "new\n"
+  end
+
+  defp wait_read(pid, path) do
+    read = with {:dictionary, d} <- Process.info(pid, :dictionary), do: List.keyfind(d, {RuBEAM.Cache, :read}, 0)
+
+    unless match?({_, %{^path => _}}, read) do
+      if Process.alive?(pid), do: (Process.sleep(1); wait_read(pid, path)), else: flunk("#{path} wasn't read")
+    end
+  end
+
   # puts another A in the entry than its source's: what a run that uses it answers
   defp swap_a(dir, src) do
     path = last(dir)
