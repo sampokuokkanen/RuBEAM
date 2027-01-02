@@ -1,0 +1,102 @@
+true
+false
+run outer
+run a
+to_run Hooked
+nothing
+named 1
+work
+inside
+complete a "state of a"
+completed nil
+to_complete 1
+after
+complete outer "state of outer"
+5
+false
+run outer
+run a
+to_run Hooked
+nothing
+named 1
+complete a "state of a"
+completed nil
+to_complete 1
+after
+complete outer "state of outer"
+RuntimeError: work failed
+false
+run outer
+run a
+to_run Hooked
+nothing
+named 1
+true
+true
+complete a "state of a"
+completed nil
+to_complete 1
+after
+complete outer "state of outer"
+false
+run reset
+complete reset "state of reset"
+run reset
+complete reset "state of reset"
+run outer
+run a
+to_run Hooked
+nothing
+named 1
+performed
+complete a "state of a"
+completed nil
+to_complete 1
+after
+complete outer "state of outer"
+run first
+run aborts
+aborted work
+complete first "state of first"
+false
+run first
+run raises
+complete first "state of first"
+RuntimeError: no raises
+false
+if true
+run c
+conditional
+complete c "state of c"
+false
+run x
+before
+after
+around
+complete x "state of x"
+false
+run outer
+run a
+to_run Below
+nothing
+named 1
+run below
+below work
+complete a "state of a"
+completed nil
+to_complete 1
+complete below "state of below"
+after
+complete outer "state of outer"
+false
+run outer
+run a
+to_run Hooked
+nothing
+named 1
+in a thread
+complete a "state of a"
+completed nil
+to_complete 1
+after
+complete outer "state of outer"
