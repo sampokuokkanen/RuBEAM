@@ -32,6 +32,13 @@
 "/late" 404 nil nil the app: /late
 "/late" 200 "text/html; charset=utf-8" nil late.html
 "/late" 404 nil nil the app: /late
+"/later" 404 nil nil the app: /later
+"/later" 200 "text/html; charset=utf-8" nil about.html
+"/last" 404 nil nil the app: /last
+"/last" 200 "text/html; charset=utf-8" nil opened
+"/moved" 404 nil nil the app: /moved
+"/moved" 200 "text/html; charset=utf-8" nil opened
+"/last" 404 nil nil the app: /last
 "/docs" 200 "text/html; charset=utf-8" nil docs/guide.html
 "/none" 404 nil nil the app
 nil
