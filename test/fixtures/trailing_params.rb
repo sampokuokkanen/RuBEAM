@@ -85,3 +85,5 @@ p Late.new.k(9)
 z = 100
 p proc { |a = 0, z| }.parameters, ->(a, *b, z) {}.parameters, proc { |z, (b, c)| }.parameters, lambda { |x, k: 1, &z| }.parameters
 p proc { |a = 0, z| z }.call(1, 2), z
+__destructure_z = 100
+p proc { |a = 0, __destructure_z| }.parameters, proc { |(a, b), c| }.parameters

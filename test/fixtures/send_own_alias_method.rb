@@ -9,3 +9,10 @@ class Post1
   def now = :now
 end
 p Post1.new.send(:now), Post1.new.__send__(:now)
+
+class Custom
+  def __send_string(*) = :custom
+  alias_method :send, :__send_string
+  def value = :value
+end
+p Custom.new.send(:value)

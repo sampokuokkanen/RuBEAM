@@ -100,3 +100,5 @@ nil
 [[:req, :x], [:key, :k], [:block, :z]]
 2
 100
+[[:opt, :a], [:opt, :__destructure_z]]
+[[:opt], [:opt, :c]]

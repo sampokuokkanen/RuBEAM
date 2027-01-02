@@ -4111,9 +4111,8 @@ defmodule RuBEAM.Builtins do
 
   defp prc(%Proc{params: ps} = pr, :parameters, _, [], _, _) do
     # (as they were written: RuBEAM.Parser renames one that would assign a variable outside, and (a, b) has no name)
-    name = fn
-      k, "__destructure" <> _ -> [{:sym, k}]
-      k, n -> [{:sym, k}, {:sym, String.replace(n, ~r/__own\d+x\d+\z/, "")}]
+    name = fn k, n ->
+      if n =~ ~r/\A__destructure_\d+x\d+\z/, do: [{:sym, k}], else: [{:sym, k}, {:sym, String.replace(n, ~r/__own\d+x\d+\z/, "")}]
     end
 
     Enum.map(ps.req, &name.(if(pr.lambda, do: "req", else: "opt"), &1)) ++

@@ -172,8 +172,8 @@ class BasicSocket < IO
   def write_nonblock(string, exception: true) = write(string)
   def syswrite(string) = write(string)
   # (an alias: a `def send` in the program leaves every `x.send(:name)` to be looked up as it runs, see RuBEAM.Sent)
-  def __send_string(string, _flags = 0, *) = write(string)
-  alias_method :send, :__send_string
+  def __rubeam_socket_send(string, _flags = 0, *) = write(string)
+  alias_method :send, :__rubeam_socket_send
 
   def print(*items)
     write(items.join)

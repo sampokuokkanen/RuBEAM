@@ -110,8 +110,8 @@ defmodule RuBEAM.Sent do
   @names ~w(send __send__)
   defp own_send?(%{"type" => "def_node", "name" => name}) when name in @names, do: true
   defp own_send?(%{"type" => "alias_node", "new_name" => name} = n), do: names_send?(name) or own_send?(Map.values(n))
-  # (the socket's own: RuBEAM's shim, which is told apart as it runs)
-  defp own_send?(%{"type" => "call_node", "name" => "alias_method", "arguments" => %{"arguments" => [_, %{"unescaped" => "__send_string"}]}}), do: false
+  # (the socket's own, in RuBEAM's shim: told apart as it runs. Names with `__rubeam_` are RuBEAM's)
+  defp own_send?(%{"type" => "call_node", "name" => "alias_method", "arguments" => %{"arguments" => [_, %{"unescaped" => "__rubeam_socket_send"}]}}), do: false
 
   defp own_send?(%{"type" => "call_node", "name" => name, "receiver" => r, "arguments" => args} = n)
        when name not in @asks and (r == nil or name in ["alias_method", "define_method", "define_singleton_method"]),
