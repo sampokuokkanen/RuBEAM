@@ -467,6 +467,15 @@ Rails' key.
   their keys held against a tree of the filters' words: 8.2 → 2.2 µs with the list Rails generates (CRuby 2.3). Filters
   with procs, dotted keys or keys matched whole, and keys that aren't ASCII, are Rails' (`test/rails/param_filters.rb`).
   A request for `render plain:` with that list takes 58-59 µs instead of 70-72 (CRuby 30; load average 8-12).
+- **Fixed work on every request** (`/admin/orders` of `bench/rails/shop`, which only answers `head :ok`): a path that is no
+  file in `public/` is told without the VM's file threads (20 → 3 µs, [more](rails.md)); the executor's hooks are one list made
+  when they're set (`executor_hooks`); cookies go into the response's headers directly, and the settings of their encryptor
+  are read in one pass (17 → 10); an `Accept` header is taken apart once (`accept_headers`); a request with no header of
+  a proxy's isn't searched for its scheme, host and port (`rack_forwarded`); `symbolize_keys` and `stringify_keys` are one native
+  pass (`hash_keys`). The whole stack: 211 → 189 µs (CRuby 85), served 378 → 340 (CRuby 159; M1 Max, load average 2-4).
+  What's left is flat: about 7,000 calls, none over 5%.
+- **The first run after a pause is slower:** served to one client at a time, that page takes 35 µs more than when it's run twice in a
+  request (CRuby: 5), in any process and with any heap or number of schedulers. It's the CPU's caches, and goes under load.
 - **HTML formats:** a request with no format in its parameters or path, not from XMLHttpRequest, and with no `Accept` or
   a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`). `env` is gone through natively:
   2.5 → 1.5 µs, and 2.2 → 0.95 for the `Vary` header.
