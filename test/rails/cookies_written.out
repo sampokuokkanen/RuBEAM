@@ -1,0 +1,71 @@
+one, page: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "a=1+%26+2; path=/"]] page
+one, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "a=1+%26+2; path=/"]], ["x-own", "y"]] page
+one, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2", "a=1+%26+2; path=/"]]] page
+one, no_content: 204 [["set-cookie", "a=1+%26+2; path=/"]] 
+one, not_modified: 304 [["set-cookie", "a=1+%26+2; path=/"]] 
+closed
+one, proxied: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "a=1+%26+2; path=/"]] page
+closed
+one, proxied_204: 204 [["set-cookie", "a=1+%26+2; path=/"]] 
+one, plain: 200 [["set-cookie", "a=1+%26+2; path=/"], ["x-plain", "1"]] ab
+one, text_status: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "a=1+%26+2; path=/"]] page
+three, page: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] page
+three, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]], ["x-own", "y"]] page
+three, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2", "a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] page
+three, no_content: 204 [["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] 
+three, not_modified: 304 [["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] 
+closed
+three, proxied: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] page
+closed
+three, proxied_204: 204 [["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] 
+three, plain: 200 [["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]], ["x-plain", "1"]] ab
+three, text_status: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/", "b=x&y; path=/b; httponly", "c=3; path=/; expires=Wed, 02 Jan 2030 00:00:00 GMT; samesite=none"]]] page
+secure, page: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "b=2; path=/"]] page
+secure, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "b=2; path=/"]], ["x-own", "y"]] page
+secure, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2", "b=2; path=/"]]] page
+secure, no_content: 204 [["set-cookie", "b=2; path=/"]] 
+secure, not_modified: 304 [["set-cookie", "b=2; path=/"]] 
+closed
+secure, proxied: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "b=2; path=/"]] page
+closed
+secure, proxied_204: 204 [["set-cookie", "b=2; path=/"]] 
+secure, plain: 200 [["set-cookie", "b=2; path=/"], ["x-plain", "1"]] ab
+secure, text_status: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "b=2; path=/"]] page
+only_secure, page: 200 [["content-type", "text/html; charset=utf-8"]] page
+only_secure, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "z=1"], ["x-own", "y"]] page
+only_secure, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2"]]] page
+only_secure, no_content: 204 [] 
+only_secure, not_modified: 304 [] 
+closed
+only_secure, proxied: 200 [["content-type", "text/html; charset=utf-8"]] page
+closed
+only_secure, proxied_204: 204 [] 
+only_secure, plain: 200 [["x-plain", "1"]] ab
+only_secure, text_status: 200 [["content-type", "text/html; charset=utf-8"]] page
+deleted, page: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] page
+deleted, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]], ["x-own", "y"]] page
+deleted, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2", "a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] page
+deleted, no_content: 204 [["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] 
+deleted, not_modified: 304 [["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] 
+closed
+deleted, proxied: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] page
+closed
+deleted, proxied_204: 204 [["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] 
+deleted, plain: 200 [["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]], ["x-plain", "1"]] ab
+deleted, text_status: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/", "old=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT"]]] page
+none, page: 200 [["content-type", "text/html; charset=utf-8"]] page
+none, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "z=1"], ["x-own", "y"]] page
+none, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2"]]] page
+none, no_content: 204 [] 
+none, not_modified: 304 [] 
+closed
+none, proxied: 200 [["content-type", "text/html; charset=utf-8"]] page
+same, page: 200 [["content-type", "text/html; charset=utf-8"]] page
+same, with_cookie: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", "z=1"], ["x-own", "y"]] page
+same, with_two: 200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["z=1", "y=2"]]] page
+same, no_content: 204 [] 
+same, not_modified: 304 [] 
+closed
+same, proxied: 200 [["content-type", "text/html; charset=utf-8"]] page
+200 [["content-type", "text/html; charset=utf-8"], ["set-cookie", ["a=1; path=/; secure", "b=2; path=/"]]] page
+ArgumentError: invalid cookie key: "a;b"

@@ -10,6 +10,25 @@ module ActionDispatch
       include RuBEAM::Holder
 
       def unwritten? = !@committed && !(@set_cookies.empty? && @delete_cookies.empty?)
+
+      # The response's headers with the cookies set, which is all that Rack::Response changes of a page (it's made of the
+      # headers one by one, and taken apart again). nil: what it does more for, left to it.
+      def __written_to(status, headers, body) # :nodoc:
+        return unless Integer === status && headers.instance_of?(::Rack::Headers) && @delete_cookies.empty? && instance_of?(CookieJar) &&
+          (body.instance_of?(ActionDispatch::Response::RackBody) || body.instance_of?(::Rack::BodyProxy)) &&
+          !::Rack::Utils::STATUS_WITH_NO_ENTITY_BODY[status]
+
+        written = headers["set-cookie"]
+        @set_cookies.each do |name, value|
+          next if @upgraded_cookies.include?(name) && request.session_options[:skip]
+          next unless write_cookie?(value)
+
+          cookie = ::Rack::Utils.set_cookie_header(name, value)
+          written = written ? [*written, cookie] : cookie
+        end
+        headers["set-cookie"] = written if written
+        headers
+      end
     end
 
     # The encryptor follows from the application's settings: kept with what it was made of (the jar of each request
@@ -64,6 +83,9 @@ module ActionDispatch
       response = @app.call(env)
 
       if cookie_jar.unwritten?
+        headers = cookie_jar.__written_to(response[0], response[1], response[2])
+        return [response[0], headers, response[2]] if headers
+
         response = Rack::Response[*response]
         cookie_jar.write(response)
       end
