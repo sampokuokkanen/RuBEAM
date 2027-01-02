@@ -61,6 +61,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   change is made to a copy, with no error. So it is when the object is in no variable (`carts.fetch(:a).entries << x`), where other
   names raise. `entries << x` in the object's own methods has neither limit, nor have names that only a program gives.
   A change to what `to_s`, `dup` or `inspect` gives isn't kept either.
+- `a << x`, where working out `x` gives `a` another value (`cart.items << cart.reset`): the arguments are worked out first, so `x`
+  goes into the new value, where Ruby changes the one that `a` had. An `x` that changes `a` in place is right.
 
 ## Blocks
 

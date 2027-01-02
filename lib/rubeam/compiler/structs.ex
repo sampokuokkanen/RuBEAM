@@ -516,7 +516,7 @@ defmodule RuBEAM.Compiler.Structs do
 
     src =
       ["class Generated", "  def self.members = [#{syms}]"] ++
-        readers ++ for({m, code} <- methods, not MapSet.member?(defined, m) and (m == "members" or m not in won), do: code) ++ ["end"]
+        readers ++ for({m, code} <- methods, not MapSet.member?(defined, m) and (m in ["members", "__struct_values"] or m not in won), do: code) ++ ["end"]
 
     %{"statements" => %{"body" => [%{"body" => %{"body" => body}}]}} = Parser.parse_string!(Enum.join(src, "\n"), "data")
     Enum.map(body, &relines(&1, line))
@@ -582,7 +582,7 @@ defmodule RuBEAM.Compiler.Structs do
 
     src =
       ["class Generated", "  def self.members = [#{syms}]"] ++
-        accessors ++ for({n, code} <- methods, not MapSet.member?(defined, n) and (n == "members" or n not in won), do: code) ++ ["end"]
+        accessors ++ for({n, code} <- methods, not MapSet.member?(defined, n) and (n in ["members", "__struct_values"] or n not in won), do: code) ++ ["end"]
 
     %{"statements" => %{"body" => [%{"body" => %{"body" => body}}]}} = Parser.parse_string!(Enum.join(src, "\n"), "struct")
     Enum.map(body, &relines(&1, line))

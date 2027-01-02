@@ -288,3 +288,14 @@ end
 cut = Cut.new([1])
 cut.sub << 2
 p cut.sub, "abab".sub("a", "c") << "!", { a: 1 }.merge({ b: 2 }).keys.sort!, { a: 1, b: 2 }.except(:a).keys << 3
+
+class Filling
+  attr_reader :entries
+  def initialize = @entries = [10]
+  def add = (@entries << 5; 6)
+end
+filling = Filling.new
+filling.entries << filling.add
+p filling.entries
+Hidden = Struct.new(:__struct_values, :a)
+p Hidden.new(1, 2) == Hidden.new(1, 3), Hidden.new(1, 2) == Hidden.new(1, 2)
