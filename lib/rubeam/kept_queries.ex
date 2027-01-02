@@ -45,7 +45,7 @@ defmodule RuBEAM.KeptQueries do
       Process.delete(__MODULE__)
       Process.delete({__MODULE__, :many})
       Process.delete({__MODULE__, :defined})
-      out
+      RuBEAM.ChangedTypes.run(out)
     else
       stmts
     end

@@ -1,0 +1,26 @@
+1
+1
+1
+1
+1
+[["abc", true, 10], ["def", false, 20]]
+[["abc", true], ["def", false]]
+"def"
+["def"]
+["abc", "def"]
+"s"
+1
+1
+1
+1
+1
+[["abc", true, 10], ["def", false, 20]]
+[["abc", true], ["def", false]]
+"def"
+["def"]
+["abc", "def"]
+"s"
+[["ABC", 10], ["DEF", 20], ["GHI", 30]]
+"ghi"
+["JKL", 31]
+{"id" => 3, "shop_id" => 1, "name" => "jkl", "listed" => nil, "price" => 31}
