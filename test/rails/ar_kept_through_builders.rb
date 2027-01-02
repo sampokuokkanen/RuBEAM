@@ -9,7 +9,7 @@ end
 class Shop < ActiveRecord::Base
   has_many :items
   has_many :coded, class_name: "Item"
-  has_many :lines, class_name: "Item"
+  has_many :rows, class_name: "Item"
 end
 class Item < ActiveRecord::Base
 end
@@ -77,7 +77,7 @@ class Listed
   def count = @parts[:where].size
 end
 class Pages
-  attr_reader :items, :lines
+  attr_reader :items, :rows
   attr_accessor :coded
   def initialize = (@items, @rows, @coded = Aliased.new, Defined.new, Listed.new)
 end
