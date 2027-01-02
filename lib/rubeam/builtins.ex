@@ -3866,7 +3866,9 @@ defmodule RuBEAM.Builtins do
   defp hsh({:hash, p}, :"<", _, [{:hash, q}], _, _), do: length(p) < length(q) and within?(p, q)
   defp hsh({:hash, p}, :">", _, [{:hash, q}], _, _), do: length(q) < length(p) and within?(q, p)
   defp hsh(h, n__m, n, [{:dhash, q, _}], blk, env) when n__m in [:"<=", :">=", :"<", :">"], do: hsh(h, n__m, n, [{:hash, Values.held(q)}], blk, env)
-  defp hsh({:hash, p}, :assoc, _, [x], _, _), do: with({k, v} <- Values.h_find(p, x), do: [k, v])
+  # (the key that's found, or else the first that's ==)
+  defp hsh({:hash, p}, :assoc, _, [x], _, env),
+    do: with({k, v} <- Values.h_find(p, x) || Enum.find(p, fn {k, _} -> same?(x, k, env) end), do: [k, v])
   defp hsh({:hash, p}, :rassoc, _, [x], _, env), do: Enum.find_value(p, fn {k, v} -> if same?(v, x, env), do: [k, v] end)
 
   # (`transform_keys({a: :b})`: the block, or the key itself, for the others)

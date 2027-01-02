@@ -93,3 +93,5 @@ p given(1) { |*x| x }, given(1, k: 2) { |*x| x }, given { |*x| x }, given(**{}) 
 p given(1, **BIG) { |*x| x.last == BIG }, given(**BIG) { |x| { x => 1 }[BIG] }, given(1, k: 2) { |a, k: 0| [a, k] }, given([1, 2]) { |a, b| [a, b] }
 P = Struct.new(:a, :b)
 p P.new(1, BIG).to_h[:b] == made, [P.new(1, BIG), P.new(1, made)].uniq.size
+# assoc compares with ==, in every kind of hash
+p({ 2.0 => 1 }.assoc(2), (0..40).to_h { |i| [i, i] }.assoc(7.0), { 1 => 2 }.compare_by_identity.assoc(1.0), Hash.new { 7 }.assoc(1))

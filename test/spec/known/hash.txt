@@ -1,6 +1,5 @@
 fails	hash/allocate	Hash.allocate returns a fully-formed instance of Hash
 fails	hash/assoc	Hash#assoc only returns the first matching key-value pair for identity hashes
-design	hash/assoc	Hash#assoc returns nil if the argument is not a key of the Hash even when there is a default
 fails	hash/clear	Hash#clear raises a FrozenError if called on a frozen instance
 design	hash/clone	Hash#clone copies instance variable but not the objects they refer to
 fails	hash/compact	Hash#compact retains compare_by_identity flag
@@ -112,7 +111,6 @@ fails	hash/merge	Hash#merge! raises a FrozenError on a frozen instance that woul
 fails	hash/merge	Hash#merge! tries to convert the passed argument to a hash using #to_hash
 fails	hash/new	Hash.new accepts a capacity: argument
 fails	hash/new	Hash.new raises an error if unknown keyword arguments are passed
-design	hash/rassoc	Hash#rassoc returns nil if the argument is not a value of the Hash even when there is a default
 fails	hash/rehash	*
 fails	hash/reject	Hash#reject (:reject) returns an Enumerator if called on a frozen instance
 fails	hash/reject	Hash#reject (:reject) returns an Enumerator if called on a non-empty hash without a block
