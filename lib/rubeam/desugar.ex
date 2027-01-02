@@ -932,18 +932,35 @@ defmodule RuBEAM.Desugar do
   # `obj.tap { |o| o.name = n }` -> `obj.then { |o| o.name = n; o }`: with value
   # semantics the block's own `o` (as it ends) is the result
   def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
-            "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => o}]}} = bp} = blk} = c)
+            "block" => %{"type" => "block_node", "parameters" => %{"parameters" => %{"requireds" => [%{"name" => o}], "optionals" => [], "rest" => nil, "posts" => []}} = bp} = blk} = c)
       when recv != nil do
     body = (blk["body"] && blk["body"]["body"]) || []
 
-    if Enum.any?(body, &has_next?/1) do
-      Map.new(c, fn {k, v} -> {k, run(v)} end)
-    else
-      line = c["line"]
-      body = body ++ [%{"type" => "local_variable_read_node", "name" => o, "line" => line}]
-      blk = %{blk | "parameters" => bp, "body" => %{"type" => "statements_node", "body" => body, "line" => line}}
-      run(%{c | "name" => "then", "block" => blk})
-    end
+    body = tapped(body, [o], c["line"], &hd/1)
+    run(%{c | "name" => "then", "block" => %{blk | "parameters" => bp, "body" => %{"type" => "statements_node", "body" => body, "line" => c["line"]}}})
+  end
+
+  # `app.call(env).tap { |status, headers, body| headers["x"] = 1 }`, as Rack's middleware has it: the parameters are the
+  # elements of the array, and what the block leaves in them goes back there. (One that it assigns is another object
+  # from then on)
+  def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil, "line" => l,
+            "block" => %{"type" => "block_node",
+                         "parameters" => %{"parameters" => %{"requireds" => [_, _ | _] = reqs, "optionals" => [], "rest" => nil, "posts" => [], "keywords" => []} = ps}} = blk} = c)
+      when recv != nil and not is_map_key(ps, "__destructure") do
+    body = (blk["body"] && blk["body"]["body"]) || []
+
+    held = "__tap_#{RuBEAM.Fresh.id(l)}"
+    read = %{"type" => "local_variable_read_node", "name" => held, "line" => l}
+    call = fn name, args -> %{"type" => "call_node", "name" => name, "receiver" => nil, "block" => nil, "line" => l,
+                              "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => args}} end
+    body = tapped(body, Enum.map(reqs, & &1["name"]), l, &%{"type" => "array_node", "line" => l, "elements" => &1})
+    blk = %{blk | "body" => %{"type" => "statements_node", "body" => body, "line" => l}}
+    sym = &%{"type" => "symbol_node", "unescaped" => &1, "value" => &1, "line" => l}
+
+    run(%{"type" => "parentheses_node", "line" => l,
+          "body" => %{"type" => "statements_node", "line" => l,
+                      "body" => [%{"type" => "local_variable_write_node", "name" => held, "value" => recv, "line" => l},
+                                 call.("__native__", [sym.("Tap"), sym.("back"), read, %{c | "receiver" => read, "name" => "then", "block" => blk}])]}})
   end
 
   # `@x &&= v` -> `@x = (@x && v)` (rewriting a falsy value with itself is
@@ -1268,12 +1285,34 @@ defmodule RuBEAM.Desugar do
     do: steady?(r) and Enum.all?((c["arguments"] && c["arguments"]["arguments"]) || [], &pure?/1)
   defp steady?(%{"type" => t}), do: t in ~w(local_variable_read_node instance_variable_read_node self_node)
 
-  defp has_next?(%{"type" => "next_node"}), do: true
+  # the body of a `tap` block, giving what it leaves in its parameters. One that it assigns is another object from then
+  # on: it's kept right before the statement that first does
+  defp tapped(body, names, l, give) do
+    read = &%{"type" => "local_variable_read_node", "name" => &1, "line" => l}
+    all = RuBEAM.Mutation.reassigned(body)
+    kept = for n <- names, MapSet.member?(all, n), into: %{}, do: {n, "__tap_#{RuBEAM.Fresh.id(l)}_#{n}"}
+    left = fn waiting -> give.(for n <- names, do: read.(if(waiting[n], do: n, else: kept[n] || n))) end
 
-  defp has_next?(%{"type" => t}) when t in ["block_node", "lambda_node", "def_node"], do: false
-  defp has_next?(%{} = n), do: Enum.any?(Map.values(n), &has_next?/1)
-  defp has_next?(l) when is_list(l), do: Enum.any?(l, &has_next?/1)
-  defp has_next?(_), do: false
+    {body, waiting} =
+      Enum.flat_map_reduce(body, kept, fn st, waiting ->
+        now = Map.filter(waiting, fn {n, _} -> MapSet.member?(RuBEAM.Mutation.reassigned(st), n) end)
+        waiting = Map.drop(waiting, Map.keys(now))
+        keep = for {n, k} <- now, do: %{"type" => "local_variable_write_node", "name" => k, "value" => read.(n), "line" => l}
+        {keep ++ [next_giving(st, left.(waiting))], waiting}
+      end)
+
+    body ++ [left.(waiting)]
+  end
+
+  # a block's `next`, with what the block gives at its end
+  defp next_giving(%{"type" => "next_node", "line" => l} = n, left),
+    do: %{n | "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
+          %{"type" => "parentheses_node", "line" => l, "body" => %{"type" => "statements_node", "line" => l, "body" => ((n["arguments"] || %{})["arguments"] || []) ++ [left]}}]}}
+
+  defp next_giving(%{"type" => t} = n, _) when t in ["block_node", "lambda_node", "def_node", "while_node", "until_node", "for_node"], do: n
+  defp next_giving(%{} = n, left) when not is_struct(n), do: Map.new(n, fn {k, v} -> {k, next_giving(v, left)} end)
+  defp next_giving(l, left) when is_list(l), do: Enum.map(l, &next_giving(&1, left))
+  defp next_giving(x, _), do: x
 
   defp accessor_names(%{"type" => "local_variable_write_node",
                         "value" => %{"type" => "call_node", "name" => m, "receiver" => %{"type" => "call_node", "name" => "singleton_class", "receiver" => nil},

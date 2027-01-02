@@ -70,6 +70,7 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   block of `catch` changed when a `throw` ends it. (`return` and `break` keep both.)
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
+- `x.tap { |r| r << 1 }` gives the changed object, but `x` stays as it was: write `x = x.tap { … }`, or `x << 1`.
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block that also has a
   default (`|a = 1, *b, last|`), and raises.
