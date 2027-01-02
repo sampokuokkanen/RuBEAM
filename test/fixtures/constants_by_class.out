@@ -1,0 +1,39 @@
+[[1, :limits, 1, 1, :limits, true, true], [1, :limits, 1, 1, :limits, true, false], [3, :limits, 3, 3, :limits, true, true]]
+[[1, :limits, 1, 1, :limits, true, true], [1, :limits, 1, 1, :limits, true, false], [3, :limits, 3, 3, :limits, true, true]]
+[[1, :limits, 1, 1, :limits, true, true], [1, :limits, 1, 1, :limits, true, false], [3, :limits, 3, 3, :limits, true, true]]
+false
+"NameError: uninitialized constant Leaf::NOTE"
+"NameError: uninitialized constant Leaf::NOTE"
+false
+"base"
+true
+"base"
+"base"
+"late"
+"late"
+"base"
+false
+nil
+true
+"late"
+[nil, "late", 1]
+:top
+true
+false
+"NameError: uninitialized constant Leaf::TOP"
+:top
+Base
+String
+false
+:limits
+"NameError: uninitialized constant Limits::NONE"
+Outer::Inner
+9
+9
+Outer::Inner
+9
+true
+true
+:more
+false
+"NameError: uninitialized constant Broken::VALUE"

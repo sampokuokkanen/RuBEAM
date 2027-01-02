@@ -2072,7 +2072,7 @@ defmodule RuBEAM.Lower do
     lex = if owner == "Object", do: [], else: for(i <- length(parts)..1//-1, do: parts |> Enum.take(i) |> Enum.join("::"))
 
     d = %{"type" => "def_node", "name" => target, "line" => l, "receiver" => nil, "parameters" => params, "body" => b["body"], "__lex" => lex}
-    Process.put({__MODULE__, :dm_defs}, [walk(d, owner) | Process.get({__MODULE__, :dm_defs}, [])])
+    Process.put({__MODULE__, :dm_defs}, [d |> RuBEAM.Desugar.posts() |> walk(owner) | Process.get({__MODULE__, :dm_defs}, [])])
 
     %{"type" => "call_node", "name" => reg_name, "line" => l, "block" => nil, "receiver" => recv,
       "arguments" => %{"type" => "arguments_node", "line" => l, "arguments" => [
@@ -3317,10 +3317,11 @@ defmodule RuBEAM.Lower do
       [name_node] ->
         case literal_name(name_node) do
           {:ok, name} ->
-            [walk(%{"type" => "def_node", "name" => name, "line" => c["line"], "receiver" => recv,
+            [walk(RuBEAM.Desugar.posts(
+                  %{"type" => "def_node", "name" => name, "line" => c["line"], "receiver" => recv,
                     "parameters" => b["parameters"] && b["parameters"]["parameters"], "body" => b["body"],
                     # (locals of the class body, see Namespaces.locals_to_consts)
-                    "__captures" => free_locals(b)}, owner)]
+                    "__captures" => free_locals(b)}), owner)]
 
           _ ->
             [walk(c, owner)]

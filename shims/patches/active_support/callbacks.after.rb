@@ -116,20 +116,22 @@ module ActiveSupport
       # callbacks in the order set, after callbacks reversed, and an around
       # callback wraps everything set after it.
       def __run_callback_node(node, plan, halted, value, &block)
-        node[0].each do |e|
+        terminator = plan[2]
+        # (an entry taken apart once: `e[3]` walks the list to its fourth element, each time)
+        node[0].each do |filter, scope, conds, how, name|
           break if halted
-          next unless __callback_conditions?(e, value)
+          next unless conds.nil? || __callback_conditions?(conds, scope, value)
 
-          if __callback_halts?(e, plan[2], value)
+          if __callback_halts?(filter, scope, how, terminator, value)
             halted = true
-            halted_callback_hook(e[0], e[4])
+            halted_callback_hook(filter, name)
           end
         end
 
         around = node[1]
         if around.nil?
           value = !halted && (!block || yield)
-        elsif !__callback_conditions?(around, value)
+        elsif around[2] && !__callback_conditions?(around[2], around[1], value)
           halted, value = __run_callback_node(node[2], plan, halted, value, &block)
         else
           inner = [halted, value]
@@ -140,11 +142,12 @@ module ActiveSupport
           halted, value = inner
         end
 
-        node[3].each do |e|
-          next if halted && plan[1]
-          next unless __callback_conditions?(e, value)
+        unless halted && plan[1]
+          node[3].each do |filter, scope, conds, how, _name|
+            next unless conds.nil? || __callback_conditions?(conds, scope, value)
 
-          __invoke_filter(e[0], e[3], value, e[1])
+            __invoke_filter(filter, how, value, scope)
+          end
         end
 
         [halted, value]
@@ -152,25 +155,16 @@ module ActiveSupport
 
       # true when the callback stopped the chain (`throw :abort`, or the
       # chain's own terminator; nil is master's DefaultTerminator)
-      def __callback_halts?(e, terminator, value)
+      def __callback_halts?(filter, scope, how, terminator, value)
         if terminator.nil?
-          terminate = true
-          catch(:abort) do
-            __invoke_filter(e[0], e[3], value, e[1])
-            terminate = false
-          end
-          terminate
+          catch(:abort) { __invoke_filter(filter, how, value, scope); :__went_on } != :__went_on
         else
-          result = __invoke_filter(e[0], e[3], value, e[1])
+          result = __invoke_filter(filter, how, value, scope)
           terminator.call(self, -> { result })
         end
       end
 
-      def __callback_conditions?(e, value)
-        conds = e[2]
-        return true if conds.nil?
-
-        scope = e[1]
+      def __callback_conditions?(conds, scope, value)
         conds[0].all? { |c| __invoke_filter(c, nil, value, scope) } &&
           conds[1].none? { |c| __invoke_filter(c, nil, value, scope) }
       end

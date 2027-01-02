@@ -23,8 +23,13 @@ known at compile time.
   call. Call sites switch on the receiver's class and call the owning module directly, and so do class methods called on
   a class held in a variable (`klass = self.class; klass.primary_key`). A plain `attr_reader` is inlined as a map match.
   Every method without `*rest`/keywords gets a positional entry point per accepted arity (`prb_dot(self, other, blk)`;
-  optional parameters get one clause per arity that fills the defaults), so calls build no argument list. An
-  `initialize` that only assigns ivars builds the object in one step.
+  optional parameters get one clause per arity that fills the defaults), so calls build no argument list. One with
+  `*rest` or keywords matches each count of arguments it takes as a pattern, and a call that gives no keywords goes to
+  the keyword entry. An `initialize` that only assigns ivars builds the object in one step.
+- **`x.send(:name, …)`** with the name written out is the call `x.name(…)` that may reach a private method
+  (`RuBEAM.Sent`), unless a class of the program has a `send` of its own (a def, an alias, a macro given the
+  name). Left as they are: names of Kernel's and Module's own methods, of methods that Object has from the program,
+  writers and operators, a name that's in the arguments or the block again, and `public_send`.
 - **Static facts.** Constants bound once to a literal (`VALID = %w(+ -).freeze`, `IntClass = 1.class`) are inlined.
   `x.is_a?(K)` and `when K` against a known class compile to a type test or a match on the class and its subclasses
   (includes are tracked, so mixins count).

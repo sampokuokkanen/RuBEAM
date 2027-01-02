@@ -23,6 +23,15 @@ defmodule RuBEAM.Builtins do
   defp with_default(p, :"default=", v), do: {:dhash, p, {:value, v}}
   defp with_default(p, _, v), do: {:dhash, p, {:block, v}}
 
+  @doc "`catch(:abort) { … }`, which the compiler calls where no class has a `catch` of its own: each callback of a request is run in one"
+  def catching(tag, blk, env) do
+    try do
+      I.call_block(blk, [tag], env)
+    catch
+      :throw, {:rubeam_throw, t, v} when t == tag -> v
+    end
+  end
+
   # an object merged into a Hash gives its to_hash, as Ruby's implicit conversion
   @doc false
   def as_hash(%Obj{} = o, env) do
@@ -1630,15 +1639,7 @@ defmodule RuBEAM.Builtins do
   def call({:range, _, _, _} = r, :clamp, _, [lo, hi], _, env), do: clamp_range(r, lo, hi, env)
   def call(r, :clamp, _, [{:range, lo, hi, _}], _, env), do: clamp(r, lo, hi, env)
   def call(r, :clamp, _, [lo, hi], _, env), do: clamp(r, lo, hi, env)
-  def call(_self, :catch, _, args, blk, env) when blk != nil do
-    tag = List.first(args) || {:catch_tag, make_ref()}
-
-    try do
-      I.call_block(blk, [tag], env)
-    catch
-      :throw, {:rubeam_throw, t, v} when t == tag -> v
-    end
-  end
+  def call(_self, :catch, _, args, blk, env) when blk != nil, do: catching(List.first(args) || {:catch_tag, make_ref()}, blk, env)
 
   def call(_self, :throw, _, [tag | rest], _blk, _env), do: throw({:rubeam_throw, tag, List.first(rest)})
 
@@ -4100,12 +4101,12 @@ defmodule RuBEAM.Builtins do
   defp prc(%Proc{lambda: l}, :lambda?, _, [], _, _), do: l
 
   defp prc(%Proc{params: ps} = pr, :arity, _, [], _, _) do
-    n = length(ps.req)
+    n = length(ps.req) + length(Map.get(ps, :last, []))
     req_kw? = Enum.any?(ps.kw, &match?({_, :required}, &1))
     n = if req_kw?, do: n + 1, else: n
     opt_kw? = not req_kw? and (ps.kw != [] or ps.kwrest != nil)
-    # (a proc's optional arguments only count for a lambda: `proc { |a, b = 1| }` is -2, `proc { |a = 1| }` 0)
-    if ps.rest != nil or ((ps.opt != [] or opt_kw?) and (pr.lambda or (n > 0 and ps.opt != []))), do: -n - 1, else: n
+    # (optional arguments only count for a lambda: `proc { |a, b = 1| }` is 1)
+    if ps.rest != nil or (pr.lambda and (ps.opt != [] or opt_kw?)), do: -n - 1, else: n
   end
 
   defp prc(%Proc{params: ps} = pr, :parameters, _, [], _, _) do
@@ -4114,6 +4115,7 @@ defmodule RuBEAM.Builtins do
     Enum.map(ps.req, &name.(if(pr.lambda, do: "req", else: "opt"), &1)) ++
       Enum.map(ps.opt, &name.("opt", elem(&1, 0))) ++
       if(ps.rest, do: [name.("rest", ps.rest)], else: []) ++
+      Enum.map(Map.get(ps, :last, []), &name.(if(pr.lambda, do: "req", else: "opt"), &1)) ++
       Enum.map(ps.kw, fn {k, v} -> name.(if(v == :required, do: "keyreq", else: "key"), k) end) ++
       if(ps.kwrest, do: [if(ps.kwrest == "__nokey", do: [{:sym, "nokey"}], else: name.("keyrest", ps.kwrest))], else: []) ++
       if(ps.block, do: [name.("block", ps.block)], else: [])
@@ -4771,6 +4773,15 @@ defmodule RuBEAM.Builtins do
 
 
   defp find_const(c, n, inherit?, env) do
+    case RuBEAM.MethodCache.constant(env.program, {:const, c, n, inherit?}, n, fn -> const_owner(c, n, inherit?, env) end) do
+      nil -> nil
+      {:at, a} -> {:ok, RuBEAM.Runtime.const_at(env.program.main, a)}
+      class -> {:ok, class}
+    end
+  end
+
+  # {:class, name}, {:at, the constant's whole name} or nil
+  defp const_owner(c, n, inherit?, env) do
     scopes =
       if c == "Object" or not inherit?, do: [c], else: Values.ancestors(c, env.program) ++ ["Object"]
 
@@ -4778,11 +4789,14 @@ defmodule RuBEAM.Builtins do
       full = if(sc == "Object", do: n, else: sc <> "::" <> n)
 
       cond do
-        Map.has_key?(env.program.classes, full) -> {:ok, {:class, full}}
-        sc == "Object" and Values.builtin?(n) -> {:ok, {:class, n}}
+        Map.has_key?(env.program.classes, full) -> {:class, full}
+        sc == "Object" and Values.builtin?(n) -> {:class, n}
+        # (most of a class's ancestors haven't it: said without an exception, which costs a microsecond)
+        not RuBEAM.Runtime.const_set?(env.program.main, full) -> nil
         true ->
           try do
-            {:ok, RuBEAM.Runtime.const_get(env.program.main, full)}
+            RuBEAM.Runtime.const_get(env.program.main, full)
+            {:at, String.to_existing_atom(full)}
           rescue
             e in RubyError -> if e.value.class == "NameError", do: nil, else: reraise(e, __STACKTRACE__)
           end

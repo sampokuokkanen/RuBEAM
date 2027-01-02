@@ -816,25 +816,7 @@ defmodule RuBEAM.Desugar do
   end
 
   # `def m(a, *r, x)`: parameters after the splat come off its end
-  def run(%{"type" => "def_node", "parameters" => %{"posts" => [_ | _] = posts} = ps} = d) do
-    l = d["line"]
-    rest = ps["rest"]
-    rname = (rest && rest["name"]) || "__rest_#{RuBEAM.Fresh.id(l)}"
-    rd = %{"type" => "local_variable_read_node", "name" => rname, "line" => l}
-
-    pops =
-      posts
-      |> Enum.reverse()
-      |> Enum.map(fn %{"name" => n} ->
-        %{"type" => "local_variable_write_node", "name" => n, "line" => l,
-          "value" => %{"type" => "call_node", "name" => "pop", "receiver" => rd, "arguments" => nil, "block" => nil, "line" => l}}
-      end)
-
-    # (the names, for a bare `super` passing them all on)
-    rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l, "__posts" => Enum.map(posts, & &1["name"])}
-    body = %{"type" => "statements_node", "line" => l, "body" => pops ++ ((d["body"] && d["body"]["body"]) || [])}
-    run(%{d | "parameters" => %{ps | "posts" => [], "rest" => rest} |> Map.put("__posts", Enum.map(ps["posts"], & &1["name"])), "body" => body})
-  end
+  def run(%{"type" => "def_node", "parameters" => %{"posts" => [_ | _]}} = d), do: d |> posts() |> run()
 
   # `each { |a, *r, x| … }`: `*r, x = r` at the top of the block (Ruby fills
   # both the same way). A block with only a splat gets a lone Array whole, so
@@ -871,7 +853,9 @@ defmodule RuBEAM.Desugar do
 
     rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l}
     body = %{"type" => "statements_node", "line" => l, "body" => spread ++ [take | (blk["body"] && blk["body"]["body"]) || []]}
-    run(%{c | "block" => %{blk | "parameters" => %{bp | "parameters" => %{ps | "posts" => [], "rest" => rest}}, "body" => body}})
+    # (what Proc#arity and #parameters answer)
+    told = %{RuBEAM.Interpreter.params(ps) | opt: [], kw: []}
+    run(%{c | "block" => blk |> Map.merge(%{"parameters" => %{bp | "parameters" => %{ps | "posts" => [], "rest" => rest}}, "body" => body}) |> Map.put("__params", {told})})
   end
 
   # `::Kernel::raise …`, `Kernel.block_given?` (BasicObject classes like
@@ -1539,4 +1523,32 @@ defmodule RuBEAM.Desugar do
 
   defp chain_parts(base, base), do: run(base)
   defp chain_parts(n, base), do: Map.new(n, fn {"receiver", r} -> {"receiver", chain_parts(r, base)}; {k, v} -> {k, run(v)} end)
+
+  @doc "`def m(a, b = 1, *r, x)`: x comes off the end of the rest. For a def, and for a `define_method` block that RuBEAM.Lower made a def of"
+  def posts(%{"parameters" => %{"posts" => [_ | _] = posts} = ps} = d) do
+    l = d["line"]
+    rest = ps["rest"]
+    rname = (rest && rest["name"]) || "__rest_#{RuBEAM.Fresh.id(l)}"
+    rd = %{"type" => "local_variable_read_node", "name" => rname, "line" => l}
+
+    pops =
+      posts
+      |> Enum.reverse()
+      |> Enum.map(fn %{"name" => n} ->
+        %{"type" => "local_variable_write_node", "name" => n, "line" => l, "__post" => true,
+          "value" => %{"type" => "call_node", "name" => "pop", "receiver" => rd, "arguments" => nil, "block" => nil, "line" => l}}
+      end)
+
+    # (the names, for a bare `super` passing them all on)
+    rest = %{"type" => "rest_parameter_node", "name" => rname, "line" => l, "__posts" => Enum.map(posts, & &1["name"]), "__open" => rest != nil}
+    own = case d["body"] do
+      %{"type" => "statements_node", "body" => b} -> b
+      b -> List.wrap(b)
+    end
+
+    body = %{"type" => "statements_node", "line" => l, "body" => pops ++ own}
+    %{d | "parameters" => %{ps | "posts" => [], "rest" => rest} |> Map.put("__posts", Enum.map(ps["posts"], & &1["name"])), "body" => body}
+  end
+
+  def posts(d), do: d
 end

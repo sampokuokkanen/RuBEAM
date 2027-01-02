@@ -389,6 +389,15 @@ defmodule RuBEAMTest do
     Task.await(server)
   end
 
+  test "the state of an execution is the thread's that started it" do
+    cell = RuBEAM.Native.Cell.map()
+    RuBEAM.Native.Cell.put_in(cell, :hook, nil)
+    assert RuBEAM.Native.Cell.get_in(cell, :hook) == [nil]
+    assert RuBEAM.Native.Cell.get_in(cell, :other) == nil
+    message = fn -> try do RuBEAM.Native.Cell.get_in(cell, :hook) rescue e -> Exception.message(e) end end
+    assert Task.await(Task.async(message)) =~ "ended by another"
+  end
+
   test "a request past RUBEAM_REQUEST_MAX_HEAP is killed and answered 500, and the others go on" do
     on_exit(fn -> System.delete_env("RUBEAM_REQUEST_MAX_HEAP") end)
 

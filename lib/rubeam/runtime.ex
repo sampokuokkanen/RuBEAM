@@ -386,6 +386,7 @@ defmodule RuBEAM.Runtime do
   # a builtin method takes keywords as a Hash after the others; the object's own
   # method_missing, called for a name nothing has, as keywords
   defp builtin_kw(r, ma, name, args, nil, blk, env), do: Builtins.call(r, ma, name, args, blk, env)
+  defp builtin_kw({:method, _, _} = r, _ma, name, args, kw, blk, env), do: builtin_kw(r, name, args, kw, blk, env)
 
   defp builtin_kw(r, ma, name, args, kw, blk, env) do
     if mm = kw_missing(r, name, kw, env),
@@ -393,6 +394,8 @@ defmodule RuBEAM.Runtime do
       else: Builtins.call(r, ma, name, wk(args, kw), blk, env)
   end
 
+  # (`method(:x).call(1, k: 2)`: keywords to the method too)
+  def builtin_kw({:method, r, n}, name, args, [_ | _] = kw, blk, env) when name in ["call", "()", "[]", "===", "yield"], do: send_call(env, r, n, args, kw, blk)
   def builtin_kw(r, name, args, nil, blk, env), do: Builtins.call(r, name, args, blk, env)
 
   def builtin_kw(r, name, args, kw, blk, env) do
@@ -2449,6 +2452,33 @@ defmodule RuBEAM.Runtime do
     {fixed, rest, kw || []}
   end
 
+  @doc "`def m(a, b = 1, *r, z)`: the last ones are of the rest here (RuBEAM.Desugar), and come before an optional one"
+  def bind_posts(name, args, kw, nreq, nopt, posts, open?, kw?) do
+    {args, kw} = if not kw? and kw != nil, do: {args ++ [kw_hash(kw)], nil}, else: {args, kw}
+    n = length(args)
+    least = nreq + posts
+
+    if n < least or (not open? and n > least + nopt),
+      do: arity_error(name, n, "#{least}#{if(open?, do: "+", else: if(nopt > 0, do: "..#{least + nopt}"))}")
+
+    given = min(nopt, n - least)
+    {fixed, rest} = Enum.split(args, nreq + given)
+    {fixed ++ List.duplicate(@undef, nopt - given), rest, kw || []}
+  end
+
+  @doc """
+  The argument at a position, as a method with parameters after optional ones leaves it (`def m(a, b = 1, h)`): what
+  was given says which parameter that is. One that the method assigned is as it was passed.
+  """
+  def post_out(args, kw, kw?, i, nreq, opts, posts) do
+    at = post_at(args, kw, kw?, i, length(posts))
+    left = if at >= 0, do: Enum.at(posts, at), else: Enum.at(opts, i - nreq)
+    if left === @undef, do: list_at(args, i), else: left
+  end
+
+  @doc "which of the parameters after the optional ones has the argument at position i (negative: none)"
+  def post_at(args, kw, kw?, i, nposts), do: i - (length(args) + if(kw != nil and not kw?, do: 1, else: 0) - nposts)
+
   def check_kw(pairs, known) do
     case for({{:sym, k}, _} <- pairs, k not in known, do: k) do
       [] -> :ok
@@ -2583,6 +2613,7 @@ defmodule RuBEAM.Runtime do
     key = {main, String.to_atom(name)}
     old = :persistent_term.get(key, nil)
     :persistent_term.put(key, v)
+    if old == nil, do: RuBEAM.MethodCache.constant_added()
     # (`ROWS.clear`: the records that were in it may be nobody's)
     if old != nil, do: RuBEAM.Kept.replaced(old)
     RuBEAM.Native.Notify.bump()
@@ -2666,7 +2697,7 @@ defmodule RuBEAM.Runtime do
 
   @doc "a constant's initializer, run when first read (or at its own statement)"
   def const_lazy(main, name, f) do
-    if const_read(main, name) == @undef, do: :persistent_term.put({main, :lazy, name}, f)
+    if const_read(main, name) == @undef, do: (:persistent_term.put({main, :lazy, name}, f); RuBEAM.MethodCache.constant_added())
     :ok
   end
 

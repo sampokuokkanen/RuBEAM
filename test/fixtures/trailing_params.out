@@ -1,0 +1,82 @@
+[[1, 9, 2], [3, 4, 5]]
+[1, 9, 2]
+[1, 2, 3]
+[1, 2, [3], 4]
+[1, 2, 3, 4]
+[1, 5, 3, 4]
+[1, 5, [], nil]
+[1, 5, [], 2]
+[1, 2, [], 3]
+[1, 2, [3, 4], 5]
+[1, 5, [], 2]
+[6, 7, 1, nil]
+[6, 7, 1, 2]
+[1, 7, 2, 3]
+[1, 2, 3, 4]
+[6, 7, 1, 2]
+[:off, 1, {}]
+[1, 2, {}]
+[:off, 1, {k: 2}]
+[1, 2, {k: 3}]
+-3
+-3
+[:req, :opt, :req]
+[:offset, [1], {}]
+[:keyset, [1], {}]
+[:offset, [1], {limit: 2}]
+[:calendar, [1], {limit: 2}]
+ensured
+ensured
+["x", 1, [], 3]
+["y", 1, [2], 3]
+[:rescued, [1], "q"]
+[1, 2]
+[1, 4, 4, 2]
+[1, 2, nil, 3]
+[1, [], 2]
+[1, [2, 3], 4]
+ArgumentError: wrong number of arguments (given 1, expected 2+)
+[1, [2], 3]
+[1, [2], 3]
+[1, [], 2]
+[1, [], nil]
+[[1, 2, 3], [], 4]
+[nil, [], nil]
+[[1, 2], 3]
+[[[1], 2], [[3, 4], 5]]
+[[1, 2], [3, 5]]
+-3
+-3
+[[:req, :a], [:rest, :b], [:req, :c]]
+[[:opt, :a], [:rest, :b], [:opt, :c]]
+[[:req, :a], [:opt, :b], [:rest, :c], [:req, :d], [:keyreq, :e], [:key, :f], [:keyrest, :g]]
+true
+ArgumentError: wrong number of arguments (given 0, expected 1..2)
+[1, 9]
+[1, 2]
+ArgumentError: wrong number of arguments (given 3, expected 1..2)
+[nil, 9]
+[1, 2]
+[1, 1]
+ArgumentError: wrong number of arguments (given 2, expected 1)
+[{a: 1}, 1]
+[{a: 1}, 3]
+ArgumentError: wrong number of arguments (given 1, expected 0)
+1
+[[5], 2]
+ArgumentError: wrong number of arguments (given 1, expected 0)
+[1, 3]
+[[1, 5], [2, 5]]
+[[:a, 1, 0]]
+ArgumentError: wrong number of arguments (given 0, expected 1..2)
+ArgumentError: wrong number of arguments (given 3, expected 1..2)
+ArgumentError: wrong number of arguments (given 1, expected 2+)
+[1, [], 2]
+[nil, 2]
+[{a: 1}, 1]
+ArgumentError: wrong number of arguments (given 0, expected 1)
+[{a: 1}, {}]
+[nil, 5]
+[{}, 1]
+[[:rest, :a], [:opt, :b], [:key, :k]]
+-2

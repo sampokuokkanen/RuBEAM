@@ -36,7 +36,8 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - A block given what a method or a constant gives (`def self.configure = yield(config)`, with `App.configure { |c| c.name = "x" }`)
   sets it in a copy, and it's lost. Yield the instance variable that keeps it: `@config ||= Config.new; yield(@config)`,
   in a class method.
-- A method that changes a keyword argument or what's in a splat (`def add(to:) = to << 1`) changes a copy.
+- A method that changes a keyword argument, what's in a splat or a parameter after one (`def add(to:) = to << 1`,
+  `def add(*xs, to) = to << xs`) changes a copy. (One after an optional parameter, `def add(x = 1, to)`, is the caller's.)
 - An object kept in a constant and reached through a method (`def self.instance = INSTANCE`) is a copy: what's changed
   in it that way is lost. One whose `initialize` makes a `Mutex` or a `Monitor` is shared instead
   ([semantics.md](semantics.md#objects-shared-by-threads)): give such a class a lock, which it needs in Ruby too. So
@@ -71,8 +72,10 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
-- A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block that also has a
-  default (`|a = 1, *b, last|`), and raises.
+- A block or lambda with a required parameter and keywords (`->(h, k: 1)`), called with nothing but a Hash whose keys are
+  all names of its keywords (`{ k: 5 }`), takes the Hash for the keywords. Keywords it doesn't have (`k.call(z: 1)`, an
+  error in Ruby) are that Hash, and so are all those of a lambda with `**o`. A block with `**o` takes a Hash, if it's
+  given nothing else, for the keywords: `yield({ a: 1 })` to `|h, **o|` has no h.
 - A block's own locals after `;` (`|a; b|`, `->(a; b)`) are a syntax error.
 
 ## Classes and methods

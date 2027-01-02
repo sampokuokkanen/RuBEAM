@@ -1096,6 +1096,8 @@ defmodule RuBEAM.Compiler do
     |> Map.values()
     |> Enum.flat_map(fn c -> Map.keys(c.methods) ++ Enum.map(c.attrs, &elem(&1, 0)) end)
     |> Enum.reject(&(&1 == "initialize"))
+    # (one that a macro defines as the program runs)
+    |> then(&if(RuBEAM.Sent.found_own?(), do: ["send" | &1], else: &1))
     |> MapSet.new()
   end
 
@@ -1344,7 +1346,8 @@ defmodule RuBEAM.Compiler do
   # or nil. Only values already named (once) or constant: the entry takes them
   # in the parameters' order, not the call's.
   defp kw_entry_args(%{"parameters" => _} = d, npos, kw) do
-    with [_ | _] = given <- literal_kw(kw),
+    # (none given: the entry too, with every default)
+    with given when is_list(given) <- if(kw == nil, do: [], else: literal_kw(kw)),
          true <- Enum.all?(given, fn {_, q} -> const_q?(q) or var_q?(q) end),
          true <- kw_entry?(d),
          ps = RuBEAM.Interpreter.params(d["parameters"]),
@@ -2357,10 +2360,15 @@ defmodule RuBEAM.Compiler do
     mconv =
       if minfo do
         positional = ps.req ++ Enum.map(ps.opt, &elem(&1, 0))
+        posts = if ps.posts > 0 and not ps.open?, do: d["parameters"]["__posts"] || [], else: []
+        as_left = fn p -> if is_binary(p) and not MapSet.member?(reassigned, p), do: v(p), else: :__rubeam_undef__ end
         # an argument that went into `*rest` (`update(*hashes)` sharing the
         # name of a mutating `update(h)`) comes back as passed
         Enum.map(minfo.inout, fn i ->
           case {Enum.at(positional, i), ps.rest} do
+            _ when posts != [] and i >= length(ps.req) ->
+              quote(do: RT.post_out(rb_args, rb_kw, unquote(ps.kw != [] or ps.kwrest != nil), unquote(i), unquote(length(ps.req)),
+                unquote(Enum.map(ps.opt, &as_left.(elem(&1, 0)))), unquote(Enum.map(posts, as_left))))
             # (`rest` as bound: the method may have changed its *args)
             {nil, r} when r != nil -> quote(do: Enum.at(rest, unquote(i - length(positional))))
             # a parameter the method reassigns (another class's method of this
@@ -2682,13 +2690,52 @@ defmodule RuBEAM.Compiler do
     nopt = length(ps.opt)
     opt_tmps = Enum.map(ps.opt, fn _ -> tmp() end)
 
+    kw? = ps.kw != [] or ps.kwrest != nil
+    bound = Enum.map(ps.req, &v/1) ++ opt_tmps
+    tuple = fn xs, rest, kwp -> {:{}, [], xs ++ [rest, kwp]} end
+
+    # The counts of arguments it can be given, as patterns here; RT.bind raises for the others, and makes the Hash that
+    # keywords are to a method that takes none. (As ZRuby's builtins have a body for each count of arguments: a bind
+    # was 60-150 ns a call, more than most of these methods)
+    shapes =
+      for k <- if(ps.posts > 0, do: [], else: nopt..0//-1) do
+        given = for(_ <- 1..(nreq + k)//1, do: tmp())
+        rest = tmp()
+        unset = List.duplicate(:__rubeam_undef__, nopt - k)
+        kwp = if kw?, do: quote(do: if(rb_kw == nil, do: [], else: rb_kw)), else: []
+        open? = ps.rest != nil and k == nopt
+
+        pattern = cond do
+          not open? -> given
+          given == [] -> rest
+          true -> {:|, [], [List.last(given), rest]} |> then(&(Enum.drop(given, -1) ++ [&1]))
+        end
+
+        value = tuple.(given ++ unset, if(open?, do: rest, else: []), kwp)
+        hd(if(kw?, do: quote(do: (unquote(pattern) -> unquote(value))), else: quote(do: (unquote(pattern) when rb_kw == nil -> unquote(value)))))
+      end
+
+    general =
+      if ps.posts > 0,
+        do: quote(do: RT.bind_posts(unquote(name), rb_args, rb_kw, unquote(nreq), unquote(nopt), unquote(ps.posts), unquote(ps.open?), unquote(kw?))),
+        else: quote(do: RT.bind(unquote(name), rb_args, rb_kw, unquote(nreq), unquote(nopt), unquote(ps.rest != nil), unquote(kw?)))
+
     bind = [
       quote do
-        {fixed, rest, kwp} =
-          RT.bind(unquote(name), rb_args, rb_kw, unquote(nreq), unquote(nopt), unquote(ps.rest != nil), unquote((ps.kw != [] or ps.kwrest != nil)))
+        unquote(tuple.(bound, quote(do: rest), quote(do: kwp))) =
+          case rb_args do
+            unquote(
+              shapes ++
+                quote do
+                  _ ->
+                    {fixed, rest, kwp} = unquote(general)
+                    unquote(bound) = fixed
+                    unquote(tuple.(bound, quote(do: rest), quote(do: kwp)))
+                end
+            )
+          end
 
         _ = {rest, kwp}
-        unquote(Enum.map(ps.req, &v/1) ++ opt_tmps) = fixed
       end
     ]
 
@@ -2711,8 +2758,8 @@ defmodule RuBEAM.Compiler do
     kw_known = Enum.map(ps.kw, &elem(&1, 0))
     kw_check =
       cond do
-        ps.kwrest != nil -> [quote(do: unquote(v(ps.kwrest)) = RT.kw_rest(kwp, unquote(kw_known)))]
-        ps.kw != [] -> [quote(do: RT.check_kw(kwp, unquote(kw_known)))]
+        ps.kwrest != nil -> [quote(do: unquote(v(ps.kwrest)) = if(kwp == [], do: {:hash, []}, else: RT.kw_rest(kwp, unquote(kw_known))))]
+        ps.kw != [] -> [quote(do: if(kwp != [], do: RT.check_kw(kwp, unquote(kw_known))))]
         true -> []
       end
 
@@ -2725,7 +2772,7 @@ defmodule RuBEAM.Compiler do
 
         quote do
           unquote(v(k)) =
-            case RT.kwget(kwp, unquote(k)) do
+            case if(kwp == [], do: :error, else: RT.kwget(kwp, unquote(k))) do
               {:ok, x} -> x
               :error -> unquote(missing)
             end
@@ -4449,7 +4496,7 @@ defmodule RuBEAM.Compiler do
     # when the block was made)
     {me, conv} = ctx.ret_outer || {self_var(), ctx.mconv}
     # (an argument that the loops around build in reverse goes back in its order)
-    turned = for x <- ctx.rev, v(x) in List.wrap(conv), do: rev_q(x)
+    turned = for x <- ctx.rev, Enum.any?(List.wrap(conv), &(&1 == v(x) or (match?({{:., _, [_, :post_out]}, _, _}, &1) and has_var?(&1, v(x))))), do: rev_q(x)
     q = if conv, do: block([quote(do: rb_ret_v = unquote(q))] ++ turned ++ [quote(do: {rb_ret_v, unquote(me), unquote(conv)})]), else: q
     q =
       cond do
@@ -4564,6 +4611,12 @@ defmodule RuBEAM.Compiler do
   # native shims (RuBEAM.Native): `__native__(:Mod, :fun, args...)`
   # the sentinels of hoisted defaults (Desugar): never a method, so never dispatched
   # (in a Hash subclass's method a receiverless call would look up self's class)
+  # (`x.send(:name)`, a private method too: see RuBEAM.Sent)
+  defp node("call_node", %{"__sent" => true, "name" => m} = n, ctx) do
+    {q, out} = node("call_node", Map.delete(n, "__sent"), %{ctx | hidden: Map.drop(ctx.hidden, [m, {:s, m}])})
+    {q, %{out | hidden: ctx.hidden}}
+  end
+
   defp node("call_node", %{"receiver" => nil, "name" => "__rubeam_undef", "arguments" => nil}, ctx),
     do: {:__rubeam_undef__, ctx}
 
@@ -5455,7 +5508,7 @@ defmodule RuBEAM.Compiler do
 
     Enum.map(ps["requireds"] || [], &one.(:req, &1)) ++
       Enum.map(ps["optionals"] || [], &one.(:opt, &1)) ++
-      if(ps["rest"], do: [{:rest, ps["rest"]["name"] |> fwd("*")}], else: []) ++
+      if(ps["rest"] && ps["rest"]["__open"] != false, do: [{:rest, ps["rest"]["name"] |> fwd("*")}], else: []) ++
       Enum.map(ps["__posts"] || Enum.map(ps["posts"] || [], & &1["name"]), &{:req, &1}) ++
       Enum.map(Enum.sort_by(ps["keywords"] || [], &(&1["value"] != nil)), &one.(if(&1["value"], do: :key, else: :keyreq), &1)) ++
       case ps["keyword_rest"] do
@@ -6213,8 +6266,25 @@ defmodule RuBEAM.Compiler do
           back = [quote(do: rb_self) | ctx.mconv]
           # (an argument that went into *rest isn't a variable: it stays)
           into = Enum.map(back, fn {n, _, c} = var when is_atom(n) and is_atom(c) -> var; _ -> quote(do: _) end)
+          # (a parameter after an optional one: its place is known as it runs, see RT.post_out)
+          posts = case Enum.find(ctx.mconv, &match?({{:., _, [_, :post_out]}, _, _}, &1)) do
+            {_, _, args} -> List.last(args)
+            nil -> []
+          end
+          outs = for {{{:., _, [_, :post_out]}, _, [a, kw, kw?, i | _]}, k} <- Enum.with_index(ctx.mconv), do: {a, kw, kw?, i, k}
+          posts_back =
+            for {{n, _, c} = var, at} when is_atom(n) and is_atom(c) <- Enum.with_index(posts), {a, kw, kw?, i, k} <- outs do
+              quote do
+                unquote(var) =
+                  case unquote(res) do
+                    {:throw, {:rb_ret, unquote(ctx.ret_tag), {_, _, o__}}, _} ->
+                      if RT.post_at(unquote(a), unquote(kw), unquote(kw?), unquote(i), unquote(length(posts))) == unquote(at), do: Enum.at(o__, unquote(k)), else: unquote(var)
+                    _ -> unquote(var)
+                  end
+              end
+            end
 
-          [
+          posts_back ++ [
             quote do
               unquote(into) =
                 case unquote(res) do
@@ -6244,6 +6314,8 @@ defmodule RuBEAM.Compiler do
   end
 
   defp rescue_parts(r), do: Enum.flat_map(rescue_chain(r), &[&1["reference"], &1["statements"]])
+
+  defp has_var?(q, var), do: elem(Macro.prewalk(q, false, fn x, found -> {x, found or x == var} end), 1)
 
   # a `return`, `break` or `next` on its way out carries variables (a mutating
   # method's self, a loop's): as the ensure clause left them
@@ -7166,7 +7238,7 @@ defmodule RuBEAM.Compiler do
   defp c_block(b, ctx, lambda?) do
     ps = RuBEAM.Interpreter.params(b["parameters"])
 
-    if ps.opt != [] or (ps.kw != [] or ps.kwrest != nil) or ps.block != nil,
+    if ps.opt != [] or ps.last != [] or (ps.kw != [] or ps.kwrest != nil) or ps.block != nil,
       do: c_block(rest_block(b, ps, lambda?), ctx, lambda?),
       else: c_block2(b, ps, ctx, lambda?)
   end
@@ -7180,15 +7252,30 @@ defmodule RuBEAM.Compiler do
     named = Enum.map(ps.kw, fn {k, _} -> ":#{k}" end)
     # a lone array is taken apart for several parameters (not by a lambda, and
     # not for `|a = 1, *rest|`, as in CRuby)
-    npos = nreq + length(ps.opt)
+    nopt = length(ps.opt)
+    least = nreq + length(ps.last)
+    npos = least + nopt
+    # `|a, b = 1, c|`: c comes before b, and after what b and a `*rest` took
+    taken = "(__bargs.size > #{least} ? #{if(ps.rest, do: "__bargs.size - #{least}", else: "[__bargs.size - #{least}, #{nopt}].min")} : 0)"
+    rest = if ps.last == [], do: "__bargs[#{nreq + nopt}..] || []", else: "__bargs.size > #{npos} ? __bargs[#{nreq + nopt}...#{-length(ps.last)}] : []"
     apart? = not lambda? and (npos > 1 or (nreq == 1 and ps.rest != nil))
 
+    # (A call's keywords are a Hash by now. `|h, k: 1|` called with one and no more has an h, unless its keys are those of
+    # its keywords; `|h, **o|` has an o, but a lambda, which needs its h, has that)
+    names? = "!__bargs.last.empty? && __bargs.last.all? { |__bk, _| [#{Enum.join(named, ", ")}].include?(__bk) }"
+    mine = if least > 0 and (ps.kwrest == nil or lambda?), do: " && (__bargs.size > #{least} || (#{names?}))", else: ""
+    expected = cond do ps.rest != nil -> "#{least}+"; nopt == 0 -> "#{least}"; true -> "#{least}..#{npos}" end
+    wrong = if(least > 0, do: ["__bargs.size < #{least}"], else: []) ++ if(ps.rest == nil, do: ["__bargs.size > #{npos}"], else: [])
+    checks = if lambda? and wrong != [], do: [~s|raise ArgumentError, "wrong number of arguments (given \#{__bargs.size}, expected #{expected})" if #{Enum.join(wrong, " \|\| ")}|], else: []
+
     lines =
-      (if kw?, do: ["__bkw = __bargs.last.is_a?(Hash) ? __bargs.pop : {}"], else: []) ++
+      (if kw?, do: ["__bkw = __bargs.last.is_a?(Hash)#{mine} ? __bargs.pop : {}"], else: []) ++
+        checks ++
         (if apart?, do: ["__bargs = __bargs[0] if __bargs.size == 1 && __bargs[0].is_a?(Array)"], else: []) ++
         Enum.with_index(ps.req, fn n, i -> "#{n} = __bargs[#{i}]" end) ++
-        Enum.with_index(ps.opt, fn {n, _}, i -> "#{n} = __bargs.size > #{nreq + i} ? __bargs[#{nreq + i}] : BDEF__#{i}" end) ++
-        (if ps.rest && ps.rest != "*", do: ["#{ps.rest} = __bargs[#{nreq + length(ps.opt)}..] || []"], else: []) ++
+        Enum.with_index(ps.opt, fn {n, _}, i -> "#{n} = __bargs.size > #{least + i} ? __bargs[#{nreq + i}] : BDEF__#{i}" end) ++
+        (if ps.rest && ps.rest != "*", do: ["#{ps.rest} = #{rest}"], else: []) ++
+        Enum.with_index(ps.last, fn n, i -> "#{n} = __bargs[#{taken} + #{nreq + i}]" end) ++
         Enum.with_index(ps.kw, fn
           {k, :required}, _ -> "#{k} = __bkw.fetch(:#{k})"
           {k, _}, i -> "#{k} = __bkw.key?(:#{k}) ? __bkw[:#{k}] : BKW__#{i}"
@@ -7202,7 +7289,7 @@ defmodule RuBEAM.Compiler do
       |> RuBEAM.Parser.parse_string!("(block)")
       |> get_in(["statements", "body"])
       |> relined(l)
-      |> as_locals(["__bargs", "__bkw", "__bblk" | ps.req ++ Enum.map(ps.opt, &elem(&1, 0))])
+      |> as_locals(["__bargs", "__bkw", "__bblk" | ps.req ++ ps.last ++ Enum.map(ps.opt, &elem(&1, 0))])
 
     defaults = Enum.with_index(ps.opt, fn {_, v}, i -> {"BDEF__#{i}", v} end) ++ Enum.with_index(ps.kw, fn {_, v}, i -> {"BKW__#{i}", v} end)
     prologue = Enum.reduce(defaults, prologue, fn {c, v}, acc -> replace_const_node(acc, c, v) end)
@@ -7214,7 +7301,8 @@ defmodule RuBEAM.Compiler do
 
     body = %{"type" => "statements_node", "line" => l, "body" => prologue ++ body_list(b["body"])}
     # (what Proc#arity and #parameters answer)
-    told = %{ps | opt: Enum.map(ps.opt, fn {n, _} -> {n, nil} end), kw: Enum.map(ps.kw, fn {k, v} -> {k, if(v == :required, do: v)} end)}
+    last = case b["__params"] do {%{last: [_ | _] = l}} -> l; _ -> ps.last end
+    told = %{ps | last: last, opt: Enum.map(ps.opt, fn {n, _} -> {n, nil} end), kw: Enum.map(ps.kw, fn {k, v} -> {k, if(v == :required, do: v)} end)}
     Map.merge(b, %{"parameters" => params, "body" => body, "__params" => {told}})
   end
 
@@ -7238,7 +7326,7 @@ defmodule RuBEAM.Compiler do
   defp replace_const_node(x, _, _), do: x
 
   defp told_names(nil), do: []
-  defp told_names({ps}), do: ps.req ++ Enum.map(ps.opt ++ ps.kw, &elem(&1, 0)) ++ Enum.filter([ps.rest, ps.kwrest, ps.block], &is_binary/1)
+  defp told_names({ps}), do: ps.req ++ ps.last ++ Enum.map(ps.opt ++ ps.kw, &elem(&1, 0)) ++ Enum.filter([ps.rest, ps.kwrest, ps.block], &is_binary/1)
 
   defp c_block2(b, ps, ctx, lambda?) do
 
@@ -8464,6 +8552,9 @@ defmodule RuBEAM.Compiler do
 
             name in ["raise", "fail", "__raise_caused"] ->
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))
+
+            name == "catch" and match?([{:sym, _}], aq) and bq != nil and kw == nil and not MapSet.member?(ctx.user_names, name) ->
+              quote(do: RuBEAM.Builtins.catching(unquote(hd(aq)), unquote(bq), env()))
 
             name in @kernel ->
               quote(do: RT.kernel(env(), unquote(name), unquote(aq), unquote(kw), unquote(bq)))

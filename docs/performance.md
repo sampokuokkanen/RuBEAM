@@ -539,7 +539,14 @@ The usual costs of a call, with YJIT's in brackets: a compiled method returning 
   the object's class, when at most 12 classes have one of the name, else its module's function. `self.class` and `nil?`
   are answered at the call unless a method of the name was defined at run time.
 - **Literal keywords** go to a keyword entry of the method, `krb_x(self, a, kw values…, blk)`: 17 ns, where a list taken
-  apart is 136.
+  apart is 136. A call that leaves every keyword out goes there too: 103 → 15 ns (YJIT 42).
+- **`*rest`, and keywords with it:** the method matches each count of arguments it takes as a pattern, and only what fits
+  none goes to `RT.bind`. `f(1)` of `def f(*xs)` is 54 → 15 ns (YJIT 63), of `def f(a, b = 2, *xs, **o)` 84 → 18 (YJIT
+  125). ZRuby has a like idea, a second body of a core method for one argument. A page makes about 34 such calls, so it
+  gains 1% at most.
+- **`x.send(:hook)`** with the name written out is an ordinary call: 554 → 15 ns (CRuby 41).
+- **`self.class::LIMIT`**, found in a superclass, is kept by class and name until a constant is set or a module
+  included: 6.0 → 0.5 µs. `const_defined?` answering no is 17.6 → 0.3.
 - **Mutating names** ([how](compiler.md#instance-variable-types)). A call by a name that some class mutates through
   returns the receiver as well, and the caller stores it back only when it changed. It costs about 4 ns more between
   compiled methods, 12 on a core value the compiler can't type. A holder's methods don't count, as their writes are
