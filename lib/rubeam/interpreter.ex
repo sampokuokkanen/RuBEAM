@@ -83,20 +83,8 @@ defmodule RuBEAM.Interpreter do
   end
 
   defp node(t, n, env) when t in ["hash_node", "keyword_hash_node"] do
-    {pairs, env} =
-      Enum.reduce(n["elements"], {[], env}, fn
-        %{"type" => "assoc_node", "key" => k, "value" => v}, {acc, env} ->
-          {kv, env} = ev(k, env)
-          {vv, env} = ev(v, env)
-          {Values.h_put(acc, kv, vv), env}
-
-        %{"type" => "assoc_splat_node", "value" => v}, {acc, env} ->
-          {h, env} = ev(v, env)
-          {:hash, other} = RuBEAM.Runtime.hash_merge(env, [], h)
-          {Enum.reduce(other, acc, fn {k, v}, a -> Values.h_put(a, k, v) end), env}
-      end)
-
-    {{:hash, pairs}, env}
+    {pairs, env} = hash_pairs(n, env)
+    {Values.mh({:hash, pairs}), env}
   end
 
   defp node("range_node", n, env) do
@@ -903,13 +891,27 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
+  defp hash_pairs(n, env) do
+    Enum.reduce(n["elements"], {[], env}, fn
+      %{"type" => "assoc_node", "key" => k, "value" => v}, {acc, env} ->
+        {kv, env} = ev(k, env)
+        {vv, env} = ev(v, env)
+        {Values.h_put(acc, kv, vv), env}
+
+      %{"type" => "assoc_splat_node", "value" => v}, {acc, env} ->
+        {h, env} = ev(v, env)
+        other = RuBEAM.Runtime.hash_merge(env, [], h)
+        {Enum.reduce(other, acc, fn {k, v}, a -> Values.h_put(a, k, v) end), env}
+    end)
+  end
+
   defp eval_args(nil, env), do: {[], nil, env}
 
   defp eval_args(%{"arguments" => list}, env) do
     {pos, kw, env} =
       Enum.reduce(list, {[], nil, env}, fn
         %{"type" => "keyword_hash_node"} = kh, {pos, _kw, env} ->
-          {{:hash, pairs}, env} = ev(kh, env)
+          {pairs, env} = hash_pairs(kh, env)
           {pos, pairs, env}
 
         %{"type" => "splat_node", "expression" => e}, {pos, kw, env} ->
@@ -960,7 +962,7 @@ defmodule RuBEAM.Interpreter do
   def with_kw(args, nil), do: args
   # `**opts` with nothing in it passes nothing (as in Ruby)
   def with_kw(args, []), do: args
-  def with_kw(args, kw), do: args ++ [{:hash, kw}]
+  def with_kw(args, kw), do: args ++ [Values.mh({:hash, kw})]
 
   defp make_block(nil, env), do: {nil, nil, env}
 
@@ -1654,7 +1656,7 @@ defmodule RuBEAM.Interpreter do
   end
 
   defp bind(ps, args, kw, blk, env, mode, name) do
-    {args, kw} = if (ps.kw == [] and ps.kwrest == nil) and kw != nil, do: {args ++ [{:hash, kw}], nil}, else: {args, kw}
+    {args, kw} = if (ps.kw == [] and ps.kwrest == nil) and kw != nil, do: {args ++ [Values.mh({:hash, kw})], nil}, else: {args, kw}
     nreq = length(ps.req)
     nopt = length(ps.opt)
 
@@ -1697,7 +1699,7 @@ defmodule RuBEAM.Interpreter do
     env =
       if ps.kwrest do
         known = Enum.map(ps.kw, &{:sym, elem(&1, 0)})
-        put_local(env, ps.kwrest, {:hash, Enum.reject(kw || [], fn {k, _} -> k in known end)})
+        put_local(env, ps.kwrest, Values.mh({:hash, Enum.reject(kw || [], fn {k, _} -> k in known end)}))
       else
         env
       end

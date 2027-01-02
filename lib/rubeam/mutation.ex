@@ -975,6 +975,8 @@ defmodule RuBEAM.Mutation do
   @doc "Does the expression produce a fresh value (a call returning a new array/hash/string)?"
   # (`rows.first << x` changes the element, `rows.first(2) << x` a new array;
   # `part.sub`, with no arguments, is no String#sub)
+  # (`Hash.new(0).compare_by_identity`)
+  def fresh_value?(%{"type" => "call_node", "name" => "new", "receiver" => %{"type" => "constant_read_node", "name" => c}}) when c in ["Hash", "Array", "String"], do: true
   def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r, "arguments" => args}) when r != nil and n in ~w(first last sub gsub tr slice except merge), do: args != nil
   def fresh_value?(%{"type" => "call_node", "name" => n, "receiver" => r}) when r != nil, do: n in @fresh
   def fresh_value?(%{"type" => "parentheses_node", "body" => %{"body" => [e]}}), do: fresh_value?(e)

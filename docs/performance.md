@@ -612,6 +612,23 @@ On a line of 46 characters, ns, load average 2.3-6.6:
 - **Lists are built in reverse** and turned round once (`Builtins.lmap`). `:lists.map` builds on the stack: a block over
   2,000,000 elements left that many frames, which every minor collection scanned, and took 482 ms where it takes 65 now
   (YJIT 62). A large default heap hid it.
+- **A large Hash is a map, whoever makes it.** Those that `to_h`, `group_by`, `tally`, `select`, `invert` or `Hash[]` gave, and any
+  with a default, were lists of pairs at any size, and most were built by a search for each key. With 4,000 string keys (M1 Pro, load
+  average 5-10; `hash_large`):
+
+  | | before | now | YJIT |
+  |---|---:|---:|---:|
+  | a read of what `select` or `to_h` gave, µs | 18.6 | 0.09 | 0.07 |
+  | `h = Hash.new(0)`, `h[k] += 1` each, ms | 172 | 1.7 | 0.43 |
+  | `h = Hash.new { … }`, `h[k] << x` each, ms | 248 | 4.8 | 0.56 |
+  | `pairs.to_h`, ms | 87 | 0.5 | 0.34 |
+  | `merge` of two with a block, ms | 471 | 1.7 | 0.16 |
+  | `values_at` of them all, ms | 73 | 0.23 | 0.14 |
+  | `a - b` of 4,000 strings, ms | 43 | 0.55 | 0.17 |
+
+  Costs more than in Ruby, as the keys' order is a list: deleting from a large Hash looks the key up in it, the newest first. Taking
+  out all of 8,000 keys, the oldest first (`shift`, or a queue), takes 0.4-0.6 s; the newest first, 2 ms.
+
 - **A large instance of a Hash subclass is a map**, as a large Hash is: with 4,000 keys, `h[k] = v` takes 0.5 µs where
   it took 360 (load average 4). `fast_gettext` keeps a file's 5,000 texts in one: 0.7 s to read, from 3.8.
   `each` looks each key up: 60 ns a pair where a list took 19, as in any large Hash. What needs the pairs (`select`,

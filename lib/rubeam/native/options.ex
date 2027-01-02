@@ -8,6 +8,7 @@ defmodule RuBEAM.Native.Options do
       {tag, pairs, _} when tag == :dhash and is_list(pairs) -> own_pair(pairs, key)
       {:hash, pairs} -> own_pair(pairs, key)
       {:mhash, %{^key => v}, _} -> [v]
+      {:dhash, {:mhash, %{^key => v}, _}, _} -> [v]
       _ -> nil
     end
   end
