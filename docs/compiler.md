@@ -172,6 +172,8 @@ first run of a Rails script compiles for about a minute, later runs load in abou
 noticed, and so are:
 
 - a file added to `app/` or `config/initializers`;
+- a file edited while the program was compiled: the next run compiles again, as the entry has the hash of each source as it
+  was read (`RuBEAM.Cache.read_source`);
 - a gem installed since: with a Gemfile.lock, one of the lock's that was missing; without one, any gem, if the program
   looked for a file in the gems.
 
