@@ -131,6 +131,17 @@ A small HTML app (routes, controller, ERB, Active Record on SQLite), on an Apple
 | most memory, serving pages | 337 MB | 722 MB | 782 MB |
 | most memory in the whole run, with 256 requests computing at once | 630 MB | 824 MB | 979 MB |
 
+An application with all of Rails' middleware, 183 routes, a session and bigger pages is where RuBEAM is still behind:
+
+| requests/s, 32 connections | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| a list of shops | 12,200 | 13,000 | 13,400 |
+| a shop and its products | 5,600 | 6,500 | 6,700 |
+| a translated page | 8,700 | 8,200 | 8,700 |
+| plain text | 23,200 | 23,100 | 22,700 |
+| `head :ok` behind a filter | 23,700 | 27,000 | 26,600 |
+| memory after the load | 335 MB | 964 MB | 1,009 MB |
+
 Action Cable with 1,000 clients on one stream. Puma and Falcon again run 8 processes (here on CRuby 4.0), with
 Redis between them:
 
@@ -141,7 +152,8 @@ Redis between them:
 | actions called and answered/s, 50 clients | 55,000 | 31,000 | 31,000 |
 | memory with 1,000 clients | 152 MB | 445 MB | 493 MB |
 
-One request alone still takes 1.1-1.2 times as long as on YJIT: 0.17 ms for the list, against 0.16.
+One request alone still takes longer than on YJIT: 1.1-1.2 times as long in the small app (0.17 ms for the list of posts,
+against 0.16), and up to twice as long in the bigger one.
 
 In small benchmarks against CRuby 4.1, not counting startup, integer loops take 0.6 times as long as on YJIT, collections as long,
 strings 1.3 times, calls 1.4 and objects 1.6. [Performance](docs/performance.md) has the benchmarks and

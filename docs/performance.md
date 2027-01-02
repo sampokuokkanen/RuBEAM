@@ -98,6 +98,37 @@ load average 6-10, the bench's own included, `kern.ipc.somaxconn` at 1024:
 - **On a Mac, raise `kern.ipc.somaxconn`** (128) before measuring 256 connections:
   `sudo sysctl kern.ipc.somaxconn=1024`, until the next restart. At 128 Puma dropped 1,400-2,200 connections a round.
 
+### A Rails application with everything in it
+
+The app above has only what its pages need. `APP=shop zsh bench/rails/servers.sh` serves `bench/rails/shop` instead: 183
+routes, all of Rails' default middleware, a session in an encrypted cookie, filters, helpers, pages of 20 to 60 records
+from three tables. Requests/s, with the 99th percentile of the latency in brackets; the mean of two rounds of 5 s a cell,
+the servers in the opposite order in the second (they differ by about 4% at most). Apple M1 Max, 2027-01-02 (b7bbe2c), load
+average 5-8, the bench's own included:
+
+| 32 connections | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| `/shops`, a list | 12,203 (6 ms) | 13,042 (6 ms) | 13,434 (5 ms) |
+| `/shops/2-shop-1`, a shop and its products | 5,571 (12 ms) | 6,530 (10 ms) | 6,667 (7 ms) |
+| `/shops/2-shop-1/products/25`, one of them, with reviews | 6,679 (10 ms) | 7,694 (9 ms) | 7,818 (6 ms) |
+| `/ja/guides`, translated | 8,725 (8 ms) | 8,188 (9 ms) | 8,657 (5 ms) |
+| `/things7/3/parts/4`, plain text | 23,221 (4 ms) | 23,083 (3 ms) | 22,671 (2 ms) |
+| `/admin/orders`, `head :ok` behind a filter | 23,718 (4 ms) | 27,035 (3 ms) | 26,583 (2 ms) |
+| memory after the load | 297-335 MB | 958-964 MB | 996-1,009 MB |
+
+| 1 connection | RuBEAM | Puma | Falcon |
+|---|---:|---:|---:|
+| `/shops` | 1,591 | 2,670 | 2,633 |
+| `/shops/2-shop-1` | 748 | 1,016 | 1,010 |
+| `/shops/2-shop-1/products/25` | 868 | 1,330 | 1,312 |
+| `/ja/guides` | 1,133 | 1,357 | 1,334 |
+| `/things7/3/parts/4` | 2,655 | 5,286 | 5,130 |
+| `/admin/orders` | 2,723 | 5,960 | 6,011 |
+
+Here RuBEAM is behind: about level on two pages and 6-17% behind on the others under load, and at 45-85% of the others'
+speed for one client at a time. Queries and views, which are compiled beforehand, are a smaller part of these pages than of the
+small app's; Rails' own Ruby around them (middleware, callbacks, sessions, building links) is a larger one.
+
 ### By the number of cores
 
 `zsh bench/rails/cores.sh`: n processes for Puma and Falcon, n schedulers for RuBEAM, 8 connections a core. Requests/s
