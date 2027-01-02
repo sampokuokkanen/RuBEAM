@@ -19,6 +19,11 @@ defmodule RuBEAM.Native.Keys do
   def strings({:mhash, m, rev} = h) when is_list(rev), do: large(h, m, rev, &string/1)
   def strings(_), do: @other
 
+  @doc "the values of `keys`, all texts, nil where there's none (a request's settings, at one go)"
+  def values({:hash, pairs}, keys), do: for(k <- keys, do: with({_, v} <- :lists.keyfind(k, 1, pairs), do: v, else: (_ -> nil)))
+  def values({:mhash, m, _}, keys), do: for(k <- keys, do: Map.get(m, k))
+  def values({:dhash, h, _}, keys), do: values(h, keys)
+
   # (mostly they're all of one kind: then no two become one)
   defp texts?([{k, _} | rest]), do: is_binary(k) and ascii?(k) and (rest == [] or texts?(rest))
   defp texts?([]), do: false

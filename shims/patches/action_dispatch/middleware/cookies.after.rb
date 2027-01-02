@@ -15,16 +15,19 @@ module ActionDispatch
     # The encryptor follows from the application's settings: kept with what it was made of (the jar of each request
     # made two, their keys and five ciphers; RuBEAM.Native.Facts)
     class EncryptedKeyRotatingCookieJar
+      # every setting that one is made of
+      MADE_OF = [
+        GENERATOR_KEY, SECRET_KEY_BASE, USE_AUTHENTICATED_COOKIE_ENCRYPTION, ENCRYPTED_COOKIE_CIPHER, AUTHENTICATED_ENCRYPTED_COOKIE_SALT,
+        ENCRYPTED_COOKIE_SALT, ENCRYPTED_SIGNED_COOKIE_SALT, COOKIES_ROTATIONS, COOKIES_DIGEST
+      ].freeze
+      private_constant :MADE_OF
+
       private
         alias_method :__rails_encryptor, :encryptor
 
         def encryptor
           @encryptor ||= begin
-            made_of = [
-              request.key_generator, request.secret_key_base, request.use_authenticated_cookie_encryption, encrypted_cookie_cipher,
-              request.authenticated_encrypted_cookie_salt, request.encrypted_cookie_salt, request.encrypted_signed_cookie_salt,
-              request.cookies_rotations.encrypted, digest
-            ]
+            made_of = __native__(:Keys, :values, request.env, MADE_OF)
             kept = __native__(:Facts, :get, :cookie_encryptor, self.class)
             if kept == :__missing__
               __native__(:Facts, :keep, :cookie_encryptor, self.class, [made_of, __rails_encryptor])[1]
