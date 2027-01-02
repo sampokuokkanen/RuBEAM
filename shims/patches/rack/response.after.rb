@@ -63,35 +63,18 @@ end
 
 # A response is made of another's headers wherever a middleware adds something (the cookies, for each page with a session):
 # Rack sets them one by one in new ones. Headers that are Rack's are copied as they are: that's what comes of it.
+# (Rack 2 has no Headers)
 module Rack
   class Response
-    def initialize(body = nil, status = 200, headers = {})
-      @status = status.to_i
-      raise ArgumentError, "Headers must be a Hash!" unless headers.is_a?(Hash)
+    alias_method :__rack_initialize, :initialize
 
-      if headers.instance_of?(Headers)
+    def initialize(body = nil, status = 200, headers = {})
+      if defined?(::Rack::Headers) && headers.instance_of?(::Rack::Headers) && headers.default.nil? && headers.default_proc.nil?
+        __rack_initialize(body, status)
         @headers = headers.dup
       else
-        @headers = Headers.new
-        headers.each { |k, v| @headers[k] = v }
+        __rack_initialize(body, status, headers)
       end
-      @writer = method(:append)
-      @block = nil
-
-      if body.nil?
-        @body = []
-        @buffered = true
-        @length = nil
-      elsif body.respond_to?(:to_str)
-        @body = [body]
-        @buffered = true
-        @length = body.to_str.bytesize
-      else
-        @body = body
-        @buffered = nil
-        @length = nil
-      end
-
       yield self if block_given?
     end
   end

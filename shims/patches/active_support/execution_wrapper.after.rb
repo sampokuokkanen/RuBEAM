@@ -33,7 +33,7 @@ module ActiveSupport
       # RuBEAM: each request runs seven of them, twice: a list made beforehand, and a hook run without going by the name of
       # its method. (Each in a catch of its own: what the hooks before it set in the wrapper stays when it throws.)
       def run_callbacks(kind, type = nil, &block)
-        steps = __callbacks[kind].__hook_steps
+        steps = __callbacks[kind.to_sym].__hook_steps
         return super if steps.nil? || type || block
 
         halted = false

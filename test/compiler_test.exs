@@ -940,7 +940,7 @@ defmodule CompilerTest do
     assert out == "\"SQL\"\n:__missing__\n:__missing__\n"
   end
 
-  test "Memo keeps a few answers of a version, and drops them for the next one's" do
+  test "Memo keeps a few answers of a version, and drops them for more of them or the next one's" do
     {out, _} =
       run_source(~S"""
       def kept(name, version) = (1..5).select { |i| __native__(:Memo, :get_few, name, version, [i]) != :__missing__ }
@@ -952,7 +952,7 @@ defmodule CompilerTest do
       p kept([:w, :en], 1), kept([:w, :en], 2), kept([:w, :fr], 7)
       """)
 
-    assert out == "[1, 2, 3]\n[1, 2, 3]\n[]\n[]\n[1, 2, 3]\n[1, 2, 3]\n"
+    assert out == "[4, 5]\n[4, 5]\n[]\n[]\n[4, 5]\n[4, 5]\n"
   end
 
   test "self.x op= v writes through the setter to self" do

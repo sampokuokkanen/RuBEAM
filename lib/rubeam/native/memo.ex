@@ -39,8 +39,8 @@ defmodule RuBEAM.Native.Memo do
     value
   end
 
-  # Answers that hold until something changes (`version` is another value then), about `max` of a version (a few more
-  # when two versions are put at once): a program can make up keys. The first answer of a new version drops the older ones' (a scan of the table).
+  # Answers that hold until something changes (`version` is another value then), at most `max` of a version: a program, or
+  # a client, can make up keys. One more, or the first answer of a new version, drops those before it (a scan of the table).
 
   @doc "a text that holds on to no larger one it was cut from, to be kept"
   def own(x) when is_binary(x), do: :binary.copy(x)
@@ -60,7 +60,13 @@ defmodule RuBEAM.Native.Memo do
         :ets.select_delete(t, [{{{:few, name, :"$1"}, :_}, [{:"=/=", :"$1", {:const, version}}], [true]}])
       end
 
-      if n <= max and :ets.info(t, :size) < @max, do: :ets.insert(t, {{{name, version}, key}, value})
+      # (full of what one client made up, maybe: what's asked for now gets its place)
+      if n > max do
+        :ets.select_delete(t, [{{{{name, version}, :_}, :_}, [], [true]}])
+        :ets.insert(t, {{:few, name, version}, 1})
+      end
+
+      if :ets.info(t, :size) < @max, do: :ets.insert(t, {{{name, version}, key}, value})
     end
 
     value

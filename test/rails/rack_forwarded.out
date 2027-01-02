@@ -60,3 +60,9 @@
 ["https", true, "x.example", 443, "x.example", "https://x.example", "127.0.0.1", nil, nil, "x.example"]
 false
 true
+== a proxy's header of the program's own
+["https", true, "front.example", 444, "front.example", "https://front.example", "9.9.9.9", ["9.9.9.9"], [444], "front.example"]
+true
+"https"
+"https://inner:8080/x"
+false

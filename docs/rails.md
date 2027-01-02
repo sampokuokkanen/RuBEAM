@@ -406,7 +406,9 @@ session, its options, the cookie jar and the flash (`shims/patches/action_dispat
   (a Rack app with headers in capitals, a 204 with a body) is left as it is; Rails tidies it if a cookie was read.
   Untested: sessions in a cache or a database.
 - **Static files:** nearly no request is for one, so a path whose first name isn't in `public/` goes on to the app after one
-  look, and isn't looked for again for 100 ms: waking the VM's file threads takes 20-30 µs, a tenth of a small request.
+  look (a path of one name: six, with `.html`, `.br` and `.gz`), and isn't looked for again for 100 ms: waking the VM's file
+  threads takes 20-30 µs, a tenth of a small request. A module prepended to `FileHandler` is asked as in Rails; a private
+  method replaced by opening the class again isn't, for a path with no file.
   A file that the program makes, or a command it runs, is served at once; one that another program adds, 100 ms later at most
   (`static_files`).
 - **The policy headers** are written by middlewares, from what the controller put in its request: its policy, its nonce,

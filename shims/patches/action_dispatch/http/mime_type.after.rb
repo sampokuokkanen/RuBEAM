@@ -9,7 +9,7 @@ module Mime
 end
 
 # RuBEAM: an Accept header is taken apart for each request, and few are different ones. What it gave is kept, as long as
-# no type is registered or taken away, for 1,000 headers (a client can send any).
+# no type is registered or taken away, 1,000 headers at a time (a client can send any).
 module Mime
   class Type
     class << self

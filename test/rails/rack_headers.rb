@@ -17,3 +17,15 @@ begin
 rescue NoMethodError => e
   puts e.class
 end
+
+puts "== a response of headers with a default"
+headers = Rack::Headers.new("none")
+headers["a"] = "1"
+made = Rack::Response.new([], 200, headers)
+p made["zz"], made.headers, Rack::Response.new("text", 201, Rack::Headers.new.merge("b" => "2")) { |r| r["c"] = r["b"]; r.write("more") }.finish
+p Rack::Response.new.finish
+begin
+  Rack::Response.new([], 200, nil)
+rescue => e
+  p e.class
+end

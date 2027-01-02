@@ -98,3 +98,4 @@ class Answers < ActiveSupport::ExecutionWrapper
   to_complete { 6 }
 end
 p Answers.new.run, Answers.new.complete, Answers.new.run_callbacks(:run), Answers.new.run_callbacks(:run) { 7 }, Stopped.new.run, Plain.new.run
+p Answers.new.run_callbacks("run"), Answers.new.run_callbacks("complete")

@@ -28,3 +28,9 @@ false
 [["www-authenticate", 11], ["x-merged", 2]]
 [["a-b", 2]]
 ["etag", 4]
+== a response of headers with a default
+nil
+{"a" => "1"}
+[201, {"b" => "2", "c" => "2", "content-length" => "8"}, ["text", "more"]]
+[200, {}, []]
+ArgumentError

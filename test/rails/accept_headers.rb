@@ -35,3 +35,6 @@ p((0...40).count do |i|
   threads.each(&:join)
   Mime::Type.parse("text/x-new#{i}").first.symbol == :"new#{i}"
 end)
+# more of them than are kept
+1_100.times { |i| Mime::Type.parse("text/html;q=0.#{i}, application/json") }
+p Mime::Type.parse("text/html;q=0.5, application/json").map(&:symbol), Mime::Type.parse("text/html;q=0.1099, application/json").map(&:symbol)

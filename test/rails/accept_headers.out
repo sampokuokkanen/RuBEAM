@@ -42,3 +42,5 @@ false
 [:late, false, true]
 [nil]
 40
+[:json, :html]
+[:json, :html]

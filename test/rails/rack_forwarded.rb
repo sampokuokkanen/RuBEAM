@@ -30,3 +30,16 @@ Rack::Request.forwarded_priority = [:x_forwarded, :forwarded]
 Rack::Request.x_forwarded_proto_priority = [:scheme, :proto]
 p asked(Rack::Request.new(BASE.merge("HTTP_FORWARDED" => "host=f.example;proto=https", "HTTP_X_FORWARDED_HOST" => "x.example", "HTTP_X_FORWARDED_SCHEME" => "https", "HTTP_X_FORWARDED_PROTO" => "http")))
 p Rack::Request.new(BASE).respond_to?(:forwarded_scheme), Rack::Request.new(BASE).respond_to?(:forwarded_port)
+
+puts "== a proxy's header of the program's own"
+class ActionDispatch::Request
+  private
+    def get_http_forwarded(token) = (token == :proto && get_header("HTTP_X_EDGE_PROTO")&.then { |proto| [proto] }) || super
+end
+class Behind < Rack::Request
+  private
+    def get_http_forwarded(token) = { proto: ["https"], host: ["front.example"], for: ["9.9.9.9:444"] }[token]
+end
+p asked(Behind.new(BASE))
+request = ActionDispatch::Request.new(BASE.merge("HTTP_X_EDGE_PROTO" => "https"))
+p request.ssl?, request.scheme, request.url, ActionDispatch::Request.new(BASE).ssl?
