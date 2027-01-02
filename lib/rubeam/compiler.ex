@@ -1060,7 +1060,7 @@ defmodule RuBEAM.Compiler do
   # Object's methods a column may share: the builtin is compiled in, so the
   # column keeps Rails' reader
   @object_names ~w(class hash display method methods send object_id freeze frozen? dup clone inspect to_s format type
-                   then tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
+                   then yield_self tap itself instance_variables public_send respond_to? is_a? kind_of? nil? test sleep open print
                    puts p system exit raise fail catch throw loop lambda proc binding caller require load trap)
 
   # how a model gets a method named n at compile time: :own (its own body
@@ -1601,7 +1601,7 @@ defmodule RuBEAM.Compiler do
   # other method a class neither defines nor inherits goes through the module's
   # $handle_undefined_function, which does the same thing, more slowly.
   @core_names ~w(== != === eql? equal? hash to_s inspect nil? is_a? kind_of? instance_of? respond_to? <=> freeze frozen? dup class
-                 then tap itself)
+                 then yield_self tap itself)
 
   # Does a class get a stub calling the method it inherits? Not for what every
   # class inherits from Object (the gems' extensions of it, and the hidden

@@ -34,3 +34,52 @@ p app.tap { |s1, h1| h1["a"] = 2; next h1 if s1 == 200; h1 = 5 }, app.tap { |s1,
 p [1].tap { |r| r << 2; next if r.size == 2; r << 3 }, [1].tap { |r| [5, 6].each { |i| next if i == 5; r << i } }
 p [1].tap { |r| i = 0; while i < 3; i += 1; next if i == 2; r << i; end }
 p [1].tap { |r| r = [2] }, [1].tap { |r| r << 3; r = r.dup; r << 4 }, [1].tap { |r| r << 3; next if r.size > 1; r = 2 }
+# a parameter assigned under a condition, to itself, or an inner block's of the same name: still the object
+p [3, 1].tap { |list| list = list.sort if list.size > 9; list << 5 }, [1].tap { |r| r = r.push(2); r << 3 }, [1].tap { |r| r = r.tap { |q| q << 2 }; r << 3 }
+p({ a: 1 }.tap { |h2| h2 = {} unless h2; h2[:b] = 2 }, {}.tap { |h2| h2 = h2.merge!(a: 1); h2[:b] = 2 }, { a: 1 }.tap { |h2| h2 ||= {}; h2[:b] = 2 })
+p "abc".dup.tap { |t| t = "#{t}!" unless t.size == 3; t << "z" }, [1].tap { |r| r = (r || []); r << 2 }, [1].tap { |r| r += [2]; r << 3 }
+p [1].tap { |r| [5].each { |r| r += 1 }; r << 3 }, [1].tap { |r| f = ->(r) { r = 3 }; f.(1); r << 3 }
+p [1].tap { |r| r << 1; if r.size == 2; r << 2; r = [9]; end }, app.tap { |s1, h1| h1["x"] = 1; h1, s1 = {}, 5; h1["y"] = 1 }
+p app.tap { |s1, h1| h1 = h1.dup if h1.frozen?; h1["x"] = 1 }, [nil].tap { |a1, b1| b1 ||= []; b1 << 1 }
+# break, and a block with rescue or ensure
+p [1, 2].tap { |a1, b1| break "found" if b1 == 2 }, [1, 2].tap { |a1, b1| break [7, 8, 9] if a1 == 1 }, [1, 2].tap { |a1, b1| break }
+r = app.tap do |s1, h1|
+  h1["x"] = 1
+  raise "no" if s1 == 200
+rescue => e
+  h1["rescued"] = e.message
+ensure
+  h1["after"] = 1
+end
+p r
+r = [1].tap do |list|
+  list << 2
+ensure
+  list << 3
+end
+p r
+# &., and what isn't a plain Array
+def find(x) = x&.tap { |a1, b1| b1 << a1 }
+p find(nil), find([1, [2]])
+class Listed < Array; end
+x = Listed.new([1, [2]]).tap { |a1, b1| b1 << 1 }
+p x, x.class
+class Pair
+  attr_reader :list
+  def initialize(list) = @list = list
+  def to_ary = @list
+end
+p Pair.new([1, 2]).tap { |a1, b1| p a1, b1 }.list, (1..3).tap { |a1, b1| p a1, b1 }, { a: 1 }.tap { |h2, none| h2[:b] = none }
+class Stack
+  def tap = (yield 1, 2; :own)
+end
+p Stack.new.tap { |a1, b1| p [a1, b1] }
+class Chain
+  attr_accessor :n
+  def then = (yield 3; :then)
+end
+p Chain.new.tap { |c| c.n = 1 }.n, Chain.new.tap { |a1, b1| p b1 }.class
+# the other ways to write the parameters
+p app.tap { |(s1, h1, b1)| h1["x"] = 1 }, app.tap { |s1, h1, *| h1["x"] = 1 }, app.tap { |s1, h1, b1 = nil| h1["x"] = 1; b1 << "b" }
+p app.tap { _2["x"] = 1 }, [1].tap { _1 << 2 }, [[1], 2].tap { |a1, | a1 << 2 }
+p [[1, [2]], [3]].tap { |(a1, b1), c1| b1 << 4; c1 << b1.size }, [5, [6]].tap { |a1, (b1, c1)| c1 = b1 }

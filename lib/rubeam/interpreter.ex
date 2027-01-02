@@ -1958,7 +1958,7 @@ defmodule RuBEAM.Interpreter do
   defp cmp3(a, b) when a > b, do: 1
   defp cmp3(_, _), do: 0
 
-  @every_value ~w(inspect to_s == class is_a? nil? then tap with method respond_to? send public_send object_id instance_variables
+  @every_value ~w(inspect to_s == class is_a? nil? then yield_self tap with method respond_to? send public_send object_id instance_variables
                   instance_variable_get frozen? freeze dup clone hash eql? equal? !=  ! instance_of? kind_of? itself display)
 
   @doc "methods every value answers (respond_to?), whatever its class"
