@@ -24,6 +24,9 @@ ANSWERS = {
   not_modified: -> { response(status: 304) },
   proxied: -> { s, h, b = response; [s, h, Rack::BodyProxy.new(b) { puts "closed" }] },
   proxied_204: -> { s, h, b = response(headers: { "Content-Type" => "text/x" }); [204, h, Rack::BodyProxy.new(b) { puts "closed" }] },
+  listed: -> { s, h, b = response(headers: { "ETag" => "x" }); [s, h, b.to_ary] },
+  listed_204: -> { s, h, = response(status: 204); [s, h, ["x"]] },
+  empty: -> { s, h, = response; [s, h, []] },
   plain: -> { [200, { "X-Plain" => "1" }, ["a", "b"]] },
   text_status: -> { s, h, b = response; [s.to_s, h, b] },
 }
@@ -40,7 +43,7 @@ end
 SET.each do |name, set|
   ANSWERS.each do |kind, answer|
     # (with nothing to write, a response that isn't Rails' own is left as it is: docs/rails.md)
-    next if %i[none same].include?(name) && %i[proxied_204 plain text_status].include?(kind)
+    next if %i[none same].include?(name) && %i[proxied_204 listed_204 plain text_status].include?(kind)
     app = ActionDispatch::Cookies.new(->(env) { set.call(ActionDispatch::Request.new(env).cookie_jar); answer.call })
     puts "#{name}, #{kind}: #{show(app)}"
   end

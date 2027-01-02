@@ -15,7 +15,7 @@ module ActionDispatch
       # headers one by one, and taken apart again). nil: what it does more for, left to it.
       def __written_to(status, headers, body) # :nodoc:
         return unless Integer === status && headers.instance_of?(::Rack::Headers) && @delete_cookies.empty? && instance_of?(CookieJar) &&
-          (body.instance_of?(ActionDispatch::Response::RackBody) || body.instance_of?(::Rack::BodyProxy)) &&
+          (Array === body || body.instance_of?(ActionDispatch::Response::RackBody) || body.instance_of?(::Rack::BodyProxy)) &&
           !::Rack::Utils::STATUS_WITH_NO_ENTITY_BODY[status]
 
         written = headers["set-cookie"]
