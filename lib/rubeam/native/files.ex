@@ -21,6 +21,34 @@ defmodule RuBEAM.Native.Files do
     {Enum.at(args, 0) || opts["mode"] || "r", Enum.at(args, 1) || opts["perm"]}
   end
 
+  @doc """
+  Is there surely no file for a request's path (ActionDispatch::FileHandler)? Only for a path of plain names: the top
+  one isn't there, nor, if it's the only one, with any of the endings.
+  """
+  def nothing_for?(root, "/" <> path, endings) when is_binary(root) do
+    case top_name(path, path, 0) do
+      nil -> false
+      {name, :below} -> not there?(root, name)
+      {name, :only} -> not Enum.any?(endings, &there?(root, name <> &1))
+    end
+  end
+
+  def nothing_for?(_, _, _), do: false
+
+  # (2.5 us for what isn't there, 20 for what is)
+  defp there?(root, name), do: :file.read_file_info(root <> "/" <> name, [:raw]) != {:error, :enoent}
+
+  defp top_name(<<c, rest::binary>>, path, n) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in [?_, ?-], do: top_name(rest, path, n + 1)
+  defp top_name("", path, n) when n > 0, do: {path, :only}
+  defp top_name("/" <> rest, path, n) when n > 0, do: if(plain?(rest, ?/), do: {binary_part(path, 0, n), :below})
+  defp top_name(_, _, _), do: nil
+
+  # names with one slash between them, and none after
+  defp plain?(<<c, rest::binary>>, _) when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in [?_, ?-], do: plain?(rest, c)
+  defp plain?("/" <> rest, before) when before != ?/, do: plain?(rest, ?/)
+  defp plain?("", before), do: before != ?/
+  defp plain?(_, _), do: false
+
   @doc "An Erlang file device for File.open (binary; Ruby mode string, or File::WRONLY & co.)"
   def open_device(path, mode, perm) do
     path = path_arg(path)
