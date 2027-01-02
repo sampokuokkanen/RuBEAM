@@ -391,9 +391,9 @@ defmodule RuBEAM.Lower do
   defp unfrozen(v), do: v
 
   # `X = Object.new.tap { |x| def x.inspect = "…" }.freeze` (ruby_llm): the same, written with a block
-  # (`tap` is a `then` by now, whose block ends with its variable: RuBEAM.Desugar)
+  # (`tap` is a `__rubeam_tap` by now, whose block ends with its variable: RuBEAM.Desugar)
   defp tapped_singletons(%{"type" => "constant_write_node", "name" => c, "value" => value} = w) do
-    with %{"type" => "call_node", "name" => "then", "receiver" => %{"type" => "call_node", "name" => "new", "block" => nil} = v,
+    with %{"type" => "call_node", "name" => "__rubeam_tap", "receiver" => %{"type" => "call_node", "name" => "new", "block" => nil} = v,
            "block" => %{"type" => "block_node", "parameters" => ps, "body" => %{"body" => [_ | _] = body}}} <- unfrozen(value),
          [var] <- block_param_names(ps),
          {[_ | _] = body, [%{"type" => "local_variable_read_node", "name" => ^var}]} <- Enum.split(body, -1),

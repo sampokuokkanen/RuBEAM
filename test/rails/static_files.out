@@ -1,0 +1,48 @@
+"/" 404 nil nil the app: /
+"/about" 200 "text/html; charset=utf-8" nil about.html
+"/about.html" 200 "text/html; charset=utf-8" nil about.html
+"/about/" 200 "text/html; charset=utf-8" nil about.html
+"/About2" 404 nil nil the app: /About2
+"/robots" 404 nil nil the app: /robots
+"/robots.txt" 200 "text/plain" nil robots.txt
+"/plain" 200 "text/plain" nil plain
+"/plain/x" 404 nil nil the app: /plain/x
+"/zipped" 404 nil nil the app: /zipped
+"/page" 404 nil nil the app: /page
+"/docs" 200 "text/html; charset=utf-8" nil docs/index.html
+"/docs/" 200 "text/html; charset=utf-8" nil docs/index.html
+"/docs/guide" 200 "text/html; charset=utf-8" nil docs/guide.html
+"/docs/none" 404 nil nil the app: /docs/none
+"/docs/deep/file.css" 200 "text/css; charset=utf-8" nil docs/deep/file.css
+"/docs/deep/file" 404 nil nil the app: /docs/deep/file
+"/none" 404 nil nil the app: /none
+"/none/at/all" 404 nil nil the app: /none/at/all
+"/none.html" 404 nil nil the app: /none.html
+"//about" 200 "text/html; charset=utf-8" nil about.html
+"/docs//guide" 200 "text/html; charset=utf-8" nil docs/guide.html
+"/../about" 200 "text/html; charset=utf-8" nil about.html
+"/with%20space" 200 "text/html; charset=utf-8" nil with space.html
+"/a-b_c1" 404 nil nil the app: /a-b_c1
+"/none/" 404 nil nil the app: /none/
+"/page" 200 "text/html; charset=utf-8" "br" page.html.br
+"/zipped" 200 "text/plain" "gzip" zipped.gz
+"/about" 404 nil nil the app: /about
+"/about" 200 "text/html; charset=utf-8" nil 
+"" 404 nil nil the app: 
+"/late" 404 nil nil the app: /late
+"/late" 200 "text/html; charset=utf-8" nil late.html
+"/late" 404 nil nil the app: /late
+"/later" 404 nil nil the app: /later
+"/later" 200 "text/html; charset=utf-8" nil about.html
+"/last" 404 nil nil the app: /last
+"/last" 200 "text/html; charset=utf-8" nil opened
+"/moved" 404 nil nil the app: /moved
+"/moved" 200 "text/html; charset=utf-8" nil opened
+"/last" 404 nil nil the app: /last
+"/log" 404 nil nil the app: /log
+200
+"/docs" 200 "text/html; charset=utf-8" nil docs/guide.html
+"/none" 404 nil nil the app
+nil
+nil
+200

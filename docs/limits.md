@@ -71,6 +71,12 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   block of `catch` changed when a `throw` ends it. (`return` and `break` keep both.)
 - What a block changed is lost when it then raises, and the caller rescues that. (Not in a block of `each` and the
   others that run as [loops](semantics.md#the-rules).)
+- `x.tap { |r| r << 1 }` gives the changed object, but `x` stays as it was: write `x = x.tap { … }`, or `x << 1`. With
+  several parameters the changes go back into the Array, except those in a parameter after a splat or an optional one
+  (`|a, *b|`), in an object's own `to_ary`, and in an `ensure` that a `next` leaves through. A parameter that the block
+  assigns an equal value (`r = r.to_a`) is taken to be the same object still, unless it's a literal or a method like `dup`
+  that always copies. Changed through another variable and assigned back (`s = r; s << 1; r = s`), it loses what's changed
+  after that. A class's own `tap` isn't called when its block has one parameter.
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A block or lambda with a required parameter and keywords (`->(h, k: 1)`), called with nothing but a Hash whose keys are
   all names of its keywords (`{ k: 5 }`), takes the Hash for the keywords. Keywords it doesn't have (`k.call(z: 1)`, an
@@ -253,6 +259,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
 - SQLite's error messages don't show the place in the SQL, as CRuby's do.
 - A name in double quotes that isn't a column is an error, as exqlite builds SQLite: `Post.pluck(:nope)` raises
   `ActiveRecord::StatementInvalid`, where the `sqlite3` gem's SQLite takes it for a string and gives `"nope"` for each row.
+- A program that changes one of Rails' own column types (`ActiveModel::Type::String.prepend(M)`, `class ActiveModel::Type::Boolean`
+  opened again) has its methods asked for every value, and reads and binds all columns the slower way. `serialize` is asked
+  for a write too, where Rails takes `serialize_cast_value` for a class that has both.
 
 ## Controllers, views and Action Cable
 

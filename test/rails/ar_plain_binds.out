@@ -1,0 +1,142 @@
+1
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["é", 1], [["name", String], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["", 1], [["name", String], ["LIMIT", Integer]]]
+3
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["1", 1], [["name", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["é", 1], [["name", Symbol], ["LIMIT", Integer]]]
+nil
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["t", 1], [["name", TrueClass], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"body\" = ? LIMIT ?", ["long", 1], [["body", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [1, 1], [["listed", TrueClass], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [0, 1], [["listed", FalseClass], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [0, 1], [["listed", String], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [0, 1], [["listed", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"listed\" = ? AND \"items\".\"name\" = ? LIMIT ?", [1, "é", 1], [["listed", Integer], ["name", String], ["LIMIT", Integer]]]
+3
+["WHERE \"items\".\"weight\" = ? LIMIT ?", [2.0, 1], [["weight", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"weight\" = ? LIMIT ?", [1.5, 1], [["weight", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"price\" = ? LIMIT ?", [2.0, 1], [["price", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"day\" = ? LIMIT ?", ["2026-01-02", 1], [["day", Date], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"day\" = ? LIMIT ?", ["2026-01-02", 1], [["day", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"shop_id\" = ? LIMIT ?", [1, 1], [["shop_id", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"shop_id\" = ? LIMIT ?", [1, 1], [["shop_id", TrueClass], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"id\" = ? LIMIT ?", [1, 1], [["id", String], ["LIMIT", Integer]]]
+nil
+["WHERE \"items\".\"id\" = ? LIMIT ?", [1099511627776, 1], [["id", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"listed\" = ? AND \"items\".\"name\" = ? ORDER BY \"items\".\"id\" ASC", [1, "é"], [["listed", TrueClass], ["name", String]]]
+1
+["WHERE \"items\".\"listed\" = ?", [0], [["listed", FalseClass]]]
+0
+["WHERE \"items\".\"name\" = ?", ["nothing\u0000here"], [["name", String]]]
+["é"]
+["WHERE \"items\".\"shop_id\" = ? AND \"items\".\"listed\" = ? ORDER BY \"items\".\"id\" ASC", [1, 1], [["shop_id", Integer], ["listed", TrueClass]]]
+"é"
+["WHERE \"items\".\"shop_id\" = ? AND \"items\".\"id\" = ? LIMIT ?", [1, 1, 1], [["shop_id", Integer], ["id", Integer], ["LIMIT", Integer]]]
+3
+["WHERE \"items\".\"shop_id\" = ?", [1], [["shop_id", Integer]]]
+["é"]
+["WHERE \"items\".\"shop_code\" = ?", ["A é"], [["shop_code", String]]]
+[""]
+["WHERE \"items\".\"shop_code\" = ?", [""], [["shop_code", String]]]
+"é"
+["WHERE \"items\".\"shop_code\" = ? ORDER BY \"items\".\"id\" ASC LIMIT ?", ["A é", 1], [["shop_code", String], ["LIMIT", Integer]]]
+"s"
+["WHERE \"shops\".\"id\" = ? LIMIT ?", [1, 1], [["id", Integer], ["LIMIT", Integer]]]
+"s"
+["WHERE \"shops\".\"code\" = ? LIMIT ?", ["A é", 1], [["code", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"shop_code\" = ?", ["A é"], [["shop_code", String]]]
+1
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["é", 1], [["name", String], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["", 1], [["name", String], ["LIMIT", Integer]]]
+3
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["1", 1], [["name", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["é", 1], [["name", Symbol], ["LIMIT", Integer]]]
+nil
+["WHERE \"items\".\"name\" = ? LIMIT ?", ["t", 1], [["name", TrueClass], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"body\" = ? LIMIT ?", ["long", 1], [["body", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [1, 1], [["listed", TrueClass], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [0, 1], [["listed", FalseClass], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [0, 1], [["listed", String], ["LIMIT", Integer]]]
+2
+["WHERE \"items\".\"listed\" = ? LIMIT ?", [0, 1], [["listed", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"listed\" = ? AND \"items\".\"name\" = ? LIMIT ?", [1, "é", 1], [["listed", Integer], ["name", String], ["LIMIT", Integer]]]
+3
+["WHERE \"items\".\"weight\" = ? LIMIT ?", [2.0, 1], [["weight", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"weight\" = ? LIMIT ?", [1.5, 1], [["weight", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"price\" = ? LIMIT ?", [2.0, 1], [["price", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"day\" = ? LIMIT ?", ["2026-01-02", 1], [["day", Date], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"day\" = ? LIMIT ?", ["2026-01-02", 1], [["day", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"shop_id\" = ? LIMIT ?", [1, 1], [["shop_id", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"shop_id\" = ? LIMIT ?", [1, 1], [["shop_id", TrueClass], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"id\" = ? LIMIT ?", [1, 1], [["id", String], ["LIMIT", Integer]]]
+nil
+["WHERE \"items\".\"id\" = ? LIMIT ?", [1099511627776, 1], [["id", Integer], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"listed\" = ? AND \"items\".\"name\" = ? ORDER BY \"items\".\"id\" ASC", [1, "é"], [["listed", TrueClass], ["name", String]]]
+1
+["WHERE \"items\".\"listed\" = ?", [0], [["listed", FalseClass]]]
+0
+["WHERE \"items\".\"name\" = ?", ["nothing\u0000here"], [["name", String]]]
+["é"]
+["WHERE \"items\".\"shop_id\" = ? AND \"items\".\"listed\" = ? ORDER BY \"items\".\"id\" ASC", [1, 1], [["shop_id", Integer], ["listed", TrueClass]]]
+"é"
+["WHERE \"items\".\"shop_id\" = ? AND \"items\".\"id\" = ? LIMIT ?", [1, 1, 1], [["shop_id", Integer], ["id", Integer], ["LIMIT", Integer]]]
+3
+["WHERE \"items\".\"shop_id\" = ?", [1], [["shop_id", Integer]]]
+["é"]
+["WHERE \"items\".\"shop_code\" = ?", ["A é"], [["shop_code", String]]]
+[""]
+["WHERE \"items\".\"shop_code\" = ?", [""], [["shop_code", String]]]
+"é"
+["WHERE \"items\".\"shop_code\" = ? ORDER BY \"items\".\"id\" ASC LIMIT ?", ["A é", 1], [["shop_code", String], ["LIMIT", Integer]]]
+"s"
+["WHERE \"shops\".\"id\" = ? LIMIT ?", [1, 1], [["id", Integer], ["LIMIT", Integer]]]
+"s"
+["WHERE \"shops\".\"code\" = ? LIMIT ?", ["A é", 1], [["code", String], ["LIMIT", Integer]]]
+1
+["WHERE \"items\".\"shop_code\" = ?", ["A é"], [["shop_code", String]]]
+nil
+== more than one key
+["a"]
+["a"]
+0
+["a", "b"]
+["WHERE \"visits\".\"place_id\" = ? ORDER BY \"visits\".\"id\" ASC", [1], [["place_id", Integer]]]
+"a"
+["a"]
+["a"]
+0
+["a", "b"]
+["WHERE \"visits\".\"place_id\" = ? ORDER BY \"visits\".\"id\" ASC", [1], [["place_id", Integer]]]
+"a"

@@ -19,7 +19,7 @@ defmodule RuBEAM.Native do
   can't call arbitrary Elixir.
   """
 
-  @modules %{"XML" => RuBEAM.Native.XML, "StrScan" => RuBEAM.Native.StrScan, "Time" => RuBEAM.Native.Time,
+  @modules %{"XML" => RuBEAM.Native.XML, "Tap" => RuBEAM.Native.Tap, "Keys" => RuBEAM.Native.Keys, "StrScan" => RuBEAM.Native.StrScan, "Time" => RuBEAM.Native.Time,
               "Web" => RuBEAM.Native.Web, "Server" => RuBEAM.Native.Server,
               "JSON" => RuBEAM.Native.JSON, "Kept" => RuBEAM.Kept, "Redis" => RuBEAM.Native.Redis, "Digest" => RuBEAM.Native.Digest, "Zlib" => RuBEAM.Native.Zlib,
               "Cell" => RuBEAM.Native.Cell, "SQLite" => RuBEAM.Native.SQLite,

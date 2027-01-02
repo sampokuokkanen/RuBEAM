@@ -20,6 +20,7 @@ module ActionDispatch
 
         def encryptor
           @encryptor ||= begin
+            # (asked of the request, not read from its env: an app may have a salt or a secret for each tenant)
             made_of = [
               request.key_generator, request.secret_key_base, request.use_authenticated_cookie_encryption, encrypted_cookie_cipher,
               request.authenticated_encrypted_cookie_salt, request.encrypted_cookie_salt, request.encrypted_signed_cookie_salt,

@@ -140,7 +140,8 @@ defmodule RuBEAM.CLI do
   # in a process of its own, which compiles, boots the app (compiling what it
   # evals), writes the cache and exits (RUBEAM_PREPARE, Server.serve); this one,
   # its process id unchanged, then loads the cache.
-  defp compile_apart(code, path, opts) do
+  # (A file that was edited meanwhile makes that entry an old one: once more, or this process would compile.)
+  defp compile_apart(code, path, opts, again \\ true) do
     o = cache_opts(opts, {:src, Path.expand(path), code}, RuBEAM.Views.dirs(Path.expand(path), opts))
 
     with key when is_binary(key) <- o[:cache_key],
@@ -149,7 +150,7 @@ defmodule RuBEAM.CLI do
          script when is_list(script) <- escript() do
       IO.puts(:stderr, "rubeam serve: compiling in a process of its own")
       {_, status} = System.cmd(Path.expand(script), Process.get(:rubeam_argv, []), env: [{"RUBEAM_PREPARE", "1"}], into: IO.stream(:stdio, :line))
-      status
+      if status == 0 and again and RuBEAM.Cache.stale?(key), do: compile_apart(code, path, opts, false), else: status
     else
       _ -> 0
     end

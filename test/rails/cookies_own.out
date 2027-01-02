@@ -1,0 +1,17 @@
+["secret of a.example", nil, "secret of b.example", nil]
+["secret of a.example", nil, "secret of b.example", nil]
+["secret of a.example", nil, "secret of b.example", nil]
+["secret of a.example", nil, "secret of b.example", nil]
+"v"
+48
+"v"
+48
+"v"
+48
+[201, {"x-one" => "1", "set-cookie" => "a=1; path=/", "x-cookies" => "written"}, ["x"]]
+[201, {"x-one" => "1", "set-cookie" => "a=1; path=/", "x-cookies" => "written"}, ["x"]]
+[204, {"set-cookie" => "a=1; path=/", "x-cookies" => "written"}, []]
+{"x-one" => "1"}
+{"x-one" => "1", "x-two" => "2"}
+Rack::Headers
+[404, {"x-one" => "1", "x-three" => "3", "content-length" => "4"}, ["text"]]

@@ -362,12 +362,22 @@ Four shortcuts, tried in this order:
 1. **Queries kept by how they're written** (`RuBEAM.KeptQueries`, `test/rails/ar_kept.rb`). In
    `Post.where(id: x).order(:id).to_a` only `x` changes, so the compiler passes the values and the chain to
    `__kept_query`, which keeps the statement as `Post.find` does. It takes the application's chains on a constant that
-   end in `to_a`, `first`, `last`, `exists?`, `count` or `pluck` of literal column names, of `where(column: value)`,
-   `order` by literal symbols, `limit` with a literal number (before `to_a`), and scopes that take nothing and hold only
+   end in `to_a`, `first`, `last`, `exists?`, `count`, `pluck` of literal column names, or `each`, `map` and the like with a block, of `where(column: value)`,
+   `order` by literal symbols, `limit` with a literal number (before `to_a` or a block), and scopes that take nothing and hold only
    literals. (`last` took 50 µs before, and `pluck` 46: the page of ten queries, with one `last`, answers 6-10% more
    requests/s.) The chain runs as written under a default scope or `scoping`, for a value that isn't a number, string, symbol or boolean, a key that isn't a column,
    an encrypted attribute, or a model with its own `where`, `order`, `limit` or `all`. A gem that changes those on
    `ActiveRecord::Relation` isn't seen. Not yet: a relation loaded later (`@posts = Post.order(:id)`).
+   Chains on an association are kept too, `shop.products.listed.order(:id).limit(20).to_a`, for the name of a `has_many`
+   of the application's (`__kept_through`, `test/rails/ar_kept_through.rb`), and `where.not(column: value)` in both. Whether `shop` is a
+   record, and its association a plain one (no scope of its own, no `through`, no methods of its own), is asked when it
+   runs, and is kept with the class's facts. Not for a record that created others through the association, which keeps Rails'
+   scope, and for no chain that may start at a query builder of the
+   program's own, which may change itself: one whose reader (`items`) is also defined as something else than an association
+   and whose calls (`where`) the program defines too, in whatever way. Nor with a scope that's also defined with more than literals. One record through its shop: 67 to 33 µs (CRuby 35); `count` 29 (32), `pluck` of
+   two columns of 19 rows 60 to 36 (36), its values cast in one native call (M1 Pro, load average 4; a process for each run).
+   Integers, strings and booleans are bound to a kept statement natively, also by the name of an association's key
+   (`Native.Record.bind`, `test/rails/ar_plain_binds.rb`): these take another 3-6 µs less (28 for the record through its shop).
 2. **A relation's SQL kept by its shape** (`RuBEAM::Native::Shape`). The values sent as binds are taken out of the
    relation and the rest is looked up; a hit builds no Arel tree. Rails builds each shape's first query, and it's kept
    only if every value taken out is one bind of its SQL. Not taken: `nil`, `select`, `group`, `from`, arrays, eager
@@ -467,6 +477,16 @@ Rails' key.
   their keys held against a tree of the filters' words: 8.2 → 2.2 µs with the list Rails generates (CRuby 2.3). Filters
   with procs, dotted keys or keys matched whole, and keys that aren't ASCII, are Rails' (`test/rails/param_filters.rb`).
   A request for `render plain:` with that list takes 58-59 µs instead of 70-72 (CRuby 30; load average 8-12).
+- **Fixed work on every request** (`/admin/orders` of `bench/rails/shop`, which only answers `head :ok`): a path that is no
+  file in `public/` is told without the VM's file threads (20 → 3 µs, [more](rails.md)); the executor's hooks are one list
+  made when they're set (`executor_hooks`); a `Rack::Response` made of Rack's own headers copies them, where each was set
+  again (the cookies' part 17 → 13 µs, `cookies_written`); an `Accept` header is taken apart once (`accept_headers`); a request
+  with no header of a proxy's isn't searched for its scheme, host and port (`rack_forwarded`); `symbolize_keys` and
+  `stringify_keys` are one native pass (`hash_keys`). The whole stack: 211 → 192 µs (CRuby 85), served 378 → 350 (CRuby 159;
+  M1 Max, load average 2-4).
+  What's left is flat: about 7,000 calls, none over 5%.
+- **The first run after a pause is slower:** served to one client at a time, that page takes 35 µs more than when it's run twice in a
+  request (CRuby: 5), in any process and with any heap or number of schedulers. It's the CPU's caches, and goes under load.
 - **HTML formats:** a request with no format in its parameters or path, not from XMLHttpRequest, and with no `Accept` or
   a browser's asks for HTML; any other goes Rails' way (`test/rails/request_formats.rb`). `env` is gone through natively:
   2.5 → 1.5 µs, and 2.2 → 0.95 for the `Vary` header.

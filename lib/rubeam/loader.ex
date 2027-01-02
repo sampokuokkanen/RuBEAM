@@ -48,7 +48,7 @@ defmodule RuBEAM.Loader do
     Process.delete(:rubeam_hook_constants)
     ast = ast |> set_superclasses() |> hook_constants(nil) |> RuBEAM.Devise.written_out() |> RuBEAM.FriendlyId.written_out() |> application_helpers()
     Process.put(:rubeam_main_classes, ast |> body() |> class_names())
-    {stmts, seen} = expand_stmts(ast |> body() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
+    {stmts, seen} = expand_stmts(ast |> body() |> mark_entry() |> Enum.map(&chosen_require/1), file, load_path, MapSet.new([Path.expand(file)]))
     {stmts, seen} = application_files(stmts, file, load_path, seen)
     {stmts, seen} = autoloads(stmts, file, load_path, seen)
     stmts = stmts |> Enum.reject(&is_map_key(&1, "__file")) |> raise_unloadable()
@@ -383,7 +383,7 @@ defmodule RuBEAM.Loader do
       # `#: (Integer) -> String` comments are checked in the program's own code; a
       # library's are documentation (Rails has them, and its tests don't run them)
       opts = [offset: line_offset(path), signatures: not library?(path, load_path)]
-      stmts = (replacement || read!(path)) |> parse(path, opts) |> body()
+      stmts = (replacement || RuBEAM.Cache.read_source!(path)) |> parse(path, opts) |> body()
       # (the appended code's lines are its own file's, not the gem file's: its
       # RBS comments are read from it, and its errors point at it)
       patch_opts = Keyword.put(opts, :offset, line_offset(path <> @patch_suffix))
@@ -476,6 +476,23 @@ defmodule RuBEAM.Loader do
       _ -> false
     end
   end
+
+  @doc "is it the application's: not a library's, nor one of shims/, whose lines name no file, as the first file's don't"
+  def app_node?(%{"__entry" => true}), do: true
+
+  def app_node?(%{"line" => l}) do
+    case is_integer(l) and decode_line(l) do
+      {file, _} when is_binary(file) -> not library?(file, Process.get(:rubeam_load_path, []))
+      _ -> false
+    end
+  end
+
+  defp mark_entry(%{"type" => t} = n) when t in ["def_node", "call_node", "class_node", "module_node"], do: n |> marked_entry() |> Map.put("__entry", true)
+  defp mark_entry(%{} = n) when not is_struct(n), do: marked_entry(n)
+  defp mark_entry(l) when is_list(l), do: Enum.map(l, &mark_entry/1)
+  defp mark_entry(x), do: x
+
+  defp marked_entry(n), do: Map.new(n, fn {k, v} -> {k, if(is_map(v) or is_list(v), do: mark_entry(v), else: v)} end)
 
   defp library?(path, load_path), do: Enum.any?(load_path, &String.starts_with?(path, Path.expand(&1) <> "/")) or String.contains?(path, "/gems/") or
       # (Ruby's standard library, found without being on the load path)
@@ -786,7 +803,7 @@ defmodule RuBEAM.Loader do
     case Process.get({:rubeam_file_uses, path}) do
       nil ->
         {replacement, appended} = RuBEAM.Native.patch(path)
-        src = (replacement || File.read!(path)) <> "\n" <> (appended || "")
+        src = (replacement || RuBEAM.Cache.read_source!(path)) <> "\n" <> (appended || "")
         uses = try do
           src |> Parser.parse!(path, signatures: false) |> body() |> load_time_uses()
         rescue
@@ -1419,7 +1436,7 @@ defmodule RuBEAM.Loader do
 
     Enum.reduce(paths, {[], [], seen}, fn path, {done, reopened, seen} ->
       {replacement, appended} = RuBEAM.Native.patch(path)
-      stmts = (replacement || read!(path)) <> "\n" <> (appended || "") |> parse(path, offset: line_offset(path), signatures: false) |> body()
+      stmts = (replacement || RuBEAM.Cache.read_source!(path)) <> "\n" <> (appended || "") |> parse(path, offset: line_offset(path), signatures: false) |> body()
 
       {own, {front, later}} =
         Enum.flat_map_reduce(stmts, {[], []}, fn st, {front, later} ->
@@ -1705,7 +1722,7 @@ defmodule RuBEAM.Loader do
   defp cable_adapter(root) do
     path = Path.join(root, "config/cable.yml")
 
-    with {:ok, yml} <- File.read(path),
+    with {:ok, yml} <- RuBEAM.Cache.read_source(path),
          Process.put(:rubeam_extra_sources, [path | Process.get(:rubeam_extra_sources) || []]),
          sections = Regex.scan(~r/^(\w+):[ \t]*(?:&(\w+))?.*\n((?:[ \t]+.*\n?|[ \t]*#.*\n|\s*\n)*)/m, yml, capture: :all_but_first),
          name when name not in [nil, "async", "inline", "test"] <- yml_adapter(sections, RuBEAM.Gemfile.env()) do
@@ -2253,7 +2270,7 @@ defmodule RuBEAM.Loader do
 
         why =
           # (what's compiled: a patch in the file's place may not need what the gem's does)
-          case with({nil, _} <- RuBEAM.Native.patch(path), do: :file.read_file(path, [:raw])) do
+          case with({nil, _} <- RuBEAM.Native.patch(path), do: RuBEAM.Cache.read_source(path)) do
             {ok, src} when ok == :ok or is_binary(ok) ->
               if(ok == :ok, do: src, else: ok) |> Parser.parse_string!(path) |> body() |> rouge_lexers(path) |> Enum.find_value(&statement_error(&1, path, load_path))
 
@@ -2713,13 +2730,6 @@ defmodule RuBEAM.Loader do
       end
 
     MapSet.member?(names, Path.basename(path))
-  end
-
-  defp read!(path) do
-    case :file.read_file(path, [:raw]) do
-      {:ok, src} -> src
-      {:error, reason} -> raise File.Error, reason: reason, action: "read file", path: path
-    end
   end
 
   # Ruby's own lib dir (ipaddr, monitor, …), last

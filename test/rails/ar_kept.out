@@ -365,3 +365,30 @@ after a write: Post 7
   ["Post Load", "SELECT \"posts\".* FROM \"posts\" WHERE \"posts\".\"extra\" = ? LIMIT ?", ["e", 1], nil]
 new column: Post 1
 [:id, :shelf]
+  ["TRANSACTION", "BEGIN immediate TRANSACTION", [], nil]
+  ["Coded Create", "INSERT INTO \"posts\" (\"votes\", \"author_id\") VALUES (?, ?) RETURNING \"id\"", [nil, 77], nil]
+  ["TRANSACTION", "COMMIT TRANSACTION", [], nil]
+  ["Coded Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"author_id\" = ? AND \"posts\".\"votes\" = ?", [77, 0], nil]
+  ["Coded Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" = ? AND \"posts\".\"author_id\" = ? LIMIT ?", [0, 77, 1], nil]
+0
+false
+  ["Coded Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"author_id\" = ? AND \"posts\".\"votes\" IS NULL", [77], nil]
+  ["Coded Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" IS NULL AND \"posts\".\"author_id\" = ? LIMIT ?", [77, 1], nil]
+1
+true
+  ["Coded Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"author_id\" = ? AND \"posts\".\"votes\" = ?", [77, 1], nil]
+  ["Coded Exists?", "SELECT 1 AS one FROM \"posts\" WHERE \"posts\".\"votes\" = ? AND \"posts\".\"author_id\" = ? LIMIT ?", [1, 77, 1], nil]
+0
+false
+  ["Coded Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" IS NULL", [], nil]
+  ["Coded Pluck", "SELECT \"posts\".\"author_id\" FROM \"posts\" WHERE \"posts\".\"title\" IS NULL AND \"posts\".\"author_id\" = ?", [77], nil]
+1
+[77]
+  ["Coded Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" = ?", ["t1"], nil]
+  ["Coded Pluck", "SELECT \"posts\".\"author_id\" FROM \"posts\" WHERE \"posts\".\"title\" = ? AND \"posts\".\"author_id\" = ?", ["t1", 77], nil]
+2
+[]
+  ["Coded Count", "SELECT COUNT(*) FROM \"posts\" WHERE \"posts\".\"title\" IS NULL", [], nil]
+  ["Coded Pluck", "SELECT \"posts\".\"author_id\" FROM \"posts\" WHERE \"posts\".\"title\" IS NULL AND \"posts\".\"author_id\" = ?", [77], nil]
+1
+[77]

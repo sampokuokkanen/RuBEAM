@@ -86,7 +86,7 @@ defmodule RuBEAM.Views do
 
   @doc "statements defining the templates' methods and their table (RuBEAM::Views::METHODS)"
   def stmts(dirs, gem_dirs \\ []) do
-    own = for {path, virtual} <- templates(dirs), erb = File.read!(path), not declares_locals?(erb), do: {path, define(path, virtual, erb)}
+    own = for {path, virtual} <- templates(dirs), erb = RuBEAM.Cache.read_source!(path), not declares_locals?(erb), do: {path, define(path, virtual, erb)}
     gems = for {path, virtual} <- templates(gem_dirs -- dirs), d = library(path, virtual), do: {path, d}
     tpls = own ++ gems
     defs = Enum.map(tpls, &elem(&1, 1))
@@ -131,7 +131,7 @@ defmodule RuBEAM.Views do
   # program may never render it, so what the compiler can't do in it is an error
   # only then ("__library": Compiler.method_defs).
   defp library(path, virtual) do
-    erb = File.read!(path)
+    erb = RuBEAM.Cache.read_source!(path)
     if not declares_locals?(erb), do: path |> define(virtual, erb) |> Map.put("__library", true)
   rescue
     _ in [RuntimeError, ArgumentError, MatchError, RuBEAM.Parser.SyntaxError] -> nil

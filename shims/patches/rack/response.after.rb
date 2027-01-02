@@ -60,3 +60,22 @@ module Rack
     end
   end
 end
+
+# A response is made of another's headers wherever a middleware adds something (the cookies, for each page with a session):
+# Rack sets them one by one in new ones. Headers that are Rack's are copied as they are: that's what comes of it.
+# (Rack 2 has no Headers)
+module Rack
+  class Response
+    alias_method :__rack_initialize, :initialize
+
+    def initialize(body = nil, status = 200, headers = {})
+      if defined?(::Rack::Headers) && headers.instance_of?(::Rack::Headers) && headers.default.nil? && headers.default_proc.nil?
+        __rack_initialize(body, status)
+        @headers = headers.dup
+      else
+        __rack_initialize(body, status, headers)
+      end
+      yield self if block_given?
+    end
+  end
+end
