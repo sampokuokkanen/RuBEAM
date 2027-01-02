@@ -1534,8 +1534,8 @@ defmodule RuBEAM.Builtins do
 
   # a large hash (Values.mh): reads by key on the map, the rest on its pairs
   def call({:mhash, _, _} = h, :"[]", _, [k], _, _), do: (case Values.mh_get(h, k) do {:ok, v} -> v; _ -> nil end)
-  def call({:mhash, _, _} = h, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?],
-    do: Values.mh_get(h, k) != :error or (match?(%Obj{ivars: %{__value__: s}} when is_binary(s), k) and Values.mh_get(h, k.ivars.__value__) != :error)
+  def call({:mhash, _, rev} = h, n__m, _n, [k], _, _) when n__m in [:key?, :has_key?, :include?, :member?],
+    do: Values.mh_get(h, k) != :error or (is_list(rev) and match?(%Obj{ivars: %{__value__: s}} when is_binary(s), k) and Values.mh_get(h, k.ivars.__value__) != :error)
   def call({:mhash, _, _} = h, :compare_by_identity, _, [], _, _), do: Values.identity(h)
   def call({:mhash, _, rev}, :compare_by_identity?, _, [], _, _), do: not is_list(rev)
   def call({:mhash, m, _}, n__m, _n, [], nil, _) when n__m in [:size, :length, :count], do: map_size(m)
@@ -1570,6 +1570,7 @@ defmodule RuBEAM.Builtins do
   # (what any Hash answers, whatever is in it)
   def call({:mhash, _, _}, n__m, n, args, nil, env) when n__m in [:is_a?, :kind_of?, :instance_of?, :class, :nil?, :respond_to?, :frozen?], do: call({:hash, []}, n__m, n, args, nil, env)
   def call({:mhash, _, _} = h, :values_at, _, ks, _, _), do: Enum.map(ks, &(case Values.mh_get(h, &1) do {:ok, v} -> v; _ -> nil end))
+  def call({:mhash, _, _} = h, n__m, _, args, nil, env) when (n__m == :dig and args != []) or (n__m == :to_proc and args == []), do: read_keys(h, n__m, args, env)
   def call({:mhash, _, _} = h, :fetch_values, _, ks, blk, env), do: Enum.map(ks, &call(h, :fetch, "fetch", [&1], blk, env))
   def call({:mhash, _, _} = h, :slice, _, ks, _, _), do: made({:hash, for(k <- Enum.uniq(ks), pair <- [Values.held_find(h, k)], pair != nil, do: pair)})
   # (these give their receiver, as it is: an object that holds it is told by that)
@@ -4558,10 +4559,11 @@ defmodule RuBEAM.Builtins do
     if String.contains?(fmt, ["<", "{"]) and Regex.match?(~r/%[-+0 #]*\d*[<{]/, fmt) do
       get = fn name, ref ->
         k = {:sym, name}
-        # (one that isn't there: the Hash's default)
-        v = I.call(h, "[]", [k], nil, nil, env)
-        if v == nil and not I.call(h, "key?", [k], nil, nil, env), do: RubyError.key_error!("key#{ref} not found", k, h)
-        v
+        # (what the Hash holds, whatever `[]` a class that extends it has; for a key that isn't there, its default)
+        case Values.held_find(Values.holds(h), k) do
+          {_, v} -> v
+          nil -> with(nil <- I.call(h, "default", [k], nil, nil, env), do: RubyError.key_error!("key#{ref} not found", k, h))
+        end
       end
 
       Regex.replace(@named_re, fmt, fn

@@ -8129,13 +8129,13 @@ defmodule RuBEAM.Compiler do
   end
 
   # A key that isn't in the hash as it is, looked up inline: an object (or an
-  # Array, which may hold one) may have its own eql?, which the library asks
+  # Array, which may hold one) may have its own eql?, and 0.0 is -0.0, which the library asks
   defp own_miss(k, other, h, name, args) do
-    if const_q?(k) do
+    if const_q?(k) and not is_float(k) do
       other
     else
       quote do
-        if is_map(unquote(k)) or is_list(unquote(k)),
+        if is_map(unquote(k)) or is_list(unquote(k)) or is_float(unquote(k)) or (is_tuple(unquote(k)) and elem(unquote(k), 0) == :range),
           do: RuBEAM.Builtins.call(unquote(h), unquote(String.to_atom(name)), unquote(name), unquote(args), nil, env()),
           else: unquote(other)
       end

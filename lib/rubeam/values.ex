@@ -457,7 +457,7 @@ defmodule RuBEAM.Values do
   # (`[1]` and `[1.0]`, `1..2` and `1.0..2.0` too)
   def h_pair(pairs, k) when is_list(k) or is_tuple(k) do
     case List.keyfind(pairs, k, 0) do
-      {k1, _} when k1 !== k -> Enum.find(pairs, fn {x, _} -> x === k end)
+      {k1, _} when k1 !== k -> Enum.find(pairs, fn {x, _} -> x === k end) || zero_pair(pairs, k)
       pair -> pair
     end
   end
@@ -465,6 +465,19 @@ defmodule RuBEAM.Values do
   def h_pair(pairs, k), do: List.keyfind(pairs, k, 0)
 
   defp number?(x, k), do: x == k and is_float(x) == is_float(k)
+
+  # (`[0.0]` and `[-0.0]` are one key too, as `0.0..1.0` and `-0.0..1.0`)
+  defp zero_pair(pairs, k), do: if(zero?(k), do: (k = unsigned(k); Enum.find(pairs, fn {x, _} -> unsigned(x) === k end)))
+  defp zero?(k) when is_float(k), do: k == 0.0
+  defp zero?([x | l]), do: zero?(x) or zero?(l)
+  defp zero?({:sym, _}), do: false
+  defp zero?(k) when is_tuple(k), do: zero?(Tuple.to_list(k))
+  defp zero?(_), do: false
+  defp unsigned(k) when is_float(k) and k == 0.0, do: 0.0
+  defp unsigned([x | l]), do: [unsigned(x) | unsigned(l)]
+  defp unsigned({:sym, _} = k), do: k
+  defp unsigned(k) when is_tuple(k), do: k |> Tuple.to_list() |> unsigned() |> List.to_tuple()
+  defp unsigned(k), do: k
 
   def h_get(pairs, k) do
     case h_pair(pairs, k) do
@@ -474,23 +487,23 @@ defmodule RuBEAM.Values do
   end
 
   # (a key that isn't there as it is: one that's eql? to it, by its own eql?)
-  defp own_get(pairs, k) when is_struct(k, RuBEAM.Obj) or is_list(k) do
-    case own_key(pairs, k) do
-      {:ok, k1} -> {:ok, elem(List.keyfind(pairs, k1, 0), 1)}
-      :error -> :error
+  defp own_get(pairs, k) do
+    case own_pair(pairs, k) do
+      {_, v} -> {:ok, v}
+      nil -> :error
     end
   end
 
-  defp own_get(_, _), do: :error
+  # (the key found is that one: `[1, a]` isn't `[1.0, a]`, which the VM's search takes for it)
+  defp own_pair(pairs, k) when is_struct(k, RuBEAM.Obj) or is_list(k) do
+    with {:ok, k1} <- own_key(pairs, k), do: Enum.find(pairs, fn {x, _} -> x === k1 end), else: (_ -> nil)
+  end
+
+  defp own_pair(_, _), do: nil
   defp own_key(pairs, k), do: if(RuBEAM.Equal.own?(k), do: RuBEAM.Equal.find(Enum.map(pairs, &elem(&1, 0)), k), else: :error)
 
   @doc "List.keyfind by Ruby's eql?"
-  def h_find(pairs, k) do
-    with nil <- h_pair(pairs, k),
-         {:ok, v} <- own_get(pairs, k),
-         do: {k, v},
-         else: (:error -> nil; pair -> pair)
-  end
+  def h_find(pairs, k), do: h_pair(pairs, k) || own_pair(pairs, k)
 
   def h_key?(pairs, k), do: h_pair(pairs, k) != nil or own_get(pairs, k) != :error
 
@@ -514,15 +527,17 @@ defmodule RuBEAM.Values do
     pair = h_pair(pairs, k)
 
     if pair != nil do
-      if hd_pair?(pairs, k), do: List.keyreplace(pairs, k, 0, {k, v}), else: Enum.map(pairs, &if(&1 === pair, do: {k, v}, else: &1))
+      if hd_pair?(pairs, k), do: List.keyreplace(pairs, k, 0, {k, v}), else: put_at(pairs, pair, v)
     else
-      # (the key that's there stays, as in Ruby)
-      case if(is_struct(k, RuBEAM.Obj) or is_list(k), do: own_key(pairs, k), else: :error) do
-        {:ok, k1} -> List.keyreplace(pairs, k1, 0, {k1, v})
-        :error -> pairs ++ [{k, v}]
+      case own_pair(pairs, k) do
+        nil -> pairs ++ [{k, v}]
+        pair -> put_at(pairs, pair, v)
       end
     end
   end
+
+  # (the key that's there stays, as in Ruby)
+  defp put_at(pairs, {k1, _} = pair, v), do: Enum.map(pairs, &if(&1 === pair, do: {k1, v}, else: &1))
 
   # is the first that the VM's search finds the same, and not `[1]` for `[1.0]`
   defp hd_pair?(pairs, k), do: (case List.keyfind(pairs, k, 0) do {^k, _} -> true; _ -> false end)
@@ -530,10 +545,9 @@ defmodule RuBEAM.Values do
   def h_delete(pairs, k) when is_number(k), do: Enum.reject(pairs, fn {x, _} -> number?(x, k) end)
 
   def h_delete(pairs, k) do
-    case h_pair(pairs, k) || own_key(pairs, k) do
-      {:ok, k1} -> List.keydelete(pairs, k1, 0)
+    case h_find(pairs, k) do
+      nil -> pairs
       {k1, _} -> if(hd_pair?(pairs, k1), do: List.keydelete(pairs, k1, 0), else: Enum.reject(pairs, fn {x, _} -> x === k1 end))
-      :error -> pairs
     end
   end
 
@@ -625,13 +639,28 @@ defmodule RuBEAM.Values do
   def identity({:mhash, m, rev}) when is_list(rev), do: {:mhash, m, {:id, rev}}
   def identity(h), do: h
 
+  @doc "what a Hash holds, also an instance of a class that extends Hash"
+  def holds(%RuBEAM.Obj{ivars: %{__value__: h}}), do: holds(h)
+  def holds({:hash, p}), do: p
+  def holds({:dhash, p, _}), do: p
+  def holds(h), do: h
+
   @doc "a large hash's value: {:ok, v} or :error"
   def mh_get({:mhash, m, rev}, k) do
     case m do
       %{^k => v} -> {:ok, v}
-      _ when is_list(rev) and (is_struct(k, RuBEAM.Obj) or is_list(k)) -> with({:ok, k1} <- RuBEAM.Equal.find(rev, k), do: {:ok, :erlang.map_get(k1, m)})
-      _ when is_float(k) and k == 0.0 -> Map.fetch(m, -k)
+      _ when is_list(rev) -> with({:ok, k1} <- like(m, rev, k), do: {:ok, :erlang.map_get(k1, m)})
       _ -> :error
+    end
+  end
+
+  # the key of a large hash, which has none that's `k`, that is eql? to it: {:ok, key} or :error
+  defp like(_, _, k) when is_binary(k) or is_atom(k) or is_integer(k) or elem(k, 0) == :sym, do: :error
+  defp like(m, _, k) when is_float(k), do: if(k == 0.0 and is_map_key(m, -k), do: {:ok, -k}, else: :error)
+
+  defp like(_, rev, k) do
+    with :error <- RuBEAM.Equal.find(rev, k) do
+      if zero?(k), do: (k = unsigned(k); Enum.find_value(rev, :error, &(unsigned(&1) === k && {:ok, &1}))), else: :error
     end
   end
 
@@ -654,7 +683,7 @@ defmodule RuBEAM.Values do
 
     cond do
       zeros?(all) -> merge_each({:mhash, m, rev}, mh_pairs(m2, rev2))
-      Enum.any?(rev2, &(is_struct(&1, RuBEAM.Obj) or is_list(&1))) -> merge_pairs({:mhash, m, rev}, mh_pairs(m2, rev2))
+      Enum.any?(rev2, &alike?/1) -> merge_pairs({:mhash, m, rev}, mh_pairs(m2, rev2))
       map_size(all) == map_size(m) + map_size(m2) -> {:mhash, all, rev2 ++ rev}
       true -> {:mhash, all, List.foldr(rev2, rev, fn k, rev -> if(is_map_key(m, k), do: rev, else: [k | rev]) end)}
     end
@@ -671,10 +700,14 @@ defmodule RuBEAM.Values do
 
   def merge_pairs({:mhash, m, rev} = h, q) when is_list(rev) do
     # (what has an eql? of its own is looked for among the keys)
-    if length(q) < 8 or Enum.any?(q, fn {k, _} -> is_struct(k, RuBEAM.Obj) or is_list(k) or (is_float(k) and k == 0.0) end),
+    if length(q) < 8 or Enum.any?(q, fn {k, _} -> alike?(k) end),
       do: merge_each(h, q),
       else: {:mhash, Map.merge(m, :maps.from_list(q)), Enum.reduce(q, rev, fn {k, _}, rev -> if(is_map_key(m, k), do: rev, else: [k | rev]) end)}
   end
+
+  # may it be another key without being the same
+  defp alike?(k) when is_binary(k) or is_atom(k) or is_integer(k) or elem(k, 0) == :sym, do: false
+  defp alike?(k), do: is_struct(k, RuBEAM.Obj) or is_list(k) or zero?(k)
 
   defp merge_each(h, q), do: Enum.reduce(q, h, fn {k, v}, h -> mh_put(h, k, v) end)
 
@@ -691,10 +724,9 @@ defmodule RuBEAM.Values do
   def mh_put({:mhash, m, {:id, rev}}, k, v), do: {:mhash, Map.put(m, k, v), {:id, if(is_map_key(m, k), do: rev, else: [k | rev])}}
 
   def mh_put({:mhash, m, rev}, k, v) do
-    case is_map_key(m, k) or ((is_struct(k, RuBEAM.Obj) or is_list(k)) and RuBEAM.Equal.find(rev, k)) do
+    case is_map_key(m, k) or like(m, rev, k) do
       true -> {:mhash, Map.put(m, k, v), rev}
       {:ok, k1} -> {:mhash, Map.put(m, k1, v), rev}
-      _ when is_float(k) and k == 0.0 and is_map_key(m, -k) -> {:mhash, Map.put(m, -k, v), rev}
       _ -> {:mhash, Map.put(m, k, v), [k | rev]}
     end
   end
@@ -717,8 +749,7 @@ defmodule RuBEAM.Values do
   def mh_delete({:mhash, m, rev} = h, k) do
     case m do
       %{^k => v} -> {{:ok, v}, {:mhash, Map.delete(m, k), :lists.delete(k, rev)}}
-      _ when is_float(k) and k == 0.0 and is_map_key(m, -k) -> mh_delete(h, -k)
-      _ -> with({:ok, k1} <- RuBEAM.Equal.find(rev, k), do: mh_delete(h, k1), else: (_ -> {:error, h}))
+      _ -> with({:ok, k1} <- like(m, rev, k), do: mh_delete(h, k1), else: (_ -> {:error, h}))
     end
   end
 
@@ -729,7 +760,7 @@ defmodule RuBEAM.Values do
     cond do
       length(p) <= @big -> {:hash, if(distinct?(p), do: p, else: Enum.reduce(p, [], fn {k, v}, acc -> h_put(acc, k, v) end))}
       # (one that may be eql? to another that isn't the same)
-      Enum.any?(p, fn {k, _} -> RuBEAM.Equal.own?(k) end) -> p |> Enum.reduce({:mhash, %{}, []}, fn {k, v}, h -> mh_put(h, k, v) end) |> sized()
+      Enum.any?(p, fn {k, _} -> RuBEAM.Equal.own?(k) or (not is_float(k) and zero?(k)) end) -> p |> Enum.reduce({:mhash, %{}, []}, fn {k, v}, h -> mh_put(h, k, v) end) |> sized()
       true -> p |> mh_from() |> sized()
     end
   end

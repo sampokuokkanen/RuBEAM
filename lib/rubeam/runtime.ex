@@ -1698,14 +1698,7 @@ defmodule RuBEAM.Runtime do
   end
 
   # what Ruby's own `send` does, whatever the class has of that name
-  defp sent(env, %Obj{mod: m} = recv, name, rest, kw, blk) do
-    {args, kw} =
-      case {kw, Values.hn(List.last(rest))} do
-        # (keywords that came as a trailing hash, as Builtins.mutate takes them)
-        {nil, {:hash, [_ | _] = pairs}} -> if Enum.all?(pairs, &match?({{:sym, _}, _}, &1)), do: {Enum.drop(rest, -1), pairs}, else: {rest, nil}
-        _ -> {rest, kw}
-      end
-
+  defp sent(env, %Obj{mod: m} = recv, name, args, kw, blk) do
     # (initialize returns the object: its own clause of mutating)
     if name == "initialize",
       do: mutating(env, recv, name, args, kw, blk),

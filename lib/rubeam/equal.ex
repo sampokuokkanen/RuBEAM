@@ -54,8 +54,11 @@ defmodule RuBEAM.Equal do
   def eql?(a, b) when a === b, do: true
   def eql?(%Obj{mod: m} = a, %Obj{} = b) when m != nil, do: own?(a) and RuBEAM.Values.truthy(ask(m, :rb_eql?, "eql?", a, [b]))
   def eql?([a | as], [b | bs]), do: eql?(a, b) and eql?(as, bs)
+  # (0.0 and -0.0)
+  def eql?(a, b) when is_float(a) and is_float(b), do: a == b
   # (whatever the order of the keys)
-  def eql?({:hash, p}, b) do
+  def eql?(a, b) when is_tuple(a) and elem(a, 0) in [:hash, :mhash, :dhash] do
+    p = pairs(a)
     q = pairs(b)
 
     q != nil and length(p) == length(q) and

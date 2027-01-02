@@ -83,20 +83,8 @@ defmodule RuBEAM.Interpreter do
   end
 
   defp node(t, n, env) when t in ["hash_node", "keyword_hash_node"] do
-    {pairs, env} =
-      Enum.reduce(n["elements"], {[], env}, fn
-        %{"type" => "assoc_node", "key" => k, "value" => v}, {acc, env} ->
-          {kv, env} = ev(k, env)
-          {vv, env} = ev(v, env)
-          {Values.h_put(acc, kv, vv), env}
-
-        %{"type" => "assoc_splat_node", "value" => v}, {acc, env} ->
-          {h, env} = ev(v, env)
-          {:hash, other} = RuBEAM.Runtime.hash_merge(env, [], h)
-          {Enum.reduce(other, acc, fn {k, v}, a -> Values.h_put(a, k, v) end), env}
-      end)
-
-    {{:hash, pairs}, env}
+    {pairs, env} = hash_pairs(n, env)
+    {Values.mh({:hash, pairs}), env}
   end
 
   defp node("range_node", n, env) do
@@ -903,13 +891,27 @@ defmodule RuBEAM.Interpreter do
     end
   end
 
+  defp hash_pairs(n, env) do
+    Enum.reduce(n["elements"], {[], env}, fn
+      %{"type" => "assoc_node", "key" => k, "value" => v}, {acc, env} ->
+        {kv, env} = ev(k, env)
+        {vv, env} = ev(v, env)
+        {Values.h_put(acc, kv, vv), env}
+
+      %{"type" => "assoc_splat_node", "value" => v}, {acc, env} ->
+        {h, env} = ev(v, env)
+        other = RuBEAM.Runtime.hash_merge(env, [], h)
+        {Enum.reduce(other, acc, fn {k, v}, a -> Values.h_put(a, k, v) end), env}
+    end)
+  end
+
   defp eval_args(nil, env), do: {[], nil, env}
 
   defp eval_args(%{"arguments" => list}, env) do
     {pos, kw, env} =
       Enum.reduce(list, {[], nil, env}, fn
         %{"type" => "keyword_hash_node"} = kh, {pos, _kw, env} ->
-          {{:hash, pairs}, env} = ev(kh, env)
+          {pairs, env} = hash_pairs(kh, env)
           {pos, pairs, env}
 
         %{"type" => "splat_node", "expression" => e}, {pos, kw, env} ->

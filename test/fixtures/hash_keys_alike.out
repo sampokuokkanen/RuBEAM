@@ -1,0 +1,51 @@
+:found
+:r
+:n
+true
+{[0.0] => 2}
+true
+:found
+:r
+true
+:found
+[:found]
+:found
+32
+nil
+:found
+{[0.0] => 2}
+32
+[nil]
+nil
+false
+:no
+[:value]
+nil
+{}
+2
+[nil]
+nil
+false
+:found
+:found
+true
+:found
+1
+1
+true
+:found
+:found
+true
+true
+:float
+:integer
+2
+[:integer, :new]
+:new
+[:integer]
+:float
+:integer
+33
+[:integer, :new]
+:new
+[30, :integer]
