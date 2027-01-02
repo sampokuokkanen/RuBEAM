@@ -695,7 +695,7 @@ defmodule RuBEAM.Values do
   def merge_pairs({:hash, p}, q) do
     if length(p) + length(q) > @big,
       do: p |> mh_from() |> merge_pairs(q) |> sized(),
-      else: {:hash, if(names?(q), do: merge_names(p, q), else: Enum.reduce(q, p, fn {k, v}, acc -> h_put(acc, k, v) end))}
+      else: {:hash, Enum.reduce(q, p, fn {k, v}, acc -> h_put(acc, k, v) end)}
   end
 
   def merge_pairs({:mhash, m, rev} = h, q) when is_list(rev) do
@@ -704,23 +704,6 @@ defmodule RuBEAM.Values do
       do: merge_each(h, q),
       else: {:mhash, Map.merge(m, :maps.from_list(q)), Enum.reduce(q, rev, fn {k, _}, rev -> if(is_map_key(m, k), do: rev, else: [k | rev]) end)}
   end
-
-  # Strings and Symbols, each the same key only as itself: p is copied once, not for each of them
-  defp names?([{k, _} | rest]) when is_binary(k) or elem(k, 0) == :sym, do: names?(rest)
-  defp names?(rest), do: rest == []
-
-  defp merge_names([], q), do: q
-  defp merge_names(p, []), do: p
-  defp merge_names(p, q), do: merge_names(p, q, q, p)
-
-  defp merge_names([{k, _} = pair | rest], q, left, p) do
-    case List.keyfind(q, k, 0) do
-      nil -> [pair | merge_names(rest, q, left, p)]
-      {_, v} -> [{k, v} | merge_names(rest, q, left, p)]
-    end
-  end
-
-  defp merge_names([], _, left, p), do: for({k, _} = pair <- left, not List.keymember?(p, k, 0), do: pair)
 
   # may it be another key without being the same
   defp alike?(k) when is_binary(k) or is_atom(k) or is_integer(k) or elem(k, 0) == :sym, do: false
