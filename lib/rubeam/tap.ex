@@ -10,9 +10,10 @@ defmodule RuBEAM.Tap do
   """
   alias RuBEAM.Fresh
 
-  # what gives back the object it's called on, changed
-  @itself ~w(push append << concat prepend unshift insert merge! update replace clear fill sort! sort_by! map! collect! reverse!
-             shuffle! rotate! delete_if keep_if force_encoding freeze itself tap)
+  # methods whose result is an object of its own, also when it's equal to what they're called on
+  @copies ~w(dup clone + - * | & map collect flat_map select filter reject sort sort_by uniq compact flatten reverse except slice
+             transform_values transform_keys strip sub gsub upcase downcase new)
+  @literals ~w(array_node hash_node string_node interpolated_string_node)
 
   @doc "the call that `call`, a `tap` with a block, stands for; nil: it stays a `tap`"
   def rewrite(%{"block" => %{"parameters" => ps} = blk, "line" => l} = call) do
@@ -42,7 +43,7 @@ defmodule RuBEAM.Tap do
     on = %{call | "receiver" => read(held, l)}
     values = if one?, do: hd(array(shape, read, l)["elements"]), else: array(shape, read, l)
     flat = if one?, do: hd(shape), else: shape
-    left = native("back", [read(held, l), values, array(flat, fn _ -> %{"type" => "nil_node", "line" => l} end, l)], l)
+    left = native("back", [kernel("__rubeam_env", nil, l), read(held, l), values, array(flat, fn _ -> %{"type" => "nil_node", "line" => l} end, l)], l)
     own = native("own?", [kernel("__rubeam_env", nil, l), read(held, l)], l)
 
     parens([write(held, call["receiver"], l), either(own, Map.put(on, "__as_written", true), then.(on, left), l)], l)
@@ -61,14 +62,16 @@ defmodule RuBEAM.Tap do
   # {is the object itself the only parameter?, the parameters' names, a list for `(a, b)`}. (Those after a splat or an
   # optional one aren't there: docs/limits.md)
   defp shape(%{"parameters" => ps}) do
-    inner = for %{"value" => %{"name" => tmp}} = w <- ps["__destructure"] || [], into: %{}, do: {tmp, w["lefts"]}
+    inner = for %{"value" => %{"name" => tmp}} = w <- ps["__destructure"] || [], into: %{}, do: {tmp, before_splat(w)}
 
     case Enum.map(ps["requireds"] ++ ps["optionals"], &named(&1["name"], inner)) do
       [] -> nil
-      [_] = one -> {ps["rest"] == nil and ps["optionals"] == [] and ps["posts"] == [], one}
+      [_] = one -> {ps["rest"] == nil and ps["posts"] == [], one}
       all -> {false, all}
     end
   end
+
+  defp before_splat(%{"lefts" => lefts} = w), do: Enum.drop(lefts, -(w["after_rest"] || 0))
 
   defp named(n, inner) do
     case inner do
@@ -128,20 +131,25 @@ defmodule RuBEAM.Tap do
   defp kept(%{"type" => t} = n, _) when t in ["def_node", "class_node", "module_node", "singleton_class_node"], do: n
 
   # `h = h.dup if h.frozen?`: what isn't frozen says it is too, so the copy stands for the object
-  defp kept(%{"type" => "if_node", "predicate" => %{"name" => "frozen?", "receiver" => %{"type" => "local_variable_read_node", "name" => n}}} = i, kept)
-       when is_map_key(kept, n),
-       do: %{i | "statements" => kept(i["statements"], Map.delete(kept, n)), "subsequent" => kept(i["subsequent"], kept)}
+  defp kept(%{"type" => "if_node", "subsequent" => nil, "statements" => %{"body" => [%{"type" => "local_variable_write_node", "name" => n, "value" =>
+                %{"name" => copy, "receiver" => %{"type" => "local_variable_read_node", "name" => n}}}]},
+              "predicate" => %{"name" => "frozen?", "receiver" => %{"type" => "local_variable_read_node", "name" => n}}} = i, kept)
+       when is_map_key(kept, n) and copy in ["dup", "clone"],
+       do: i
 
   defp kept(%{"type" => "local_variable_write_node", "name" => n, "value" => v, "line" => l} = w, kept) when is_map_key(kept, n) do
     new = "__tap_new_#{Fresh.id(l)}"
     now = keep_now(n, kept[n], l)
     write = &parens([write(new, kept(v, kept), l), &1, %{w | "value" => read(new, l)}], l)
 
-    # the same object goes on being the one that's given back: always in `h = h.merge!(x)`, perhaps in `h = h || {}`
-    case itself?(v, n) do
-      true -> %{w | "value" => kept(v, kept)}
-      :perhaps -> write.(either(native("same?", [read(new, l), read(n, l)], l), nil, now, l))
-      false -> write.(now)
+    cond do
+      # (a `tap` gives the object as it left it: what it's called on isn't changed here)
+      tap_of?(v, n) -> %{w | "value" => kept(v, kept)}
+      copy?(v) -> write.(now)
+      # (a Hash's copies, a Set's doesn't)
+      match?(%{"type" => "call_node", "name" => "merge"}, v) -> write.(either(native("merged?", [read(new, l), read(n, l)], l), nil, now, l))
+      # `c = c.add(1)`, `h = h || {}`: when it's what the parameter has become by now, it's that object still
+      true -> write.(either(native("same?", [read(new, l), read(n, l)], l), nil, now, l))
     end
   end
 
@@ -162,17 +170,12 @@ defmodule RuBEAM.Tap do
 
   defp keep_now(n, k, l), do: either(undef?(k, l), write(k, read(n, l), l), nil, l)
 
-  defp itself?(%{"type" => "local_variable_read_node", "name" => n}, n), do: true
-  defp itself?(%{"type" => "call_node", "receiver" => %{} = r, "name" => m}, n) when m in @itself, do: itself?(r, n)
-  defp itself?(%{"type" => "parentheses_node", "body" => b}, n), do: itself?(b, n)
-  defp itself?(%{"type" => "statements_node", "body" => [_ | _] = b}, n), do: itself?(List.last(b), n)
-  defp itself?(%{"type" => "else_node", "statements" => b}, n), do: itself?(b, n)
-  defp itself?(%{"type" => t, "left" => a, "right" => b}, n) when t in ["or_node", "and_node"], do: perhaps([a, b], n)
-  defp itself?(%{"type" => "if_node"} = v, n), do: perhaps([v["statements"], v["subsequent"]], n)
-  defp itself?(%{"type" => "unless_node"} = v, n), do: perhaps([v["statements"], v["else_clause"]], n)
-  defp itself?(_, _), do: false
+  defp tap_of?(%{"type" => "call_node", "name" => "tap", "receiver" => %{} = r}, n), do: match?(%{"type" => "local_variable_read_node", "name" => ^n}, r) or tap_of?(r, n)
+  defp tap_of?(_, _), do: false
 
-  defp perhaps(branches, n), do: if(Enum.any?(branches, &itself?(&1, n)), do: :perhaps, else: false)
+  defp copy?(%{"type" => t}) when t in @literals, do: true
+  defp copy?(%{"type" => "call_node", "name" => m, "receiver" => %{}}), do: m in @copies
+  defp copy?(_), do: false
 
   ## `next` ends the block: with what the parameters are then
 

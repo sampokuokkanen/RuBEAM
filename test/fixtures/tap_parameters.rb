@@ -83,3 +83,29 @@ p Chain.new.tap { |c| c.n = 1 }.n, Chain.new.tap { |a1, b1| p b1 }.class
 p app.tap { |(s1, h1, b1)| h1["x"] = 1 }, app.tap { |s1, h1, *| h1["x"] = 1 }, app.tap { |s1, h1, b1 = nil| h1["x"] = 1; b1 << "b" }
 p app.tap { _2["x"] = 1 }, [1].tap { _1 << 2 }, [[1], 2].tap { |a1, | a1 << 2 }
 p [[1, [2]], [3]].tap { |(a1, b1), c1| b1 << 4; c1 << b1.size }, [5, [6]].tap { |a1, (b1, c1)| c1 = b1 }
+# a splat inside, one optional parameter, an Enumerator, a to_ary that starts with one of its own
+p [[1, 2, 3], 4].tap { |(a1, *b1, d1), c1| }, [1, 2, 3].tap { |(a1, *b1, d1)| }, [[1, 2, 3], 4].tap { |(*b1, d1), c1| }
+p [1, 2].tap { |a1 = 5| a1 }, [[1]].tap { |a1 = 5| a1 << 2 }, [1, 2].each.tap { |a1, b1| a1 }.to_a
+class Node
+  attr_accessor :after
+  def initialize(n, after) = (@n = n; @after = after)
+  def to_ary = [@after, 1]
+  def inspect = "N#{@n}"
+end
+p Node.new(1, Node.new(2, nil)).tap { |a1, b1| b1 }
+class Classy
+  def self.tap = (yield 8, 9; :cls)
+end
+p Classy.tap { |a1, b1| p a1, b1 }
+# what gives back the object it was called on
+class Conf
+  def initialize = @l = []
+  def add(x) = (@l << x; self)
+  def list = @l
+end
+p Conf.new.tap { |c| c = c.add(1); c.add(2) }.list, "ab".dup.tap { |t| t = +t; t << "c" }, [1].tap { |r| r = Array(r); r << 1 }
+p({ a: 1 }.tap { |h2| h2 = h2.to_h; h2[:b] = 1 }, { a: 1 }.tap { |h2| h2 = h2.transform_values!(&:to_s); h2[:b] = 1 })
+p [1].tap { |r| r = r.each { |x1| x1 }; r << 2 }, [1].tap { |r| r = case 1 when 1 then r else [] end; r << 2 }
+p 5.tap { |n| n = n << 1 }, 5.tap { |n| n <<= 1 }
+p [2, 1].tap { |r| r = r.sort; r << 3 }, [1, 2].tap { |r| r = r.sort; r << 3 }, [1].tap { |r| r = r.map { |x1| x1 }; r << 3 }
+p Set[1].tap { |s1| s1 = s1.add(2); s1 << 3 }, Set[1].tap { |s1| s1 = s1.merge([2]); s1 << 3 }, { a: 1 }.tap { |h2| h2 = h2.merge({}); h2[:b] = 1 }

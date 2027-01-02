@@ -72,8 +72,9 @@ limits of one feature are with that feature: [Rails](rails.md), [gems](gems.md),
   others that run as [loops](semantics.md#the-rules).)
 - `x.tap { |r| r << 1 }` gives the changed object, but `x` stays as it was: write `x = x.tap { … }`, or `x << 1`. With
   several parameters the changes go back into the Array, except those in a parameter after a splat or an optional one
-  (`|a, *b|`), in an object's own `to_ary`, and in an `ensure` that a `next` leaves through. A class's own `tap` isn't
-  called when its block has one parameter.
+  (`|a, *b|`), in an object's own `to_ary`, and in an `ensure` that a `next` leaves through. A parameter that the block
+  assigns an equal value (`r = r.to_a`) is taken to be the same object still, unless it's a literal or a method like `dup`
+  that always copies. A class's own `tap` isn't called when its block has one parameter.
 - `NotImplementedError` is a StandardError here, not a ScriptError as in Ruby: `rescue => e` catches it.
 - A parameter after a splat isn't supported in a lambda or a `define_method` block, nor in a block that also has a
   default (`|a = 1, *b, last|`), and raises.
