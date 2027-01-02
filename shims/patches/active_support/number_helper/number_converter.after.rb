@@ -40,7 +40,7 @@ module ActiveSupport
         locale = opts[:locale] || I18n.locale
         # (which locales are available can change without a new translation)
         I18n.enforce_available_locales!(locale)
-        key = [self, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
+        key = [self, namespace, locale, opts, (I18n.fallbacks[locale] if I18n.respond_to?(:fallbacks))]
         kept = __native__(:Memo, :get_few, :number_format, version, key)
         return kept unless kept == :__missing__
 

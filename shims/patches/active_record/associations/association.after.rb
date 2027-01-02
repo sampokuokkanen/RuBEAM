@@ -113,7 +113,8 @@ module ActiveRecord
         # row's type, may have settings of its own)
         public def __marks_strict_loading?
           klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
-            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column)
+            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column) ||
+            klass.__own_strict_loading?
         end
     end
   end

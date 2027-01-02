@@ -15,11 +15,11 @@ module ActionView
 
         # (a view may have its own of the steps that are left out)
         def __plain_numbers?
-          plain = __native__(:Facts, :get, :plain_numbers, self.class, :methods)
+          plain = __native__(:Facts, :get, :plain_numbers, self, :methods)
           return plain unless :__missing__ == plain
 
           plain = %i[escape_unsafe_options wrap_with_output_safety_handling valid_float?].all? { |name| NumberHelper.equal?(method(name).owner) }
-          __native__(:Facts, :keep, :plain_numbers, self.class, plain, :methods)
+          __native__(:Facts, :keep, :plain_numbers, self, plain, :methods)
         end
     end
   end

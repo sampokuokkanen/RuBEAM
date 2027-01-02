@@ -92,3 +92,25 @@ class Tree
   attr_reader :seen
 end
 queries("callback") { yard.trees.order(:id).map(&:seen) + Yard.find(1).trees.map(&:seen) }
+
+# a model's own methods that run as its records load, and look at the owner
+class Leaf < ActiveRecord::Base
+  self.table_name = "trees"
+  belongs_to :yard
+  attr_reader :seen
+  def readonly! = (@seen = association(:yard).loaded?; super)
+  def strict_loading!(...) = (@seen = association(:yard).loaded?; super)
+end
+class Twig < ActiveRecord::Base
+  self.table_name = "trees"
+  belongs_to :yard
+  def self._load_from_sql(...) = super.each { |twig| (@seen ||= []) << twig.association(:yard).loaded? }
+  def self.seen = @seen
+end
+class Yard
+  has_many :leaves, class_name: "Leaf"
+  has_many :twigs, class_name: "Twig"
+end
+queries("readonly!") { Yard.find(1).leaves.readonly.map(&:seen) + Yard.find(1).leaves.strict_loading.map(&:seen) + Yard.find(1).leaves.map(&:seen) }
+queries("_load_from_sql") { Yard.find(1).twigs.to_a.size + Yard.find(1).twigs.order(:id).to_a.size }
+p Twig.seen.uniq

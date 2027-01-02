@@ -32,3 +32,25 @@ class NumberView < ActionView::Base
   private def escape_unsafe_options(options) = super(options).reverse_merge(precision: 1)
 end
 2.times { p NumberView.with_view_paths([]).number_to_currency(5), view.number_to_currency(5) }
+
+# an object that was extended with one
+module Short
+  private def escape_unsafe_options(options) = super(options).merge(precision: 1)
+end
+class Prices
+  include ActionView::Helpers::NumberHelper
+end
+long = Prices.new
+short = Prices.new
+short.extend(Short)
+2.times { p long.number_to_currency(5), short.number_to_currency(5) }
+
+# and a converter whose settings change, in a locale that has no formats
+I18n.enforce_available_locales = false
+rounded = ActiveSupport::NumberHelper::NumberToRoundedConverter
+before = rounded.namespace
+p rounded.convert(1.23456, { locale: :yy })
+rounded.namespace = :currency
+p rounded.convert(1.23456, { locale: :yy })
+rounded.namespace = before
+p rounded.convert(1.23456, { locale: :yy })

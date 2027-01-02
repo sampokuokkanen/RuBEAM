@@ -241,7 +241,7 @@ defmodule RuBEAM.Native.Routes do
     with {methods, drawn, _, pieces, count, tests, first?, plan} <- :persistent_term.get({__MODULE__, :quick, c, name}, nil),
          true <- methods == RuBEAM.MethodCache.version() and drawn == drawn(),
          {:path_base, script, _, extra, _, given?} = base <- kept_base(iv) do
-      if pieces != nil and options == nil and extra == [] and (first? or not given?) and length(args) == count,
+      if pieces != nil and options == nil and extra == [] and (first? or not given?) and length(args) == count and Enum.all?(args, &asks?/1),
         do: written(pieces, args, tests, env, [script]),
         else: asked(plan, base, args, options || [], env)
     else
@@ -337,7 +337,9 @@ defmodule RuBEAM.Native.Routes do
     now = System.monotonic_time(:millisecond)
     texts = for t <- template, is_binary(t) or match?({:sym, _}, t), do: t
     # (an optional group is written when it's given, and what's required stands outside of them, in order)
-    pieces = if short? and for({:sym, _} = k <- texts, do: k) == required, do: texts
+    # (one of text alone, `foo(/bar)`, is always written: general/4 does)
+    always = Enum.any?(template, &(is_list(&1) and not Enum.any?(&1, fn p -> match?({:sym, _}, p) end)))
+    pieces = if short? and not always and for({:sym, _} = k <- texts, do: k) == required, do: texts
     made = {methods, drawn, now, pieces, length(required), tests, first?, plan}
 
     # (replacing one makes the VM scan every process: a second apart at least, as in Facts)

@@ -706,3 +706,15 @@ asked
 ["/shut", "/shut"]
 ["/late", "/late"]
 ["/late", "/late"]
+["/plain/text", "/plain/text", "/plain/text"]
+["/shops/1", "/shops/2", "/shops/3"]
+"/shops/1/reviews/2"
+"/shops/4/reviews/3"
+"/shops/5/reviews/4"
+"/shops/6/reviews/5"
+"/shops/1"
+"/special"
+"/shops/1"
+"/special"
+"/shops/1"
+"/special"

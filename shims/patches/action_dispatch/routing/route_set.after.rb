@@ -109,10 +109,11 @@ module ActionDispatch
           @helper.call(target, name, args, options, @path ? PATH : UNKNOWN)
         end
 
-        # does the view answer with this helper, and not with a method of its own that called super?
+        # does the view answer with this helper, and not with a method or a method_missing of its own that called super?
         def __answers?(target, name)
           klass = target.class
-          !klass.method_defined?(name) && !klass.private_method_defined?(name) && equal?(target._routes&.named_routes&.helper(name))
+          !klass.method_defined?(name) && !klass.private_method_defined?(name) &&
+            RouteHelpers.equal?(target.method(:method_missing).owner) && equal?(target._routes&.named_routes&.helper(name))
         end
 
         # (records, mostly: what their to_param gives)

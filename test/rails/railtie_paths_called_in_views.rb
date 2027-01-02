@@ -272,3 +272,43 @@ end
 # and one that gets its method after the helper was used
 Page.class_eval("def town_path(x, **options) = '/late'")
 p Page.make.go(1), RefPage.make.go(1)
+
+# a part in brackets that has no key in it is always there; and a to_param that counts is asked once a call
+Rails.application.routes.draw do
+  get "plain(/text)", to: "pages#plain", as: :plain
+  resources(:shops) { resources :reviews, only: [:show] }
+end
+class Steps
+  include RuBEAM::Holder if defined?(RuBEAM::Holder)
+  def initialize = @n = 0
+  def to_param = (@n += 1).to_s
+end
+module PathCalls
+  def brackets = plain_path
+  def counted(c) = shop_path(c)
+  def review(c, *more) = shop_review_path(c, *more)
+end
+v = view(PlainController)
+p 3.times.map { v.brackets }
+# (a class of its own, which hasn't used these helpers before)
+class StepPage < ActionView::Base
+  include Rails.application.routes.url_helpers unless defined?(RuBEAM)
+  def compiled_method_container = self.class
+end
+page = StepPage.new(ActionView::LookupContext.new([]), {}, v.controller)
+steps = Steps.new
+p 3.times.map { page.counted(steps) }, page.review(1, 2), page.review(steps, { id: 3 }), page.review(steps, { id: 4 }), page.review(steps, 5)
+
+# a class of views with a method_missing of its own, that answers for one of a helper's calls
+class AnyPage < ActionView::Base
+  def compiled_method_container = self.class
+  def go(x) = shop_path(x)
+  def method_missing(name, *args, **options)
+    return "/special" if name == :shop_path && args == [7]
+    return "/shops/#{args[0]}" if name == :shop_path && !defined?(RuBEAM)
+    super
+  end
+  def respond_to_missing?(name, all = false) = name == :shop_path || super
+end
+any = AnyPage.new(ActionView::LookupContext.new([]), {}, v.controller)
+3.times { p any.go(1), any.go(7) }
