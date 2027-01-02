@@ -33,7 +33,8 @@ defmodule RuBEAM.KeptQueries do
   @ends ~w(to_a first last exists? count)
 
   # what a relation has its records do: `shop.products.order(:id).each { … }` keeps the query before it
-  @each ~w(each map flat_map filter_map each_with_index each_with_object index_by group_by sort_by to_h)
+  # (not each_with_index, which returns the relation)
+  @each ~w(each map flat_map filter_map each_with_object index_by group_by sort_by to_h)
 
   def run(stmts) do
     if Enum.any?(stmts, &active_record?/1) do
@@ -84,7 +85,7 @@ defmodule RuBEAM.KeptQueries do
 
   defp other_scopes(%{"type" => "call_node", "name" => "scope", "arguments" => %{"arguments" => [name, %{"type" => t} | _]}} = c, acc) when t in ["lambda_node", "call_node", "local_variable_read_node", "constant_read_node", "constant_path_node"] do
     cond do
-      not Loader.app_line?(c["line"]) and name["type"] not in ["symbol_node", "string_node"] -> acc
+      not Loader.app_node?(c) and name["type"] not in ["symbol_node", "string_node"] -> acc
       name["type"] not in ["symbol_node", "string_node"] -> [:any | acc]
       map_size(fixed_scopes([%{c | "receiver" => nil}])) == 1 -> acc
       true -> [name["unescaped"] | acc]
@@ -95,9 +96,9 @@ defmodule RuBEAM.KeptQueries do
        when n in ["send", "public_send", "__send__"] and to in ["scope", "define_method", "define_singleton_method"],
        do: other_scopes(%{c | "name" => to, "arguments" => %{c["arguments"] | "arguments" => args}}, acc)
 
-  defp other_scopes(%{"type" => "def_node", "name" => n, "line" => l} = d, acc), do: other_scopes(d["body"], if(Loader.app_line?(l), do: [n | acc], else: acc))
+  defp other_scopes(%{"type" => "def_node", "name" => n} = d, acc), do: other_scopes(d["body"], if(Loader.app_node?(d), do: [n | acc], else: acc))
   defp other_scopes(%{"type" => "call_node", "name" => n, "arguments" => %{"arguments" => args}} = c, acc) when n in ["define_singleton_method", "define_method"],
-    do: other_scopes(c["block"], if(Loader.app_line?(c["line"]), do: names(args) ++ acc, else: acc))
+    do: other_scopes(c["block"], if(Loader.app_node?(c), do: names(args) ++ acc, else: acc))
 
   defp other_scopes(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: other_scopes(v, acc), else: acc) end)
   defp other_scopes(_, acc), do: acc
@@ -119,8 +120,8 @@ defmodule RuBEAM.KeptQueries do
   defp defined(%{"type" => t, "constant_path" => path} = n, acc) when t in ["class_node", "module_node"],
     do: if(path["name"] in @known and path["parent"] == nil, do: acc, else: defined([n["superclass"], n["body"]], acc))
 
-  defp defined(%{"type" => "def_node", "name" => n, "line" => l} = d, {calls, readers}) do
-    own? = Loader.app_line?(l)
+  defp defined(%{"type" => "def_node", "name" => n} = d, {calls, readers}) do
+    own? = Loader.app_node?(d)
 
     calls =
       cond do
@@ -144,7 +145,7 @@ defmodule RuBEAM.KeptQueries do
     acc =
       cond do
         name in @readers and c["receiver"] == nil -> {calls, MapSet.union(readers, MapSet.new(names(args)))}
-        name in @definers -> both(acc, args)
+        name in @definers -> both(acc, args, Loader.app_node?(c))
         name in ["new", "define"] and c["receiver"]["name"] in ["Struct", "Data", "OpenStruct"] -> {calls, MapSet.union(readers, MapSet.new(names(args)))}
         true -> acc
       end
@@ -155,8 +156,8 @@ defmodule RuBEAM.KeptQueries do
   defp defined(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: defined(v, acc), else: acc) end)
   defp defined(_, acc), do: acc
 
-  defp both({calls, readers}, args) do
-    made = if match?([%{"type" => t} | _] when t not in ["symbol_node", "string_node"], args) and Loader.app_line?(hd(args)["line"]), do: [:all], else: []
+  defp both({calls, readers}, args, own?) do
+    made = if match?([%{"type" => t} | _] when t not in ["symbol_node", "string_node"], args) and own?, do: [:all], else: []
     {MapSet.union(calls, MapSet.new(made ++ names(args))), MapSet.union(readers, MapSet.new(made ++ names(args)))}
   end
 
@@ -225,8 +226,10 @@ defmodule RuBEAM.KeptQueries do
       else: descend(n)
   end
 
-  defp walk(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "call_node"} = chain, "block" => %{}, "safe_navigation" => false} = n) when name in @each do
-    case query(n, chain, "records", ":records") do
+  defp walk(%{"type" => "call_node", "name" => name, "receiver" => %{"type" => "call_node"} = chain, "block" => %{} = block, "safe_navigation" => false} = n) when name in @each do
+    # (the records are read where the receiver is: before the arguments, which may write some)
+    case inert?(n["arguments"]) and inert?(block) and query(n, chain, "records", ":records") do
+      false -> descend(n)
       nil -> descend(n)
       kept -> Map.new(n, fn {k, v} -> {k, if(k == "receiver", do: kept, else: walk(v))} end)
     end
@@ -235,6 +238,16 @@ defmodule RuBEAM.KeptQueries do
   defp walk(%{} = n), do: descend(n)
   defp walk(l) when is_list(l), do: Enum.map(l, &walk/1)
   defp walk(x), do: x
+
+  # an argument, or a block, that does nothing when it's evaluated
+  defp inert?(nil), do: true
+  defp inert?(%{"type" => "arguments_node", "arguments" => args}), do: Enum.all?(args, &inert?/1)
+  defp inert?(%{"type" => "block_argument_node", "expression" => e}), do: inert?(e)
+  defp inert?(%{"type" => t, "elements" => els}) when t in ["array_node", "hash_node", "keyword_hash_node"], do: Enum.all?(els, &inert?/1)
+  defp inert?(%{"type" => "assoc_node", "key" => k, "value" => v}), do: inert?(k) and inert?(v)
+  # (`Hash.new(0)`)
+  defp inert?(%{"type" => "call_node", "name" => "new", "block" => nil, "receiver" => %{"type" => "constant_read_node", "name" => c}, "arguments" => args}) when c in ["Hash", "Array", "Set"], do: inert?(args)
+  defp inert?(%{"type" => t}), do: t in ~w(block_node string_node symbol_node integer_node float_node true_node false_node nil_node local_variable_read_node instance_variable_read_node)
 
   # (ending: the method's name; how: what __kept_query is told, as Ruby source)
   defp ended(n, chain, ending, how), do: query(n, chain, ending, how) || descend(n)

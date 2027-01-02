@@ -235,7 +235,9 @@ Floor.asked.each { |q| puts q.inspect }
 
 # (RuBEAM's own: were statements kept, or did all of this run as written?)
 if RUBY_ENGINE == "rubeam"
-  kept = Item.schema_context.find_by_statement_cache[true].keys.map(&:inspect).select { |key| key.include?(":through") }
+  statements = Item.schema_context.find_by_statement_cache[true]
+  # (one that isn't kept is there too, as [])
+  kept = statements.keys.select { |key| statements[key]&.any? }.map(&:inspect).select { |key| key.include?(":through") }
   missing = ["listed.order(:id).limit(3).:to_a", "by_price.:to_a", "where(listed:).order(:id).:records", "where(price:).:count"].reject { |chain| kept.any? { |key| key.include?(chain) } }
   puts "not kept: #{missing}" if missing.any?
 end

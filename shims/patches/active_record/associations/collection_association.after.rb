@@ -97,7 +97,7 @@ module ActiveRecord
         # (as making the scope does: it's this key until a reset)
         @__scope_key = owner.read_attr(origin) if @__scope_key.nil? && String === origin
         key = @__scope_key
-        return __rails_find(*args) if key.nil? || !(String === origin)
+        return __rails_find(*args) if key.nil? || !(String === origin) || !__key_plain?(routes[0])
 
         found = klass.with_connection do |c|
           statement = klass.cached_find_by_statement(c, [:association_find, reflection.__statement_key(owner.class, routes[0])]) do |params|
@@ -172,15 +172,27 @@ module ActiveRecord
 
       private
         # What a chain asks of the association, kept until a setting changes: [the owner's column, the key of its
-        # statements, its model, the model's statements]; [] for one whose scope isn't kept, that binds more than one key, or
-        # with methods of its own (one may be in the chain)
+        # statements, its model, the model's statements, the options it was declared with]; no column for one whose scope
+        # isn't kept, that binds more than one key, or has methods of its own (one may be in the chain)
         def __chain_facts
           facts = __native__(:Facts, :get, [:chain, reflection.name], owner.class)
-          return facts unless :__missing__ == facts
+          # (an owner loaded before its association was declared again has the earlier reflection)
+          return facts unless :__missing__ == facts || reflection.scope || reflection.options != facts[4]
 
           origin = (route = __routes[0]).reference_origin_key&.name if reflection.__plain? && !disable_joins && !CollectionProxy.rubeam_own(reflection)
           __native__(:Facts, :keep, [:chain, reflection.name], owner.class,
-            String === origin && route.__one_key? ? [origin, [:through, reflection.__statement_key(owner.class, route)], klass, klass.schema_context.find_by_statement_cache] : [])
+            String === origin && route.__one_key? && __key_plain?(route) ? [origin, [:through, reflection.__statement_key(owner.class, route)], klass, klass.schema_context.find_by_statement_cache, reflection.options] : [nil, nil, nil, nil, reflection.options])
+        end
+
+        # Whether the owner's key is bound as it is: one that the other column's type may take for nil (`normalizes`) is
+        # written IS NULL
+        def __key_plain?(route)
+          name = route.reference_destination_key&.name
+          facts = __native__(:Facts, :get, [:plain_key, name], klass)
+          return facts unless :__missing__ == facts
+
+          __native__(:Facts, :keep, [:plain_key, name], klass,
+            [*name].none? { |column| (type = klass.type_for_attribute(column)).respond_to?(:subtype) || type.respond_to?(:normalizer) })
         end
 
         def __routes = reflection.association_route_chain(origin_class: owner.class, destination_class: klass)
