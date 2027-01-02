@@ -10,43 +10,22 @@ module ActionDispatch
       include RuBEAM::Holder
 
       def unwritten? = !@committed && !(@set_cookies.empty? && @delete_cookies.empty?)
-
-      # The response's headers with the cookies set, which is all that Rack::Response changes of a page (it's made of the
-      # headers one by one, and taken apart again). nil: what it does more for, left to it.
-      def __written_to(status, headers, body) # :nodoc:
-        return unless Integer === status && headers.instance_of?(::Rack::Headers) && @delete_cookies.empty? && instance_of?(CookieJar) &&
-          (Array === body || body.instance_of?(ActionDispatch::Response::RackBody) || body.instance_of?(::Rack::BodyProxy)) &&
-          !::Rack::Utils::STATUS_WITH_NO_ENTITY_BODY[status]
-
-        written = headers["set-cookie"]
-        @set_cookies.each do |name, value|
-          next if @upgraded_cookies.include?(name) && request.session_options[:skip]
-          next unless write_cookie?(value)
-
-          cookie = ::Rack::Utils.set_cookie_header(name, value)
-          written = written ? [*written, cookie] : cookie
-        end
-        headers["set-cookie"] = written if written
-        headers
-      end
     end
 
     # The encryptor follows from the application's settings: kept with what it was made of (the jar of each request
     # made two, their keys and five ciphers; RuBEAM.Native.Facts)
     class EncryptedKeyRotatingCookieJar
-      # every setting that one is made of
-      MADE_OF = [
-        GENERATOR_KEY, SECRET_KEY_BASE, USE_AUTHENTICATED_COOKIE_ENCRYPTION, ENCRYPTED_COOKIE_CIPHER, AUTHENTICATED_ENCRYPTED_COOKIE_SALT,
-        ENCRYPTED_COOKIE_SALT, ENCRYPTED_SIGNED_COOKIE_SALT, COOKIES_ROTATIONS, COOKIES_DIGEST
-      ].freeze
-      private_constant :MADE_OF
-
       private
         alias_method :__rails_encryptor, :encryptor
 
         def encryptor
           @encryptor ||= begin
-            made_of = __native__(:Keys, :values, request.env, MADE_OF)
+            # (asked of the request, not read from its env: an app may have a salt or a secret for each tenant)
+            made_of = [
+              request.key_generator, request.secret_key_base, request.use_authenticated_cookie_encryption, encrypted_cookie_cipher,
+              request.authenticated_encrypted_cookie_salt, request.encrypted_cookie_salt, request.encrypted_signed_cookie_salt,
+              request.cookies_rotations.encrypted, digest
+            ]
             kept = __native__(:Facts, :get, :cookie_encryptor, self.class)
             if kept == :__missing__
               __native__(:Facts, :keep, :cookie_encryptor, self.class, [made_of, __rails_encryptor])[1]
@@ -83,9 +62,6 @@ module ActionDispatch
       response = @app.call(env)
 
       if cookie_jar.unwritten?
-        headers = cookie_jar.__written_to(response[0], response[1], response[2])
-        return [response[0], headers, response[2]] if headers
-
         response = Rack::Response[*response]
         cookie_jar.write(response)
       end

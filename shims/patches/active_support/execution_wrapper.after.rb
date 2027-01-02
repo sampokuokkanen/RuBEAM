@@ -30,15 +30,23 @@ module ActiveSupport
       end
 
     public
-      # RuBEAM: each request runs seven of them, twice. A wrapper's own state is in its cell, so that what one throws needs
-      # no catch of its own, and a hook is run without going by the name of its method.
+      # RuBEAM: each request runs seven of them, twice: a list made beforehand, and a hook run without going by the name of
+      # its method. (Each in a catch of its own: what the hooks before it set in the wrapper stays when it throws.)
       def run_callbacks(kind, type = nil, &block)
         steps = __callbacks[kind].__hook_steps
         return super if steps.nil? || type || block
 
-        catch(:abort) { steps[0].each { |how, filter, scope| __hook_step(how, filter, scope) } }
+        halted = false
+        steps[0].each do |how, filter, scope, callback, name|
+          break if halted
+
+          unless __rubeam_undef?(catch(:abort) { __hook_step(how, filter, scope); __rubeam_undef })
+            halted = true
+            halted_callback_hook(callback, name)
+          end
+        end
         steps[1].each { |how, filter, scope| __hook_step(how, filter, scope) }
-        nil
+        !halted
       end
 
     private
@@ -64,18 +72,18 @@ module ActiveSupport
 
       def __hook_steps = @__hook_steps
 
-      # [[how, what, scope] of each before, of each after]; nil: with an around, a condition or a terminator of its own
+      # [[how, what, scope, callback, name] of each before, of each after]; nil: with none, an around, a condition or a terminator of its own
       def __build_hook_steps
         (befores, around, nested, afters), skips, terminator = @__plan
-        return if around || nested || skips || terminator || (@name != :run && @name != :complete)
+        return if empty? || around || nested || skips || terminator || (@name != :run && @name != :complete)
 
         [befores, afters].map do |entries|
-          entries.map do |filter, scope, conds, how, _|
+          entries.map do |filter, scope, conds, how, name|
             return if conds
             case filter
-            when ExecutionWrapper::RunHook then [:run, filter.hook, scope]
-            when ExecutionWrapper::CompleteHook then [:complete, filter.hook, scope]
-            else [how, filter, scope]
+            when ExecutionWrapper::RunHook then [:run, filter.hook, scope, filter, name]
+            when ExecutionWrapper::CompleteHook then [:complete, filter.hook, scope, filter, name]
+            else [how, filter, scope, filter, name]
             end
           end
         end

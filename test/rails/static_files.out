@@ -39,6 +39,8 @@
 "/moved" 404 nil nil the app: /moved
 "/moved" 200 "text/html; charset=utf-8" nil opened
 "/last" 404 nil nil the app: /last
+"/log" 404 nil nil the app: /log
+200
 "/docs" 200 "text/html; charset=utf-8" nil docs/guide.html
 "/none" 404 nil nil the app
 nil

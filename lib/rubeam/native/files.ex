@@ -56,7 +56,7 @@ defmodule RuBEAM.Native.Files do
 
         if gone? do
           if :ets.info(t, :size) >= @names_most, do: :ets.delete_all_objects(t)
-          :ets.insert(t, {key, v, now})
+          :ets.insert(t, {{root, :binary.copy(name)}, v, now})
         end
 
         not gone?

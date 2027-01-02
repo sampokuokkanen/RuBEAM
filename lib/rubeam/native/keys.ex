@@ -19,11 +19,6 @@ defmodule RuBEAM.Native.Keys do
   def strings({:mhash, m, rev} = h) when is_list(rev), do: large(h, m, rev, &string/1)
   def strings(_), do: @other
 
-  @doc "the values of `keys`, all texts, nil where there's none (a request's settings, at one go)"
-  def values({:hash, pairs}, keys), do: for(k <- keys, do: with({_, v} <- :lists.keyfind(k, 1, pairs), do: v, else: (_ -> nil)))
-  def values({:mhash, m, _}, keys), do: for(k <- keys, do: Map.get(m, k))
-  def values({:dhash, h, _}, keys), do: values(h, keys)
-
   @doc "an ASCII text in lower case (Rack::Headers' names); nil for anything else"
   def lower(k) when is_binary(k) do
     case lower?(k) do

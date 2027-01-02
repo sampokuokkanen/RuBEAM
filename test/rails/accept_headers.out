@@ -38,3 +38,7 @@ true
 "text/html"
 false
 [:json]
+[:late, true, true]
+[:late, false, true]
+[nil]
+40

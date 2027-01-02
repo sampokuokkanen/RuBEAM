@@ -1,0 +1,3 @@
+["/robots.txt", 200, "text/plain", "r"]
+["/none.css", 404, nil, "app"]
+["/x", 404, nil, "app"]

@@ -42,6 +42,10 @@ defmodule RuBEAM.Native.Memo do
   # Answers that hold until something changes (`version` is another value then), about `max` of a version (a few more
   # when two versions are put at once): a program can make up keys. The first answer of a new version drops the older ones' (a scan of the table).
 
+  @doc "a text that holds on to no larger one it was cut from, to be kept"
+  def own(x) when is_binary(x), do: :binary.copy(x)
+  def own(x), do: x
+
   @doc "the value put_few/5 stored, or :__missing__"
   def get_few(name, version, key), do: get({name, version}, key)
 

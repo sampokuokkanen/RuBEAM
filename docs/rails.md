@@ -402,8 +402,7 @@ session, its options, the cookie jar and the flash (`shims/patches/action_dispat
   find the controller in its `env`. A decrypted cookie comes out in one piece, once its tag is checked: `Cipher#update`
   returns an empty string and `final` all the data. The encryptor of the cookies is kept from one request to the next,
   with the settings it was made of, and a message in a GCM cipher is sealed and opened in one native call
-  (`message_encryptor.after.rb`, `cookies_encrypted`). Cookies that were set go straight into the response's headers, where
-  Rails makes a `Rack::Response` of it first (`cookies_written`). When the app set none, a response that isn't Rails' own
+  (`message_encryptor.after.rb`, `cookies_encrypted`, `cookies_own`). When the app set none, a response that isn't Rails' own
   (a Rack app with headers in capitals, a 204 with a body) is left as it is; Rails tidies it if a cookie was read.
   Untested: sessions in a cache or a database.
 - **Static files:** nearly no request is for one, so a path whose first name isn't in `public/` goes on to the app after one

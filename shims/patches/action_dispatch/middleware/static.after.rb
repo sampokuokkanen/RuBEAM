@@ -16,7 +16,7 @@ module ActionDispatch
     end
 
     def attempt(env)
-      return if instance_of?(FileHandler) && ::ActionController::Base.default_static_extension == ".html" &&
+      return if instance_of?(FileHandler) && defined?(::ActionController::Base) && ::ActionController::Base.default_static_extension == ".html" &&
         __native__(:Files, :nothing_for?, @root, env[::Rack::PATH_INFO], @__endings)
       __rails_attempt(env)
     end

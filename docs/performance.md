@@ -469,8 +469,8 @@ Rails' key.
   A request for `render plain:` with that list takes 58-59 µs instead of 70-72 (CRuby 30; load average 8-12).
 - **Fixed work on every request** (`/admin/orders` of `bench/rails/shop`, which only answers `head :ok`): a path that is no
   file in `public/` is told without the VM's file threads (20 → 3 µs, [more](rails.md)); the executor's hooks are one list made
-  when they're set (`executor_hooks`); cookies go into the response's headers directly, and the settings of their encryptor
-  are read in one pass (17 → 10); an `Accept` header is taken apart once (`accept_headers`); a request with no header of
+  when they're set (`executor_hooks`); a `Rack::Response` made of Rack's own
+  headers copies them, where each was set again (`cookies_written`); an `Accept` header is taken apart once (`accept_headers`); a request with no header of
   a proxy's isn't searched for its scheme, host and port (`rack_forwarded`); `symbolize_keys` and `stringify_keys` are one native
   pass (`hash_keys`). The whole stack: 211 → 189 µs (CRuby 85), served 378 → 340 (CRuby 159; M1 Max, load average 2-4).
   What's left is flat: about 7,000 calls, none over 5%.

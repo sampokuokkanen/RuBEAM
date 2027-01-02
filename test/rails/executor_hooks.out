@@ -100,3 +100,15 @@ completed nil
 to_complete 1
 after
 complete outer "state of outer"
+halted run by :stop
+stopped, and runs
+[1, nil]
+[:after, 1]
+false
+halted run by :stop
+true
+true
+true
+7
+false
+nil

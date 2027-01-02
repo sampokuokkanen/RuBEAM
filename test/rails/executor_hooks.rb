@@ -81,3 +81,20 @@ class Below < Hooked
 end
 try(Below) { Below.wrap { puts "below work" } }
 Thread.new { Hooked.wrap { puts "in a thread" } }.join
+
+# what a hook before the one that throws has set stays
+class Stopped < ActiveSupport::ExecutionWrapper
+  to_run { @first = 1 }
+  to_run :stop
+  to_run { @third = 3 }
+  to_complete { p [@first, @third] }
+  to_complete(:after) { p [:after, @first] }
+  def stop = throw(:abort)
+  def halted_callback_hook(filter, name) = puts("halted #{name} by #{filter.inspect}")
+end
+try(Stopped) { Stopped.wrap { puts "stopped, and runs" } }
+class Answers < ActiveSupport::ExecutionWrapper
+  to_run { 5 }
+  to_complete { 6 }
+end
+p Answers.new.run, Answers.new.complete, Answers.new.run_callbacks(:run), Answers.new.run_callbacks(:run) { 7 }, Stopped.new.run, Plain.new.run
