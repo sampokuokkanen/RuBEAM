@@ -87,8 +87,12 @@ defmodule RuBEAM.CacheTest do
 
     first = Task.async(fn -> dir |> run() |> elem(0) end)
     wait_read(first.pid, a)
+    # (stopped, and not yet done: the entry hasn't been stored)
+    :erlang.suspend_process(first.pid)
+    wait_read(first.pid, a)
     File.rename!(Path.join(dir, "lib"), Path.join(dir, "old"))
     File.rename!(Path.join(dir, "new"), Path.join(dir, "lib"))
+    :erlang.resume_process(first.pid)
     assert Task.await(first, 60_000) == "old\n"
     assert fresh_run(dir) == "new\n"
     assert fresh_run(dir) == "new\n"
