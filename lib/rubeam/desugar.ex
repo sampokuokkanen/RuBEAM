@@ -898,7 +898,7 @@ defmodule RuBEAM.Desugar do
     %{"type" => "call_node", "name" => "each", "receiver" => arr, "arguments" => nil, "block" => run(blk), "line" => line}
   end
 
-  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.yield_self { |t| t.uniq!; t }`, as below
+  # `values.tap(&:uniq!)` (Rails::Paths) -> `values.__rubeam_tap { |t| t.uniq!; t }`, as below
   def run(%{"type" => "call_node", "name" => "tap", "receiver" => recv, "arguments" => nil,
             "block" => %{"type" => "block_argument_node", "expression" => %{"type" => "symbol_node", "unescaped" => m}}} = c)
       when recv != nil and is_binary(m) do
@@ -910,7 +910,7 @@ defmodule RuBEAM.Desugar do
                "parameters" => %{"type" => "parameters_node", "line" => l, "requireds" => [%{"type" => "required_parameter_node", "name" => t, "line" => l}],
                                  "optionals" => [], "rest" => nil, "posts" => [], "keywords" => [], "keyword_rest" => nil, "block" => nil}}
     blk = %{"type" => "block_node", "line" => l, "parameters" => params, "body" => %{"type" => "statements_node", "body" => [call, read], "line" => l}}
-    run(%{c | "name" => "yield_self", "block" => blk})
+    run(%{c | "name" => "__rubeam_tap", "block" => blk})
   end
 
   # `obj.tap { |o| o.name = n }`: with value semantics the block's own `o` (as it ends) is the result (RuBEAM.Tap)
