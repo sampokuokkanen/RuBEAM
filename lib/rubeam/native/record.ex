@@ -323,6 +323,33 @@ defmodule RuBEAM.Native.Record do
 
   @query_attribute "ActiveRecord::Relation::QueryAttribute"
 
+  @doc "rows as `pluck` gives them, each value cast by its column's type: one value a row, or a list; nil when a cast isn't plain"
+  def cast_rows(rows, types) do
+    case for(%Obj{class: tc} <- list(types), do: tc) do
+      [tc] -> plain(list(rows), &(&1 |> list() |> hd() |> then(fn v -> cast(tc, v) end)), [])
+      tcs -> plain(list(rows), &plain_row(tcs, list(&1), []), [])
+    end
+  end
+
+  defp plain([x | rest], f, acc) do
+    case f.(x) do
+      @fallback -> nil
+      v -> plain(rest, f, [v | acc])
+    end
+  end
+
+  defp plain([], _, acc), do: :lists.reverse(acc)
+
+  defp plain_row([tc | tcs], [v | vs], acc) do
+    case cast(tc, v) do
+      @fallback -> @fallback
+      v -> plain_row(tcs, vs, [v | acc])
+    end
+  end
+
+  defp plain_row([], [], acc), do: :lists.reverse(acc)
+  defp plain_row(_, _, _), do: @fallback
+
   @doc "the statement's attributes with `values` in them; nil when one isn't plain"
   def bind(substitutes, attributes, values) do
     bind(list(substitutes), list(attributes), list(values), [])

@@ -17,18 +17,28 @@ defmodule RuBEAM.KeptQueries do
   the model's scopes that take nothing and are written with literals only
   (`scope :live, -> { where(live: true).order(:id) }`). `Post.first` and the like,
   with nothing between, when Post is seen to be a model.
+
+  And chains on an association, `shop.products.listed.order(:id).limit(20).to_a`, as
+
+      shop.products.__kept_through("listed.order(:id).limit(20).:to_a", [], [], :to_a, ["Product"]) { |on, v| on.listed.order(:id).limit(20) }
+
+  for a name that the application gives a `has_many`. What `shop` is isn't known here: collection_association.after.rb
+  asks when it runs. With scopes in the chain the models come along whose scopes of these names are written with literals.
   """
   alias RuBEAM.Loader
 
   @param "__kept_values"
+  @on "__kept_on"
 
   @ends ~w(to_a first last exists? count)
 
   def run(stmts) do
     if Enum.any?(stmts, &active_record?/1) do
       Process.put(__MODULE__, models(stmts))
+      Process.put({__MODULE__, :many}, many(stmts, MapSet.new()))
       out = Enum.map(stmts, &walk/1)
       Process.delete(__MODULE__)
+      Process.delete({__MODULE__, :many})
       out
     else
       stmts
@@ -51,6 +61,15 @@ defmodule RuBEAM.KeptQueries do
   end
 
   defp classes(_, acc), do: acc
+
+  # the names the application gives a has_many, in a model or a concern
+  defp many(%{"type" => "call_node", "name" => "has_many", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => n} | _]}} = c, acc),
+    do: if(Loader.library_line?(c["line"]), do: acc, else: MapSet.put(acc, n))
+
+  defp many(%{"type" => t, "line" => l} = n, acc) when t in ["class_node", "module_node"], do: if(Loader.library_line?(l), do: acc, else: many(n["body"], acc))
+  defp many(%{} = n, acc), do: Enum.reduce(n, acc, fn {_, v}, acc -> if(is_map(v) or is_list(v), do: many(v, acc), else: acc) end)
+  defp many(l, acc) when is_list(l), do: Enum.reduce(l, acc, &many/2)
+  defp many(_, acc), do: acc
 
   defp fixed_scopes(body) when is_list(body) do
     for %{"type" => "call_node", "name" => "scope", "receiver" => nil, "arguments" => %{"arguments" => [%{"type" => "symbol_node", "unescaped" => n}, %{"type" => "lambda_node", "parameters" => nil, "body" => b}]}} <- body,
@@ -96,10 +115,14 @@ defmodule RuBEAM.KeptQueries do
   # (ending: the method's name; how: what __kept_query is told, as Ruby source)
   defp ended(n, chain, ending, how) do
     with false <- Loader.library_line?(n["line"]),
-         {:ok, const, calls} <- chain(chain, []),
+         {:ok, on, calls} <- chain(chain, []),
          true <- ending == "to_a" or Enum.all?(calls, &(&1["name"] != "limit")),
-         {:ok, parts, {_, cols, vals}} <- parts(calls) do
-      kept(n, how, const, parts, Enum.reverse(cols), vals |> Enum.reverse() |> Enum.map(&walk/1))
+         {:ok, parts, {_, cols, vals}} <- parts(calls),
+         {cols, vals} = {Enum.reverse(cols), vals |> Enum.reverse() |> Enum.map(&walk/1)} do
+      case on do
+        {:many, r, models} -> through(n, how, walk(r), models, parts, cols, vals)
+        const -> kept(n, how, const, parts, cols, vals)
+      end
     else
       _ -> descend(n)
     end
@@ -107,8 +130,20 @@ defmodule RuBEAM.KeptQueries do
 
   defp descend(n), do: Map.new(n, fn {k, v} -> {k, walk(v)} end)
 
+  # (`where.not(…)`: one call)
+  defp chain(%{"type" => "call_node", "name" => "not", "block" => nil, "safe_navigation" => false, "arguments" => %{"arguments" => [_ | _]},
+               "receiver" => %{"type" => "call_node", "name" => "where", "arguments" => nil, "block" => nil, "safe_navigation" => false, "receiver" => %{} = r} = where} = c, acc),
+       do: chain(r, [Map.put(c, "__where", where) | acc])
+
   defp chain(%{"type" => "call_node", "receiver" => r, "block" => nil, "safe_navigation" => false, "arguments" => %{"arguments" => [_ | _]}} = c, acc), do: chain(r, [c | acc])
-  defp chain(%{"type" => "call_node", "receiver" => %{}, "block" => nil, "safe_navigation" => false, "arguments" => nil} = c, acc), do: chain(c["receiver"], [c | acc])
+
+  defp chain(%{"type" => "call_node", "block" => nil, "safe_navigation" => false, "arguments" => nil} = c, acc) do
+    with :error <- chain(c["receiver"], [c | acc]),
+         true <- acc != [] and MapSet.member?(Process.get({__MODULE__, :many}), c["name"]),
+         models when models != [] <- with_scopes(for %{"arguments" => nil, "name" => n} <- acc, do: n),
+         do: {:ok, {:many, c, models}, acc},
+         else: (on when is_tuple(on) -> on; _ -> :error)
+  end
 
   defp chain(%{"type" => t} = const, acc) when t in ["constant_read_node", "constant_path_node"] do
     scopes = if t == "constant_read_node", do: Map.get(Process.get(__MODULE__), const["name"])
@@ -122,6 +157,10 @@ defmodule RuBEAM.KeptQueries do
 
   defp chain(_, _), do: :error
 
+  # the models that have all of these scopes, always the same; nil: none are asked for
+  defp with_scopes([]), do: nil
+  defp with_scopes(names), do: for({model, scopes} <- Process.get(__MODULE__), Enum.all?(names, &is_map_key(scopes, &1)), do: model)
+
   # each call as {key text, call reading its values from the block's parameter}
   defp parts(calls) do
     Enum.reduce_while(calls, {:ok, [], {0, [], []}}, fn c, {:ok, done, st} ->
@@ -132,7 +171,7 @@ defmodule RuBEAM.KeptQueries do
     end)
   end
 
-  defp part(%{"name" => "where"} = c, [%{"type" => "keyword_hash_node", "elements" => els} = h], st) do
+  defp part(%{"name" => name} = c, [%{"type" => "keyword_hash_node", "elements" => els} = h], st) when name == "where" or is_map_key(c, "__where") do
     if Enum.all?(els, &match?(%{"type" => "assoc_node", "key" => %{"type" => "symbol_node"}, "value" => %{"type" => _}}, &1)) and
          Enum.all?(els, &(&1["value"]["type"] not in ["nil_node", "array_node", "hash_node", "range_node"])) do
       {els, st} =
@@ -140,7 +179,7 @@ defmodule RuBEAM.KeptQueries do
           {%{e | "value" => value(i, e["line"])}, {i + 1, [e["key"]["unescaped"] | cols], [e["value"] | vals]}}
         end)
 
-      {:ok, "where(" <> Enum.map_join(els, ",", &(&1["key"]["unescaped"] <> ":")) <> ")", with_args(c, [%{h | "elements" => els}]), st}
+      {:ok, name <> "(" <> Enum.map_join(els, ",", &(&1["key"]["unescaped"] <> ":")) <> ")", with_args(c, [%{h | "elements" => els}]), st}
     else
       :error
     end
@@ -175,7 +214,7 @@ defmodule RuBEAM.KeptQueries do
 
   defp kept(n, how, const, parts, cols, vals) do
     l = n["line"]
-    body = Enum.reduce(parts, const, fn {_, c}, recv -> %{c | "receiver" => recv} end)
+    body = written(parts, const)
 
     # (parsed, so its nodes are the parser's own; then filled in)
     [call] =
@@ -188,6 +227,30 @@ defmodule RuBEAM.KeptQueries do
     |> put_in(["receiver"], const)
     |> update_in(["arguments", "arguments"], fn [key, cols, vs, e] -> [key, cols, %{vs | "elements" => vals}, e] end)
     |> put_in(["block", "body", "body"], [body])
+  end
+
+  defp through(n, how, r, models, parts, cols, vals) do
+    l = n["line"]
+    body = written(parts, %{"type" => "local_variable_read_node", "name" => @on, "line" => l})
+    key = Enum.map_join(parts, ".", &elem(&1, 0)) <> "." <> how
+
+    [call] =
+      "X.__kept_through(#{inspect(key)}, #{inspect(cols)}, [], #{how}, #{if(models, do: inspect(models), else: "nil")}) { |#{@on}, #{@param}| nil }"
+      |> RuBEAM.Parser.parse_string!("(kept query)")
+      |> get_in(["statements", "body"])
+      |> relined(l)
+
+    call
+    |> put_in(["receiver"], r)
+    |> update_in(["arguments", "arguments"], fn [key, cols, vs | rest] -> [key, cols, %{vs | "elements" => vals} | rest] end)
+    |> put_in(["block", "body", "body"], [body])
+  end
+
+  defp written(parts, on) do
+    Enum.reduce(parts, on, fn
+      {_, %{"__where" => where} = c}, r -> %{Map.delete(c, "__where") | "receiver" => %{where | "receiver" => r}}
+      {_, c}, r -> %{c | "receiver" => r}
+    end)
   end
 
   defp relined(%{} = n, l), do: Map.new(n, fn {"line", _} -> {"line", l}; {k, v} -> {k, relined(v, l)} end)

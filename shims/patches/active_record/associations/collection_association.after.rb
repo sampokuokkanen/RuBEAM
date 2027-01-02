@@ -120,3 +120,84 @@ module ActiveRecord
     end
   end
 end
+
+# RuBEAM: `shop.products.listed.order(:id).limit(20).to_a`, written out in the program (RuBEAM.KeptQueries): the statement is
+# kept as `find`'s above is, by the association and the chain, and the owner's key and the chain's values are put in.
+# Otherwise, and for an association whose scope isn't kept, the chain runs as written.
+module ActiveRecord
+  module Associations
+    class CollectionProxy
+      def __kept_through(key, columns, values, ending, models, &chain)
+        kept, found = @association.__kept_chain(key, columns, values, ending, models, &chain)
+        kept ? found : __kept_ending(yield(self, values), ending)
+      end
+    end
+
+    class CollectionAssociation
+      # [whether it was kept, what it found]
+      def __kept_chain(key, columns, values, ending, models)
+        origin, statement_key, model, statements = __chain_facts
+        return if origin.nil? || @association_scope || owner.new_record? || model.scope_attributes? || model.global_current_scope || !model.__keepable?(values)
+
+        @__scope_key = owner.read_attr(origin) if @__scope_key.nil?
+        own = @__scope_key
+        return if own.nil?
+
+        model.with_connection do |c|
+          statement, asked = statements[c.prepared_statements].compute_if_absent([statement_key, key]) do
+            if models.nil? || models.include?(model.name)
+              model.__kept_statement(key, columns, ending) do
+                routes = __routes
+                StatementCache.create(c) do |params|
+                  as = AssociationScope.create { |_, column| params.bind(column) }
+                  on = target_scope.merge!(as.scope(self, routes))
+                  yield(on, (0...values.size).map { |i| params.bind(i) }).__kept_relation(ending)
+                end
+              end
+            else
+              []
+            end
+          end
+          next if statement.nil? || asked && !model.__bound_plainly?(asked, values)
+
+          given = ->(name) { Integer === name ? values[name] : name == origin ? own : owner.read_attr(name) }
+          case ending
+          when :to_a then [true, __kept_records(statement, given, c)]
+          when :first, :last then [true, __kept_records(statement, given, c).first]
+          else [true, model.__kept_answer(statement, given, c, ending)]
+          end
+        end
+      end
+
+      private
+        # What a chain asks of the association, kept until a setting changes: [the owner's column, the key of its
+        # statements, its model, the model's statements]; [] for one whose scope isn't kept, or with methods of its own
+        # (one may be in the chain)
+        def __chain_facts
+          facts = __native__(:Facts, :get, [:chain, reflection.name], owner.class)
+          return facts unless :__missing__ == facts
+
+          origin = (route = __routes[0]).reference_origin_key&.name if reflection.__plain? && !disable_joins && !CollectionProxy.rubeam_own(reflection)
+          __native__(:Facts, :keep, [:chain, reflection.name], owner.class,
+            String === origin ? [origin, [:through, reflection.__statement_key(owner.class, route)], klass, klass.schema_context.find_by_statement_cache] : [])
+        end
+
+        def __routes = reflection.association_route_chain(origin_class: owner.class, destination_class: klass)
+
+        # (as AssociationRelation#exec_queries does with what it loads)
+        def __kept_records(statement, given, connection)
+          marks = __marks_strict_loading?
+          if !marks && klass.__loads_plainly?
+            records = statement.execute(given, connection)
+            records.each { |record| set_inverse_instance_from_queries(record) } unless __note_inverses(records)
+            records
+          else
+            statement.execute(given, connection) do |record|
+              set_inverse_instance_from_queries(record)
+              set_strict_loading(record) if marks
+            end
+          end
+        end
+    end
+  end
+end

@@ -8,32 +8,67 @@
 module ActiveRecord
   module Querying
     def __kept_query(key, columns, values, ending)
-      return __kept_end(yield(values), ending) unless __keepable?(columns, values) && (!(Array === ending) || __pluckable?(ending))
+      return __kept_end(yield(values), ending) if scope_attributes? || !__keepable?(values)
 
       with_connection do |connection|
-        statement = schema_context.find_by_statement_cache[connection.prepared_statements].compute_if_absent(key) do
-          # (a model's own `def self.where` may answer differently each time)
-          if [:where, :order, :limit, :all, :first, :last, :exists?, :count, :pluck].all? { |m| ActiveRecord::Base.method(m).owner == method(m).owner }
+        statement, nils = schema_context.find_by_statement_cache[connection.prepared_statements].compute_if_absent(key) do
+          __kept_statement(key, columns, ending) do
             StatementCache.create(connection) do |params|
               found = yield(values.map { params.bind })
               # (`Post.first`: the block gives Post)
               (Class === found ? found.all : found).__kept_relation(ending)
             end
-          else
-            :as_written
           end
         end
-        if statement == :as_written
+        if statement.nil? || nils && !__bound_plainly?(nils, values)
           __kept_end(yield(values), ending)
         else
           case ending
           when :to_a then statement.execute(values, connection)
           when :first, :last then statement.execute(values, connection).first
-          when Array then __cast_plucked(statement.__rows(values, connection, "#{name} Pluck"), ending)
-          when :exists? then !statement.__rows(values, connection, "#{name} Exists?").empty?
-          else statement.__rows(values, connection, "#{name} Count").dig(0, 0) || 0
+          else __kept_answer(statement, values, connection, ending)
           end
         end
+      end
+    end
+
+    # what isn't records
+    def __kept_answer(statement, values, connection, ending)
+      case ending
+      when Array then __cast_plucked(statement.__rows(values, connection, "#{name} Pluck"), ending)
+      when :exists? then !statement.__rows(values, connection, "#{name} Exists?").empty?
+      else statement.__rows(values, connection, "#{name} Count").dig(0, 0) || 0
+      end
+    end
+
+    # [the statement that the block makes, which of its values are asked about each time]; [] for a chain that has to run
+    # as written: its SQL doesn't follow from the key alone, by the rules of Core::ClassMethods#find_by (or a model's own
+    # `def self.where` may answer differently each time)
+    def __kept_statement(key, columns, ending)
+      return [] if deterministic_encrypted_attributes&.any? || (Array === ending && !__pluckable?(ending)) ||
+        !columns.all? { |c| columns_hash.key?(c) && !reflect_on_aggregation(c) } ||
+        ![:where, :order, :limit, :all, :first, :last, :exists?, :count, :pluck].all? { |m| ActiveRecord::Base.method(m).owner == method(m).owner }
+
+      unequal = key.include?("not(")
+      asked = columns.each_with_index.filter_map do |column, i|
+        type = type_for_attribute(column)
+        [i, type, unequal] if unequal || type.respond_to?(:subtype) || type.respond_to?(:normalizer)
+      end
+      [yield, asked.empty? ? nil : asked]
+    end
+
+    # Values are those that stay one `= ?`: nil, arrays, ranges, relations and records write other SQL.
+    def __keepable?(values)
+      values.all? { |v| Integer === v || String === v || Symbol === v || true == v || false == v }
+    end
+
+    # Whether each of these values is bound as it is. One that is nil to the database Rails writes as IS NULL
+    # (QueryAttribute#nil?): a name that an enum doesn't have, a text that `normalizes` takes away. And a number that
+    # the column can't hold equals no row, which is what a statement answers then, and differs from all of them.
+    def __bound_plainly?(asked, values)
+      asked.all? do |i, type, unequal|
+        given = type.serializable?(values[i]) ? type.serialize(values[i]) : values[i]
+        !given.nil? && !(unequal && Integer === given && given.abs >= 2_147_483_648)
       end
     end
 
@@ -54,23 +89,14 @@ module ActiveRecord
 
       # as type_cast_pluck_values does with the model's own columns
       def __cast_plucked(rows, names)
-        if names.size == 1
-          type = type_for_attribute(names[0])
-          rows.map { |row| type.deserialize(row[0]) }
+        types = names.map { |n| type_for_attribute(n) }
+        return [] if rows.empty?
+
+        __native__(:Record, :cast_rows, rows, types) || if types.size == 1
+          rows.map { |row| types[0].deserialize(row[0]) }
         else
-          types = names.map { |n| type_for_attribute(n) }
           rows.map { |row| types.each_with_index.map { |type, i| type.deserialize(row[i]) } }
         end
-      end
-
-      # Whether the SQL follows from the key alone, by the rules of
-      # Core::ClassMethods#find_by. Values are those that stay one `= ?`: nil,
-      # arrays, ranges, relations and records write other SQL.
-      def __keepable?(columns, values)
-        return false if scope_attributes? || deterministic_encrypted_attributes&.any?
-
-        values.all? { |v| Integer === v || String === v || Symbol === v || true == v || false == v } &&
-          columns.all? { |c| columns_hash.key?(c) && !reflect_on_aggregation(c) }
       end
   end
 
@@ -107,8 +133,12 @@ end
 
 # a chain written the same way on something that isn't a model
 class Object
-  def __kept_query(_key, _columns, values, ending)
-    found = yield(values)
+  def __kept_query(_key, _columns, values, ending) = __kept_ending(yield(values), ending)
+
+  # (`shop.products.order(:id).to_a`, for what isn't an association, or not one that's kept)
+  def __kept_through(_key, _columns, values, ending, _models) = __kept_ending(yield(self, values), ending)
+
+  def __kept_ending(found, ending)
     case ending
     when :to_a then found.to_a
     when :first then found.first

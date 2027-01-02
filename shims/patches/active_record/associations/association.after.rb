@@ -112,9 +112,8 @@ module ActiveRecord
         # whether set_strict_loading would change a record just loaded (a subclass, by its
         # row's type, may have settings of its own)
         public def __marks_strict_loading?
-          klass.strict_loading_by_default || owner.strict_loading_n_plus_one_only? ||
-            owner.strict_loading_mode != klass.strict_loading_mode || klass._has_attribute?(klass.inheritance_column) ||
-            klass.__own_strict_loading?
+          always, mode = klass.__strict_loading_facts
+          always || owner.strict_loading_n_plus_one_only? || owner.strict_loading_mode != mode
         end
     end
   end

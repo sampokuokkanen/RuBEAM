@@ -1,0 +1,464 @@
+== round 0, a
+a0 a1 a3
+a2 ag
+a1
+ag a5 a4 a3 a2 a1 a0
+a0
+ag
+a0
+a0
+1
+5
+true
+false
+[["a0", 0], ["a1", 1], ["a3", 3], ["a4", 4], ["a5", 5]]
+["ag", "a5", "a4", "a3", "a2", "a1", "a0"]
+["a0", "a1", "a3", "a4", "a5"]
+a0 a1 a3 a4 a5 ag
+6
+a1 a3
+a1 a2 a3 a4 a5 ag
+a0 a1
+a0 a1 a2 a3 a4 a5 ag
+a0 a1 a3 a4 a5
+a0 a1 a3 a4 a5
+a0 a1 a2 a3 a4 a5 ag
+ag
+ag
+Gadget
+a0 a1 a2 a3 a4 a5 ag
+true
+b0 b1
+a0 a1 a2
+a3 a4 a5
+ag a5 a4 a3 a2 a1 a0
+a1
+["shop a"]
+0
+1
+0
+0
+2
+3
+7
+5
+0
+2
+0
+1
+7
+5
+7
+6
+3
+4
+3
+4
+0
+6
+6
+7
+1
+6
+0
+3
+3
+3
+3
+7
+0
+7
+== round 0, b
+b0 b1 b3
+b2 bg
+b0
+bg b5 b4 b3 b2 b1 b0
+b0
+bg
+b0
+b0
+1
+5
+false
+true
+[["b0", 1], ["b1", 2], ["b3", 4], ["b4", 5], ["b5", 6]]
+["bg", "b5", "b4", "b3", "b2", "b1", "b0"]
+["b0", "b1", "b3", "b4", "b5"]
+b0 b2 b3 b4 b5 bg
+7
+b1 b3
+b0 b1 b2 b3 b4 b5 bg
+b0 b1
+b0 b1 b2 b3 b4 b5 bg
+b0 b1 b3 b4 b5
+b0 b1 b3 b4 b5
+b0 b1 b2 b3 b4 b5 bg
+bg
+bg
+Gadget
+b0 b1 b2 b3 b4 b5 bg
+true
+a0 a1
+b0 b1
+b3 b4 b5
+bg b5 b4 b3 b2 b1 b0
+b0
+["shop b"]
+0
+1
+0
+0
+2
+3
+7
+5
+0
+2
+0
+1
+7
+5
+7
+6
+3
+4
+3
+4
+0
+6
+6
+7
+1
+6
+6
+3
+3
+3
+3
+7
+7
+0
+== round 0, a
+a0 a1 a3
+a2 ag
+a1
+ag a5 a4 a3 a2 a1 a0
+a0
+ag
+a0
+a0
+1
+5
+true
+false
+[["a0", 0], ["a1", 1], ["a3", 3], ["a4", 4], ["a5", 5]]
+["ag", "a5", "a4", "a3", "a2", "a1", "a0"]
+["a0", "a1", "a3", "a4", "a5"]
+a0 a1 a3 a4 a5 ag
+6
+a1 a3
+a1 a2 a3 a4 a5 ag
+a0 a1
+a0 a1 a2 a3 a4 a5 ag
+a0 a1 a3 a4 a5
+a0 a1 a3 a4 a5
+a0 a1 a2 a3 a4 a5 ag
+ag
+ag
+Gadget
+a0 a1 a2 a3 a4 a5 ag
+true
+b0 b1
+a0 a1 a2
+a3 a4 a5
+ag a5 a4 a3 a2 a1 a0
+a1
+["shop a"]
+0
+1
+0
+0
+2
+3
+7
+5
+0
+2
+0
+1
+7
+5
+7
+6
+3
+4
+3
+4
+0
+6
+6
+7
+1
+6
+0
+3
+3
+3
+3
+7
+0
+7
+== round 1, a
+a0 a1 a3
+a2 ag
+a2
+ag a5 a4 a3 a2 a1 a0
+a0
+ag
+a0
+a0
+1
+5
+true
+false
+[["a0", 0], ["a1", 1], ["a3", 3], ["a4", 4], ["a5", 5]]
+["ag", "a5", "a4", "a3", "a2", "a1", "a0"]
+["a0", "a1", "a3", "a4", "a5"]
+a0 a1 a3 a4 a5 ag
+6
+a1 a3
+a4 a5 ag
+a0 a1
+a3 a4 a5 ag
+a0 a1 a3 a4 a5
+a0 a1 a3 a4 a5
+a3 a4 a5 ag
+ag
+ag
+Gadget
+a0 a1 a2 a3 a4 a5 ag
+true
+b0 b1
+a0 a1 a2
+a3 a4 a5
+ag a5 a4 a3 a2 a1 a0
+a1
+["shop a"]
+0
+1
+0
+0
+2
+3
+7
+5
+0
+2
+0
+1
+7
+5
+7
+6
+3
+4
+3
+4
+0
+6
+6
+7
+1
+6
+0
+3
+3
+3
+3
+7
+0
+7
+== round 1, b
+b0 b1 b3
+b2 bg
+
+bg b5 b4 b3 b2 b1 b0
+b0
+bg
+b0
+b0
+1
+5
+false
+true
+[["b0", 1], ["b1", 2], ["b3", 4], ["b4", 5], ["b5", 6]]
+["bg", "b5", "b4", "b3", "b2", "b1", "b0"]
+["b0", "b1", "b3", "b4", "b5"]
+b0 b2 b3 b4 b5 bg
+7
+b1 b3
+b3 b4 b5 bg
+b0 b1
+b2 b3 b4 b5 bg
+b0 b1 b3 b4 b5
+b0 b1 b3 b4 b5
+b2 b3 b4 b5 bg
+bg
+bg
+Gadget
+b0 b1 b2 b3 b4 b5 bg
+true
+a0 a1
+b0 b1
+b3 b4 b5
+bg b5 b4 b3 b2 b1 b0
+b0
+["shop b"]
+0
+1
+0
+0
+2
+3
+7
+5
+0
+2
+0
+1
+7
+5
+7
+6
+3
+4
+3
+4
+0
+6
+6
+7
+1
+6
+6
+3
+3
+3
+3
+7
+7
+0
+== round 1, a
+a0 a1 a3
+a2 ag
+a2
+ag a5 a4 a3 a2 a1 a0
+a0
+ag
+a0
+a0
+1
+5
+true
+false
+[["a0", 0], ["a1", 1], ["a3", 3], ["a4", 4], ["a5", 5]]
+["ag", "a5", "a4", "a3", "a2", "a1", "a0"]
+["a0", "a1", "a3", "a4", "a5"]
+a0 a1 a3 a4 a5 ag
+6
+a1 a3
+a4 a5 ag
+a0 a1
+a3 a4 a5 ag
+a0 a1 a3 a4 a5
+a0 a1 a3 a4 a5
+a3 a4 a5 ag
+ag
+ag
+Gadget
+a0 a1 a2 a3 a4 a5 ag
+true
+b0 b1
+a0 a1 a2
+a3 a4 a5
+ag a5 a4 a3 a2 a1 a0
+a1
+["shop a"]
+0
+1
+0
+0
+2
+3
+7
+5
+0
+2
+0
+1
+7
+5
+7
+6
+3
+4
+3
+4
+0
+6
+6
+7
+1
+6
+0
+3
+3
+3
+3
+7
+0
+7
+== the owner
+[]
+0
+false
+"a0"
+"a0"
+"b0"
+[]
+== loaded, and added to
+7
+5
+8
+late
+late
+== strict loading
+false
+true
+:all
+== scoping
+a0 a1 a2 a3 a4 a5 ag late
+6
+6
+["a0", "a1", "a3", "a4", "a5", "late"]
+== callbacks
+[["a0", true], ["a1", true], ["a0", true]]
+== not an association
+:ordered
+[:ordered, :id, [{x: 1}]]
+undefined method 'items' for nil
+undefined method 'order' for nil
+ActiveRecord::StatementInvalid
+== an unsaved change of the owner's, and the query cache
+renamed
+== defined again
+["a4 a5 ag", 3]
+["b0 b1 b2", 5]
+["renamed a1 a2", 6]
+== the SQL
+["Item Load", "SELECT \"items\".* FROM \"items\" WHERE \"items\".\"shop_id\" = ? AND \"items\".\"listed\" = ? ORDER BY \"items\".\"id\" ASC LIMIT ?", [1, 1, 3]]
+["Item Load", "SELECT \"items\".* FROM \"items\" WHERE \"items\".\"shop_id\" = ? AND \"items\".\"price\" != ? ORDER BY \"items\".\"id\" ASC LIMIT ?", [1, 2, 1]]
+["Item Exists?", "SELECT 1 AS one FROM \"items\" WHERE \"items\".\"shop_id\" = ? AND \"items\".\"name\" = ? LIMIT ?", [1, "x", 1]]
+["Item Pluck", "SELECT \"items\".\"name\" FROM \"items\" WHERE \"items\".\"shop_id\" = ? ORDER BY \"items\".\"price\" DESC", [1]]
+["Item Count", "SELECT COUNT(*) FROM \"items\" WHERE \"items\".\"shop_id\" = ? AND \"items\".\"listed\" = ?", [1, 1]]
+["Note Load", "SELECT \"notes\".* FROM \"notes\" WHERE \"notes\".\"subject_id\" = ? AND \"notes\".\"subject_type\" = ? AND \"notes\".\"text\" = ? ORDER BY \"notes\".\"id\" DESC LIMIT ?", [1, "Shop", "x", 1]]

@@ -17,11 +17,11 @@ module ActiveRecord
         end
 
         def create(klass, association)
-          if @rubeam_proxies
-            reflection = association.reflection
-            own = @rubeam_proxies[[reflection.active_record.name, reflection.name]]
-          end
-          (own || self).new(klass, association)
+          (rubeam_own(association.reflection) || self).new(klass, association)
+        end
+
+        def rubeam_own(reflection)
+          @rubeam_proxies[[reflection.active_record.name, reflection.name]] if @rubeam_proxies
         end
       end
 

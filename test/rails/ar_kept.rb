@@ -213,3 +213,16 @@ p Post.where(id: 1).to_a.first.attributes.keys
 show("new column") { Post.where(extra: "e").limit(1).to_a }
 
 p Shelf.order(:id).to_a
+
+
+class Coded < ActiveRecord::Base
+  self.table_name = "posts"
+  self.inheritance_column = nil
+  enum :votes, { none: 0, one: 1 }, prefix: true
+  normalizes :title, with: ->(t) { t.strip.presence }
+end
+
+# a value that is nil to the database is asked for as IS NULL
+Coded.create!(title: "  ", votes: nil, author_id: 77)
+%w[none bogus one].each { |v| p Coded.where(author_id: 77, votes: v).count, Coded.where(votes: v, author_id: 77).exists? }
+["", " t1 ", "  "].each { |t| p Coded.where(title: t).count, Coded.where(title: t, author_id: 77).pluck(:author_id) }
