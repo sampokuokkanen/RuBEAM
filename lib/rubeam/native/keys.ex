@@ -1,0 +1,63 @@
+defmodule RuBEAM.Native.Keys do
+  @moduledoc """
+  Hash#symbolize_keys and stringify_keys (shims/patches/active_support/core_ext/hash/keys.after.rb): the Hash itself
+  where its keys are what's asked for. `:__rubeam_undef__`: one that this doesn't know, which Rails' method takes.
+  """
+  @other :__rubeam_undef__
+
+  def symbols({:hash, pairs} = h), do: all(h, pairs, &symbol/1)
+  def symbols({:mhash, m, rev} = h) when is_list(rev), do: large(h, m, rev, &symbol/1)
+  def symbols(_), do: @other
+
+  def strings({:hash, pairs} = h), do: all(h, pairs, &string/1)
+  def strings({:mhash, m, rev} = h) when is_list(rev), do: large(h, m, rev, &string/1)
+  def strings(_), do: @other
+
+  defp symbol({:sym, _} = k), do: k
+  # (`to_sym` raises, and the key stays)
+  defp symbol(k) when is_binary(k), do: if(String.valid?(k), do: {:sym, k}, else: @other)
+  defp symbol(k) when is_number(k) or is_atom(k), do: k
+  defp symbol(_), do: @other
+
+  defp string(k) when is_binary(k), do: k
+  defp string({:sym, s}) when is_binary(s), do: s
+  defp string(_), do: @other
+
+  defp all(h, pairs, key) do
+    case keyed(pairs, key, pairs) do
+      :same -> h
+      @other -> @other
+      keyed -> {:hash, keyed}
+    end
+  end
+
+  # the pairs; :same, where none changes, so that nothing is made
+  defp keyed([], _, _), do: :same
+
+  defp keyed([{k, v} | rest], key, all) do
+    new = key.(k)
+
+    case new != @other and keyed(rest, key, all) do
+      false -> @other
+      @other -> @other
+      :same when new === k -> :same
+      :same -> put(new, k, v, rest, all)
+      keyed -> put(new, k, v, keyed, all)
+    end
+  end
+
+  # (`{a: 1, "a" => 2}`: two keys become one)
+  defp put(new, k, v, rest, all), do: if(new !== k and :lists.keymember(new, 1, all), do: @other, else: [{new, v} | rest])
+
+  defp large(h, m, rev, key) do
+    keys = Enum.map(rev, key)
+
+    cond do
+      keys === rev -> h
+      @other in keys -> @other
+      true ->
+        new = :maps.from_list(Enum.zip_with(keys, rev, fn k, old -> {k, :erlang.map_get(old, m)} end))
+        if map_size(new) == map_size(m), do: {:mhash, new, keys}, else: @other
+    end
+  end
+end
